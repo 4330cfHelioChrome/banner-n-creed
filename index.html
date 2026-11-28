@@ -22,6 +22,8 @@
   #legend { list-style: none; margin: 0; padding: 0; line-height: 2; }
   .flag { height: 14px; width: 21px; vertical-align: middle; }
   .flag.big { height: 40px; width: 60px; }
+  select { background: #0f1316; color: #d8d2c4; border: 1px solid #3a444b; padding: 7px; }
+  #log { background: #0f1316; margin: 0; padding: 8px; height: 240px; overflow: auto; font-size: 12px; white-space: pre-wrap; }
   .faith { opacity: .8; font-size: 13px; }
 </style>
 </head>
@@ -36,17 +38,25 @@
     <button id="view">Show religions</button>
     <span id="year"></span>
   </div>
+  <div class="row">
+    <select id="betNation"></select>
+    <button id="bet">Bet: largest in 100 years</button>
+    <span id="betStatus"></span>
+  </div>
   <div class="layout">
     <div id="stage"><canvas id="map"></canvas></div>
     <aside>
       <div id="info"></div>
       <p class="note">First flag = nation, second flag = religion</p>
       <ul id="legend"></ul>
+      <p class="note">Event log</p>
+      <pre id="log"></pre>
     </aside>
   </div>
-  <!-- Order matters: map.js, nations.js, then main.js -->
+  <!-- Order matters: map.js, nations.js, events.js, then main.js -->
   <script src="map.js"></script>
   <script src="nations.js"></script>
+  <script src="events.js"></script>
   <script src="main.js"></script>
 </body>
 </html>
