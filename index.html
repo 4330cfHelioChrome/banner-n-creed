@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Medieval Sim</title>
+<style>
+  body { margin: 0; background: #1b2024; color: #d8d2c4; font-family: sans-serif;
+         display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 16px; }
+  canvas { max-width: 100%; image-rendering: pixelated; border: 2px solid #3a444b; }
+  button { background: #3a444b; color: #d8d2c4; border: 0; padding: 8px 16px; cursor: pointer; font-size: 14px; }
+  button:hover { background: #4b5a63; }
+  button:focus-visible { outline: 2px solid #e0c36a; }
+  .row { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+  #legend { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 4px 16px; }
+  .dot { display: inline-block; width: 10px; height: 10px; margin: 0 6px 0 0; border-radius: 50%; }
+  #legend li .dot:last-child { margin-left: 8px; }
+</style>
+</head>
+<body>
+  <canvas id="map"></canvas>
+  <div class="row">
+    <button id="newMap">New map</button>
+    <button id="pause">Pause</button>
+    <button id="view">Show religions</button>
+    <span id="year"></span>
+    <span id="seedLabel"></span>
+  </div>
+  <ul id="legend"></ul>
+  <!-- Order matters: map.js, nations.js, then main.js -->
+  <script src="map.js"></script>
+  <script src="nations.js"></script>
+  <script src="main.js"></script>
+</body>
+</html>
