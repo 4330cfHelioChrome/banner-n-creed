@@ -1,1 +1,1 @@
-# banner---creed
+# banner-n-creed
