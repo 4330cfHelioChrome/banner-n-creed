@@ -100,15 +100,15 @@ function createNations(world) {
     minDist -= 4;
   }
 
-  const state = { nations, religions, owner, religion, size, year: 0 };
+  const state = { nations, religions, owner, religion, size, year: 0, usedNames, alliances: new Map(), wars: new Set(), trades: new Set(), log: [] };
   updateStats(world, state);
   return state;
 }
 
 // Recount population, resources and map centers; update army, gold, industry
-function updateStats(world, state) {
+function updateStats(world, state, pay = true) {
   const { size, owner, religion, nations, religions } = state;
-  for (const n of nations) { n.tiles = 0; n.pop = 0; n.res = new Array(8).fill(0); n.sx = 0; n.sy = 0; }
+  for (const n of nations) { n.tiles = 0; n.pop = 0; n.res = new Array(8).fill(0); n.sx = 0; n.sy = 0; n.rel = new Array(RELIGION_COUNT).fill(0); }
   for (const r of religions) { r.tiles = 0; r.sx = 0; r.sy = 0; }
   for (let i = 0; i < size * size; i++) {
     const id = owner[i];
@@ -118,9 +118,15 @@ function updateStats(world, state) {
     n.tiles++; n.sx += x; n.sy += y;
     n.pop += POP[world.tiles[y][x]] + (world.river[i] ? 4 : 0);
     n.res[world.res[i]]++;
+    n.rel[religion[i]]++;
     r.tiles++; r.sx += x; r.sy += y;
   }
   for (const n of nations) {
+    if (n.tiles > 0) { // majority faith, with some hysteresis so it does not flicker
+      let best = 0;
+      for (let r = 1; r < RELIGION_COUNT; r++) if (n.rel[r] > n.rel[best]) best = r;
+      if (n.rel[best] > n.rel[n.religion] * 1.2) n.religion = best;
+    }
     const k = Math.max(1, n.tiles);
     n.cx = n.sx / k; n.cy = n.sy / k;
     n.army = Math.round(n.pop * 2);
@@ -131,7 +137,7 @@ function updateStats(world, state) {
       income += v * 0.1;
       if (v > best) { best = v; n.industry = RES_NAMES[r]; }
     }
-    n.gold += income - n.army * 0.001;
+    if (pay) n.gold += income - n.army * 0.001;
   }
   for (const r of religions) { const k = Math.max(1, r.tiles); r.cx = r.sx / k; r.cy = r.sy / k; }
 }
