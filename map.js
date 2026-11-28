@@ -51,6 +51,7 @@ function generateMap(size, seed) {
   const moistNoise = makeNoise(seed + 1000);
   const tempNoise = makeNoise(seed + 2000);
   const tiles = [];
+  const height = new Float32Array(size * size);
 
   for (let y = 0; y < size; y++) {
     const row = [];
@@ -59,6 +60,8 @@ function generateMap(size, seed) {
       const dx = x / size * 2 - 1, dy = y / size * 2 - 1;
       const edge = Math.sqrt(dx * dx + dy * dy);
       const h = clamp(fbm(heightNoise, x * 0.04, y * 0.04, 5) * 1.25 - edge * 0.35 + 0.1);
+
+      height[y * size + x] = h;
 
       // Moisture: plain noise
       const m = fbm(moistNoise, x * 0.05, y * 0.05, 4);
@@ -81,5 +84,63 @@ function generateMap(size, seed) {
     }
     tiles.push(row);
   }
-  return { size, seed, tiles };
+  const rand = mulberry32(seed + 3000);
+  const river = makeRivers(tiles, height, size, rand);
+  const res = makeResources(tiles, size, rand);
+  return { size, seed, tiles, height, river, res };
+}
+
+// Resources (local specialties)
+const R = { NONE: 0, FISH: 1, TIMBER: 2, GRAIN: 3, CATTLE: 4, IRON: 5, GOLD: 6, SPICE: 7 };
+const RES_NAMES = ['None', 'Fish', 'Timber', 'Grain', 'Cattle', 'Iron', 'Gold', 'Spice'];
+const RES_VALUE = [0, 1, 1, 1.2, 1.5, 2, 4, 3];
+
+function makeResources(tiles, size, rand) {
+  const res = new Uint8Array(size * size);
+  const pick = (opts) => {
+    let r = rand();
+    for (const [id, p] of opts) { if (r < p) return id; r -= p; }
+    return R.NONE;
+  };
+  const table = {
+    [T.BEACH]: [[R.FISH, 0.6]],
+    [T.FOREST]: [[R.TIMBER, 0.7]],
+    [T.PLAIN]: [[R.GRAIN, 0.55], [R.CATTLE, 0.3]],
+    [T.DESERT]: [[R.SPICE, 0.3], [R.GOLD, 0.1]],
+    [T.MOUNTAIN]: [[R.IRON, 0.6], [R.GOLD, 0.2]],
+    [T.SNOW]: [[R.IRON, 0.2]],
+  };
+  for (let y = 0; y < size; y++)
+    for (let x = 0; x < size; x++) {
+      const opts = table[tiles[y][x]];
+      if (opts) res[y * size + x] = pick(opts);
+    }
+  return res;
+}
+
+// Rivers: start on high ground, flow downhill until they reach water
+function makeRivers(tiles, height, size, rand) {
+  const river = new Uint8Array(size * size);
+  const wet = (x, y) => tiles[y][x] === T.DEEP || tiles[y][x] === T.SHALLOW;
+  for (let n = 0, tries = 0; n < size / 5 && tries < 3000; tries++) {
+    let x = Math.floor(rand() * size), y = Math.floor(rand() * size);
+    if (height[y * size + x] < 0.62 || wet(x, y)) continue;
+    n++;
+    for (let step = 0; step < 400; step++) {
+      if (wet(x, y)) break;
+      river[y * size + x] = 1;
+      let bx = -1, by = -1, bh = height[y * size + x];
+      for (let dy = -1; dy <= 1; dy++)
+        for (let dx = -1; dx <= 1; dx++) {
+          const nx = x + dx, ny = y + dy;
+          if ((dx || dy) && nx >= 0 && ny >= 0 && nx < size && ny < size &&
+              !river[ny * size + nx] && height[ny * size + nx] < bh) {
+            bh = height[ny * size + nx]; bx = nx; by = ny;
+          }
+        }
+      if (bx < 0) break;
+      x = bx; y = by;
+    }
+  }
+  return river;
 }
