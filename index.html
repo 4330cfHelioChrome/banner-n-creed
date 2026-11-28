@@ -5,28 +5,45 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Medieval Sim</title>
 <style>
-  body { margin: 0; background: #1b2024; color: #d8d2c4; font-family: sans-serif;
-         display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 16px; }
-  canvas { max-width: 100%; image-rendering: pixelated; border: 2px solid #3a444b; }
-  button { background: #3a444b; color: #d8d2c4; border: 0; padding: 8px 16px; cursor: pointer; font-size: 14px; }
+  body { margin: 0; background: #1b2024; color: #d8d2c4; font-family: sans-serif; padding: 16px; }
+  .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 12px; }
+  input { background: #0f1316; color: #d8d2c4; border: 1px solid #3a444b; padding: 7px 10px; width: 140px; }
+  button { background: #3a444b; color: #d8d2c4; border: 0; padding: 8px 14px; cursor: pointer; font-size: 14px; }
   button:hover { background: #4b5a63; }
-  button:focus-visible { outline: 2px solid #e0c36a; }
-  .row { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
-  #legend { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 4px 16px; }
-  .dot { display: inline-block; width: 10px; height: 10px; margin: 0 6px 0 0; border-radius: 50%; }
-  #legend li .dot:last-child { margin-left: 8px; }
+  button:focus-visible, input:focus-visible { outline: 2px solid #e0c36a; }
+  .layout { display: grid; grid-template-columns: minmax(0, 1fr) 280px; gap: 16px; }
+  @media (max-width: 800px) { .layout { grid-template-columns: 1fr; } }
+  #stage { border: 2px solid #3a444b; }
+  canvas { display: block; width: 100%; cursor: grab; }
+  canvas:active { cursor: grabbing; }
+  aside h3 { margin: 6px 0; }
+  #info { background: #232a2f; padding: 12px; min-height: 150px; margin-bottom: 12px; line-height: 1.6; }
+  .note { font-size: 12px; opacity: .7; margin: 0 0 6px; }
+  #legend { list-style: none; margin: 0; padding: 0; line-height: 2; }
+  .flag { height: 14px; width: 21px; vertical-align: middle; }
+  .flag.big { height: 40px; width: 60px; }
+  .faith { opacity: .8; font-size: 13px; }
 </style>
 </head>
 <body>
-  <canvas id="map"></canvas>
   <div class="row">
-    <button id="newMap">New map</button>
+    <input id="seed" placeholder="Seed (number or text)">
+    <button id="generate">Generate</button>
+    <button id="random">Random</button>
+    <button id="zoomIn">Zoom +</button>
+    <button id="zoomOut">Zoom -</button>
     <button id="pause">Pause</button>
     <button id="view">Show religions</button>
     <span id="year"></span>
-    <span id="seedLabel"></span>
   </div>
-  <ul id="legend"></ul>
+  <div class="layout">
+    <div id="stage"><canvas id="map"></canvas></div>
+    <aside>
+      <div id="info"></div>
+      <p class="note">First flag = nation, second flag = religion</p>
+      <ul id="legend"></ul>
+    </aside>
+  </div>
   <!-- Order matters: map.js, nations.js, then main.js -->
   <script src="map.js"></script>
   <script src="nations.js"></script>
