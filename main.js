@@ -73,7 +73,7 @@ function draw() {
       const id = viewMode === 'nation' ? state.owner[i] : state.religion[i];
       if (id >= 0) {
         ctx.globalAlpha = 0.45;
-        ctx.fillStyle = viewMode === 'nation' ? NATION_COLORS[id] : RELIGION_COLORS[id];
+        ctx.fillStyle = viewMode === 'nation' ? state.nations[id].color : state.religions[id].color;
         ctx.fillRect(px, py, bs + 1, bs + 1);
         ctx.globalAlpha = 1;
       }
@@ -111,13 +111,13 @@ function drawLabels() {
   }
   if (viewMode === 'nation' && s >= 4) {
     ctx.fillStyle = '#fff';
-    for (const n of state.nations) ctx.fillRect((n.capital.x - cam.x) * s + W / 2 + s * 0.2, (n.capital.y - cam.y) * s + H / 2 + s * 0.2, s * 0.6, s * 0.6);
+    for (const n of state.nations) if (n.tiles > 0) ctx.fillRect((n.capital.x - cam.x) * s + W / 2 + s * 0.2, (n.capital.y - cam.y) * s + H / 2 + s * 0.2, s * 0.6, s * 0.6);
   }
 }
 
 // ---- side panels ----
 function updateLegend() {
-  const sorted = [...state.nations].sort((a, b) => b.tiles - a.tiles);
+  const sorted = state.nations.filter(n => n.tiles > 0).sort((a, b) => b.tiles - a.tiles);
   legendEl.innerHTML = sorted.map(n => {
     const r = state.religions[n.religion];
     return `<li><img class="flag" src="${n.url}" alt=""> ${n.name} <b>${n.tiles}</b>` +
@@ -137,14 +137,52 @@ function updateInfo() {
     `<div>Faith: <img class="flag" src="${r.url}" alt=""> ${r.name}</div>` +
     `<div>Territory: ${n.tiles} tiles</div><div>Population: ${(n.pop * 100).toLocaleString()}</div>` +
     `<div>Army: ${n.army.toLocaleString()}</div><div>Treasury: ${Math.round(n.gold).toLocaleString()} gold</div>` +
-    `<div>Main industry: ${n.industry}</div><div>Resources: ${top || 'none'}</div>`;
+    `<div>Main industry: ${n.industry}</div><div>Resources: ${top || 'none'}</div>` +
+    rel('Allies', mine(state.alliances.keys())) + rel('At war', mine(state.wars)) + rel('Trade', mine(state.trades));
+  function rel(label, ids) { return `<div>${label}: ${ids.length ? ids.map(i => state.nations[i].name).join(', ') : 'none'}</div>`; }
+  function mine(keys) { return [...keys].filter(k => pairIds(k).includes(n.id)).map(k => pairIds(k).find(i => i !== n.id)); }
+}
+
+// ---- event log text box (mirrors console.log) ----
+let lastLine = null;
+function updateLog() {
+  const last = state.log[state.log.length - 1];
+  if (last === lastLine) return;
+  lastLine = last;
+  const el = document.getElementById('log');
+  el.textContent = state.log.slice(-80).join('\n');
+  el.scrollTop = el.scrollHeight;
+}
+
+// ---- prediction bet: pick the nation with the most land 100 years from now ----
+let bet = null, score = 0, betKey = '';
+function updateBet() {
+  const liveNations = state.nations.filter(n => n.tiles > 0);
+  const key = liveNations.map(n => n.id).join(',');
+  const sel = document.getElementById('betNation');
+  if (key !== betKey) {
+    const prev = sel.value;
+    betKey = key;
+    sel.innerHTML = liveNations.map(n => `<option value="${n.id}">${n.name}</option>`).join('');
+    if ([...sel.options].some(o => o.value === prev)) sel.value = prev;
+  }
+  if (bet && state.year >= bet.deadline) {
+    const winner = [...liveNations].sort((a, b) => b.tiles - a.tiles)[0];
+    const ok = winner.id === bet.id;
+    if (ok) score++;
+    logEvent(state, `Bet result: ${winner.name} is the largest nation. ${ok ? 'You win!' : 'You lose.'} Score: ${score}`);
+    bet = null;
+  }
+  document.getElementById('betStatus').textContent =
+    (bet ? `Bet on ${state.nations[bet.id].name} until year ${bet.deadline}. ` : '') + `Score ${score}`;
 }
 
 // ---- simulation loop ----
 function tick() {
   if (paused) return;
   stepNations(world, state);
-  draw(); updateLegend(); updateInfo();
+  stepEvents(world, state);
+  draw(); updateLegend(); updateInfo(); updateLog(); updateBet();
 }
 
 function newWorld(seedText) {
@@ -152,9 +190,10 @@ function newWorld(seedText) {
   document.getElementById('seed').value = text;
   world = generateMap(MAP_SIZE, seedFrom(text));
   state = createNations(world);
-  selected = -1;
+  selected = -1; bet = null; lastLine = null; betKey = '';
+  logEvent(state, `World created (seed ${text}) with ${state.nations.length} nations: ` + state.nations.map(n => n.name).join(', '));
   cam.x = cam.y = MAP_SIZE / 2; cam.scale = minScale();
-  draw(); updateLegend(); updateInfo();
+  draw(); updateLegend(); updateInfo(); updateLog(); updateBet();
   clearInterval(timer); timer = setInterval(tick, TICK_MS);
 }
 
@@ -191,6 +230,14 @@ canvas.addEventListener('wheel', e => {
   const r = canvas.getBoundingClientRect();
   zoomAt(e.clientX - r.left, e.clientY - r.top, e.deltaY < 0 ? 1.15 : 0.87);
 }, { passive: false });
+window.addEventListener('error', e => { console.log('ERROR: ' + e.message); if (state) logEvent(state, 'ERROR: ' + e.message); });
+document.getElementById('bet').addEventListener('click', () => {
+  const id = Number(document.getElementById('betNation').value);
+  if (Number.isNaN(id)) return;
+  bet = { id, deadline: state.year + 100 };
+  logEvent(state, `You bet that ${state.nations[id].name} will be the largest nation in year ${bet.deadline}`);
+  updateBet(); updateLog();
+});
 window.addEventListener('resize', () => { resize(); draw(); });
 
 document.getElementById('generate').addEventListener('click', () => newWorld(document.getElementById('seed').value));
