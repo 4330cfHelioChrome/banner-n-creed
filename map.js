@@ -90,7 +90,8 @@ function generateMap(size, seed) {
   const rand = mulberry32(seed + 3000);
   const river = makeRivers(tiles, height, size, rand);
   const res = makeResources(tiles, size, rand);
-  return { size, seed, tiles, height, river, res, dens };
+  const water = labelWater(tiles, size);
+  return { size, seed, tiles, height, river, res, dens, waterComp: water.comp, waterSize: water.sizes };
 }
 
 // Resources (local specialties)
@@ -146,4 +147,29 @@ function makeRivers(tiles, height, size, rand) {
     }
   }
   return river;
+}
+
+// Label each connected body of water (sea or lake) and count its tiles
+function labelWater(tiles, size) {
+  const comp = new Int32Array(size * size).fill(-1), sizes = [], stack = [];
+  const D4 = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+  const wet = (x, y) => tiles[y][x] === T.DEEP || tiles[y][x] === T.SHALLOW;
+  for (let s0 = 0; s0 < size * size; s0++) {
+    if (comp[s0] !== -1 || !wet(s0 % size, (s0 / size) | 0)) continue;
+    const id = sizes.length;
+    let count = 0;
+    comp[s0] = id; stack.push(s0);
+    while (stack.length) {
+      const i = stack.pop(), x = i % size, y = (i / size) | 0;
+      count++;
+      for (const [dx, dy] of D4) {
+        const nx = x + dx, ny = y + dy;
+        if (nx < 0 || ny < 0 || nx >= size || ny >= size) continue;
+        const j = ny * size + nx;
+        if (comp[j] === -1 && wet(nx, ny)) { comp[j] = id; stack.push(j); }
+      }
+    }
+    sizes.push(count);
+  }
+  return { comp, sizes };
 }
