@@ -66,40 +66,6 @@ function newNation(state, rnd, religion, capital, gold) {
   return n;
 }
 
-// Small priority queue (smallest key first) used to grow regions along a noise field
-class MinHeap {
-  constructor() { this.k = []; this.v = []; }
-  get size() { return this.k.length; }
-  push(key, val) {
-    const k = this.k, v = this.v;
-    let i = k.length;
-    k.push(key); v.push(val);
-    while (i > 0) {
-      const p = (i - 1) >> 1;
-      if (k[p] <= k[i]) break;
-      [k[p], k[i]] = [k[i], k[p]]; [v[p], v[i]] = [v[i], v[p]];
-      i = p;
-    }
-  }
-  pop() {
-    const k = this.k, v = this.v, top = v[0], lk = k.pop(), lv = v.pop();
-    if (k.length) {
-      k[0] = lk; v[0] = lv;
-      let i = 0;
-      for (;;) {
-        const l = 2 * i + 1, r = l + 1;
-        let m = i;
-        if (l < k.length && k[l] < k[m]) m = l;
-        if (r < k.length && k[r] < k[m]) m = r;
-        if (m === i) break;
-        [k[m], k[i]] = [k[i], k[m]]; [v[m], v[i]] = [v[i], v[m]];
-        i = m;
-      }
-    }
-    return top;
-  }
-}
-
 // A region of a large nation breaks away and starts a war with its former ruler
 function revolt(world, state, parent) {
   const { owner, religion, size } = state, rnd = Math.random;
@@ -151,6 +117,44 @@ function mergeNations(state, a, b) {
   small.tiles = 0; small.dead = true;
   dropRelations(state, small.id);
   logEvent(state, `${small.name} merges into ${big.name}`);
+}
+
+// Flag positions: one per separate piece of territory (pieces separated by sea, other nations or distance).
+// Each flag sits on a tile of its own piece, near its middle. Small pieces only get a flag if they are
+// big enough; the largest piece of every nation (or faith) always gets one.
+function updateFlagSpots(state) {
+  const { size, owner, religion, nations, religions } = state, N = size * size;
+  function label(grid, groups, minSize) {
+    const seen = new Uint8Array(N), spots = groups.map(() => []), stack = [];
+    for (let s0 = 0; s0 < N; s0++) {
+      const g = grid[s0];
+      if (g < 0 || seen[s0]) continue;
+      seen[s0] = 1; stack.length = 0; stack.push(s0);
+      const tiles = [];
+      let sx = 0, sy = 0;
+      while (stack.length) {
+        const i = stack.pop(), x = i % size, y = (i / size) | 0;
+        tiles.push(i); sx += x; sy += y;
+        if (x + 1 < size && !seen[i + 1] && grid[i + 1] === g) { seen[i + 1] = 1; stack.push(i + 1); }
+        if (x > 0 && !seen[i - 1] && grid[i - 1] === g) { seen[i - 1] = 1; stack.push(i - 1); }
+        if (y + 1 < size && !seen[i + size] && grid[i + size] === g) { seen[i + size] = 1; stack.push(i + size); }
+        if (y > 0 && !seen[i - size] && grid[i - size] === g) { seen[i - size] = 1; stack.push(i - size); }
+      }
+      const cx = sx / tiles.length, cy = sy / tiles.length;
+      let best = tiles[0], bd = Infinity;
+      for (const i of tiles) { const d = Math.hypot((i % size) - cx, ((i / size) | 0) - cy); if (d < bd) { bd = d; best = i; } }
+      spots[g].push({ x: best % size, y: (best / size) | 0, size: tiles.length });
+    }
+    return spots.map(list => {
+      list.sort((a, b) => b.size - a.size);
+      const total = list.reduce((a, c) => a + c.size, 0);
+      return list.filter((p, k) => k === 0 || p.size >= Math.max(minSize, total * 0.08));
+    });
+  }
+  const ns = label(owner, nations, 25);
+  nations.forEach((n, i) => { n.spots = ns[i]; });
+  const rs = label(religion, religions, 150);
+  religions.forEach((r, i) => { r.spots = rs[i]; });
 }
 
 function stepEvents(world, state) {
@@ -298,6 +302,7 @@ function stepEvents(world, state) {
   }
 
   updateStats(world, state, false);
+  if (state.year % 3 === 0 || !nations[0].spots) updateFlagSpots(state);
   for (const n of nations) {
     if (n.tiles > 0 && n.lastFaith !== undefined && n.lastFaith !== n.religion)
       logEvent(state, `${n.name} converts to ${religions[n.religion].name}`);
