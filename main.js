@@ -3,9 +3,9 @@ const TICK_MS = 100; // 1 tick = 1 year
 const MAX_SCALE = 48;
 
 // Three levels of detail by zoom:
-// 1 far  - big 4x4 blocks: terrain, borders, city dots, labels
-// 2 mid  - finer blocks / single tiles, plus rivers
-// 3 near - every tile with pixel trees, mountain peaks, houses, harbors and ship sprites
+// 1 far  - big 4x4 blocks: terrain, borders, one marker per city, flags
+// 2 mid  - finer blocks / single tiles, rivers, cities as simple dots over a tinted footprint
+// 3 near - every tile as a textured block (cliff faces on mountains), pixel trees, houses, harbors, ship sprites
 const LOD_NAMES = ['far', 'mid', 'near'];
 const lodOf = (s) => (s < 1.6 ? 1 : s < 5 ? 2 : 3);
 let lastLod = 0;
@@ -27,8 +27,6 @@ const FOREST_SHADE = Array.from({ length: 8 }, (_, k) => mixColor('#76a850', '#2
 let mtnLo = 0.7, mtnHi = 1;
 const MTN_SHADE = Array.from({ length: 16 }, (_, k) => k < 11
   ? mixColor('#4f4b46', '#9a968c', k / 10) : mixColor('#9a968c', '#f4f6f8', (k - 10) / 5));
-const MTN_LIT = Array.from({ length: 16 }, (_, k) => mixColor('#6d6a62', '#c4c0b6', k / 15));
-const MTN_DARK = Array.from({ length: 16 }, (_, k) => mixColor('#3f3c37', '#8d897f', k / 15));
 const mtnIdx = (i) => Math.max(0, Math.min(15, Math.floor((world.height[i] - mtnLo) / (mtnHi - mtnLo) * 15.99)));
 
 const canvas = document.getElementById('map');
@@ -46,7 +44,9 @@ const minScale = () => Math.min(canvas.width, canvas.height) / MAP_SIZE;
 
 function resize() {
   canvas.width = stage.clientWidth;
-  canvas.height = Math.min(640, Math.round(window.innerHeight * 0.7));
+  // fill the visible window below the controls so the bottom of the map frame is never cut off
+  const top = stage.getBoundingClientRect().top + window.scrollY;
+  canvas.height = Math.max(360, Math.min(1000, window.innerHeight - top - 20));
   canvas.style.height = canvas.height + 'px';
   cam.scale = clamp(cam.scale, minScale(), MAX_SCALE);
 }
@@ -66,21 +66,6 @@ function tree(cx, cy, r) {
   ctx.fillStyle = '#6b4a2b'; ctx.fillRect(cx - r * 0.15, cy, r * 0.3, r * 0.6);
   ctx.fillStyle = '#2c5a24'; tri(cx, cy - r, r * 0.8, r * 1.2);
 }
-function peak(cx, baseY, w) {
-  ctx.fillStyle = '#5c5c58'; tri(cx, baseY - w * 1.1, w / 2, w * 1.1);
-  ctx.fillStyle = '#f1f4f6'; tri(cx, baseY - w * 1.1, w * 0.15, w * 0.3);
-}
-// A mountain peak with a lit and a shaded side; higher peaks are brighter and get a snow cap
-function mountain(cx, baseY, w, m) {
-  const top = baseY - w * 1.1;
-  ctx.fillStyle = MTN_LIT[m]; ctx.beginPath(); ctx.moveTo(cx, top); ctx.lineTo(cx, baseY); ctx.lineTo(cx - w / 2, baseY); ctx.closePath(); ctx.fill();
-  ctx.fillStyle = MTN_DARK[m]; ctx.beginPath(); ctx.moveTo(cx, top); ctx.lineTo(cx + w / 2, baseY); ctx.lineTo(cx, baseY); ctx.closePath(); ctx.fill();
-  if (m >= 8) {
-    const capH = w * 1.1 * (0.15 + 0.45 * (m - 8) / 7);
-    ctx.fillStyle = '#f4f6f8'; tri(cx, top, (w / 2) * capH / (w * 1.1), capH);
-  }
-}
-
 function drawDetail(t, px, py, s, i) {
   if (t === T.FOREST) {
     // pixel trees at random spots; denser forest = more trees
@@ -94,9 +79,32 @@ function drawDetail(t, px, py, s, i) {
       ctx.fillStyle = d > 150 ? '#1b4a1f' : '#2f6b2a'; ctx.fillRect(x, y, ts, ts);
       ctx.fillStyle = '#3d8a35'; ctx.fillRect(x, y, ts, Math.max(1, ts * 0.3));
     }
-  } else if (t === T.MOUNTAIN) {
-    const m = mtnIdx(i);
-    mountain(px + s * 0.3, py + s * 0.85, s * 0.5, m); mountain(px + s * 0.7, py + s * 0.9, s * 0.4, m);
+  }
+}
+
+// Minecraft-style look for the nearest zoom: faint per-block texture, and cliff faces on mountains
+// where the ground steps down to the south
+function blockLook(t, i, px, py, s, size) {
+  const h = Math.imul(i, 2654435761) >>> 24;
+  ctx.fillStyle = h & 1 ? 'rgba(255,255,255,0.05)' : 'rgba(0,0,0,0.06)';
+  ctx.fillRect(px, py, s, s);
+  if (t === T.MOUNTAIN || t === T.SNOW) {
+    ctx.fillStyle = 'rgba(255,255,255,0.12)'; ctx.fillRect(px, py, s, Math.max(1, s * 0.08)); // lit top edge
+    if (((i / size) | 0) + 1 < size) {
+      const d = Math.floor(world.height[i] * 24) - Math.floor(world.height[i + size] * 24);
+      if (d > 0) { const f = 0.22 * Math.min(2, d); ctx.fillStyle = 'rgba(0,0,0,0.3)'; ctx.fillRect(px, py + s * (1 - f), s, s * f); }
+    }
+  }
+}
+
+// Rivers are one tile wide at every zoom, so they look thin when zoomed out
+function drawRivers() {
+  const W = canvas.width, H = canvas.height, s = cam.scale, size = world.size, w = Math.max(1, s);
+  ctx.fillStyle = COLORS[T.SHALLOW];
+  for (const i of world.riverList) {
+    const px = ((i % size) - cam.x) * s + W / 2, py = (((i / size) | 0) - cam.y) * s + H / 2;
+    if (px < -w || py < -w || px > W || py > H) continue;
+    ctx.fillRect(px, py, w + 0.5, w + 0.5);
   }
 }
 
@@ -110,9 +118,6 @@ function draw() {
   const x0 = Math.max(0, Math.floor(cam.x - W / 2 / s)), x1 = Math.min(size, Math.ceil(cam.x + W / 2 / s));
   const y0 = Math.max(0, Math.floor(cam.y - H / 2 / s)), y1 = Math.min(size, Math.ceil(cam.y + H / 2 / s));
   const at = (x, y) => Math.min(size - 1, y) * size + Math.min(size - 1, x);
-  // Rivers are thin lines of sea-colored tiles (shown when zoomed in enough)
-  const riverAt = (x, y, i) => step === 1 ? world.river[i]
-    : step === 2 && (world.river[at(x, y)] || world.river[at(x + 1, y)] || world.river[at(x, y + 1)] || world.river[at(x + 1, y + 1)]);
 
   for (let y = y0 - (y0 % step); y < y1; y += step) {
     for (let x = x0 - (x0 % step); x < x1; x += step) {
@@ -124,15 +129,14 @@ function draw() {
 
       const id = viewMode === 'nation' ? state.owner[i] : state.religion[i];
       if (id >= 0) {
-        ctx.globalAlpha = 0.45;
+        ctx.globalAlpha = lod === 3 ? 0.3 : 0.45; // lighter tint when zoomed in so block detail stays visible
         ctx.fillStyle = viewMode === 'nation' ? state.nations[id].color : state.religions[id].color;
         ctx.fillRect(px, py, bs + 1, bs + 1);
         ctx.globalAlpha = 1;
       }
 
-      // rivers and icons are drawn over the territory tint so they stay visible
-      if (riverAt(x, y, i)) { ctx.fillStyle = COLORS[T.SHALLOW]; ctx.fillRect(px, py, bs + 1, bs + 1); }
-      else if (lod === 3) drawDetail(t, px, py, s, i);
+      // block texture and trees are drawn over the territory tint so they stay visible
+      if (lod === 3) { blockLook(t, i, px, py, s, size); drawDetail(t, px, py, s, i); }
 
       // Borders between different owners
       const o = state.owner[i];
@@ -146,30 +150,43 @@ function draw() {
       }
     }
   }
-  drawCities(); drawShips(); drawLabels();
+  drawRivers(); drawCities(); drawShips(); drawLabels();
 }
 
-// Cities: a marker when zoomed out; houses, castle/hall and harbor docks when zoomed in
+// Cities occupy a terrain-shaped footprint. far: one marker sized by the city; mid: simple dots over a tinted
+// footprint; near: houses, castle/hall and harbor pier.
+const ROOFS = ['#a4472f', '#8f3b2a', '#b5653a', '#7a4a3a'];
 function drawCities() {
-  const W = canvas.width, H = canvas.height, s = cam.scale, size = world.size;
+  const W = canvas.width, H = canvas.height, s = cam.scale, size = world.size, lod = lodOf(s);
+  const tileX = (i) => ((i % size) - cam.x) * s + W / 2, tileY = (i) => (((i / size) | 0) - cam.y) * s + H / 2;
   for (const c of state.cities) {
     const id = state.owner[c.y * size + c.x];
     if (id < 0) continue;
-    const px = (c.x - cam.x) * s + W / 2, py = (c.y - cam.y) * s + H / 2;
-    if (px < -80 || py < -80 || px > W + 80 || py > H + 80) continue;
+    const px = (c.x - cam.x) * s + W / 2, py = (c.y - cam.y) * s + H / 2, m = 14 * s + 40;
+    if (px < -m || py < -m || px > W + m || py > H + m) continue;
     const col = state.nations[id].color;
-    if (lodOf(s) < 3) {
-      const sz = Math.max(3, s * (c.level >= 3 ? 2.2 : 1.4)), cx = px + s / 2, cy = py + s / 2;
+    if (lod === 1) {
+      const sz = Math.max(3, s * (1 + Math.sqrt(c.size) * 0.45) + (c.level >= 3 ? 1 : 0)), cx = px + s / 2, cy = py + s / 2;
       ctx.fillStyle = '#000'; ctx.fillRect(cx - sz / 2 - 1, cy - sz / 2 - 1, sz + 2, sz + 2);
       ctx.fillStyle = col; ctx.fillRect(cx - sz / 2, cy - sz / 2, sz, sz);
       continue;
     }
-    const k = Math.min(c.houses.length, 3 + Math.floor((state.year - c.born) / 12));
-    for (let n = 0; n < k; n++) {
-      const h = c.houses[n], ho = state.owner[h];
-      const hx = ((h % size) - cam.x) * s + W / 2, hy = (((h / size) | 0) - cam.y) * s + H / 2;
-      ctx.fillStyle = '#e6d9b8'; ctx.fillRect(hx + s * 0.2, hy + s * 0.45, s * 0.6, s * 0.4);
-      ctx.fillStyle = '#a4472f'; tri(hx + s * 0.5, hy + s * 0.15, s * 0.4, s * 0.32);
+    ctx.fillStyle = 'rgba(110, 90, 60, 0.4)'; // built-up ground shows the city's shape
+    for (let n = 1; n < c.size; n++) { const h = c.footprint[n]; ctx.fillRect(tileX(h), tileY(h), s + 0.5, s + 0.5); }
+    if (lod === 2) {
+      const d = Math.max(1.5, s * 0.55), o = (s - d) / 2, sz = Math.max(3, s * (c.level >= 3 ? 2 : 1.4));
+      ctx.fillStyle = '#f1e6c8';
+      for (let n = 1; n < c.size; n++) { const h = c.footprint[n]; ctx.fillRect(tileX(h) + o, tileY(h) + o, d, d); }
+      ctx.fillStyle = '#000'; ctx.fillRect(px + s / 2 - sz / 2 - 1, py + s / 2 - sz / 2 - 1, sz + 2, sz + 2);
+      ctx.fillStyle = col; ctx.fillRect(px + s / 2 - sz / 2, py + s / 2 - sz / 2, sz, sz);
+      if (c.dock) { ctx.fillStyle = '#7a5230'; ctx.fillRect((c.dock.x - cam.x) * s + W / 2, (c.dock.y - cam.y) * s + H / 2, Math.max(2, s * 0.8), Math.max(2, s * 0.8)); }
+      continue;
+    }
+    for (let n = 1; n < c.size; n++) {
+      const h = c.footprint[n], hx = tileX(h), hy = tileY(h), k = ((h * 2654435761) >>> 0) & 3;
+      const bw = s * (0.5 + k * 0.04);
+      ctx.fillStyle = '#e6d9b8'; ctx.fillRect(hx + (s - bw) / 2, hy + s * 0.45, bw, s * 0.4);
+      ctx.fillStyle = ROOFS[k]; tri(hx + s / 2, hy + s * 0.15, bw * 0.75, s * 0.32);
     }
     if (c.level >= 3) { // castle with a flag
       ctx.fillStyle = '#b9b2a3'; ctx.fillRect(px + s * 0.1, py + s * 0.3, s * 0.8, s * 0.65);
@@ -196,7 +213,10 @@ function drawShips() {
     const col = state.nations[sh.nation].color, trade = sh.kind === 'trade';
     if (lodOf(s) < 3) {
       if (trade) { ctx.fillStyle = col; ctx.fillRect(px - 2, py - 2, 4, 4); ctx.fillStyle = '#fff'; ctx.fillRect(px - 1, py - 1, 2, 2); }
-      else { ctx.fillStyle = '#000'; ctx.fillRect(px - 2, py - 2, 5, 5); ctx.fillStyle = col; ctx.fillRect(px - 1, py - 1, 3, 3); }
+      else {
+        if (sh.mission) { ctx.fillStyle = '#fff'; ctx.fillRect(px - 4, py - 4, 9, 9); } // carrying settlers
+        ctx.fillStyle = '#000'; ctx.fillRect(px - 2, py - 2, 5, 5); ctx.fillStyle = col; ctx.fillRect(px - 1, py - 1, 3, 3);
+      }
       continue;
     }
     const w = Math.max(5, s * (trade ? 1.4 : 1.2)), cx = px + s / 2, base = py + s * 0.6;
@@ -204,6 +224,7 @@ function drawShips() {
     ctx.fillStyle = trade ? '#d8b45a' : '#f5f0e1'; tri(cx, base - w * 0.9, w * 0.4, w * 0.9);
     ctx.fillStyle = col; ctx.fillRect(cx, base - w * 0.95, w * 0.3, Math.max(1, w * 0.14));
     if (trade) ctx.fillRect(cx - w / 2, base, w, Math.max(1, s * 0.1)); // nation-colored stripe
+    if (sh.mission) { ctx.fillStyle = '#ffd9a0'; for (let k = 0; k < 3; k++) ctx.fillRect(cx - w * 0.3 + k * w * 0.25, base - Math.max(2, s * 0.2), Math.max(1.5, s * 0.12), Math.max(2, s * 0.2)); } // settlers on deck
   }
 }
 
@@ -211,16 +232,18 @@ function drawLabels() {
   const W = canvas.width, H = canvas.height, s = cam.scale;
   const fs = clamp(s * 2.2, 10, 18);
   ctx.textAlign = 'center'; ctx.font = `bold ${fs}px sans-serif`; ctx.lineJoin = 'round';
-  const items = viewMode === 'nation'
-    ? state.nations.filter(n => n.tiles >= 60)
-    : state.religions.filter(r => r.tiles >= 60);
-  for (const it of items) {
-    const px = (it.cx + 0.5 - cam.x) * s + W / 2, py = (it.cy + 0.5 - cam.y) * s + H / 2;
-    if (px < -80 || py < -80 || px > W + 80 || py > H + 80) continue;
-    const fw = clamp(s * 3, 20, 44), fh = fw * 0.66;
-    ctx.drawImage(it.canvas, px - fw / 2, py - fh - 2, fw, fh);
-    ctx.lineWidth = 3; ctx.strokeStyle = '#000'; ctx.strokeText(it.name, px, py + fs);
-    ctx.fillStyle = '#fff'; ctx.fillText(it.name, px, py + fs);
+  // every nation (or faith) gets a flag on each separate piece of its land, however small
+  const groups = viewMode === 'nation' ? state.nations : state.religions;
+  for (const g of groups) {
+    if (viewMode === 'nation' && g.tiles === 0) continue;
+    for (const sp of g.spots || []) {
+      const px = (sp.x + 0.5 - cam.x) * s + W / 2, py = (sp.y + 0.5 - cam.y) * s + H / 2;
+      if (px < -80 || py < -80 || px > W + 80 || py > H + 80) continue;
+      const fw = clamp(s * 3, 20, 44), fh = fw * 0.66;
+      ctx.drawImage(g.canvas, px - fw / 2, py - fh - 2, fw, fh);
+      ctx.lineWidth = 3; ctx.strokeStyle = '#000'; ctx.strokeText(g.name, px, py + fs);
+      ctx.fillStyle = '#fff'; ctx.fillText(g.name, px, py + fs);
+    }
   }
 }
 
@@ -261,7 +284,8 @@ function updateInfo() {
     cityLine() + rel('Allies', mine(state.alliances.keys())) + rel('At war', mine(state.wars)) + rel('Trade', mine(state.trades));
   function cityLine() {
     const mineC = state.cities.filter(c => state.owner[c.y * state.size + c.x] === n.id);
-    return `<div>Cities: ${mineC.length} (${mineC.filter(c => c.dock).length} ports), Ships: ${state.ships.filter(sh => sh.nation === n.id && sh.kind !== 'trade').length} war, ${state.ships.filter(sh => sh.nation === n.id && sh.kind === 'trade').length} merchant</div>`;
+    const top = [...mineC].sort((a, b) => b.pop - a.pop).slice(0, 3).map(c => `${Math.round(c.pop).toLocaleString()} (${c.industry}, ${c.size} tiles)`).join('; ');
+    return (top ? `<div>Top cities: ${top}</div>` : '') + `<div>Cities: ${mineC.length} (${mineC.filter(c => c.dock).length} ports), Ships: ${state.ships.filter(sh => sh.nation === n.id && sh.kind !== 'trade').length} war, ${state.ships.filter(sh => sh.nation === n.id && sh.kind === 'trade').length} merchant</div>`;
   }
   function rel(label, ids) { return `<div>${label}: ${ids.length ? ids.map(i => state.nations[i].name).join(', ') : 'none'}</div>`; }
   function mine(keys) { return [...keys].filter(k => pairIds(k).includes(n.id)).map(k => pairIds(k).find(i => i !== n.id)); }
@@ -302,11 +326,21 @@ function updateBet() {
 }
 
 // ---- simulation loop ----
-function tick() {
+// speed < 1: one year per (100 / speed) ms; speed >= 1: `speed` years per 100 ms, drawn once
+let speed = 1;
+function restartTimer() {
+  clearInterval(timer);
+  const steps = speed > 1 ? speed : 1;
+  timer = setInterval(() => tick(steps), speed < 1 ? TICK_MS / speed : TICK_MS);
+}
+
+function tick(steps = 1) {
   if (paused) return;
-  stepNations(world, state);
-  stepEvents(world, state);
-  stepCities(world, state);
+  for (let k = 0; k < steps; k++) {
+    stepNations(world, state);
+    stepEvents(world, state);
+    stepCities(world, state);
+  }
   draw(); updateLegend(); updateInfo(); updateLog(); updateBet();
 }
 
@@ -315,6 +349,7 @@ function newWorld(seedText) {
   document.getElementById('seed').value = text;
   world = generateMap(MAP_SIZE, seedFrom(text));
   state = createNations(world);
+  updateFlagSpots(state);
   mtnLo = 1; mtnHi = 0; // height range of mountain tiles, for shading
   for (let y = 0; y < MAP_SIZE; y++) for (let x = 0; x < MAP_SIZE; x++)
     if (world.tiles[y][x] === T.MOUNTAIN) { const h = world.height[y * MAP_SIZE + x]; mtnLo = Math.min(mtnLo, h); mtnHi = Math.max(mtnHi, h); }
@@ -323,7 +358,7 @@ function newWorld(seedText) {
   logEvent(state, `World created (seed ${text}) with ${state.nations.length} nations: ` + state.nations.map(n => n.name).join(', '));
   cam.x = cam.y = MAP_SIZE / 2; cam.scale = minScale();
   draw(); updateLegend(); updateInfo(); updateLog(); updateBet();
-  clearInterval(timer); timer = setInterval(tick, TICK_MS);
+  restartTimer();
 }
 
 // ---- input: drag to pan, wheel to zoom, click to select ----
@@ -406,6 +441,7 @@ window.addEventListener('resize', () => { resize(); draw(); });
 
 document.getElementById('generate').addEventListener('click', () => newWorld(document.getElementById('seed').value));
 document.getElementById('random').addEventListener('click', () => newWorld(''));
+document.getElementById('speed').addEventListener('change', e => { speed = Number(e.target.value); restartTimer(); });
 document.getElementById('zoomIn').addEventListener('click', () => zoomAt(canvas.width / 2, canvas.height / 2, 1.4));
 document.getElementById('zoomOut').addEventListener('click', () => zoomAt(canvas.width / 2, canvas.height / 2, 0.7));
 document.getElementById('pause').addEventListener('click', e => { paused = !paused; e.target.textContent = paused ? 'Resume' : 'Pause'; });
@@ -417,3 +453,4 @@ document.getElementById('view').addEventListener('click', e => {
 
 resize();
 newWorld('');
+window.addEventListener('load', () => { resize(); draw(); });
