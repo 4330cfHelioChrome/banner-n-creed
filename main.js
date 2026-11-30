@@ -2,6 +2,14 @@ const MAP_SIZE = 256;
 const TICK_MS = 100; // 1 tick = 1 year
 const MAX_SCALE = 48;
 
+// Three levels of detail by zoom:
+// 1 far  - big 4x4 blocks: terrain, borders, city dots, labels
+// 2 mid  - finer blocks / single tiles, plus rivers
+// 3 near - every tile with pixel trees, mountain peaks, houses, harbors and ship sprites
+const LOD_NAMES = ['far', 'mid', 'near'];
+const lodOf = (s) => (s < 1.6 ? 1 : s < 5 ? 2 : 3);
+let lastLod = 0;
+
 const COLORS = {
   [T.DEEP]: '#1f4e79', [T.SHALLOW]: '#3a7ca5', [T.BEACH]: '#e3d5a1', [T.PLAIN]: '#9cc45f',
   [T.FOREST]: '#4a7f3a', [T.DESERT]: '#d9b868', [T.MOUNTAIN]: '#8a8a85', [T.SNOW]: '#f1f4f6',
@@ -97,7 +105,8 @@ function draw() {
   ctx.fillStyle = '#0f1316'; ctx.fillRect(0, 0, W, H);
 
   // Level of detail: zoomed out = big chunky blocks, zoomed in = single tiles with icons
-  const step = s < 1.5 ? 4 : s < 3 ? 2 : 1, bs = step * s, half = step >> 1, bt = bs < 5 ? 1 : 2;
+  const lod = lodOf(s), step = lod === 1 ? 4 : s < 3 ? 2 : 1, bs = step * s, half = step >> 1, bt = bs < 5 ? 1 : 2;
+  if (lod !== lastLod) { lastLod = lod; document.getElementById('lod').textContent = `LOD ${lod}/3 (${LOD_NAMES[lod - 1]})`; }
   const x0 = Math.max(0, Math.floor(cam.x - W / 2 / s)), x1 = Math.min(size, Math.ceil(cam.x + W / 2 / s));
   const y0 = Math.max(0, Math.floor(cam.y - H / 2 / s)), y1 = Math.min(size, Math.ceil(cam.y + H / 2 / s));
   const at = (x, y) => Math.min(size - 1, y) * size + Math.min(size - 1, x);
@@ -123,7 +132,7 @@ function draw() {
 
       // rivers and icons are drawn over the territory tint so they stay visible
       if (riverAt(x, y, i)) { ctx.fillStyle = COLORS[T.SHALLOW]; ctx.fillRect(px, py, bs + 1, bs + 1); }
-      else if (s >= 4) drawDetail(t, px, py, s, i);
+      else if (lod === 3) drawDetail(t, px, py, s, i);
 
       // Borders between different owners
       const o = state.owner[i];
@@ -149,7 +158,7 @@ function drawCities() {
     const px = (c.x - cam.x) * s + W / 2, py = (c.y - cam.y) * s + H / 2;
     if (px < -80 || py < -80 || px > W + 80 || py > H + 80) continue;
     const col = state.nations[id].color;
-    if (s < 5) {
+    if (lodOf(s) < 3) {
       const sz = Math.max(3, s * (c.level >= 3 ? 2.2 : 1.4)), cx = px + s / 2, cy = py + s / 2;
       ctx.fillStyle = '#000'; ctx.fillRect(cx - sz / 2 - 1, cy - sz / 2 - 1, sz + 2, sz + 2);
       ctx.fillStyle = col; ctx.fillRect(cx - sz / 2, cy - sz / 2, sz, sz);
@@ -185,7 +194,7 @@ function drawShips() {
     const px = (sh.x - cam.x) * s + W / 2, py = (sh.y - cam.y) * s + H / 2;
     if (px < -20 || py < -20 || px > W + 20 || py > H + 20) continue;
     const col = state.nations[sh.nation].color, trade = sh.kind === 'trade';
-    if (s < 3) {
+    if (lodOf(s) < 3) {
       if (trade) { ctx.fillStyle = col; ctx.fillRect(px - 2, py - 2, 4, 4); ctx.fillStyle = '#fff'; ctx.fillRect(px - 1, py - 1, 2, 2); }
       else { ctx.fillStyle = '#000'; ctx.fillRect(px - 2, py - 2, 5, 5); ctx.fillStyle = col; ctx.fillRect(px - 1, py - 1, 3, 3); }
       continue;
@@ -224,6 +233,17 @@ function updateLegend() {
            ` <img class="flag" src="${r.url}" alt=""> <span class="faith">${r.name}</span></li>`;
   }).join('');
   document.getElementById('year').textContent = 'Year ' + state.year;
+  document.getElementById('crusade').textContent = state.crusade ? `Holy war: ${state.religions[state.crusade.faith].name} until year ${state.crusade.until}` : '';
+}
+
+// Population trend: average of the last 10 ticks compared with the 10 ticks before
+function popTrend(n) {
+  const h = n.popHist || [];
+  if (h.length < 12) return '–';
+  const avg = a => a.reduce((x, y) => x + y, 0) / a.length;
+  const change = (avg(h.slice(-10)) - avg(h.slice(-20, -10))) / avg(h.slice(-20, -10)) * 100;
+  if (Math.abs(change) < 0.1) return '– stable';
+  return (change > 0 ? '▲ +' : '▼ ') + change.toFixed(1) + '%';
 }
 
 function updateInfo() {
@@ -235,7 +255,7 @@ function updateInfo() {
   infoEl.innerHTML =
     `<img class="flag big" src="${n.url}" alt=""><h3>${n.name}</h3>` +
     `<div>Faith: <img class="flag" src="${r.url}" alt=""> ${r.name}</div>` +
-    `<div>Territory: ${n.tiles} tiles</div><div>Population: ${Math.round(n.pop * 100).toLocaleString()} ${(n.popDelta || 0) > 0 ? '▲' : (n.popDelta || 0) < 0 ? '▼' : '–'}</div>` +
+    `<div>Territory: ${n.tiles} tiles</div><div>Population: ${Math.round(n.pop * 100).toLocaleString()} ${popTrend(n)}</div>` +
     `<div>Army: ${n.army.toLocaleString()}</div><div>Treasury: ${Math.round(n.gold).toLocaleString()} gold</div>` +
     `<div>Main industry: ${n.industry}</div><div>Resources: ${top || 'none'}</div>` +
     cityLine() + rel('Allies', mine(state.alliances.keys())) + rel('At war', mine(state.wars)) + rel('Trade', mine(state.trades));
