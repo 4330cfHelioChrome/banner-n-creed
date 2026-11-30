@@ -11,7 +11,10 @@
   button { background: #3a444b; color: #d8d2c4; border: 0; padding: 8px 14px; cursor: pointer; font-size: 14px; }
   button:hover { background: #4b5a63; }
   button:focus-visible, input:focus-visible { outline: 2px solid #e0c36a; }
-  .layout { display: grid; grid-template-columns: minmax(0, 1fr) 280px; gap: 16px; }
+  .layout { display: grid; grid-template-columns: minmax(0, 1fr) 280px; gap: 16px; align-items: start; }
+  aside { max-height: calc(100vh - 24px); overflow-y: auto; position: sticky; top: 8px; }
+  @media (max-width: 800px) { aside { position: static; max-height: none; } }
+  label { font-size: 14px; }
   @media (max-width: 800px) { .layout { grid-template-columns: 1fr; } }
   #stage { border: 2px solid #3a444b; }
   canvas { display: block; width: 100%; cursor: grab; touch-action: none; }
@@ -35,6 +38,7 @@
     <button id="zoomIn">Zoom +</button>
     <button id="zoomOut">Zoom -</button>
     <button id="pause">Pause</button>
+    <label>Speed <select id="speed"><option value="0.25">0.25x</option><option value="0.5">0.5x</option><option value="1" selected>1x</option><option value="2">2x</option><option value="4">4x</option><option value="8">8x</option></select></label>
     <button id="view">Show religions</button>
     <span id="year"></span>
     <span id="lod"></span>
