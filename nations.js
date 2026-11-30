@@ -79,8 +79,9 @@ function createNations(world) {
   // Nations: capitals far apart, relax the distance if the map is crowded
   const usedNames = new Set();
   const nations = [];
-  let minDist = 24;
-  while (nations.length < NATION_COUNT && minDist >= 4) {
+  const sc = size / 128;
+  let minDist = Math.round(24 * sc);
+  while (nations.length < NATION_COUNT && minDist >= Math.round(4 * sc)) {
     for (let tries = 0; tries < 400 && nations.length < NATION_COUNT; tries++) {
       const s = spots[Math.floor(rng() * spots.length)];
       if (!s) break;
@@ -97,10 +98,11 @@ function createNations(world) {
       owner[s.y * size + s.x] = id;
       religion[s.y * size + s.x] = n.religion;
     }
-    minDist -= 4;
+    minDist -= Math.round(4 * sc);
   }
 
-  const state = { nations, religions, owner, religion, size, year: 0, usedNames, alliances: new Map(), wars: new Set(), trades: new Set(), log: [] };
+  const state = { nations, religions, owner, religion, size, year: 0, usedNames, alliances: new Map(), wars: new Set(), trades: new Set(), log: [], cities: [], ships: [] };
+  for (const n of nations) addCity(world, state, n.capital.x, n.capital.y, 3);
   updateStats(world, state);
   return state;
 }
@@ -156,7 +158,7 @@ function stepNations(world, state) {
         if (nx < 0 || ny < 0 || nx >= size || ny >= size) continue;
         const ni = ny * size + nx;
         if (owner[ni] !== -1) continue;
-        const p = GROWTH[world.tiles[ny][nx]] * (world.river[ni] ? 1.5 : 1);
+        const p = GROWTH[world.tiles[ny][nx]] * (world.river[ni] ? 1.5 : 1) * (size / 128);
         if (Math.random() < p) claims.push([ni, id]);
       }
     }
