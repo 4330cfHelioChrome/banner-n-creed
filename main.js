@@ -15,6 +15,14 @@ function mixColor(a, b, t) {
 // Forest ground gets darker where trees are denser
 const FOREST_SHADE = Array.from({ length: 8 }, (_, k) => mixColor('#76a850', '#2c6430', k / 7));
 
+// Mountains: brighter with height, snow-covered near the top
+let mtnLo = 0.7, mtnHi = 1;
+const MTN_SHADE = Array.from({ length: 16 }, (_, k) => k < 11
+  ? mixColor('#4f4b46', '#9a968c', k / 10) : mixColor('#9a968c', '#f4f6f8', (k - 10) / 5));
+const MTN_LIT = Array.from({ length: 16 }, (_, k) => mixColor('#6d6a62', '#c4c0b6', k / 15));
+const MTN_DARK = Array.from({ length: 16 }, (_, k) => mixColor('#3f3c37', '#8d897f', k / 15));
+const mtnIdx = (i) => Math.max(0, Math.min(15, Math.floor((world.height[i] - mtnLo) / (mtnHi - mtnLo) * 15.99)));
+
 const canvas = document.getElementById('map');
 const ctx = canvas.getContext('2d');
 const stage = document.getElementById('stage');
@@ -54,6 +62,17 @@ function peak(cx, baseY, w) {
   ctx.fillStyle = '#5c5c58'; tri(cx, baseY - w * 1.1, w / 2, w * 1.1);
   ctx.fillStyle = '#f1f4f6'; tri(cx, baseY - w * 1.1, w * 0.15, w * 0.3);
 }
+// A mountain peak with a lit and a shaded side; higher peaks are brighter and get a snow cap
+function mountain(cx, baseY, w, m) {
+  const top = baseY - w * 1.1;
+  ctx.fillStyle = MTN_LIT[m]; ctx.beginPath(); ctx.moveTo(cx, top); ctx.lineTo(cx, baseY); ctx.lineTo(cx - w / 2, baseY); ctx.closePath(); ctx.fill();
+  ctx.fillStyle = MTN_DARK[m]; ctx.beginPath(); ctx.moveTo(cx, top); ctx.lineTo(cx + w / 2, baseY); ctx.lineTo(cx, baseY); ctx.closePath(); ctx.fill();
+  if (m >= 8) {
+    const capH = w * 1.1 * (0.15 + 0.45 * (m - 8) / 7);
+    ctx.fillStyle = '#f4f6f8'; tri(cx, top, (w / 2) * capH / (w * 1.1), capH);
+  }
+}
+
 function drawDetail(t, px, py, s, i) {
   if (t === T.FOREST) {
     // pixel trees at random spots; denser forest = more trees
@@ -68,7 +87,8 @@ function drawDetail(t, px, py, s, i) {
       ctx.fillStyle = '#3d8a35'; ctx.fillRect(x, y, ts, Math.max(1, ts * 0.3));
     }
   } else if (t === T.MOUNTAIN) {
-    peak(px + s * 0.3, py + s * 0.85, s * 0.5); peak(px + s * 0.7, py + s * 0.9, s * 0.4);
+    const m = mtnIdx(i);
+    mountain(px + s * 0.3, py + s * 0.85, s * 0.5, m); mountain(px + s * 0.7, py + s * 0.9, s * 0.4, m);
   }
 }
 
@@ -90,10 +110,8 @@ function draw() {
       const i = at(x + half, y + half);
       const t = world.tiles[(i / size) | 0][i % size];
       const px = (x - cam.x) * s + W / 2, py = (y - cam.y) * s + H / 2;
-      ctx.fillStyle = t === T.FOREST ? FOREST_SHADE[world.dens[i] >> 5] : COLORS[t];
+      ctx.fillStyle = t === T.FOREST ? FOREST_SHADE[world.dens[i] >> 5] : t === T.MOUNTAIN ? MTN_SHADE[mtnIdx(i)] : COLORS[t];
       ctx.fillRect(px, py, bs + 1, bs + 1);
-      if (riverAt(x, y, i)) { ctx.fillStyle = COLORS[T.SHALLOW]; ctx.fillRect(px, py, bs + 1, bs + 1); }
-      else if (s >= 4) drawDetail(t, px, py, s, i);
 
       const id = viewMode === 'nation' ? state.owner[i] : state.religion[i];
       if (id >= 0) {
@@ -103,16 +121,19 @@ function draw() {
         ctx.globalAlpha = 1;
       }
 
+      // rivers and icons are drawn over the territory tint so they stay visible
+      if (riverAt(x, y, i)) { ctx.fillStyle = COLORS[T.SHALLOW]; ctx.fillRect(px, py, bs + 1, bs + 1); }
+      else if (s >= 4) drawDetail(t, px, py, s, i);
+
       // Borders between different owners
       const o = state.owner[i];
-      ctx.fillStyle = '#111';
       if (x + step < size) {
         const or = state.owner[at(x + step + half, y + half)];
-        if (or !== o && (o >= 0 || or >= 0)) ctx.fillRect(px + bs - bt, py, bt, bs);
+        if (or !== o && (o >= 0 || or >= 0)) { const w = o >= 0 && or >= 0 && state.wars.has(pairKey(o, or)); ctx.fillStyle = w ? '#ff2a2a' : '#111'; ctx.fillRect(px + bs - bt, py, bt, bs); }
       }
       if (y + step < size) {
         const ob = state.owner[at(x + half, y + step + half)];
-        if (ob !== o && (o >= 0 || ob >= 0)) ctx.fillRect(px, py + bs - bt, bs, bt);
+        if (ob !== o && (o >= 0 || ob >= 0)) { const w = o >= 0 && ob >= 0 && state.wars.has(pairKey(o, ob)); ctx.fillStyle = w ? '#ff2a2a' : '#111'; ctx.fillRect(px, py + bs - bt, bs, bt); }
       }
     }
   }
@@ -163,12 +184,17 @@ function drawShips() {
   for (const sh of state.ships) {
     const px = (sh.x - cam.x) * s + W / 2, py = (sh.y - cam.y) * s + H / 2;
     if (px < -20 || py < -20 || px > W + 20 || py > H + 20) continue;
-    const col = state.nations[sh.nation].color;
-    if (s < 3) { ctx.fillStyle = '#000'; ctx.fillRect(px - 2, py - 2, 5, 5); ctx.fillStyle = col; ctx.fillRect(px - 1, py - 1, 3, 3); continue; }
-    const w = Math.max(5, s * 1.2), cx = px + s / 2, base = py + s * 0.6;
-    ctx.fillStyle = '#4b3320'; ctx.fillRect(cx - w / 2, base, w, Math.max(2, s * 0.3));
-    ctx.fillStyle = '#f5f0e1'; tri(cx, base - w * 0.9, w * 0.4, w * 0.9);
+    const col = state.nations[sh.nation].color, trade = sh.kind === 'trade';
+    if (s < 3) {
+      if (trade) { ctx.fillStyle = col; ctx.fillRect(px - 2, py - 2, 4, 4); ctx.fillStyle = '#fff'; ctx.fillRect(px - 1, py - 1, 2, 2); }
+      else { ctx.fillStyle = '#000'; ctx.fillRect(px - 2, py - 2, 5, 5); ctx.fillStyle = col; ctx.fillRect(px - 1, py - 1, 3, 3); }
+      continue;
+    }
+    const w = Math.max(5, s * (trade ? 1.4 : 1.2)), cx = px + s / 2, base = py + s * 0.6;
+    ctx.fillStyle = trade ? '#7a5230' : '#3b2a1a'; ctx.fillRect(cx - w / 2, base, w, Math.max(2, s * (trade ? 0.4 : 0.3)));
+    ctx.fillStyle = trade ? '#d8b45a' : '#f5f0e1'; tri(cx, base - w * 0.9, w * 0.4, w * 0.9);
     ctx.fillStyle = col; ctx.fillRect(cx, base - w * 0.95, w * 0.3, Math.max(1, w * 0.14));
+    if (trade) ctx.fillRect(cx - w / 2, base, w, Math.max(1, s * 0.1)); // nation-colored stripe
   }
 }
 
@@ -209,13 +235,13 @@ function updateInfo() {
   infoEl.innerHTML =
     `<img class="flag big" src="${n.url}" alt=""><h3>${n.name}</h3>` +
     `<div>Faith: <img class="flag" src="${r.url}" alt=""> ${r.name}</div>` +
-    `<div>Territory: ${n.tiles} tiles</div><div>Population: ${(n.pop * 100).toLocaleString()}</div>` +
+    `<div>Territory: ${n.tiles} tiles</div><div>Population: ${Math.round(n.pop * 100).toLocaleString()} ${(n.popDelta || 0) > 0 ? '▲' : (n.popDelta || 0) < 0 ? '▼' : '–'}</div>` +
     `<div>Army: ${n.army.toLocaleString()}</div><div>Treasury: ${Math.round(n.gold).toLocaleString()} gold</div>` +
     `<div>Main industry: ${n.industry}</div><div>Resources: ${top || 'none'}</div>` +
     cityLine() + rel('Allies', mine(state.alliances.keys())) + rel('At war', mine(state.wars)) + rel('Trade', mine(state.trades));
   function cityLine() {
     const mineC = state.cities.filter(c => state.owner[c.y * state.size + c.x] === n.id);
-    return `<div>Cities: ${mineC.length} (${mineC.filter(c => c.dock).length} ports), Ships: ${state.ships.filter(sh => sh.nation === n.id).length}</div>`;
+    return `<div>Cities: ${mineC.length} (${mineC.filter(c => c.dock).length} ports), Ships: ${state.ships.filter(sh => sh.nation === n.id && sh.kind !== 'trade').length} war, ${state.ships.filter(sh => sh.nation === n.id && sh.kind === 'trade').length} merchant</div>`;
   }
   function rel(label, ids) { return `<div>${label}: ${ids.length ? ids.map(i => state.nations[i].name).join(', ') : 'none'}</div>`; }
   function mine(keys) { return [...keys].filter(k => pairIds(k).includes(n.id)).map(k => pairIds(k).find(i => i !== n.id)); }
@@ -269,6 +295,10 @@ function newWorld(seedText) {
   document.getElementById('seed').value = text;
   world = generateMap(MAP_SIZE, seedFrom(text));
   state = createNations(world);
+  mtnLo = 1; mtnHi = 0; // height range of mountain tiles, for shading
+  for (let y = 0; y < MAP_SIZE; y++) for (let x = 0; x < MAP_SIZE; x++)
+    if (world.tiles[y][x] === T.MOUNTAIN) { const h = world.height[y * MAP_SIZE + x]; mtnLo = Math.min(mtnLo, h); mtnHi = Math.max(mtnHi, h); }
+  if (mtnHi - mtnLo < 0.05) { mtnLo = 0.7; mtnHi = 1; }
   selected = -1; bet = null; lastLine = null; betKey = '';
   logEvent(state, `World created (seed ${text}) with ${state.nations.length} nations: ` + state.nations.map(n => n.name).join(', '));
   cam.x = cam.y = MAP_SIZE / 2; cam.scale = minScale();
