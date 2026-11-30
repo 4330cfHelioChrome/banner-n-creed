@@ -91,6 +91,8 @@ function revolt(world, state, parent) {
       if (!seen.has(j) && owner[j] === parent.id) { seen.add(j); queue.push(j); }
     }
   }
+  rebel.pop = parent.pop * count / Math.max(1, parent.tiles);
+  parent.pop -= rebel.pop;
   addCity(world, state, rebel.capital.x, rebel.capital.y, 2);
   state.wars.add(pairKey(parent.id, rebel.id));
   logEvent(state, `Revolution in ${parent.name}: ${rebel.name} breaks away with ${count} tiles`);
@@ -101,6 +103,7 @@ function mergeNations(state, a, b) {
   const [big, small] = nations[a].tiles >= nations[b].tiles ? [nations[a], nations[b]] : [nations[b], nations[a]];
   for (let i = 0; i < owner.length; i++) if (owner[i] === small.id) owner[i] = big.id;
   big.gold += Math.max(0, small.gold);
+  big.pop += small.pop;
   small.tiles = 0; small.dead = true;
   dropRelations(state, small.id);
   logEvent(state, `${small.name} merges into ${big.name}`);
@@ -161,7 +164,8 @@ function stepEvents(world, state) {
       if (rnd() < pa) { owner[ib] = a; if (rnd() < 0.5) religion[ib] = religion[ia]; }
       else { owner[ia] = b; if (rnd() < 0.5) religion[ia] = religion[ib]; }
     }
-    na.gold -= 60; nb.gold -= 60; // war is expensive
+    na.gold -= 60; nb.gold -= 60;
+    na.pop *= 0.996; nb.pop *= 0.996; // war deaths // war is expensive
   }
 
   // Alliances: more likely between neighbors of the same faith
@@ -199,6 +203,11 @@ function stepEvents(world, state) {
     if (n.tiles < 1000 || nations.length >= MAX_NATIONS) continue;
     const p = 0.0004 + (n.gold < 0 ? 0.01 : 0) + (atWar(state, n.id) ? 0.001 : 0);
     if (rnd() < p) { revolt(world, state, n); break; }
+  }
+
+  // Plague
+  for (const n of nations) {
+    if (n.tiles > 0 && rnd() < 0.0006) { n.pop *= 0.8; logEvent(state, `Plague strikes ${n.name}`); }
   }
 
   // Merger: long-time allies of the same faith can unite
