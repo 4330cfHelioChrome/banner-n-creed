@@ -89,9 +89,11 @@ function generateMap(size, seed) {
   }
   const rand = mulberry32(seed + 3000);
   const river = makeRivers(tiles, height, size, rand);
+  const riverList = [];
+  for (let i = 0; i < size * size; i++) if (river[i]) riverList.push(i);
   const res = makeResources(tiles, size, rand);
   const water = labelWater(tiles, size);
-  return { size, seed, tiles, height, river, res, dens, waterComp: water.comp, waterSize: water.sizes };
+  return { size, seed, tiles, height, river, riverList, res, dens, waterComp: water.comp, waterSize: water.sizes };
 }
 
 // Resources (local specialties)
@@ -122,30 +124,40 @@ function makeResources(tiles, size, rand) {
   return res;
 }
 
-// Rivers: start on high ground, flow downhill until they reach water
+// Rivers: a priority flood from the water fills every dip so each land tile has a way downhill to the sea,
+// then we count how much land drains through each tile. Tiles that collect a lot are rivers, so small
+// streams merge into bigger rivers that always end at the sea (or a lake).
 function makeRivers(tiles, height, size, rand) {
-  const river = new Uint8Array(size * size);
-  const wet = (x, y) => tiles[y][x] === T.DEEP || tiles[y][x] === T.SHALLOW;
-  for (let n = 0, tries = 0; n < size / 5 && tries < 3000; tries++) {
-    let x = Math.floor(rand() * size), y = Math.floor(rand() * size);
-    if (height[y * size + x] < 0.62 || wet(x, y)) continue;
-    n++;
-    for (let step = 0; step < 400; step++) {
-      if (wet(x, y)) break;
-      river[y * size + x] = 1;
-      let bx = -1, by = -1, bh = height[y * size + x];
-      for (let dy = -1; dy <= 1; dy++)
-        for (let dx = -1; dx <= 1; dx++) {
-          const nx = x + dx, ny = y + dy;
-          if ((dx || dy) && nx >= 0 && ny >= 0 && nx < size && ny < size &&
-              !river[ny * size + nx] && height[ny * size + nx] < bh) {
-            bh = height[ny * size + nx]; bx = nx; by = ny;
-          }
-        }
-      if (bx < 0) break;
-      x = bx; y = by;
+  const N = size * size, river = new Uint8Array(N), down = new Int32Array(N).fill(-1), seen = new Uint8Array(N);
+  const wet = (i) => { const t = tiles[(i / size) | 0][i % size]; return t === T.DEEP || t === T.SHALLOW; };
+  const D4 = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+  const heap = new MinHeap(), order = [];
+  for (let i = 0; i < N; i++) if (wet(i)) { seen[i] = 1; heap.push(-1, i); }
+  while (heap.size) {
+    const key = heap.k[0], i = heap.pop();
+    order.push(i);
+    const x = i % size, y = (i / size) | 0;
+    for (const [dx, dy] of D4) {
+      const nx = x + dx, ny = y + dy;
+      if (nx < 0 || ny < 0 || nx >= size || ny >= size) continue;
+      const j = ny * size + nx;
+      if (seen[j]) continue;
+      seen[j] = 1; down[j] = i;
+      heap.push(Math.max(height[j] + (rand() - 0.5) * 0.004, key + 1e-6), j); // tiny noise makes rivers wind
     }
   }
+  const acc = new Float32Array(N);
+  for (let k = order.length - 1; k >= 0; k--) { // upstream tiles come last in the flood order
+    const i = order[k];
+    if (wet(i)) continue;
+    acc[i] += 1 + (height[i] > 0.6 ? 0.5 : 0); // rain; high ground collects a bit more
+    if (down[i] >= 0) acc[down[i]] += acc[i];
+  }
+  const land = [];
+  for (let i = 0; i < N; i++) if (!wet(i)) land.push(acc[i]);
+  land.sort((a, b) => b - a);
+  const thr = Math.max(30, land[Math.floor(land.length * 0.014)] || 30);
+  for (let i = 0; i < N; i++) if (!wet(i) && acc[i] >= thr) river[i] = 1;
   return river;
 }
 
@@ -172,4 +184,38 @@ function labelWater(tiles, size) {
     sizes.push(count);
   }
   return { comp, sizes };
+}
+
+// Small priority queue (smallest key first)
+class MinHeap {
+  constructor() { this.k = []; this.v = []; }
+  get size() { return this.k.length; }
+  push(key, val) {
+    const k = this.k, v = this.v;
+    let i = k.length;
+    k.push(key); v.push(val);
+    while (i > 0) {
+      const p = (i - 1) >> 1;
+      if (k[p] <= k[i]) break;
+      [k[p], k[i]] = [k[i], k[p]]; [v[p], v[i]] = [v[i], v[p]];
+      i = p;
+    }
+  }
+  pop() {
+    const k = this.k, v = this.v, top = v[0], lk = k.pop(), lv = v.pop();
+    if (k.length) {
+      k[0] = lk; v[0] = lv;
+      let i = 0;
+      for (;;) {
+        const l = 2 * i + 1, r = l + 1;
+        let m = i;
+        if (l < k.length && k[l] < k[m]) m = l;
+        if (r < k.length && k[r] < k[m]) m = r;
+        if (m === i) break;
+        [k[m], k[i]] = [k[i], k[m]]; [v[m], v[i]] = [v[i], v[m]];
+        i = m;
+      }
+    }
+    return top;
+  }
 }
