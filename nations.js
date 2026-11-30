@@ -101,7 +101,7 @@ function createNations(world) {
     minDist -= Math.round(4 * sc);
   }
 
-  const state = { nations, religions, owner, religion, size, year: 0, usedNames, alliances: new Map(), wars: new Set(), trades: new Set(), log: [], cities: [], ships: [] };
+  const state = { nations, religions, owner, religion, size, year: 0, usedNames, alliances: new Map(), wars: new Set(), trades: new Set(), log: [], cities: [], ships: [], holy: new Set(), crusade: null, nextCrusade: 80 };
   for (const n of nations) addCity(world, state, n.capital.x, n.capital.y, 3);
   updateStats(world, state);
   return state;
@@ -134,11 +134,14 @@ function updateStats(world, state, pay = true) {
     // Population grows toward what the land can feed (logistic), with small random swings.
     // Losing land makes it shrink; war and plague (events.js) hit it directly.
     if (n.pop === undefined) n.pop = n.cap * 0.3;
+    if (!n.popHist) n.popHist = []; // recent population values, used for the trend arrow
     if (pay && n.tiles > 0) {
       const prev = n.pop;
       n.pop += n.pop * 0.03 * (1 - n.pop / Math.max(1, n.cap)) + n.pop * (Math.random() - 0.5) * 0.01;
       n.pop = Math.max(1, n.pop);
       n.popDelta = n.pop - prev;
+      n.popHist.push(n.pop);
+      if (n.popHist.length > 20) n.popHist.shift();
     }
     n.army = Math.round(n.pop * 2);
     let income = 0, best = 0;
