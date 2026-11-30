@@ -14,7 +14,7 @@
   .layout { display: grid; grid-template-columns: minmax(0, 1fr) 280px; gap: 16px; }
   @media (max-width: 800px) { .layout { grid-template-columns: 1fr; } }
   #stage { border: 2px solid #3a444b; }
-  canvas { display: block; width: 100%; cursor: grab; }
+  canvas { display: block; width: 100%; cursor: grab; touch-action: none; }
   canvas:active { cursor: grabbing; }
   aside h3 { margin: 6px 0; }
   #info { background: #232a2f; padding: 12px; min-height: 150px; margin-bottom: 12px; line-height: 1.6; }
