@@ -3,7 +3,11 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Medieval Sim</title>
+<title>Banner &amp; Creed</title>
+<meta name="theme-color" content="#1b2024">
+<link rel="icon" type="image/svg+xml" href="favicon.svg">
+<link rel="icon" type="image/png" sizes="32x32" href="favicon-32.png">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
 <style>
   body { margin: 0; background: #1b2024; color: #d8d2c4; font-family: sans-serif; padding: 16px; }
   .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 12px; }
@@ -15,6 +19,8 @@
   aside { max-height: calc(100vh - 24px); overflow-y: auto; position: sticky; top: 8px; }
   @media (max-width: 800px) { aside { position: static; max-height: none; } }
   label { font-size: 14px; }
+  .brand { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; font-size: 20px; font-weight: 700; letter-spacing: .5px; color: #e8d9a8; }
+  .brand svg { width: 32px; height: 32px; }
   @media (max-width: 800px) { .layout { grid-template-columns: 1fr; } }
   #stage { border: 2px solid #3a444b; }
   canvas { display: block; width: 100%; cursor: grab; touch-action: none; }
@@ -31,6 +37,7 @@
 </style>
 </head>
 <body>
+  <header class="brand"><svg viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="12" fill="#1b2024"/><rect x="9" y="8" width="46" height="5" rx="2.5" fill="#d9b868"/><circle cx="9" cy="10.5" r="3.5" fill="#d9b868"/><circle cx="55" cy="10.5" r="3.5" fill="#d9b868"/><path d="M14 13 H50 V51 L32 42 L14 51 Z" fill="#c0392b" stroke="#7d2318" stroke-width="2" stroke-linejoin="round"/><path d="M32 19 L41 28.5 L32 38 L23 28.5 Z" fill="#f2c94c"/><circle cx="32" cy="28.5" r="3.2" fill="#c0392b"/></svg><span>Banner &amp; Creed</span></header>
   <div class="row">
     <input id="seed" placeholder="Seed (number or text)">
     <button id="generate">Generate</button>
