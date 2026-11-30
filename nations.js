@@ -110,7 +110,7 @@ function createNations(world) {
 // Recount population, resources and map centers; update army, gold, industry
 function updateStats(world, state, pay = true) {
   const { size, owner, religion, nations, religions } = state;
-  for (const n of nations) { n.tiles = 0; n.pop = 0; n.res = new Array(8).fill(0); n.sx = 0; n.sy = 0; n.rel = new Array(RELIGION_COUNT).fill(0); }
+  for (const n of nations) { n.tiles = 0; n.cap = 0; n.res = new Array(8).fill(0); n.sx = 0; n.sy = 0; n.rel = new Array(RELIGION_COUNT).fill(0); }
   for (const r of religions) { r.tiles = 0; r.sx = 0; r.sy = 0; }
   for (let i = 0; i < size * size; i++) {
     const id = owner[i];
@@ -118,7 +118,7 @@ function updateStats(world, state, pay = true) {
     const n = nations[id], r = religions[religion[i]];
     const x = i % size, y = (i / size) | 0;
     n.tiles++; n.sx += x; n.sy += y;
-    n.pop += POP[world.tiles[y][x]] + (world.river[i] ? 4 : 0);
+    n.cap += POP[world.tiles[y][x]] + (world.river[i] ? 4 : 0); // land capacity
     n.res[world.res[i]]++;
     n.rel[religion[i]]++;
     r.tiles++; r.sx += x; r.sy += y;
@@ -131,6 +131,15 @@ function updateStats(world, state, pay = true) {
     }
     const k = Math.max(1, n.tiles);
     n.cx = n.sx / k; n.cy = n.sy / k;
+    // Population grows toward what the land can feed (logistic), with small random swings.
+    // Losing land makes it shrink; war and plague (events.js) hit it directly.
+    if (n.pop === undefined) n.pop = n.cap * 0.3;
+    if (pay && n.tiles > 0) {
+      const prev = n.pop;
+      n.pop += n.pop * 0.03 * (1 - n.pop / Math.max(1, n.cap)) + n.pop * (Math.random() - 0.5) * 0.01;
+      n.pop = Math.max(1, n.pop);
+      n.popDelta = n.pop - prev;
+    }
     n.army = Math.round(n.pop * 2);
     let income = 0, best = 0;
     n.industry = 'None';
