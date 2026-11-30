@@ -66,7 +66,7 @@ function newNation(state, rnd, religion, capital, gold) {
 }
 
 // A region of a large nation breaks away and starts a war with its former ruler
-function revolt(state, parent) {
+function revolt(world, state, parent) {
   const { owner, religion, size } = state, rnd = Math.random;
   let seed = -1;
   for (let t = 0; t < 300; t++) {
@@ -91,6 +91,7 @@ function revolt(state, parent) {
       if (!seen.has(j) && owner[j] === parent.id) { seen.add(j); queue.push(j); }
     }
   }
+  addCity(world, state, rebel.capital.x, rebel.capital.y, 2);
   state.wars.add(pairKey(parent.id, rebel.id));
   logEvent(state, `Revolution in ${parent.name}: ${rebel.name} breaks away with ${count} tiles`);
 }
@@ -116,11 +117,12 @@ function stepEvents(world, state) {
     if (n.tiles > 0 && owner[n.capital.y * size + n.capital.x] !== n.id && any[n.id] !== undefined) {
       const i = any[n.id];
       n.capital = { x: i % size, y: (i / size) | 0 };
+      addCity(world, state, n.capital.x, n.capital.y, 2);
     }
   }
 
   // Religion spreads across borders (nations convert when most tiles change)
-  for (let k = 0; k < 1500; k++) {
+  for (let k = 0; k < 6000; k++) {
     const i = Math.floor(rnd() * size * size);
     if (owner[i] < 0) continue;
     const [dx, dy] = DIRS[Math.floor(rnd() * 4)];
@@ -136,7 +138,7 @@ function stepEvents(world, state) {
     if (state.wars.has(key) || state.alliances.has(key)) continue;
     const [a, b] = pairIds(key), na = nations[a], nb = nations[b];
     let p = 0.0025 * (na.religion !== nb.religion ? 2.5 : 1) * (state.trades.has(key) ? 0.4 : 1);
-    if (list.length < 4) p *= 0.3;
+    if (list.length < 8) p *= 0.3;
     if (rnd() >= p) continue;
     const [att, def] = rnd() < 0.5 ? [na, nb] : [nb, na];
     state.wars.add(key);
@@ -155,11 +157,11 @@ function stepEvents(world, state) {
     }
     const sa = support(state, a), sb = support(state, b), pa = sa / (sa + sb);
     for (const [ia, ib] of list) {
-      if (rnd() > 0.05) continue;
+      if (rnd() > 0.08) continue;
       if (rnd() < pa) { owner[ib] = a; if (rnd() < 0.5) religion[ib] = religion[ia]; }
       else { owner[ia] = b; if (rnd() < 0.5) religion[ia] = religion[ib]; }
     }
-    na.gold -= 20; nb.gold -= 20; // war is expensive
+    na.gold -= 60; nb.gold -= 60; // war is expensive
   }
 
   // Alliances: more likely between neighbors of the same faith
@@ -194,9 +196,9 @@ function stepEvents(world, state) {
 
   // Revolution: big nations that are broke or at war can split
   for (const n of nations) {
-    if (n.tiles < 250 || nations.length >= MAX_NATIONS) continue;
+    if (n.tiles < 1000 || nations.length >= MAX_NATIONS) continue;
     const p = 0.0004 + (n.gold < 0 ? 0.01 : 0) + (atWar(state, n.id) ? 0.001 : 0);
-    if (rnd() < p) { revolt(state, n); break; }
+    if (rnd() < p) { revolt(world, state, n); break; }
   }
 
   // Merger: long-time allies of the same faith can unite
