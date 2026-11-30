@@ -52,6 +52,8 @@ function generateMap(size, seed) {
   const tempNoise = makeNoise(seed + 2000);
   const tiles = [];
   const height = new Float32Array(size * size);
+  const dens = new Uint8Array(size * size); // forest density 0-255
+  const k = 128 / size; // keeps continent shapes the same at any map size
 
   for (let y = 0; y < size; y++) {
     const row = [];
@@ -59,16 +61,16 @@ function generateMap(size, seed) {
       // Height: noise minus distance from center, so land forms in the middle
       const dx = x / size * 2 - 1, dy = y / size * 2 - 1;
       const edge = Math.sqrt(dx * dx + dy * dy);
-      const h = clamp(fbm(heightNoise, x * 0.04, y * 0.04, 5) * 1.25 - edge * 0.35 + 0.1);
+      const h = clamp(fbm(heightNoise, x * 0.04 * k, y * 0.04 * k, 6) * 1.25 - edge * 0.35 + 0.1);
 
       height[y * size + x] = h;
 
       // Moisture: plain noise
-      const m = fbm(moistNoise, x * 0.05, y * 0.05, 4);
+      const m = fbm(moistNoise, x * 0.05 * k, y * 0.05 * k, 4);
 
       // Temperature: warm near the middle rows, cold at top/bottom and on high ground
       const lat = 1 - Math.abs(dy);
-      const t = clamp(lat * 0.75 + fbm(tempNoise, x * 0.05, y * 0.05, 3) * 0.3 - Math.max(0, h - 0.6) * 0.8);
+      const t = clamp(lat * 0.75 + fbm(tempNoise, x * 0.05 * k, y * 0.05 * k, 3) * 0.3 - Math.max(0, h - 0.6) * 0.8);
 
       let terrain;
       if (h < 0.36) terrain = T.DEEP;
@@ -80,6 +82,7 @@ function generateMap(size, seed) {
       else if (m > 0.52) terrain = T.FOREST;
       else terrain = T.PLAIN;
 
+      if (terrain === T.FOREST) dens[y * size + x] = Math.round(clamp((m - 0.52) / 0.15) * 255);
       row.push(terrain);
     }
     tiles.push(row);
@@ -87,7 +90,7 @@ function generateMap(size, seed) {
   const rand = mulberry32(seed + 3000);
   const river = makeRivers(tiles, height, size, rand);
   const res = makeResources(tiles, size, rand);
-  return { size, seed, tiles, height, river, res };
+  return { size, seed, tiles, height, river, res, dens };
 }
 
 // Resources (local specialties)
