@@ -1,11 +1,19 @@
-const MAP_SIZE = 128;
+const MAP_SIZE = 256;
 const TICK_MS = 100; // 1 tick = 1 year
 const MAX_SCALE = 48;
 
 const COLORS = {
-  [T.DEEP]: '#1f4e79', [T.SHALLOW]: '#3a7ca5', [T.BEACH]: '#e3d5a1', [T.PLAIN]: '#7fae52',
-  [T.FOREST]: '#4f8a3c', [T.DESERT]: '#d9b868', [T.MOUNTAIN]: '#8a8a85', [T.SNOW]: '#f1f4f6',
+  [T.DEEP]: '#1f4e79', [T.SHALLOW]: '#3a7ca5', [T.BEACH]: '#e3d5a1', [T.PLAIN]: '#9cc45f',
+  [T.FOREST]: '#4a7f3a', [T.DESERT]: '#d9b868', [T.MOUNTAIN]: '#8a8a85', [T.SNOW]: '#f1f4f6',
 };
+
+function mixColor(a, b, t) {
+  const parse = h => [1, 3, 5].map(k => parseInt(h.substr(k, 2), 16));
+  const A = parse(a), B = parse(b);
+  return 'rgb(' + A.map((v, k) => Math.round(v + (B[k] - v) * t)).join(',') + ')';
+}
+// Forest ground gets darker where trees are denser
+const FOREST_SHADE = Array.from({ length: 8 }, (_, k) => mixColor('#76a850', '#2c6430', k / 7));
 
 const canvas = document.getElementById('map');
 const ctx = canvas.getContext('2d');
@@ -46,9 +54,22 @@ function peak(cx, baseY, w) {
   ctx.fillStyle = '#5c5c58'; tri(cx, baseY - w * 1.1, w / 2, w * 1.1);
   ctx.fillStyle = '#f1f4f6'; tri(cx, baseY - w * 1.1, w * 0.15, w * 0.3);
 }
-function drawDetail(t, px, py, s) {
-  if (t === T.FOREST) for (const [fx, fy] of [[0.25, 0.4], [0.7, 0.35], [0.45, 0.8]]) tree(px + fx * s, py + fy * s, s * 0.2);
-  else if (t === T.MOUNTAIN) { peak(px + s * 0.3, py + s * 0.85, s * 0.5); peak(px + s * 0.7, py + s * 0.9, s * 0.4); }
+function drawDetail(t, px, py, s, i) {
+  if (t === T.FOREST) {
+    // pixel trees at random spots; denser forest = more trees
+    const d = world.dens[i], n = 1 + (d >> 6), ts = Math.max(2, Math.round(s * 0.32));
+    let h = (i * 2654435761) >>> 0;
+    for (let k = 0; k < n; k++) {
+      h = (Math.imul(h, 1103515245) + 12345) >>> 0;
+      const fx = ((h >>> 8) & 255) / 255, fy = ((h >>> 16) & 255) / 255;
+      const x = px + fx * (s - ts), y = py + fy * (s - ts * 1.4);
+      ctx.fillStyle = '#5a3d22'; ctx.fillRect(x + ts * 0.4, y + ts, Math.max(1, ts * 0.2), ts * 0.4);
+      ctx.fillStyle = d > 150 ? '#1b4a1f' : '#2f6b2a'; ctx.fillRect(x, y, ts, ts);
+      ctx.fillStyle = '#3d8a35'; ctx.fillRect(x, y, ts, Math.max(1, ts * 0.3));
+    }
+  } else if (t === T.MOUNTAIN) {
+    peak(px + s * 0.3, py + s * 0.85, s * 0.5); peak(px + s * 0.7, py + s * 0.9, s * 0.4);
+  }
 }
 
 function draw() {
@@ -56,19 +77,23 @@ function draw() {
   ctx.fillStyle = '#0f1316'; ctx.fillRect(0, 0, W, H);
 
   // Level of detail: zoomed out = big chunky blocks, zoomed in = single tiles with icons
-  const step = s < 4 ? 4 : s < 8 ? 2 : 1, bs = step * s, half = step >> 1;
+  const step = s < 1.5 ? 4 : s < 3 ? 2 : 1, bs = step * s, half = step >> 1, bt = bs < 5 ? 1 : 2;
   const x0 = Math.max(0, Math.floor(cam.x - W / 2 / s)), x1 = Math.min(size, Math.ceil(cam.x + W / 2 / s));
   const y0 = Math.max(0, Math.floor(cam.y - H / 2 / s)), y1 = Math.min(size, Math.ceil(cam.y + H / 2 / s));
   const at = (x, y) => Math.min(size - 1, y) * size + Math.min(size - 1, x);
+  // Rivers are thin lines of sea-colored tiles (shown when zoomed in enough)
+  const riverAt = (x, y, i) => step === 1 ? world.river[i]
+    : step === 2 && (world.river[at(x, y)] || world.river[at(x + 1, y)] || world.river[at(x, y + 1)] || world.river[at(x + 1, y + 1)]);
 
   for (let y = y0 - (y0 % step); y < y1; y += step) {
     for (let x = x0 - (x0 % step); x < x1; x += step) {
       const i = at(x + half, y + half);
       const t = world.tiles[(i / size) | 0][i % size];
       const px = (x - cam.x) * s + W / 2, py = (y - cam.y) * s + H / 2;
-      ctx.fillStyle = COLORS[t]; ctx.fillRect(px, py, bs + 1, bs + 1);
-      if (step <= 2 && world.river[i]) { ctx.fillStyle = '#4a90c2'; ctx.fillRect(px + bs * 0.2, py + bs * 0.2, bs * 0.6, bs * 0.6); }
-      if (s >= 14) drawDetail(t, px, py, s);
+      ctx.fillStyle = t === T.FOREST ? FOREST_SHADE[world.dens[i] >> 5] : COLORS[t];
+      ctx.fillRect(px, py, bs + 1, bs + 1);
+      if (riverAt(x, y, i)) { ctx.fillStyle = COLORS[T.SHALLOW]; ctx.fillRect(px, py, bs + 1, bs + 1); }
+      else if (s >= 4) drawDetail(t, px, py, s, i);
 
       const id = viewMode === 'nation' ? state.owner[i] : state.religion[i];
       if (id >= 0) {
@@ -83,15 +108,68 @@ function draw() {
       ctx.fillStyle = '#111';
       if (x + step < size) {
         const or = state.owner[at(x + step + half, y + half)];
-        if (or !== o && (o >= 0 || or >= 0)) ctx.fillRect(px + bs - 1, py, 2, bs);
+        if (or !== o && (o >= 0 || or >= 0)) ctx.fillRect(px + bs - bt, py, bt, bs);
       }
       if (y + step < size) {
         const ob = state.owner[at(x + half, y + step + half)];
-        if (ob !== o && (o >= 0 || ob >= 0)) ctx.fillRect(px, py + bs - 1, bs, 2);
+        if (ob !== o && (o >= 0 || ob >= 0)) ctx.fillRect(px, py + bs - bt, bs, bt);
       }
     }
   }
-  drawLabels();
+  drawCities(); drawShips(); drawLabels();
+}
+
+// Cities: a marker when zoomed out; houses, castle/hall and harbor docks when zoomed in
+function drawCities() {
+  const W = canvas.width, H = canvas.height, s = cam.scale, size = world.size;
+  for (const c of state.cities) {
+    const id = state.owner[c.y * size + c.x];
+    if (id < 0) continue;
+    const px = (c.x - cam.x) * s + W / 2, py = (c.y - cam.y) * s + H / 2;
+    if (px < -80 || py < -80 || px > W + 80 || py > H + 80) continue;
+    const col = state.nations[id].color;
+    if (s < 5) {
+      const sz = Math.max(3, s * (c.level >= 3 ? 2.2 : 1.4)), cx = px + s / 2, cy = py + s / 2;
+      ctx.fillStyle = '#000'; ctx.fillRect(cx - sz / 2 - 1, cy - sz / 2 - 1, sz + 2, sz + 2);
+      ctx.fillStyle = col; ctx.fillRect(cx - sz / 2, cy - sz / 2, sz, sz);
+      continue;
+    }
+    const k = Math.min(c.houses.length, 3 + Math.floor((state.year - c.born) / 12));
+    for (let n = 0; n < k; n++) {
+      const h = c.houses[n], ho = state.owner[h];
+      const hx = ((h % size) - cam.x) * s + W / 2, hy = (((h / size) | 0) - cam.y) * s + H / 2;
+      ctx.fillStyle = '#e6d9b8'; ctx.fillRect(hx + s * 0.2, hy + s * 0.45, s * 0.6, s * 0.4);
+      ctx.fillStyle = '#a4472f'; tri(hx + s * 0.5, hy + s * 0.15, s * 0.4, s * 0.32);
+    }
+    if (c.level >= 3) { // castle with a flag
+      ctx.fillStyle = '#b9b2a3'; ctx.fillRect(px + s * 0.1, py + s * 0.3, s * 0.8, s * 0.65);
+      for (let b = 0; b < 3; b++) ctx.fillRect(px + s * (0.1 + b * 0.3), py + s * 0.18, s * 0.2, s * 0.15);
+      ctx.fillStyle = '#4b3320'; ctx.fillRect(px + s * 0.47, py - s * 0.35, Math.max(1, s * 0.06), s * 0.55);
+      ctx.fillStyle = col; ctx.fillRect(px + s * 0.53, py - s * 0.35, s * 0.35, s * 0.22);
+    } else {
+      ctx.fillStyle = '#d9cfb8'; ctx.fillRect(px + s * 0.15, py + s * 0.4, s * 0.7, s * 0.55);
+      ctx.fillStyle = '#a4472f'; tri(px + s * 0.5, py + s * 0.05, s * 0.5, s * 0.4);
+      ctx.fillStyle = col; ctx.fillRect(px + s * 0.42, py + s * 0.62, s * 0.16, s * 0.33);
+    }
+    if (c.dock) { // harbor pier
+      const dx = (c.dock.x - cam.x) * s + W / 2, dy = (c.dock.y - cam.y) * s + H / 2;
+      ctx.fillStyle = '#7a5230'; ctx.fillRect(dx + s * 0.1, dy + s * 0.1, s * 0.8, s * 0.3); ctx.fillRect(dx + s * 0.4, dy + s * 0.1, s * 0.2, s * 0.8);
+    }
+  }
+}
+
+function drawShips() {
+  const W = canvas.width, H = canvas.height, s = cam.scale;
+  for (const sh of state.ships) {
+    const px = (sh.x - cam.x) * s + W / 2, py = (sh.y - cam.y) * s + H / 2;
+    if (px < -20 || py < -20 || px > W + 20 || py > H + 20) continue;
+    const col = state.nations[sh.nation].color;
+    if (s < 3) { ctx.fillStyle = '#000'; ctx.fillRect(px - 2, py - 2, 5, 5); ctx.fillStyle = col; ctx.fillRect(px - 1, py - 1, 3, 3); continue; }
+    const w = Math.max(5, s * 1.2), cx = px + s / 2, base = py + s * 0.6;
+    ctx.fillStyle = '#4b3320'; ctx.fillRect(cx - w / 2, base, w, Math.max(2, s * 0.3));
+    ctx.fillStyle = '#f5f0e1'; tri(cx, base - w * 0.9, w * 0.4, w * 0.9);
+    ctx.fillStyle = col; ctx.fillRect(cx, base - w * 0.95, w * 0.3, Math.max(1, w * 0.14));
+  }
 }
 
 function drawLabels() {
@@ -99,8 +177,8 @@ function drawLabels() {
   const fs = clamp(s * 2.2, 10, 18);
   ctx.textAlign = 'center'; ctx.font = `bold ${fs}px sans-serif`; ctx.lineJoin = 'round';
   const items = viewMode === 'nation'
-    ? state.nations.filter(n => n.tiles >= 15)
-    : state.religions.filter(r => r.tiles >= 15);
+    ? state.nations.filter(n => n.tiles >= 60)
+    : state.religions.filter(r => r.tiles >= 60);
   for (const it of items) {
     const px = (it.cx + 0.5 - cam.x) * s + W / 2, py = (it.cy + 0.5 - cam.y) * s + H / 2;
     if (px < -80 || py < -80 || px > W + 80 || py > H + 80) continue;
@@ -108,10 +186,6 @@ function drawLabels() {
     ctx.drawImage(it.canvas, px - fw / 2, py - fh - 2, fw, fh);
     ctx.lineWidth = 3; ctx.strokeStyle = '#000'; ctx.strokeText(it.name, px, py + fs);
     ctx.fillStyle = '#fff'; ctx.fillText(it.name, px, py + fs);
-  }
-  if (viewMode === 'nation' && s >= 4) {
-    ctx.fillStyle = '#fff';
-    for (const n of state.nations) if (n.tiles > 0) ctx.fillRect((n.capital.x - cam.x) * s + W / 2 + s * 0.2, (n.capital.y - cam.y) * s + H / 2 + s * 0.2, s * 0.6, s * 0.6);
   }
 }
 
@@ -138,7 +212,11 @@ function updateInfo() {
     `<div>Territory: ${n.tiles} tiles</div><div>Population: ${(n.pop * 100).toLocaleString()}</div>` +
     `<div>Army: ${n.army.toLocaleString()}</div><div>Treasury: ${Math.round(n.gold).toLocaleString()} gold</div>` +
     `<div>Main industry: ${n.industry}</div><div>Resources: ${top || 'none'}</div>` +
-    rel('Allies', mine(state.alliances.keys())) + rel('At war', mine(state.wars)) + rel('Trade', mine(state.trades));
+    cityLine() + rel('Allies', mine(state.alliances.keys())) + rel('At war', mine(state.wars)) + rel('Trade', mine(state.trades));
+  function cityLine() {
+    const mineC = state.cities.filter(c => state.owner[c.y * state.size + c.x] === n.id);
+    return `<div>Cities: ${mineC.length} (${mineC.filter(c => c.dock).length} ports), Ships: ${state.ships.filter(sh => sh.nation === n.id).length}</div>`;
+  }
   function rel(label, ids) { return `<div>${label}: ${ids.length ? ids.map(i => state.nations[i].name).join(', ') : 'none'}</div>`; }
   function mine(keys) { return [...keys].filter(k => pairIds(k).includes(n.id)).map(k => pairIds(k).find(i => i !== n.id)); }
 }
@@ -182,6 +260,7 @@ function tick() {
   if (paused) return;
   stepNations(world, state);
   stepEvents(world, state);
+  stepCities(world, state);
   draw(); updateLegend(); updateInfo(); updateLog(); updateBet();
 }
 
