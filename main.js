@@ -17,7 +17,7 @@ let world = null, state = null, timer = null;
 let paused = false, viewMode = 'nation', selected = -1;
 const cam = { x: MAP_SIZE / 2, y: MAP_SIZE / 2, scale: 5 }; // x,y = tile at screen center, scale = pixels per tile
 
-const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+// clamp() comes from map.js
 const minScale = () => Math.min(canvas.width, canvas.height) / MAP_SIZE;
 
 function resize() {
@@ -218,13 +218,48 @@ window.addEventListener('mousemove', e => {
 });
 window.addEventListener('mouseup', e => {
   if (drag && e.target === canvas && Math.hypot(e.clientX - drag.sx, e.clientY - drag.sy) < 5) {
-    const r = canvas.getBoundingClientRect();
-    const tx = Math.floor((e.clientX - r.left - canvas.width / 2) / cam.scale + cam.x);
-    const ty = Math.floor((e.clientY - r.top - canvas.height / 2) / cam.scale + cam.y);
-    if (tx >= 0 && ty >= 0 && tx < MAP_SIZE && ty < MAP_SIZE) { selected = state.owner[ty * MAP_SIZE + tx]; updateInfo(); }
+    selectAt(e.clientX, e.clientY);
   }
   drag = null;
 });
+
+function selectAt(cx, cy) {
+  const r = canvas.getBoundingClientRect();
+  const tx = Math.floor((cx - r.left - canvas.width / 2) / cam.scale + cam.x);
+  const ty = Math.floor((cy - r.top - canvas.height / 2) / cam.scale + cam.y);
+  if (tx >= 0 && ty >= 0 && tx < MAP_SIZE && ty < MAP_SIZE) { selected = state.owner[ty * MAP_SIZE + tx]; updateInfo(); }
+}
+
+// Touch (mobile): one finger drags, two fingers pinch-zoom, a short tap selects a nation
+let touch = null;
+const touchDist = (t) => Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY);
+canvas.addEventListener('touchstart', e => {
+  e.preventDefault();
+  const t = e.touches;
+  if (t.length === 1) touch = { x: t[0].clientX, y: t[0].clientY, sx: t[0].clientX, sy: t[0].clientY, moved: false };
+  else if (t.length === 2) touch = { pinch: touchDist(t), moved: true };
+}, { passive: false });
+canvas.addEventListener('touchmove', e => {
+  e.preventDefault();
+  const t = e.touches;
+  if (!touch) return;
+  if (t.length === 2 && touch.pinch) {
+    const r = canvas.getBoundingClientRect(), d = touchDist(t);
+    zoomAt((t[0].clientX + t[1].clientX) / 2 - r.left, (t[0].clientY + t[1].clientY) / 2 - r.top, d / touch.pinch);
+    touch.pinch = d;
+  } else if (t.length === 1 && !touch.pinch) {
+    cam.x = clamp(cam.x - (t[0].clientX - touch.x) / cam.scale, 0, MAP_SIZE);
+    cam.y = clamp(cam.y - (t[0].clientY - touch.y) / cam.scale, 0, MAP_SIZE);
+    touch.x = t[0].clientX; touch.y = t[0].clientY;
+    if (Math.hypot(touch.x - touch.sx, touch.y - touch.sy) > 8) touch.moved = true;
+    draw();
+  }
+}, { passive: false });
+canvas.addEventListener('touchend', e => {
+  e.preventDefault();
+  if (touch && !touch.moved && e.touches.length === 0) selectAt(touch.sx, touch.sy);
+  if (e.touches.length === 0) touch = null;
+}, { passive: false });
 canvas.addEventListener('wheel', e => {
   e.preventDefault();
   const r = canvas.getBoundingClientRect();
