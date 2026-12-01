@@ -101,7 +101,7 @@ function createNations(world) {
     minDist -= Math.round(4 * sc);
   }
 
-  const state = { nations, religions, owner, religion, size, year: 0, usedNames, alliances: new Map(), wars: new Set(), trades: new Set(), log: [], cities: [], ships: [], holy: new Set(), crusade: null, nextCrusade: 80, effects: [], armies: [] };
+  const state = { nations, religions, owner, religion, size, year: 0, usedNames, alliances: new Map(), wars: new Set(), trades: new Set(), log: [], cities: [], ships: [], holy: new Set(), crusade: null, nextCrusade: 80, effects: [], armies: [], vassals: new Map(), seaWars: new Map() };
   for (const n of nations) addCity(world, state, n.capital.x, n.capital.y, 3);
   updateStats(world, state);
   return state;
@@ -151,6 +151,7 @@ function updateStats(world, state, pay = true) {
       income += v * 0.1;
       if (v > best) { best = v; n.industry = RES_NAMES[r]; }
     }
+    n.income = income;
     if (pay) n.gold += income - n.army * 0.001;
   }
   for (const r of religions) { const k = Math.max(1, r.tiles); r.cx = r.sx / k; r.cy = r.sy / k; }
