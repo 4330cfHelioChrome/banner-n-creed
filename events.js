@@ -235,12 +235,14 @@ function stepEvents(world, state) {
     const sa = support(state, a) * (crus(na) ? 1.25 : 1), sb = support(state, b) * (crus(nb) ? 1.25 : 1), pa = sa / (sa + sb);
     for (const [ia, ib] of list) {
       if (rnd() > 0.08) continue;
-      if (rnd() < pa) { owner[ib] = a; if (rnd() < (crus(na) ? 0.9 : 0.5)) religion[ib] = religion[ia]; } // forced conversion
-      else { owner[ia] = b; if (rnd() < (crus(nb) ? 0.9 : 0.5)) religion[ia] = religion[ib]; }
+      if (rnd() < pa) { owner[ib] = a; warFlash(state, ib); if (rnd() < (crus(na) ? 0.9 : 0.5)) religion[ib] = religion[ia]; } // forced conversion
+      else { owner[ia] = b; warFlash(state, ia); if (rnd() < (crus(nb) ? 0.9 : 0.5)) religion[ia] = religion[ib]; }
     }
     na.gold -= 60; nb.gold -= 60;
     na.pop *= 0.996; nb.pop *= 0.996; // war deaths // war is expensive
   }
+
+  stepWarEffects(world, state, edges);
 
   // Alliances: more likely between neighbors of the same faith
   for (const [key] of edges) {
