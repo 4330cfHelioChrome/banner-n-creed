@@ -101,7 +101,7 @@ function createNations(world) {
     minDist -= Math.round(4 * sc);
   }
 
-  const state = { nations, religions, owner, religion, size, year: 0, usedNames, alliances: new Map(), wars: new Set(), trades: new Set(), log: [], cities: [], ships: [], holy: new Set(), crusade: null, nextCrusade: 80, effects: [], armies: [], vassals: new Map(), seaWars: new Map() };
+  const state = { nations, religions, owner, religion, size, year: 0, usedNames, alliances: new Map(), wars: new Set(), trades: new Set(), log: [], cities: [], ships: [], holy: new Set(), crusade: null, nextCrusade: 80, effects: [], armies: [], vassals: new Map(), seaWars: new Map(), holdUntil: new Map() };
   for (const n of nations) addCity(world, state, n.capital.x, n.capital.y, 3);
   updateStats(world, state);
   return state;
