@@ -313,7 +313,61 @@ function settle(world, state, s) {
     }
   }
   addCity(world, state, sx, sy, 1);
-  logEvent(state, `${n.name} founds a colony overseas (${count} tiles)`);
+  logEvent(state, `${n.name} founds a settlement overseas (${count} tiles)`);
+}
+
+// An enemy coast tile that one of our ports can reach by sea (not right next to the enemy capital)
+function findLandingSite(world, state, ports, enemy) {
+  const { owner, size, nations } = state, rnd = Math.random, cap = nations[enemy].capital;
+  for (let t = 0; t < 300; t++) {
+    const i = Math.floor(rnd() * size * size);
+    if (owner[i] !== enemy || world.river[i]) continue;
+    const x = i % size, y = (i / size) | 0;
+    if (Math.hypot(x - cap.x, y - cap.y) < 5) continue;
+    let wx = -1, wy = -1;
+    for (const [dx, dy] of DIRS) {
+      const nx = x + dx, ny = y + dy;
+      if (nx >= 0 && ny >= 0 && nx < size && ny < size && isWater(world, nx, ny) &&
+          world.waterSize[world.waterComp[ny * size + nx]] >= MIN_SEA) { wx = nx; wy = ny; break; }
+    }
+    if (wx < 0) continue;
+    const comp = world.waterComp[wy * size + wx];
+    const cand = ports.filter(c => world.waterComp[c.dock.y * size + c.dock.x] === comp);
+    if (!cand.length) continue;
+    const from = cand[Math.floor(rnd() * cand.length)].dock;
+    const path = seaPath(world, from, { x: wx, y: wy });
+    if (path && path.length < 220) return { from, path, target: i };
+  }
+  return null;
+}
+
+// The army goes ashore: a beachhead of enemy tiles around the landing spot now belongs to us. From here the
+// normal border war goes on (the beachhead is a new front, and it can be lost again).
+function landArmy(world, state, s) {
+  const { owner, religion, size, nations } = state, rnd = Math.random;
+  const n = nations[s.nation], t = s.invasion.target, enemy = s.invasion.enemy;
+  s.invasion = null;
+  s.path = s.path.slice().reverse(); s.i = 0; // then sail home
+  if (owner[t] !== enemy || n.tiles === 0 || nations[enemy].tiles === 0 || !state.wars.has(pairKey(s.nation, enemy))) return;
+  const want = clamp(Math.floor(n.army / 800), 12, 60), sx = t % size, sy = (t / size) | 0;
+  const heap = new MinHeap(), seen = new Set([t]);
+  heap.push(0, t);
+  let count = 0;
+  while (heap.size && count < want) {
+    const i = heap.pop();
+    owner[i] = n.id; religion[i] = n.religion; count++;
+    const x = i % size, y = (i / size) | 0;
+    for (const [dx, dy] of DIRS) {
+      const nx = x + dx, ny = y + dy;
+      if (nx < 0 || ny < 0 || nx >= size || ny >= size) continue;
+      const j = ny * size + nx;
+      if (seen.has(j) || owner[j] !== enemy) continue;
+      seen.add(j);
+      heap.push(Math.hypot(nx - sx, ny - sy) + rnd() * 2, j);
+    }
+  }
+  for (let k = 0; k < 3; k++) pushEffect(state, sx + 0.5 + (k - 1) * 0.7, sy + 0.5 + (k % 2) * 0.4, 'boom');
+  logEvent(state, `${n.name} lands an army on the shores of ${nations[enemy].name} (${count} tiles taken)`);
 }
 
 function stepShips(world, state) {
@@ -374,6 +428,25 @@ function stepShips(world, state) {
     }
   }
 
+  // Invasions: war ships carry an army across the sea and land it on the enemy's coast. This is how
+  // island nations can be attacked (and can attack). Sea wars launch fleets quickly; land wars only now and then.
+  if (ships.length < 120) {
+    const invading = new Set(ships.filter(x => x.invasion).map(x => x.nation + '>' + x.invasion.enemy));
+    for (const key of state.wars) {
+      const [a, b] = pairIds(key), sea = state.seaWars.has(key);
+      for (const [x, y] of [[a, b], [b, a]]) {
+        const nx = nations[x], p = ports.get(x);
+        if (!p || nx.gold < 200 || nx.tiles < 100 || nations[y].tiles === 0 || invading.has(x + '>' + y) || rnd() > (sea ? 0.03 : 0.004)) continue;
+        const site = findLandingSite(world, state, p, y);
+        if (!site) continue;
+        nx.gold -= 150;
+        invading.add(x + '>' + y);
+        ships.push(makeShip(state, { kind: 'war', nation: x, x: site.from.x, y: site.from.y, home: site.from, path: site.path, i: 0, invasion: { target: site.target, enemy: y } }));
+        logEvent(state, `${nx.name} sends an invasion fleet toward ${nations[y].name}`);
+      }
+    }
+  }
+
   for (const s of ships) {
     if (s.path) { // merchants, and war ships carrying settlers (or sailing home), follow a fixed route
       if (rnd() > 0.7) continue;
@@ -381,6 +454,7 @@ function stepShips(world, state) {
       if (s.i >= s.path.length - 1) {
         if (s.kind === 'trade') arrive(state, s);
         else if (s.mission) settle(world, state, s);
+        else if (s.invasion) landArmy(world, state, s);
         else s.path = null; // back home
       }
       continue;
@@ -422,7 +496,7 @@ function stepShips(world, state) {
       // the visual battle (many ships, cannon fire, a sinking) is just decoration for this result
       pushEffect(state, (a.x + b.x) / 2 + 0.5, (a.y + b.y) / 2 + 0.5, 'naval', { win: w.nation, lose: l.nation, nw: clamp(2 + (warCount.get(w.nation) || 0), 3, 12), nl: clamp(2 + (warCount.get(l.nation) || 0), 3, 12), lkind: l.kind });
       nations[w.nation].gold += l.kind === 'trade' ? 80 : 150;
-      logEvent(state, `Naval battle: ${nations[w.nation].name} sinks a ${nations[l.nation].name} ${l.kind === 'trade' ? 'merchant' : 'war'} ship${l.mission ? ' carrying settlers' : ''}`);
+      logEvent(state, `Naval battle: ${nations[w.nation].name} sinks a ${nations[l.nation].name} ${l.kind === 'trade' ? 'merchant' : 'war'} ship${l.mission ? ' carrying settlers' : l.invasion ? ' carrying an army' : ''}`);
       break;
     }
   }
