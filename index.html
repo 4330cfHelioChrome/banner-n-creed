@@ -51,11 +51,6 @@
     <span id="lod"></span>
     <span id="crusade"></span>
   </div>
-  <div class="row">
-    <select id="betNation"></select>
-    <button id="bet">Bet: largest in 100 years</button>
-    <span id="betStatus"></span>
-  </div>
   <div class="layout">
     <div id="stage"><canvas id="map"></canvas></div>
     <aside>
@@ -66,11 +61,13 @@
       <pre id="log"></pre>
     </aside>
   </div>
-  <!-- Order matters: map.js, nations.js, events.js, cities.js, then main.js -->
+  <!-- Order matters: map.js, nations.js, events.js, cities.js, war.js, render.js, then main.js -->
   <script src="map.js"></script>
   <script src="nations.js"></script>
   <script src="events.js"></script>
   <script src="cities.js"></script>
+  <script src="war.js"></script>
+  <script src="render.js"></script>
   <script src="main.js"></script>
 </body>
 </html>
