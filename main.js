@@ -40,6 +40,7 @@ function updateLegend() {
            ` <img class="flag" src="${r.url}" alt=""> <span class="faith">${r.name}</span></li>`;
   }).join('');
   document.getElementById('year').textContent = 'Year ' + state.year;
+  document.getElementById('prices').textContent = `Prices x${priceLevel(state).toFixed(2)}`;
   document.getElementById('crusade').textContent = state.crusade ? `Holy war: ${state.religions[state.crusade.faith].name} until year ${state.crusade.until}` : '';
 }
 
