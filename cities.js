@@ -288,14 +288,47 @@ function findColonySite(world, state, ports) {
   return null;
 }
 
+// A coast tile on our own land (or our colony's) where a new port city fits, reachable from one of our ports
+function findPortSite(world, state, ports, n) {
+  const { owner, size, cities } = state, rnd = Math.random;
+  const mine = (id) => id === n.id || (id >= 0 && state.vassals.get(id)?.lord === n.id);
+  for (let t = 0; t < 300; t++) {
+    const i = Math.floor(rnd() * size * size);
+    if (!mine(owner[i]) || world.river[i]) continue;
+    const x = i % size, y = (i / size) | 0, terr = world.tiles[y][x];
+    if (!(terr === T.PLAIN || terr === T.BEACH || terr === T.FOREST)) continue;
+    if (cities.some(c => Math.hypot(c.x - x, c.y - y) < 14)) continue;
+    const dock = findDock(world, x, y);
+    if (!dock) continue;
+    const comp = world.waterComp[dock.y * size + dock.x];
+    const cand = ports.filter(c => world.waterComp[c.dock.y * size + c.dock.x] === comp);
+    if (!cand.length) continue;
+    const from = cand[Math.floor(rnd() * cand.length)].dock;
+    const path = seaPath(world, from, dock);
+    if (path && path.length < 160) return { from, path, target: i, port: true };
+  }
+  return null;
+}
+
 // The fleet lands: the nation claims a patch of free land around the landing spot and founds a city
 function settle(world, state, s) {
   const { owner, religion, size, nations } = state, rnd = Math.random;
   const n = nations[s.nation], t = s.mission.target;
   s.mission = null;
   s.path = s.path.slice().reverse(); s.i = 0; // then sail home
-  if (owner[t] !== -1 || n.tiles === 0) return;
-  const want = 35 + Math.floor(rnd() * 30), sx = t % size, sy = (t / size) | 0;
+  if (n.tiles === 0) return;
+  const sx = t % size, sy = (t / size) | 0, holder = owner[t];
+  if (holder >= 0) { // already owned: fine if it is our own land or our colony's, and we can build a port city there
+    const ours = holder === n.id || state.vassals.get(holder)?.lord === n.id;
+    if (!ours) { logEvent(state, `${n.name}'s settlers find the land taken by ${nations[holder].name} and sail home`); return; }
+    const before = state.cities.length;
+    addCity(world, state, sx, sy, 1);
+    logEvent(state, state.cities.length > before
+      ? `${n.name} founds a new port city on ${holder === n.id ? 'its own' : `its colony ${nations[holder].name}'s`} coast`
+      : `${n.name}'s settlers reinforce an existing city`);
+    return;
+  }
+  const want = 35 + Math.floor(rnd() * 30);
   const heap = new MinHeap(), seen = new Set([t]);
   heap.push(0, t);
   let count = 0;
@@ -341,14 +374,30 @@ function findLandingSite(world, state, ports, enemy) {
   return null;
 }
 
-// The army goes ashore: a beachhead of enemy tiles around the landing spot now belongs to us. From here the
-// normal border war goes on (the beachhead is a new front, and it can be lost again).
+// The army goes ashore: a beachhead of enemy tiles around the landing spot now belongs to us and cannot be
+// thrown back for a while. From here the normal border war goes on (the beachhead is a new front).
 function landArmy(world, state, s) {
   const { owner, religion, size, nations } = state, rnd = Math.random;
-  const n = nations[s.nation], t = s.invasion.target, enemy = s.invasion.enemy;
+  const n = nations[s.nation], enemy = s.invasion.enemy;
+  let t = s.invasion.target;
   s.invasion = null;
   s.path = s.path.slice().reverse(); s.i = 0; // then sail home
-  if (owner[t] !== enemy || n.tiles === 0 || nations[enemy].tiles === 0 || !state.wars.has(pairKey(s.nation, enemy))) return;
+  if (n.tiles === 0 || nations[enemy].tiles === 0 || !state.wars.has(pairKey(s.nation, enemy))) {
+    logEvent(state, `${n.name}'s invasion fleet turns back: the war with ${nations[enemy].name} is over`);
+    return;
+  }
+  if (owner[t] !== enemy) { // the planned spot changed hands: use the nearest enemy land around the ship
+    let best = Infinity;
+    t = -1;
+    for (let dy = -6; dy <= 6; dy++)
+      for (let dx = -6; dx <= 6; dx++) {
+        const nx = s.x + dx, ny = s.y + dy;
+        if (nx < 0 || ny < 0 || nx >= size || ny >= size) continue;
+        const j = ny * size + nx;
+        if (owner[j] === enemy && dx * dx + dy * dy < best) { best = dx * dx + dy * dy; t = j; }
+      }
+    if (t < 0) { logEvent(state, `${n.name}'s invasion fleet finds no enemy shore in reach and turns back`); return; }
+  }
   const want = clamp(Math.floor(n.army / 800), 12, 60), sx = t % size, sy = (t / size) | 0;
   const heap = new MinHeap(), seen = new Set([t]);
   heap.push(0, t);
@@ -356,6 +405,7 @@ function landArmy(world, state, s) {
   while (heap.size && count < want) {
     const i = heap.pop();
     owner[i] = n.id; religion[i] = n.religion; count++;
+    state.holdUntil.set(i, state.year + 12);
     const x = i % size, y = (i / size) | 0;
     for (const [dx, dy] of DIRS) {
       const nx = x + dx, ny = y + dy;
@@ -420,11 +470,11 @@ function stepShips(world, state) {
     for (const n of nations) {
       const p = ports.get(n.id);
       if (!p || n.gold < 400 || n.tiles < 150 || colonizing.has(n.id) || rnd() > 0.004) continue;
-      const site = findColonySite(world, state, p);
+      const site = (rnd() < 0.5 ? findPortSite(world, state, p, n) : null) || findColonySite(world, state, p);
       if (!site) continue;
       n.gold -= 200;
       ships.push(makeShip(state, { kind: 'war', nation: n.id, x: site.from.x, y: site.from.y, home: site.from, path: site.path, i: 0, mission: { target: site.target } }));
-      logEvent(state, `${n.name} sends a fleet with settlers toward unclaimed land`);
+      logEvent(state, site.port ? `${n.name} sends builders to found a new port city` : `${n.name} sends a fleet with settlers toward unclaimed land`);
     }
   }
 
