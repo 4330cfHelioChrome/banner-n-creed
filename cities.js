@@ -420,10 +420,35 @@ function landArmy(world, state, s) {
   logEvent(state, `${n.name} lands an army on the shores of ${nations[enemy].name} (${count} tiles taken)`);
 }
 
+// A ship belongs to a home port. When that city falls to another nation, the fleet moves to another port of
+// its own nation on the same sea (merchants get a new route). Without any such port, the ships are lost.
+function relocateShips(world, state, ports) {
+  const { owner, size, nations } = state, lost = new Map();
+  for (const s of state.ships) {
+    const home = s.city || (s.city = state.cities.find(c => c.dock && c.dock.x === s.home.x && c.dock.y === s.home.y));
+    if (home && owner[home.y * size + home.x] === s.nation) continue;
+    const comp = world.waterComp[s.home.y * size + s.home.x];
+    const options = (ports.get(s.nation) || []).filter(c => c !== home && world.waterComp[c.dock.y * size + c.dock.x] === comp);
+    if (!options.length) { s.dead = true; lost.set(s.nation, (lost.get(s.nation) || 0) + 1); continue; }
+    let best = options[0], bd = Infinity;
+    for (const c of options) { const d = Math.hypot(c.x - s.x, c.y - s.y); if (d < bd) { bd = d; best = c; } }
+    s.city = best; s.home = best.dock;
+    if (s.mission || s.invasion) continue; // an expedition finishes its job first
+    s.x = best.dock.x; s.y = best.dock.y; s.path = null;
+    if (s.kind === 'trade') {
+      const dest = (ports.get(s.partner) || []).filter(c => world.waterComp[c.dock.y * size + c.dock.x] === comp);
+      const d = dest.length ? dest[Math.floor(Math.random() * dest.length)] : null, path = d ? seaPath(world, best.dock, d.dock) : null;
+      if (path) { s.path = path; s.i = 0; } else s.dead = true;
+    }
+  }
+  for (const [id, n] of lost) logEvent(state, `${nations[id].name} loses ${n} ship${n > 1 ? 's' : ''} with its last harbor on that sea`);
+  state.ships = state.ships.filter(s => !s.dead);
+}
+
 function stepShips(world, state) {
   const { nations, owner, cities, size } = state, rnd = Math.random;
   state.ships = state.ships.filter(s => nations[s.nation].tiles > 0);
-  const ships = state.ships;
+  let ships = state.ships;
   const ports = new Map(), warCount = new Map(), merchCount = new Map(), colonizing = new Set();
   for (const c of cities) {
     if (!c.dock) continue;
@@ -432,6 +457,8 @@ function stepShips(world, state) {
     if (!ports.has(id)) ports.set(id, []);
     ports.get(id).push(c);
   }
+  relocateShips(world, state, ports);
+  ships = state.ships;
   for (const s of ships) {
     if (s.mission) colonizing.add(s.nation);
     const m = s.kind === 'trade' ? merchCount : warCount;
@@ -469,10 +496,10 @@ function stepShips(world, state) {
     // Colony expeditions: a war ship carries settlers to land nobody owns yet
     for (const n of nations) {
       const p = ports.get(n.id);
-      if (!p || n.gold < 400 || n.tiles < 150 || colonizing.has(n.id) || rnd() > 0.004) continue;
+      if (!p || n.gold < spend(state, 400, n.id) || n.tiles < 150 || colonizing.has(n.id) || rnd() > 0.004) continue;
       const site = (rnd() < 0.5 ? findPortSite(world, state, p, n) : null) || findColonySite(world, state, p);
       if (!site) continue;
-      n.gold -= 200;
+      n.gold -= spend(state, 200, n.id);
       ships.push(makeShip(state, { kind: 'war', nation: n.id, x: site.from.x, y: site.from.y, home: site.from, path: site.path, i: 0, mission: { target: site.target } }));
       logEvent(state, site.port ? `${n.name} sends builders to found a new port city` : `${n.name} sends a fleet with settlers toward unclaimed land`);
     }
@@ -486,10 +513,10 @@ function stepShips(world, state) {
       const [a, b] = pairIds(key), sea = state.seaWars.has(key);
       for (const [x, y] of [[a, b], [b, a]]) {
         const nx = nations[x], p = ports.get(x);
-        if (!p || nx.gold < 200 || nx.tiles < 100 || nations[y].tiles === 0 || invading.has(x + '>' + y) || rnd() > (sea ? 0.03 : 0.004)) continue;
+        if (!p || nx.gold < spend(state, 200, x) || nx.tiles < 100 || nations[y].tiles === 0 || invading.has(x + '>' + y) || rnd() > (sea ? 0.03 : 0.004)) continue;
         const site = findLandingSite(world, state, p, y);
         if (!site) continue;
-        nx.gold -= 150;
+        nx.gold -= spend(state, 150, x);
         invading.add(x + '>' + y);
         ships.push(makeShip(state, { kind: 'war', nation: x, x: site.from.x, y: site.from.y, home: site.from, path: site.path, i: 0, invasion: { target: site.target, enemy: y } }));
         logEvent(state, `${nx.name} sends an invasion fleet toward ${nations[y].name}`);
@@ -545,7 +572,7 @@ function stepShips(world, state) {
       l.dead = true;
       // the visual battle (many ships, cannon fire, a sinking) is just decoration for this result
       pushEffect(state, (a.x + b.x) / 2 + 0.5, (a.y + b.y) / 2 + 0.5, 'naval', { win: w.nation, lose: l.nation, nw: clamp(2 + (warCount.get(w.nation) || 0), 3, 12), nl: clamp(2 + (warCount.get(l.nation) || 0), 3, 12), lkind: l.kind });
-      nations[w.nation].gold += l.kind === 'trade' ? 80 : 150;
+      nations[w.nation].gold += (l.kind === 'trade' ? 80 : 150);
       logEvent(state, `Naval battle: ${nations[w.nation].name} sinks a ${nations[l.nation].name} ${l.kind === 'trade' ? 'merchant' : 'war'} ship${l.mission ? ' carrying settlers' : l.invasion ? ' carrying an army' : ''}`);
       break;
     }
