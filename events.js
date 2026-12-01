@@ -119,6 +119,13 @@ function mergeNations(state, a, b, forceBig) {
   for (let i = 0; i < owner.length; i++) if (owner[i] === small.id) owner[i] = big.id;
   big.gold += Math.max(0, small.gold);
   big.pop += small.pop;
+  for (const sh of state.ships) { // the fallen nation's whole fleet now belongs to the winner
+    if (sh.nation === small.id) sh.nation = big.id;
+    if (sh.partner === small.id) sh.partner = big.id;
+    if (sh.invasion && sh.invasion.enemy === small.id) sh.invasion.enemy = big.id;
+    if (sh.invasion && sh.invasion.enemy === sh.nation) sh.invasion = null;
+  }
+  state.ships = state.ships.filter(sh => !(sh.kind === 'trade' && sh.partner === sh.nation)); // no trading with yourself
   small.tiles = 0; small.dead = true;
   dropRelations(state, small.id);
   logEvent(state, `${small.name} merges into ${big.name}`);
@@ -165,11 +172,30 @@ function updateFlagSpots(state) {
 // What a war costs a nation every year: a fixed amount plus upkeep that grows with its army
 const warCost = (n) => 60 + n.army * 0.006;
 
+// Price level: everything that costs gold is scaled by how much gold exists in the world (average treasury)
+// and how rich the nations involved are. When the world is flush, prices rise; poor nations pay little.
+const BASE_GOLD = 50000; // an average treasury of this size means a price level of 1
+function worldAvgGold(state) {
+  if (state.avgYear !== state.year) {
+    const live = state.nations.filter(n => n.tiles > 0);
+    state.avgYearV = live.reduce((a, n) => a + Math.max(0, n.gold), 0) / Math.max(1, live.length);
+    state.avgYear = state.year;
+  }
+  return state.avgYearV;
+}
+function priceLevel(state, ...ids) {
+  const world = Math.max(0.02, worldAvgGold(state) / BASE_GOLD);
+  const mine = ids.length ? Math.max(0.02, ids.reduce((a, id) => a + Math.max(0, state.nations[id].gold), 0) / ids.length / BASE_GOLD) : world;
+  return clamp(Math.sqrt(world * mine), 0.2, 12); // both the world's money and the parties' own wealth push prices up
+}
+const spend = (state, base, ...ids) => base * priceLevel(state, ...ids);
+
 // Border land is bought and sold for gold between nations that are not at war (people keep their faith)
 function landDeal(world, state, buyer, seller, list) {
   const { owner, size } = state, rnd = Math.random;
   const cap = seller.capital.y * size + seller.capital.x;
-  const maxTiles = Math.min(8 + Math.floor(rnd() * 33), Math.floor(seller.tiles * 0.15), Math.floor((buyer.gold - 500) / 60));
+  const px = priceLevel(state, buyer.id, seller.id); // price level for this deal
+  const maxTiles = Math.min(8 + Math.floor(rnd() * 33), Math.floor(seller.tiles * 0.15), Math.floor((buyer.gold - 500 * px) / (60 * px)));
   if (maxTiles < 8) return;
   const cityAt = new Set(state.cities.map(c => c.y * size + c.x));
   const heap = new MinHeap(), seen = new Set(), taken = [];
@@ -178,8 +204,8 @@ function landDeal(world, state, buyer, seller, list) {
   while (heap.size && taken.length < maxTiles) {
     const i = heap.pop();
     if (owner[i] !== seller.id || i === cap) continue;
-    const value = 30 + RES_VALUE[world.res[i]] * 20 + (cityAt.has(i) ? 300 : 0); // resources and towns raise the price
-    if (price + value > buyer.gold - 500) break;
+    const value = (30 + RES_VALUE[world.res[i]] * 20 + (cityAt.has(i) ? 300 : 0)) * px; // resources and towns raise the price
+    if (price + value > buyer.gold - 500 * px) break;
     price += value; taken.push(i);
     const x = i % size, y = (i / size) | 0;
     for (const [dx, dy] of DIRS) {
@@ -201,7 +227,7 @@ function makeColony(world, state, weak, lord, list, key) {
   const { owner, size, nations } = state, rnd = Math.random;
   const w = nations[weak], l = nations[lord];
   let terms;
-  if (w.gold > 600 && rnd() < 0.5) {
+  if (w.gold > spend(state, 600, weak, lord) && rnd() < 0.5) {
     const pay = Math.round(w.gold * 0.7);
     w.gold -= pay; l.gold += pay;
     terms = `pays ${pay.toLocaleString()} gold`;
@@ -291,7 +317,7 @@ function stepEvents(world, state) {
     const [att, def] = holy ? (na.religion === cr.faith ? [na, nb] : [nb, na]) : (rnd() < 0.5 ? [na, nb] : [nb, na]);
     state.wars.add(key);
     state.trades.delete(key);
-    att.gold -= 200 + Math.max(0, att.gold) * 0.05; // mobilization costs money
+    att.gold -= spend(state, 200, att.id) + Math.max(0, att.gold) * 0.05; // mobilization costs money
     if (holy) state.holy.add(key);
     logEvent(state, holy ? `${att.name} wages holy war on ${def.name}`
       : `${att.name} declares war on ${def.name}` + (na.religion !== nb.religion ? ' (religious conflict)' : ' (border dispute)'));
@@ -302,7 +328,7 @@ function stepEvents(world, state) {
   const portsOf = (id) => state.cities.filter(c => c.dock && owner[c.y * size + c.x] === id);
   for (let k = 0; k < 3 && liveNow.length > 1; k++) {
     const x = liveNow[Math.floor(rnd() * liveNow.length)], y = liveNow[Math.floor(rnd() * liveNow.length)];
-    if (x === y || x.gold < 300) continue;
+    if (x === y || x.gold < spend(state, 300, x.id)) continue;
     const key = pairKey(x.id, y.id), vl = state.vassals;
     if (edges.has(key) || state.wars.has(key) || state.alliances.has(key) || vl.get(x.id)?.lord === y.id || vl.get(y.id)?.lord === x.id) continue;
     const px = portsOf(x.id), py = portsOf(y.id);
@@ -317,7 +343,7 @@ function stepEvents(world, state) {
     const att = holy && y.religion === cr.faith ? y : x, def = att === x ? y : x;
     state.wars.add(key); state.seaWars.set(key, state.year); state.trades.delete(key);
     if (holy) state.holy.add(key);
-    att.gold -= 200 + Math.max(0, att.gold) * 0.05;
+    att.gold -= spend(state, 200, att.id) + Math.max(0, att.gold) * 0.05;
     logEvent(state, `${att.name} declares war on ${def.name} across the sea`);
   }
 
@@ -326,7 +352,7 @@ function stepEvents(world, state) {
     const [a, b] = pairIds(key), na = nations[a], nb = nations[b];
     const list = edges.get(key);
     const holyWar = state.holy.has(key) && !!state.crusade;
-    if (!list && state.seaWars.has(key) && na.tiles && nb.tiles && rnd() >= 0.006) { na.gold -= warCost(na) * 0.5; nb.gold -= warCost(nb) * 0.5; continue; } // sea war: waiting for a fleet to land (still costs money)
+    if (!list && state.seaWars.has(key) && na.tiles && nb.tiles && rnd() >= 0.006) { na.gold -= spend(state, warCost(na), a) * 0.5; nb.gold -= spend(state, warCost(nb), b) * 0.5; continue; } // sea war: waiting for a fleet to land (still costs money)
     if (!list || na.tiles === 0 || nb.tiles === 0 || rnd() < (holyWar ? 0.002 : 0.008) + (na.gold < 0 || nb.gold < 0 ? 0.02 : 0)) { // a broke nation wants peace
       state.wars.delete(key); state.holy.delete(key); state.seaWars.delete(key);
       if (na.tiles && nb.tiles) logEvent(state, `${na.name} and ${nb.name} make peace`);
@@ -349,7 +375,7 @@ function stepEvents(world, state) {
       if (rnd() < pa) { if (held(ib)) continue; owner[ib] = a; warFlash(state, ib); if (rnd() < (crus(na) ? 0.9 : 0.5)) religion[ib] = religion[ia]; } // forced conversion
       else { if (held(ia)) continue; owner[ia] = b; warFlash(state, ia); if (rnd() < (crus(nb) ? 0.9 : 0.5)) religion[ia] = religion[ib]; }
     }
-    na.gold -= warCost(na); nb.gold -= warCost(nb);
+    na.gold -= spend(state, warCost(na), a); nb.gold -= spend(state, warCost(nb), b);
     na.pop *= 0.996; nb.pop *= 0.996; // war deaths // war is expensive
   }
 
@@ -403,8 +429,8 @@ function stepEvents(world, state) {
     const [a, b] = pairIds(key), na = nations[a], nb = nations[b];
     if (state.vassals.has(a) || state.vassals.has(b) || list.length < 6) continue;
     const [buyer, seller] = na.gold >= nb.gold ? [na, nb] : [nb, na];
-    if (buyer.gold < 2000) continue;
-    const p = 0.0012 * (seller.gold < 500 ? 4 : 1) * (state.alliances.has(key) ? 2 : 1) * (state.trades.has(key) ? 1.5 : 1); // a poor seller is keener
+    if (buyer.gold < spend(state, 2000, buyer.id, seller.id)) continue;
+    const p = 0.0012 * (seller.gold < spend(state, 500, buyer.id, seller.id) ? 4 : 1) * (state.alliances.has(key) ? 2 : 1) * (state.trades.has(key) ? 1.5 : 1); // a poor seller is keener
     if (rnd() >= p) continue;
     landDeal(world, state, buyer, seller, list);
     break; // at most one deal per year
@@ -418,11 +444,12 @@ function stepEvents(world, state) {
 
   // Revolution: big nations that are broke or at war can split
   for (const n of nations) {
-    if (n.tiles < 1000 || nations.length >= MAX_NATIONS) continue;
+    if (n.tiles < 800 || liveNow.length >= MAX_NATIONS || nations.length >= 120) continue;
     const reign = n.id === state.topId ? state.year - state.topSince : 0;
-    const dom = reign > 40 ? Math.min(0.02, (reign - 40) / 10 * 0.0003) : 0;
-    const p = 0.0004 + (n.gold < 0 ? 0.01 : 0) + (atWar(state, n.id) ? 0.001 : 0) + dom;
-    if (rnd() < p) { revolt(world, state, n, dom > 0.0004 && dom > p / 2 ? 'the empire is too big to hold together' : n.gold < 0 ? 'bankruptcy' : ''); break; }
+    const dom = reign > 20 ? Math.min(0.03, (reign - 20) / 10 * 0.0005) : 0;
+    const big = Math.min(3, (n.tiles - 800) / 2000) * 0.0012; // the bigger, the harder to govern
+    const p = 0.0008 + big + (n.gold < 0 ? 0.01 : 0) + (atWar(state, n.id) ? 0.001 : 0) + dom;
+    if (rnd() < p) { revolt(world, state, n, dom > 0.0008 && dom > p / 2 ? 'the empire is too big to hold together' : big > p / 2 ? 'too large to govern' : n.gold < 0 ? 'bankruptcy' : ''); break; }
   }
 
   // Plague
@@ -435,7 +462,7 @@ function stepEvents(world, state) {
     const vn = nations[vid], ln = nations[v.lord];
     if (vn.tiles === 0 || ln.tiles === 0) { state.vassals.delete(vid); continue; }
     const main = RES_NAMES.indexOf(vn.industry);
-    const tribute = Math.max(0, (vn.income || 0) * 0.2 + (main > 0 ? vn.res[main] * RES_VALUE[main] * 0.03 : 0)); // gold plus its main resource
+    const tribute = Math.max(0, (vn.income || 0) * 0.2 + (main > 0 ? vn.res[main] * RES_VALUE[main] * 0.03 : 0)) * priceLevel(state, vid, v.lord); // gold plus its main resource, at today's prices
     vn.gold -= tribute; ln.gold += tribute; v.rate = tribute;
     const pFree = 0.0006 + (atWar(state, v.lord) ? 0.002 : 0) + (vn.army > ln.army ? 0.004 : 0) + (vn.gold < 0 ? 0.003 : 0);
     if (rnd() < pFree) {
