@@ -25,6 +25,7 @@ const atWar = (state, id) => [...state.wars].some(k => pairIds(k).includes(id));
 function support(state, id) {
   let s = state.nations[id].army;
   for (const a of alliesOf(state, id)) s += state.nations[a].army * 0.5;
+  for (const [v, o] of state.vassals) if (o.lord === id) s += state.nations[v].army * 0.5; // colonies send troops
   return Math.max(1, s);
 }
 
@@ -33,6 +34,9 @@ function dropRelations(state, id) {
   for (const key of [...state.wars]) if (pairIds(key).includes(id)) state.wars.delete(key);
   for (const key of [...state.trades]) if (pairIds(key).includes(id)) state.trades.delete(key);
   for (const key of [...state.holy]) if (pairIds(key).includes(id)) state.holy.delete(key);
+  for (const key of [...state.seaWars.keys()]) if (pairIds(key).includes(id)) state.seaWars.delete(key);
+  state.vassals.delete(id); // a fallen nation is no longer a colony, and its colonies go free
+  for (const [v, o] of [...state.vassals]) if (o.lord === id) state.vassals.delete(v);
 }
 
 // Find every border between two different nations
@@ -108,9 +112,10 @@ function revolt(world, state, parent) {
   logEvent(state, `Revolution in ${parent.name}: ${rebel.name} breaks away with ${count} tiles`);
 }
 
-function mergeNations(state, a, b) {
+function mergeNations(state, a, b, forceBig) {
   const { nations, owner } = state;
-  const [big, small] = nations[a].tiles >= nations[b].tiles ? [nations[a], nations[b]] : [nations[b], nations[a]];
+  const [big, small] = forceBig === a ? [nations[a], nations[b]] : forceBig === b ? [nations[b], nations[a]]
+    : nations[a].tiles >= nations[b].tiles ? [nations[a], nations[b]] : [nations[b], nations[a]];
   for (let i = 0; i < owner.length; i++) if (owner[i] === small.id) owner[i] = big.id;
   big.gold += Math.max(0, small.gold);
   big.pop += small.pop;
@@ -155,6 +160,41 @@ function updateFlagSpots(state) {
   nations.forEach((n, i) => { n.spots = ns[i]; });
   const rs = label(religion, religions, 150);
   religions.forEach((r, i) => { r.spots = rs[i]; });
+}
+
+// The losing side surrenders: it becomes a colony of the winner, pays a big sum or hands over land along the
+// front, and keeps paying tribute every year afterwards (see stepEvents). The war ends.
+function makeColony(world, state, weak, lord, list, key) {
+  const { owner, size, nations } = state, rnd = Math.random;
+  const w = nations[weak], l = nations[lord];
+  let terms;
+  if (w.gold > 600 && rnd() < 0.5) {
+    const pay = Math.round(w.gold * 0.7);
+    w.gold -= pay; l.gold += pay;
+    terms = `pays ${pay.toLocaleString()} gold`;
+  } else {
+    const want = Math.max(10, Math.floor(w.tiles * (0.1 + rnd() * 0.15)));
+    const heap = new MinHeap(), seen = new Set();
+    for (const [ia, ib] of list) { const t = weak < lord ? ia : ib; if (!seen.has(t)) { seen.add(t); heap.push(rnd(), t); } }
+    let count = 0;
+    while (heap.size && count < want) {
+      const i = heap.pop();
+      if (owner[i] !== weak) continue;
+      owner[i] = lord; count++;
+      const x = i % size, y = (i / size) | 0;
+      for (const [dx, dy] of DIRS) {
+        const nx = x + dx, ny = y + dy;
+        if (nx < 0 || ny < 0 || nx >= size || ny >= size) continue;
+        const j = ny * size + nx;
+        if (!seen.has(j) && owner[j] === weak) { seen.add(j); heap.push(rnd(), j); }
+      }
+    }
+    terms = `cedes ${count} tiles`;
+  }
+  state.vassals.set(weak, { lord, since: state.year, rate: 0 });
+  for (const set of [state.wars, state.holy, state.trades]) set.delete(key);
+  state.seaWars.delete(key); state.alliances.delete(key);
+  logEvent(state, `${w.name} surrenders to ${l.name} and becomes its colony (${terms}); it must keep paying tribute`);
 }
 
 function stepEvents(world, state) {
@@ -207,10 +247,12 @@ function stepEvents(world, state) {
   for (const [key, list] of edges) {
     if (state.wars.has(key) || state.alliances.has(key)) continue;
     const [a, b] = pairIds(key), na = nations[a], nb = nations[b];
+    if (state.vassals.get(a)?.lord === b || state.vassals.get(b)?.lord === a) continue; // lord and colony do not fight
     const cr = state.crusade;
     const holy = !!cr && (na.religion === cr.faith) !== (nb.religion === cr.faith);
     let p = 0.0025 * (na.religion !== nb.religion ? 2.5 : 0.6) * (state.trades.has(key) ? 0.4 : 1);
     if (list.length < 8) p *= 0.3;
+    if (state.vassals.has(a) || state.vassals.has(b)) p *= 0.15;
     if (holy) p = 0.05; // crusaders attack every neighbor of another faith
     if (rnd() >= p) continue;
     const [att, def] = holy ? (na.religion === cr.faith ? [na, nb] : [nb, na]) : (rnd() < 0.5 ? [na, nb] : [nb, na]);
@@ -221,18 +263,51 @@ function stepEvents(world, state) {
       : `${att.name} declares war on ${def.name}` + (na.religion !== nb.religion ? ' (religious conflict)' : ' (border dispute)'));
   }
 
+  // Wars across the sea: nations with ports on the same sea can fight without a shared border
+  const liveNow = nations.filter(n => n.tiles > 0);
+  const portsOf = (id) => state.cities.filter(c => c.dock && owner[c.y * size + c.x] === id);
+  for (let k = 0; k < 3 && liveNow.length > 1; k++) {
+    const x = liveNow[Math.floor(rnd() * liveNow.length)], y = liveNow[Math.floor(rnd() * liveNow.length)];
+    if (x === y || x.gold < 300) continue;
+    const key = pairKey(x.id, y.id), vl = state.vassals;
+    if (edges.has(key) || state.wars.has(key) || state.alliances.has(key) || vl.get(x.id)?.lord === y.id || vl.get(y.id)?.lord === x.id) continue;
+    const px = portsOf(x.id), py = portsOf(y.id);
+    if (!px.length || !py.length) continue;
+    const seas = new Set(py.map(c => world.waterComp[c.dock.y * size + c.dock.x]));
+    if (!px.some(c => seas.has(world.waterComp[c.dock.y * size + c.dock.x]))) continue;
+    const cr = state.crusade, holy = !!cr && (x.religion === cr.faith) !== (y.religion === cr.faith);
+    let p = 0.01 * (x.religion !== y.religion ? 2.5 : 0.5) * (state.trades.has(key) ? 0.4 : 1);
+    if (vl.has(x.id)) p *= 0.15;
+    if (holy) p = 0.08;
+    if (rnd() >= p) continue;
+    const att = holy && y.religion === cr.faith ? y : x, def = att === x ? y : x;
+    state.wars.add(key); state.seaWars.set(key, state.year); state.trades.delete(key);
+    if (holy) state.holy.add(key);
+    logEvent(state, `${att.name} declares war on ${def.name} across the sea`);
+  }
+
   // Fighting: border tiles flip toward the stronger side
   for (const key of [...state.wars]) {
     const [a, b] = pairIds(key), na = nations[a], nb = nations[b];
     const list = edges.get(key);
     const holyWar = state.holy.has(key) && !!state.crusade;
+    if (!list && state.seaWars.has(key) && na.tiles && nb.tiles && rnd() >= 0.006) continue; // sea war: waiting for a fleet to land
     if (!list || na.tiles === 0 || nb.tiles === 0 || rnd() < (holyWar ? 0.002 : 0.008)) {
-      state.wars.delete(key); state.holy.delete(key);
+      state.wars.delete(key); state.holy.delete(key); state.seaWars.delete(key);
       if (na.tiles && nb.tiles) logEvent(state, `${na.name} and ${nb.name} make peace`);
       continue;
     }
     const crus = (n) => holyWar && n.religion === state.crusade.faith; // crusaders fight harder
     const sa = support(state, a) * (crus(na) ? 1.25 : 1), sb = support(state, b) * (crus(nb) ? 1.25 : 1), pa = sa / (sa + sb);
+    // A nation that is clearly losing may surrender and become a colony of the winner
+    const weak = pa < 0.35 ? a : pa > 0.65 ? b : -1;
+    if (weak >= 0) {
+      const lordId = weak === a ? b : a, wShare = weak === a ? pa : 1 - pa;
+      if (!state.vassals.has(weak) && !state.vassals.has(lordId) && nations[weak].tiles >= 20 && rnd() < 0.012 * (0.35 - wShare) / 0.35) {
+        makeColony(world, state, weak, lordId, list, key);
+        continue;
+      }
+    }
     for (const [ia, ib] of list) {
       if (rnd() > 0.08) continue;
       if (rnd() < pa) { owner[ib] = a; warFlash(state, ib); if (rnd() < (crus(na) ? 0.9 : 0.5)) religion[ib] = religion[ia]; } // forced conversion
@@ -248,6 +323,7 @@ function stepEvents(world, state) {
   for (const [key] of edges) {
     if (state.wars.has(key) || state.alliances.has(key)) continue;
     const [a, b] = pairIds(key);
+    if (state.vassals.get(a)?.lord === b || state.vassals.get(b)?.lord === a) continue;
     let p = 0.003 * (nations[a].religion === nations[b].religion ? 8 : 0.3) * (state.trades.has(key) ? 2 : 1);
     if (rnd() < p) { state.alliances.set(key, state.year); logEvent(state, `${nations[a].name} and ${nations[b].name} form an alliance`); }
   }
@@ -265,7 +341,7 @@ function stepEvents(world, state) {
     const x = liveList[Math.floor(rnd() * liveList.length)], y = liveList[Math.floor(rnd() * liveList.length)];
     if (x === y || x.religion !== y.religion) continue;
     const key = pairKey(x.id, y.id);
-    if (state.wars.has(key) || state.alliances.has(key) || rnd() >= 0.03) continue;
+    if (state.wars.has(key) || state.alliances.has(key) || state.vassals.get(x.id)?.lord === y.id || state.vassals.get(y.id)?.lord === x.id || rnd() >= 0.03) continue;
     state.alliances.set(key, state.year);
     logEvent(state, `${x.name} and ${y.name} ally as followers of the ${religions[x.religion].name}`);
   }
@@ -295,6 +371,25 @@ function stepEvents(world, state) {
   // Plague
   for (const n of nations) {
     if (n.tiles > 0 && rnd() < 0.0006) { n.pop *= 0.8; logEvent(state, `Plague strikes ${n.name}`); }
+  }
+
+  // Colonies pay tribute to their overlord every year; they may break free, or be annexed after a long time
+  for (const [vid, v] of [...state.vassals]) {
+    const vn = nations[vid], ln = nations[v.lord];
+    if (vn.tiles === 0 || ln.tiles === 0) { state.vassals.delete(vid); continue; }
+    const main = RES_NAMES.indexOf(vn.industry);
+    const tribute = Math.max(0, (vn.income || 0) * 0.2 + (main > 0 ? vn.res[main] * RES_VALUE[main] * 0.03 : 0)); // gold plus its main resource
+    vn.gold -= tribute; ln.gold += tribute; v.rate = tribute;
+    const pFree = 0.0006 + (atWar(state, v.lord) ? 0.002 : 0) + (vn.army > ln.army ? 0.004 : 0) + (vn.gold < 0 ? 0.003 : 0);
+    if (rnd() < pFree) {
+      state.vassals.delete(vid);
+      logEvent(state, `${vn.name} breaks free from ${ln.name}`);
+      if (rnd() < 0.3) state.wars.add(pairKey(vid, v.lord)); // war of independence
+    } else if (state.year - v.since >= 150 && rnd() < 0.0015) {
+      logEvent(state, `${ln.name} annexes its colony ${vn.name}`);
+      mergeNations(state, v.lord, vid, v.lord);
+      break;
+    }
   }
 
   // Merger: long-time allies of the same faith can unite
