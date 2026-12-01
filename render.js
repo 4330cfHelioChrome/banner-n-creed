@@ -128,6 +128,9 @@ function drawRivers() {
   }
 }
 
+// Gold border between an overlord and its colony
+const vassalPair = (a, b) => a >= 0 && b >= 0 && (state.vassals.get(a)?.lord === b || state.vassals.get(b)?.lord === a);
+
 // ---------- the main draw ----------
 function draw() {
   const W = canvas.width, H = canvas.height, s = cam.scale, size = world.size, now = performance.now();
@@ -160,11 +163,11 @@ function draw() {
       const o = state.owner[i];
       if (x + step < size) {
         const or = state.owner[at(x + step + half, y + half)];
-        if (or !== o && (o >= 0 || or >= 0)) { const w = o >= 0 && or >= 0 && state.wars.has(pairKey(o, or)); ctx.fillStyle = w ? '#ff2a2a' : '#111'; ctx.fillRect(px + bs - bt, py, bt, bs); }
+        if (or !== o && (o >= 0 || or >= 0)) { const w = o >= 0 && or >= 0 && state.wars.has(pairKey(o, or)); ctx.fillStyle = w ? '#ff2a2a' : vassalPair(o, or) ? '#e0b43c' : '#111'; ctx.fillRect(px + bs - bt, py, bt, bs); }
       }
       if (y + step < size) {
         const ob = state.owner[at(x + half, y + step + half)];
-        if (ob !== o && (o >= 0 || ob >= 0)) { const w = o >= 0 && ob >= 0 && state.wars.has(pairKey(o, ob)); ctx.fillStyle = w ? '#ff2a2a' : '#111'; ctx.fillRect(px, py + bs - bt, bs, bt); }
+        if (ob !== o && (o >= 0 || ob >= 0)) { const w = o >= 0 && ob >= 0 && state.wars.has(pairKey(o, ob)); ctx.fillStyle = w ? '#ff2a2a' : vassalPair(o, ob) ? '#e0b43c' : '#111'; ctx.fillRect(px, py + bs - bt, bs, bt); }
       }
     }
   }
@@ -416,7 +419,7 @@ function drawShips(lod, now) {
     if (lod < 3) {
       if (trade) { ctx.fillStyle = col; ctx.fillRect(px - 2, py - 2, 4, 4); ctx.fillStyle = '#fff'; ctx.fillRect(px - 1, py - 1, 2, 2); }
       else {
-        if (sh.mission) { ctx.fillStyle = '#fff'; ctx.fillRect(px - 4, py - 4, 9, 9); } // carrying settlers
+        if (sh.mission || sh.invasion) { ctx.fillStyle = sh.invasion ? '#ff4a4a' : '#fff'; ctx.fillRect(px - 4, py - 4, 9, 9); } // carrying settlers (white) or an army (red)
         ctx.fillStyle = '#000'; ctx.fillRect(px - 2, py - 2, 5, 5); ctx.fillStyle = col; ctx.fillRect(px - 1, py - 1, 3, 3);
       }
       continue;
@@ -431,6 +434,7 @@ function drawShips(lod, now) {
     members.sort((a, b) => a.dy - b.dy);
     for (const m of members) shipSprite(m.type, cx + m.dx * s, base + m.dy * s, w * m.sc, col, fine, now, id + m.dx * 10, true);
     if (sh.mission) { ctx.fillStyle = '#ffd9a0'; for (let k = 0; k < 3; k++) ctx.fillRect(cx - w * 0.3 + k * w * 0.25, base - Math.max(2, s * 0.2), Math.max(1.5, s * 0.12), Math.max(2, s * 0.2)); } // settlers on deck
+    if (sh.invasion) { ctx.fillStyle = '#cfd4da'; for (let k = 0; k < 4; k++) ctx.fillRect(cx - w * 0.3 + k * w * 0.2, base - Math.max(2, s * 0.22), Math.max(1.5, s * 0.1), Math.max(2, s * 0.22)); } // soldiers on deck
   }
 }
 
@@ -555,6 +559,13 @@ function drawLabels() {
       ctx.drawImage(g.canvas, px - fw / 2, py - fh - 2, fw, fh);
       ctx.lineWidth = 3; ctx.strokeStyle = '#000'; ctx.strokeText(g.name, px, py + fs);
       ctx.fillStyle = '#fff'; ctx.fillText(g.name, px, py + fs);
+      const lord = viewMode === 'nation' ? state.vassals.get(g.id) : null;
+      if (lord && s >= 1.6) {
+        const txt = 'colony of ' + state.nations[lord.lord].name;
+        ctx.font = '11px sans-serif'; ctx.lineWidth = 3; ctx.strokeStyle = '#000'; ctx.strokeText(txt, px, py + fs + 13);
+        ctx.fillStyle = '#ffd88a'; ctx.fillText(txt, px, py + fs + 13);
+        ctx.font = `bold ${fs}px sans-serif`;
+      }
     }
   }
 }
