@@ -219,3 +219,10 @@ class MinHeap {
     return top;
   }
 }
+
+// Fast integer hash (used for stable per-tile randomness in drawing and city layout)
+function hash(n) {
+  n = Math.imul(n ^ (n >>> 16), 2246822507);
+  n = Math.imul(n ^ (n >>> 13), 3266489909);
+  return (n ^ (n >>> 16)) >>> 0;
+}
