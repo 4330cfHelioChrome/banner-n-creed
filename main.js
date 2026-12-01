@@ -65,7 +65,15 @@ function updateInfo() {
     `<div>Territory: ${n.tiles} tiles</div><div>Population: ${Math.round(n.pop * 100).toLocaleString()} ${popTrend(n)}</div>` +
     `<div>Army: ${n.army.toLocaleString()}</div><div>Treasury: ${Math.round(n.gold).toLocaleString()} gold</div>` +
     `<div>Main industry: ${n.industry}</div><div>Resources: ${top || 'none'}</div>` +
-    cityLine() + rel('Allies', mine(state.alliances.keys())) + rel('At war', mine(state.wars)) + rel('Trade', mine(state.trades));
+    vassalLine() + cityLine() + rel('Allies', mine(state.alliances.keys())) + rel('At war', mine(state.wars)) + rel('Trade', mine(state.trades));
+  function vassalLine() {
+    const v = state.vassals.get(n.id);
+    const subjects = [...state.vassals].filter(([, o]) => o.lord === n.id).map(([vid]) => state.nations[vid].name);
+    let out = '';
+    if (v) out += `<div>Colony of ${state.nations[v.lord].name} since year ${v.since}, pays about ${Math.round(v.rate || 0).toLocaleString()} gold per year${n.industry && n.industry !== 'None' ? ' (+ ' + n.industry + ')' : ''}</div>`;
+    if (subjects.length) out += `<div>Colonies: ${subjects.join(', ')}</div>`;
+    return out;
+  }
   function cityLine() {
     const mineC = state.cities.filter(c => state.owner[c.y * state.size + c.x] === n.id);
     const top = [...mineC].sort((a, b) => b.pop - a.pop).slice(0, 3).map(c => `${Math.round(c.pop).toLocaleString()} (${c.industry}, ${c.size} tiles)`).join('; ');
