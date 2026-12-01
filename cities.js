@@ -1,5 +1,11 @@
 // Cities (terrain-shaped, sized by population/industry/land), harbors, ships and colony expeditions
 const DIRS8 = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]];
+const WAR_TYPES = ['galleon', 'longship', 'sloop'], TRADE_TYPES = ['cog', 'caravel', 'sloop'];
+function makeShip(state, props) {
+  state.shipId = (state.shipId || 0) + 1;
+  const id = state.shipId;
+  return Object.assign({ id, type: (props.kind === 'trade' ? TRADE_TYPES : WAR_TYPES)[id % 3] }, props);
+}
 const MIN_SEA = 250; // water bodies smaller than this are lakes: no ports, no ships
 const isWater = (world, x, y) => { const t = world.tiles[y][x]; return t === T.DEEP || t === T.SHALLOW; };
 
@@ -73,7 +79,7 @@ function buildFootprint(world, x, y, maxTiles) {
   const size = world.size, noise = makeNoise(world.seed + 7000 + y * 311 + x);
   // each city is stretched along its own random direction, so no two shapes are alike
   const ang = Math.abs(Math.sin(x * 12.9898 + y * 78.233) * 43758.5453) % 1 * Math.PI, ex = 1 + 0.5 * Math.cos(ang), ey = 1 + 0.5 * Math.sin(ang);
-  const heap = new MinHeap(), best = new Map(), done = new Set(), out = [];
+  const heap = new MinHeap(), best = new Map(), done = new Set(), out = [], from = new Map();
   const start = y * size + x;
   heap.push(0, start); best.set(start, 0);
   while (heap.size && out.length < maxTiles) {
@@ -91,21 +97,51 @@ function buildFootprint(world, x, y, maxTiles) {
       if (touchesWater(world, nx, ny)) c *= 0.75;
       c += fbm(noise, nx * 0.2, ny * 0.2, 2) * 1.6;
       const g = key + c;
-      if (!best.has(j) || g < best.get(j)) { best.set(j, g); heap.push(g, j); }
+      if (!best.has(j) || g < best.get(j)) { best.set(j, g); from.set(j, i); heap.push(g, j); }
     }
   }
-  return out;
+  return { tiles: out, parents: out.map(t => (from.has(t) ? from.get(t) : -1)) }; // parents = the road each tile hangs on
+}
+
+// What kind of building stands on footprint tile k
+function pickKind(world, city, k) {
+  const size = world.size, t = city.footprint[k], x = t % size, y = (t / size) | 0, h = hash(t), n = city.footprint.length;
+  if (k === 0) return 'center';
+  if (k === 1) return 'market';
+  if (k === 2 && n >= 12) return 'church';
+  if (k === 5 && n >= 25) return 'tower';
+  if (city.dock && touchesWater(world, x, y)) return (h & 1) ? 'warehouse' : 'house';
+  if (k > n * 0.78 && n >= 16) return 'farm';
+  if ((h & 15) === 3 && n >= 20) return 'longhouse';
+  if ((h & 31) === 7 && n >= 30) return 'windmill';
+  return 'house';
+}
+
+// Water tiles near the dock where ships can be moored
+function findBerths(world, dock) {
+  if (!dock) return [];
+  const size = world.size, out = [];
+  for (let dy = -3; dy <= 3; dy++)
+    for (let dx = -3; dx <= 3; dx++) {
+      const nx = dock.x + dx, ny = dock.y + dy;
+      if ((dx || dy) && nx >= 0 && ny >= 0 && nx < size && ny < size && isWater(world, nx, ny)) out.push({ x: nx, y: ny, d: dx * dx + dy * dy });
+    }
+  return out.sort((a, b) => a.d - b.d).slice(0, 10);
 }
 
 function addCity(world, state, x, y, level) {
   // Never stack a second city on top of an existing one
   const dup = state.cities.find(c => Math.hypot(c.x - x, c.y - y) < 10);
   if (dup) { dup.level = Math.max(dup.level, level); return dup; }
+  const fp = buildFootprint(world, x, y, 90);
   const city = {
-    x, y, level, born: state.year, footprint: buildFootprint(world, x, y, 90),
+    x, y, level, born: state.year, footprint: fp.tiles, parents: fp.parents,
     dock: findDock(world, x, y), suit: citySuit(world, x, y), size: level >= 3 ? 10 : 4, pop: 0,
+    ruins: new Map(), damage: 0,
   };
   city.industry = cityIndustry(world, x, y, !!city.dock);
+  city.kinds = city.footprint.map((t, k) => pickKind(world, city, k));
+  city.berths = findBerths(world, city.dock);
   state.cities.push(city);
   return city;
 }
@@ -126,7 +162,7 @@ function updateCities(world, state) {
     if (n.pop === undefined) continue;
     let total = 0;
     for (const c of list) {
-      c.w = (c.level >= 3 ? 2.2 : c.level === 2 ? 1.3 : 1) * (c.dock ? 1.25 : 1) * (0.6 + c.suit / 60) * (IND_FACTOR[c.industry] || 1);
+      c.w = (c.level >= 3 ? 2.2 : c.level === 2 ? 1.3 : 1) * (c.dock ? 1.25 : 1) * (0.6 + c.suit / 60) * (IND_FACTOR[c.industry] || 1) * (1 - 0.6 * (c.damage || 0));
       total += c.w;
     }
     for (const c of list) {
@@ -134,6 +170,11 @@ function updateCities(world, state) {
       const room = Math.round(4 + c.suit * 0.8); // poor land cannot hold a big city
       const want = Math.max(3, Math.min(c.footprint.length, Math.round(Math.sqrt(c.pop / 40)), room));
       c.size += Math.sign(want - c.size); // grows or shrinks one tile at a time
+      if (!c.warYear || state.year - c.warYear > 8) { // war is far away: the town recovers
+        c.damage = Math.max(0, c.damage - 0.05);
+        if (c.ruins.size && Math.random() < 0.5) c.ruins.delete(c.ruins.keys().next().value);
+        if (c.damage === 0) c.devastated = false;
+      }
     }
   }
 }
@@ -304,7 +345,7 @@ function stepShips(world, state) {
       const want = Math.min(6, p.length + 1) + (atWar(state, n.id) ? 2 : 0);
       if ((warCount.get(n.id) || 0) < want && rnd() < 0.03) {
         const c = p[Math.floor(rnd() * p.length)];
-        ships.push({ kind: 'war', nation: n.id, x: c.dock.x, y: c.dock.y, home: c.dock });
+        ships.push(makeShip(state, { kind: 'war', nation: n.id, x: c.dock.x, y: c.dock.y, home: c.dock }));
       }
     }
     // Merchant ships sail between the ports of trading partners
@@ -316,7 +357,7 @@ function stepShips(world, state) {
           const c = pf[Math.floor(rnd() * pf.length)], d = pt[Math.floor(rnd() * pt.length)];
           if (world.waterComp[c.dock.y * size + c.dock.x] !== world.waterComp[d.dock.y * size + d.dock.x]) continue;
           const path = seaPath(world, c.dock, d.dock);
-          if (path) ships.push({ kind: 'trade', nation: from, partner: to, x: c.dock.x, y: c.dock.y, home: c.dock, path, i: 0 });
+          if (path) ships.push(makeShip(state, { kind: 'trade', nation: from, partner: to, x: c.dock.x, y: c.dock.y, home: c.dock, path, i: 0 }));
           break;
         }
       }
@@ -328,7 +369,7 @@ function stepShips(world, state) {
       const site = findColonySite(world, state, p);
       if (!site) continue;
       n.gold -= 200;
-      ships.push({ kind: 'war', nation: n.id, x: site.from.x, y: site.from.y, home: site.from, path: site.path, i: 0, mission: { target: site.target } });
+      ships.push(makeShip(state, { kind: 'war', nation: n.id, x: site.from.x, y: site.from.y, home: site.from, path: site.path, i: 0, mission: { target: site.target } }));
       logEvent(state, `${n.name} sends a fleet with settlers toward unclaimed land`);
     }
   }
@@ -378,6 +419,8 @@ function stepShips(world, state) {
       else if (b.kind === 'trade') aWins = rnd() < 0.85;
       const [w, l] = aWins ? [a, b] : [b, a];
       l.dead = true;
+      // the visual battle (many ships, cannon fire, a sinking) is just decoration for this result
+      pushEffect(state, (a.x + b.x) / 2 + 0.5, (a.y + b.y) / 2 + 0.5, 'naval', { win: w.nation, lose: l.nation, nw: clamp(2 + (warCount.get(w.nation) || 0), 3, 12), nl: clamp(2 + (warCount.get(l.nation) || 0), 3, 12), lkind: l.kind });
       nations[w.nation].gold += l.kind === 'trade' ? 80 : 150;
       logEvent(state, `Naval battle: ${nations[w.nation].name} sinks a ${nations[l.nation].name} ${l.kind === 'trade' ? 'merchant' : 'war'} ship${l.mission ? ' carrying settlers' : ''}`);
       break;
