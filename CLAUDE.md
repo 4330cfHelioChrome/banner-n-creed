@@ -96,6 +96,9 @@ with an error in the console (this already happened once with `clamp`). Grep bef
   A castle city never builds outside its walls: `castleHolds(c, k)` stops growth at the walls (`cs.full`), and in peace the walls are
   replanned bigger (`planCastle(..., extra)`, `planSize`, 15+ years apart, half price, `noGrow` cooldown if there is no room). Castle cities do not merge.
 - Mines: `pickKind` only places a `mine` building within 3 tiles of a mountain/snow tile (`nearMountain`); desert gold ore in `makeResources` likewise.
+- Inland trade: a road between two nations is only active while they have a trade deal and no war (`stepCaravans`), and not while its path crosses land of a nation at
+  war with either end or while a castle at an end is besieged. When a road goes inactive its caravan turns round (`car.returning`) and walks to the nearest end city
+  without trading.
 - Front camps (`stepCamps`, `state.camps`, decoration only): a corps that has reached its sector in a war gets a camp (tents, barracks hut if >= 300 men, fire, flag) and
   one barricade a year on border tiles near it (max 90 barricades, 160 entries); they go 5 years after the corps leaves or the war ends. Drawn by `drawCamps` (LOD 3+).
 - Wall corners and junctions (`orient: 'c'`) have their own model `drawWallCorner` (post + only the arms that exist).
