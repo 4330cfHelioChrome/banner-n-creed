@@ -16,7 +16,7 @@ Plain HTML + JavaScript + Canvas. **No build step, no npm, no libraries.**
 | Seed box + **Generate** | build the world for that seed (a number, or any text). The same seed gives the same map |
 | **Random** | build a world with a random seed |
 | Drag / one finger | pan the map |
-| Mouse wheel / pinch / **Zoom +** **Zoom -** | zoom (up to 200 pixels per tile) |
+| Mouse wheel / two-finger pinch | zoom (up to 200 pixels per tile) |
 | Click or tap | select a nation (and the city under the cursor); details show in the side panel |
 | **Pause** / **Resume** | stop or continue time |
 | **Speed** | 0.25x to 8x. One tick is one year |
@@ -41,7 +41,9 @@ allies, wars, trade partners, colony ties), the list of nations with their flags
 - **Castles:** big, rich inland cities build walls with towers and gates (never cities on a coast or with a harbor). Walls have
   hit points. Roads and trade caravans pass through the gates. Archers on towers and battlements defend, garrisons sally out,
   and attackers bring siege engines (rams, catapults, ballistae) to breach the walls and storm the city. Walls are repaired in
-  peace and rebuilt when destroyed.
+  peace and rebuilt when destroyed. The wall ring follows the terrain and the shape of the city (a closed loop, no mountains
+  inside); north-south stretches use a side-view wall model and east-west stretches a front-view model. Siege engines are
+  expensive, so a corps brings at most three.
 - **Ships:** war ships, merchants and river barges. War ships carry soldiers from their home city, fight timed naval
   battles, and can land armies or carry settlers to found colonies. The number of war ships a nation keeps depends on its
   ports, land and people (1 to 10 in peace, more in war); the whole world holds at most 160 ships.
