@@ -1,0 +1,113 @@
+# Banner & Creed
+
+A spectator medieval simulation in the browser, in the spirit of WorldBox. A random 256x256 map holds nations that
+grow, trade, fight, split and merge on their own. The player watches (zoom, drag, click a nation or city); there is
+no direct control. Plain HTML + JavaScript + Canvas. **No build step, no npm, no libraries.**
+
+## Run it
+- Open `index.html` in a browser (double click works), or serve the folder with any static server.
+- Deploy target is Vercel (static). `index.html` loads Vercel Analytics and Speed Insights from `/_vercel/...`;
+  those files only exist once deployed, so locally they 404 harmlessly.
+- The footer says "Made by 4330chHelioChrome" and links to `https://github.com/4330cfHelioChrome/banner-n-creed`.
+  The name has `ch`, the URL has `cf`. This is exactly what the owner wrote; ask before "fixing" either one.
+
+## Files and load order (order matters: classic `<script>` tags, everything is global)
+| file | what it holds |
+|---|---|
+| `map.js` | seeded noise, `generateMap` (terrain, height, forest density, rivers, resources, water/river components), `MinHeap`, `hash`, `clamp`-style helpers |
+| `nations.js` | nation creation, flags, `createNations`, `updateStats` (sums over cities), `stepNations` (land expansion) |
+| `events.js` | the diplomacy/war year: wars, alliances, trade deals, land deals, colonies (vassals), revolts, mergers, `freeNation`, `newNation`, `updateFlagSpots`, price level |
+| `cities.js` | city creation (`addCity`), footprint shape, building kinds, capitals, `updateCities` (growth, harbor, merging, land absorption), `growCities` |
+| `economy.js` | city goods/prices/income, `exchangeGoods`, roads (`landPath`, `buildRoutes`), caravans, river paths and river trade |
+| `ships.js` | ships (war, merchant, river barge), movement rules, naval battles, colonies/invasions, `relocateShips`, `stepCities` (the yearly city+ship step) |
+| `war.js` | war visuals and frontier damage: effects, armies on the front, forest scorch/fires/regrowth |
+| `render.js` | everything that draws (4 levels of detail), ship/army/effect sprites, labels |
+| `main.js` | state setup, UI, input (mouse + touch), event loop, info panels |
+| `index.html` | page, controls, styles, footer, script tags |
+| `favicon.svg`, `favicon-32.png`, `apple-touch-icon.png`, `logo-512.png` | logo |
+
+Because everything is global, **a duplicate top-level `const`/`function` name in two files breaks the whole game**
+with an error in the console (this already happened once with `clamp`). Grep before adding a name.
+
+## One tick = one year
+`main.js` `tick()` runs, in order: `stepNations` (expansion) → `stepEvents` (diplomacy, war, revolts, stats) →
+`stepCities` (cities, economy, roads, ships) → `draw()`. Speed 0.25x–8x changes ticks per 100 ms (`restartTimer`).
+`animLoop` redraws between ticks for effects and the close-up levels. `state.year` is incremented in `stepNations`.
+
+## Data model (the parts you need most)
+- `world` (static after generation): `size`, `seed`, `tiles[y][x]` (terrain ids `T.*`), `height`, `dens` (forest density),
+  `river`/`riverList`/`riverComp`, `res` (resource per tile, `R.*`), `waterComp`/`waterSize` (seas vs lakes; `MIN_SEA` = 250).
+- `state` (created in `createNations`): `owner` (Int8Array, nation id per tile, -1 = free), `nations[]`, `cities[]`,
+  `ships[]`, `routes[]`, `caravans[]`, `wars`/`trades` (Set of `"a-b"` keys, a<b, use `pairKey`/`pairIds`),
+  `alliances` (Map key → start year), `vassals` (Map colony id → `{lord, since, rate}`), `seaWars`, `warStart`,
+  `landings`, `battles`, `wrecks`, `effects`, `armies`, `loss` (forest damage), `fires`, `holdUntil`, `byNation`
+  (cities by nation, rebuilt every tick), `freeIds`, `usedNames`, `log` (capped at 300 lines).
+- Nation: `id, name, color, flag, gold` (treasury), `capital {x,y}`, `capitalCity`. Derived each `updateStats`:
+  `tiles, pop, army, income, cities, wealth` (**all people/army/income are sums over cities**; no city = no people).
+- City: `x,y,name,footprint[]` (tiles in growth order), `parents[]` (road tree), `size` (tiles built so far), `kinds[]`
+  (building per tile), `pop, army, gold, stock[8], prod[8], income, industry, dock, rdock, berths, capital, ruins, damage`.
+- Ship: `kind` (`war`/`trade`), `type`, `nation`, `x,y`, `home` (dock), `city`, `path/i` (route), `acc` (speed
+  accumulator), `troops`, `mission` (settlers), `invasion`, `battle`, `river`. Render-only fields: `vx, vy, mates`.
+- **Nation ids are slots that get reused.** Dead nations free their id and name (`freeNation`), so any number of nations
+  can come and go while at most `MAX_NATIONS` (24) live at once. Never keep a nation id across ticks without checking
+  that the slot is still the same nation. `owner` is an Int8Array, so ids must stay below 128.
+
+## Rules that are easy to break
+- **Decoration must never change outcomes.** Fleets of escorts, soldiers, explosions, people, fishing boats, trees, wrecks
+  and so on are drawn from simulation results only. The only gameplay effects in `war.js` are frontier town damage.
+  Render code may keep its own state (`sh.vx`, `sh.mates`), but must not feed it back into the simulation.
+- Ships: never faster than one tile per year (speeds 0.8 war / 0.6 merchant / 0.5 river, via `acc`), never on a tile
+  another ship holds (`occ` map in `stepShips`), never teleport; home-port changes follow a real `seaPath`.
+  A war ship loads soldiers from its home city (`TROOPS`), they drown if it sinks. Naval battles are timed
+  engagements (24–40 years, 8–13 vs merchants): the result is fixed when they meet, the loser sinks at the end.
+- War strength on the front is **local** (`localStrength`): only city armies count, soldiers march 1.6 tiles/year,
+  so far-from-city fronts are weak and slow. National strength (`support`) is only used for the surrender check.
+- A city's owner takes the land around the city (`updateCities`) **except during a war**.
+- A city has at most two bridges (also after merging). A city can start inland and build a harbor when it grows to the coast.
+- Land handed over (colony surrender, land deals, landings) is one compact chunk from one border tile, never scattered.
+- Costs scale with the price level (`priceLevel`, `spend`): both the world's average treasury and the nations involved
+  matter. Earnings (trade, plunder) are deliberately **not** scaled, otherwise prices run away. Big treasuries lose 0.4%/year
+  (`updateStats`) so prices settle around 2–4.
+- Religion was removed on purpose. Betting was removed on purpose. Do not bring them back unasked.
+
+## Rendering (render.js)
+Four levels of detail by zoom (`lodOf(s)`, s = pixels per tile): 1 far (<1.6, 4x4 blocks), 2 mid (<6), 3 near (<16: houses,
+trees, roads, ship fleets, soldiers), 4 close-up (≥16: each tile split into 4x4 voxels, detailed buildings, people,
+pixel trees). Max zoom 200. Draw order in `draw()`: terrain → rivers → fires → roads → cities → caravans → ships → wrecks →
+armies → landings → effects → city names → nation flags. Time-based animation uses `performance.now()`.
+One flag per separate piece of a nation's land (`updateFlagSpots`), however small.
+
+## Tuning knobs (search for these)
+- `events.js`: `MAX_NATIONS`, `BASE_GOLD`, revolt formula (`sizeF`, `0.0003`), war cost (`warCost`), land-deal chance `0.0012`.
+- `economy.js`: `TAX` (0.35), demand/price formulas, caravan speed.
+- `ships.js`: `BUILD_COST`, `MAX_SHIPS`, `TROOPS`, speeds, battle length.
+- `cities.js`: city spacing (12/20 tiles), growth `K = room * 2500`, `room = 4 + suit * 0.8`.
+- `war.js`: fire spread `0.06`, regrowth `1.4` per year (about 180 years for a fully burnt forest).
+
+## How to test without a browser
+Simulation files do not touch the DOM (`makeCanvas` returns null without `document`), so they run in Node:
+```js
+const fs = require('fs');
+const src = ['map.js','nations.js','events.js','cities.js','economy.js','ships.js','war.js']
+  .map(f => fs.readFileSync(f, 'utf8')).join('\n');
+eval(src + `
+  const w = generateMap(256, 12345), s = createNations(w); updateFlagSpots(s);
+  for (let i = 0; i < 1500; i++) { stepNations(w, s); stepEvents(w, s); stepCities(w, s); }
+  console.log(s.nations.filter(n => n.tiles > 0).length, 'nations alive');
+`);
+```
+Useful sanity checks: no two ships on one tile, no ship moves more than one tile per tick, every nation with cities has a
+capital it owns, no city has more than two bridges, alive nations ≤ 24, `ms/tick` stays around 10 on a laptop.
+`state.log` keeps only the last 300 lines, so to count events wrap `logEvent` instead of counting log lines.
+
+For visuals, drive the page with Playwright (Chromium) and call the globals from `page.evaluate`
+(`world`, `state`, `cam`, `draw()`, `stepShips(world, state)` ...). Pause with the Pause button, run ticks by hand, set
+`cam.x/y/scale`, then screenshot. Check the console for `pageerror`.
+
+## Working with the owner
+- Chat in Korean, short and plain (no honorifics, no flowery language). Code, identifiers, comments and in-game text in English.
+- The owner is still learning web development: when you set something up or ask a choice, explain what each library,
+  file or step is for, and ask about each step instead of assuming.
+- The owner copies files to GitHub by hand today and is moving to Claude Code. Prefer small, reviewable changes and
+  keep the "no build step" property.
+- Verify changes by running the simulation or the page, not just by reading the code.
