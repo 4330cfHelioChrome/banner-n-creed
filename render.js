@@ -84,15 +84,27 @@ function drawTileFine(x, y, i, px, py, s, base) {
 }
 
 const TREE_ROWS = ['..xx..', '.xxxx.', 'xxxxxx', 'xxxxxx', '.xxxx.', '..tt..', '..tt..'];
+// A pixel tree is painted once into a tiny 6x7 picture and then stamped with one drawImage call (it used to be about 30
+// fillRect calls per tree, which made forests very slow in the close-up). Image smoothing is off while the terrain is drawn.
+const treeSprites = [null, null];
+function treeSprite(dense) {
+  const k = dense ? 1 : 0;
+  if (!treeSprites[k]) {
+    const cv = document.createElement('canvas'); cv.width = 6; cv.height = 7;
+    const c = cv.getContext('2d');
+    for (let r = 0; r < 7; r++)
+      for (let q = 0; q < 6; q++) {
+        const ch = TREE_ROWS[r][q];
+        if (ch === '.') continue;
+        c.fillStyle = ch === 't' ? '#5a3d22' : (r < 2 && q < 3) ? '#4a9a3c' : (r > 2 && q > 2) ? (dense ? '#143a18' : '#1f5a22') : (dense ? '#1f5a22' : '#2f6b2a');
+        c.fillRect(q, r, 1, 1);
+      }
+    treeSprites[k] = cv;
+  }
+  return treeSprites[k];
+}
 function pixelTree(x, y, h, dense) { // h = total height in px
-  const p = h / 7;
-  for (let r = 0; r < 7; r++)
-    for (let c = 0; c < 6; c++) {
-      const ch = TREE_ROWS[r][c];
-      if (ch === '.') continue;
-      ctx.fillStyle = ch === 't' ? '#5a3d22' : (r < 2 && c < 3) ? '#4a9a3c' : (r > 2 && c > 2) ? (dense ? '#143a18' : '#1f5a22') : (dense ? '#1f5a22' : '#2f6b2a');
-      ctx.fillRect(x + c * p, y + r * p, p + 0.5, p + 0.5);
-    }
+  ctx.drawImage(treeSprite(dense), x, y, h * 6 / 7, h);
 }
 
 function drawDetail(t, px, py, s, i, lod) {
@@ -297,6 +309,7 @@ function draw() {
   const y0 = Math.max(0, Math.floor(cam.y - H / 2 / s)), y1 = Math.min(size, Math.ceil(cam.y + H / 2 / s));
   const at = (x, y) => Math.min(size - 1, y) * size + Math.min(size - 1, x);
 
+  ctx.imageSmoothingEnabled = false; // crisp pixel trees and voxels
   if (lod <= 2) drawTerrainCache(); // far and mid views: the whole map is one cached picture, redrawn only when a year passes
   else for (let y = y0 - (y0 % step); y < y1; y += step) {
     for (let x = x0 - (x0 % step); x < x1; x += step) {
@@ -328,7 +341,8 @@ function draw() {
       }
     }
   }
-  drawRivers(); drawFires(lod, now); drawRoutes(lod, now); drawCities(lod, now); drawCaravans(lod, now); drawShips(lod, now); drawWrecks(lod, now); drawArmies(lod, now); drawLandings(lod, now); drawEffects(lod, now); drawCityNames(lod); drawLabels();
+  ctx.imageSmoothingEnabled = true;
+  drawRivers(); drawFires(lod, now); drawRoutes(lod, now); drawCities(lod, now); drawCaravans(lod, now); drawShips(lod, now); drawWrecks(lod, now); drawArmies(lod, now); drawFades(lod, now); drawLandings(lod, now); drawEffects(lod, now); drawCityNames(lod); drawLabels();
 }
 
 // ---------- buildings ----------
@@ -626,7 +640,7 @@ function shipSprite(type, cx, y, w, col, fine, now, seed, moving) {
 // Each ship on the map is shown as a small fleet: the ship itself plus 0-3 escorts of mixed types. The escorts are
 // decoration (the simulation still has one ship). They are not fixed to the leader: each drifts around its slot on
 // its own slow wobble and follows with its own lag, so the group keeps changing shape.
-const FLEET_SLOTS = [[-1.1, 0.5], [1.2, 0.55], [-0.35, -0.9], [0.95, -0.8]];
+const FLEET_SLOTS = [[-2.1, 0.9], [2.3, 1.0], [-0.7, -1.8], [1.9, -1.6]]; // each fleet uses a wide patch of sea
 
 function updateShipVisual(sh, now) {
   const dt = Math.min(250, now - (sh.vt || now)); sh.vt = now;
@@ -677,16 +691,17 @@ function separateShips() {
   const list = [];
   for (const sh of state.ships) {
     if (sh.vx === undefined) continue;
-    list.push({ o: sh, kx: 'vx', ky: 'vy', fixed: !!sh.battle });
-    for (const m of sh.mates) list.push({ o: m, kx: 'px', ky: 'py', fixed: false });
+    list.push({ o: sh, kx: 'vx', ky: 'vy', fixed: !!sh.battle, f: sh });
+    for (const m of sh.mates) list.push({ o: m, kx: 'px', ky: 'py', fixed: false, f: sh });
   }
   for (let i = 0; i < list.length; i++)
     for (let j = i + 1; j < list.length; j++) {
       const a = list[i], b = list[j], dx = b.o[b.kx] - a.o[a.kx], dy = b.o[b.ky] - a.o[a.ky];
-      if (Math.abs(dx) > 1 || Math.abs(dy) > 1) continue;
+      const gap = a.f === b.f ? 1.3 : 3; // ships of one fleet keep 1.3 tiles apart, different fleets keep 3 tiles apart
+      if (Math.abs(dx) > gap || Math.abs(dy) > gap) continue;
       const d = Math.hypot(dx, dy);
-      if (d >= 0.95) continue;
-      const ux = d > 0.001 ? dx / d : 1, uy = d > 0.001 ? dy / d : 0, push = (0.95 - d) * 0.5;
+      if (d >= gap) continue;
+      const ux = d > 0.001 ? dx / d : 1, uy = d > 0.001 ? dy / d : 0, push = (gap - d) * 0.5;
       const wa = a.fixed ? 0 : b.fixed ? 1 : 0.5, wb = 1 - wa;
       a.o[a.kx] -= ux * push * 2 * wa; a.o[a.ky] -= uy * push * 2 * wa;
       b.o[b.kx] += ux * push * 2 * wb; b.o[b.ky] += uy * push * 2 * wb;
@@ -781,12 +796,14 @@ function drawArmies(lod, now) {
     a.vx += (a.x - a.vx) * k; a.vy += (a.y - a.vy) * k;
     const cx0 = (a.vx - cam.x) * s + W / 2, cy0 = (a.vy - cam.y) * s + H / 2;
     if (cx0 < -s * 3 || cy0 < -s * 3 || cx0 > W + s * 3 || cy0 > H + s * 3) continue;
-    const col = state.nations[a.nation].color, fighting = !!a.fight;
+    const col = state.nations[a.nation].color, fighting = !!a.fight, stranded = a.mode === 'stranded';
+    if (stranded) ctx.globalAlpha = 0.55 + 0.25 * Math.sin(now / 400 + a.id); // starving: pale and flickering
     if (lod === 2) {
       const d = Math.max(3, Math.min(s * 1.4, s * 0.5 + Math.sqrt(a.troops) * s * 0.012));
       if (fighting) { ctx.fillStyle = (now / 200) % 1 < 0.5 ? '#ff9a2a' : '#fff2b0'; ctx.fillRect(cx0 - d / 2 - 3, cy0 - d / 2 - 3, d + 6, d + 6); }
       ctx.fillStyle = '#111'; ctx.fillRect(cx0 - d / 2 - 1, cy0 - d / 2 - 1, d + 2, d + 2);
       ctx.fillStyle = col; ctx.fillRect(cx0 - d / 2, cy0 - d / 2, d, d);
+      ctx.globalAlpha = 1;
       continue;
     }
     const len = Math.hypot(a.fx, a.fy) || 1, fx = a.fx / len, fy = a.fy / len, nx = -fy, ny = fx;
@@ -809,6 +826,45 @@ function drawArmies(lod, now) {
       const label = Math.round(a.troops).toString(), ly = cy0 - s * (0.35 + Math.ceil(count / cols) * 0.1) - 4;
       ctx.strokeText(label, cx0, ly); ctx.fillText(label, cx0, ly);
     }
+    ctx.globalAlpha = 1;
+  }
+}
+
+// Troops that leave the map: soldiers walk into their city one by one and vanish at the gate; troops that fell, starved or
+// surrendered fade out where they stood. Render-only (state.fades is never read by the simulation).
+function drawFades(lod, now) {
+  const fades = state.fades;
+  if (!fades || !fades.length || lod < 2) return;
+  const W = canvas.width, H = canvas.height, s = cam.scale;
+  state.fades = fades.filter(f => now - f.t0 < f.dur);
+  for (const f of state.fades) {
+    const t = (now - f.t0) / f.dur, col = state.nations[f.nation] ? state.nations[f.nation].color : '#888';
+    const moving = f.tx !== f.x || f.ty !== f.y;
+    if (lod === 2) {
+      const px = (f.x + (f.tx - f.x) * t - cam.x) * s + W / 2, py = (f.y + (f.ty - f.y) * t - cam.y) * s + H / 2, d = Math.max(3, s * 0.5);
+      if (px < -s || py < -s || px > W + s || py > H + s) continue;
+      ctx.globalAlpha = 1 - t; ctx.fillStyle = col; ctx.fillRect(px - d / 2, py - d / 2, d, d); ctx.globalAlpha = 1;
+      continue;
+    }
+    const fine = lod === 4, count = clamp(Math.round(3 + Math.sqrt(f.troops) * (fine ? 0.5 : 0.3)), 3, fine ? 28 : 16), cols = Math.ceil(Math.sqrt(count * 1.6));
+    const len = Math.hypot(moving ? f.tx - f.x : f.fx, moving ? f.ty - f.y : f.fy) || 1, fx = (moving ? f.tx - f.x : f.fx) / len, fy = (moving ? f.ty - f.y : f.fy) / len, nx = -fy, ny = fx;
+    const h0 = hash(f.id * 977 + f.nation);
+    for (let k = 0; k < count; k++) {
+      const hh = hash(h0 + k), row = Math.floor(k / cols), c2 = k % cols, inRow = Math.min(cols, count - row * cols);
+      const lat = (c2 - (inRow - 1) / 2) * 0.2, depth = -row * 0.2;
+      let a, ox, oy; // each soldier has its own moment to vanish: the front rows go first, the rest follow
+      if (moving) {
+        const delay = (k / count) * 0.45, u = clamp((t - delay * 0.5) / 0.55, 0, 1); // walk toward the gate
+        ox = f.x + (f.tx - f.x) * u; oy = f.y + (f.ty - f.y) * u;
+        a = 1 - clamp((t - 0.3 - delay) / 0.25, 0, 1);
+      } else { ox = f.x; oy = f.y; a = 1 - clamp((t - (hh & 7) / 20) / 0.6, 0, 1); }
+      if (a <= 0) continue;
+      const x = (ox - cam.x) * s + W / 2 + (nx * lat + fx * depth) * s, y = (oy - cam.y) * s + H / 2 + (ny * lat + fy * depth) * s;
+      if (x < -s || y < -s || x > W + s || y > H + s) continue;
+      ctx.globalAlpha = a;
+      drawSoldier(x, y, s, col, fx, fy, fine, false, now, hh);
+    }
+    ctx.globalAlpha = 1;
   }
 }
 
