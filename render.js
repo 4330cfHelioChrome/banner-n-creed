@@ -6,9 +6,7 @@
 //   3 near     houses and roads, varied buildings, trees, harbors with moored ships, ship fleets, soldiers
 //   4 close-up every tile split into 4x4 voxels with ragged edges, detailed buildings and ports, villagers,
 //              pixel-art trees, soldiers fighting, naval battles
-const LOD_NAMES = ['far', 'mid', 'near', 'close-up'];
 const lodOf = (s) => (s < 1.6 ? 1 : s < 6 ? 2 : s < 16 ? 3 : 4);
-let lastLod = 0;
 
 const COLORS = {
   [T.DEEP]: '#1f4e79', [T.SHALLOW]: '#3a7ca5', [T.BEACH]: '#e3d5a1', [T.PLAIN]: '#9cc45f',
@@ -352,7 +350,6 @@ function draw() {
   const W = canvas.width, H = canvas.height, s = cam.scale, size = world.size, now = performance.now();
   ctx.fillStyle = '#0f1316'; ctx.fillRect(0, 0, W, H);
   const lod = lodOf(s), step = lod === 1 ? 4 : s < 3 ? 2 : 1, bs = step * s, half = step >> 1, bt = bs < 5 ? 1 : 2;
-  if (lod !== lastLod) { lastLod = lod; document.getElementById('lod').textContent = `LOD ${lod}/4 (${LOD_NAMES[lod - 1]})`; }
   const x0 = Math.max(0, Math.floor(cam.x - W / 2 / s)), x1 = Math.min(size, Math.ceil(cam.x + W / 2 / s));
   const y0 = Math.max(0, Math.floor(cam.y - H / 2 / s)), y1 = Math.min(size, Math.ceil(cam.y + H / 2 / s));
   const at = (x, y) => Math.min(size - 1, y) * size + Math.min(size - 1, x);
@@ -678,6 +675,40 @@ function drawWallBody(g, px, py, s, fine, h, hpF) {
   if (hpF < 0.3) { ctx.fillStyle = '#4a4540'; ctx.fillRect(px + s * 0.5, py + s * 0.3, s * 0.35, s * 0.3); } // a chunk is gone
 }
 
+// A wall that runs north-south is seen from the side: a narrow stone band with its top face and battlements along its edge.
+// (An east-west wall is seen from the front: a tall face with battlements on top. The two are separate models.)
+function drawWallV(px, py, s, fine, h, hpF, y0, y1) {
+  const x = px + s * 0.28, w = s * 0.44, top = py + s * y0, len = s * (y1 - y0) + 0.5;
+  ctx.fillStyle = STONE; ctx.fillRect(x, top, w, len);
+  ctx.fillStyle = STONE_LIGHT; ctx.fillRect(x, top, w * 0.55, len);                       // the top face of the wall walk
+  ctx.fillStyle = STONE_DARK; ctx.fillRect(x + w * 0.82, top, w * 0.18, len);              // the shaded outer face
+  for (let k = 0; k < 3; k++) if (hpF > 0.6 || ((h >> k) & 1)) { ctx.fillStyle = STONE_LIGHT; ctx.fillRect(x - s * 0.1, py + s * (0.04 + k * 0.33), s * 0.14, s * 0.2); } // battlements along the edge
+  if (fine) { ctx.fillStyle = 'rgba(0,0,0,0.16)'; for (let k = 1; k < 5; k++) ctx.fillRect(x, py + s * k * 0.2, w, Math.max(1, s * 0.015)); }
+  if (hpF < 0.6) { ctx.strokeStyle = '#2b2926'; ctx.lineWidth = Math.max(1, s * 0.035); const y = py + s * (0.2 + (h & 3) * 0.16); ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x + w * 0.5, y + s * 0.07); ctx.lineTo(x + w * 0.3, y + s * 0.16); ctx.lineTo(x + w, y + s * 0.2); ctx.stroke(); }
+  if (hpF < 0.3) { ctx.fillStyle = '#4a4540'; ctx.fillRect(x + w * 0.1, py + s * 0.35, w * 0.8, s * 0.22); }
+}
+
+// One wall piece: by its orientation a front wall (h), a side wall (v) or a corner/junction (c) made of both
+function drawWallPiece(g, px, py, s, fine, h, hpF) {
+  const a = g.arms || {}, hor = a.l || a.r, ver = a.u || a.d;
+  if (g.orient === 'v') { drawWallV(px, py, s, fine, h, hpF, 0, 1); return; }
+  if (g.orient === 'h' || !ver) { drawWallBody(g, px, py, s, fine, h, hpF); return; }
+  if (!hor) { drawWallV(px, py, s, fine, h, hpF, a.u ? 0 : 0.3, a.d ? 1 : 0.8); return; }
+  drawWallBody(g, px, py, s, fine, h, hpF);                                 // corner: the front wall plus the side wall joined to it
+  drawWallV(px, py, s, fine, h, hpF, a.u ? 0 : 0.3, a.d ? 1 : 0.7);
+  ctx.fillStyle = STONE_LIGHT; ctx.fillRect(px + s * 0.28, py + s * 0.22, s * 0.44, s * 0.18);
+}
+
+function drawGateV(g, px, py, s, fine, h, hpF, col, besieged) { // a gate in a north-south wall: the road runs through it from side to side
+  drawWallV(px, py, s, fine, h, hpF, 0, 0.3);
+  drawWallV(px, py, s, fine, h, hpF, 0.72, 1);
+  ctx.fillStyle = '#1d1a17'; ctx.fillRect(px + s * 0.2, py + s * 0.3, s * 0.6, s * 0.42);   // the passage
+  ctx.fillStyle = STONE_LIGHT; ctx.fillRect(px + s * 0.2, py + s * 0.26, s * 0.6, s * 0.08); // lintel
+  if (besieged) { ctx.fillStyle = '#6b4a2b'; ctx.fillRect(px + s * 0.28, py + s * 0.36, s * 0.44, s * 0.32); ctx.fillStyle = '#2b2b2b'; ctx.fillRect(px + s * 0.28, py + s * 0.46, s * 0.44, Math.max(1, s * 0.03)); ctx.fillRect(px + s * 0.28, py + s * 0.58, s * 0.44, Math.max(1, s * 0.03)); }
+  else if (fine) { ctx.fillStyle = '#6a6458'; ctx.fillRect(px + s * 0.2, py + s * 0.68, s * 0.6, s * 0.04); } // the sill
+  ctx.fillStyle = col; ctx.fillRect(px + s * 0.74, py + s * 0.12, s * 0.2, s * 0.14); // banner
+}
+
 function drawTowerSeg(g, px, py, s, fine, now, col, besieged, aim) {
   const h = hash(g.i), hpF = g.hp / g.max;
   ctx.fillStyle = STONE; ctx.fillRect(px + s * 0.08, py - s * 0.35, s * 0.84, s * 1.35);
@@ -695,6 +726,7 @@ function drawTowerSeg(g, px, py, s, fine, now, col, besieged, aim) {
 
 function drawGateSeg(g, px, py, s, fine, now, col, besieged) {
   const h = hash(g.i), hpF = g.hp / g.max;
+  if (g.orient === 'v') { drawGateV(g, px, py, s, fine, h, hpF, col, besieged); return; }
   drawWallBody(g, px, py, s, fine, h, hpF);
   ctx.fillStyle = '#1d1a17'; ctx.fillRect(px + s * 0.26, py + s * 0.55, s * 0.48, s * 0.45); // the archway
   ctx.beginPath(); ctx.arc(px + s * 0.5, py + s * 0.55, s * 0.24, Math.PI, 0); ctx.fill();
@@ -747,8 +779,8 @@ function drawCastles(lod, now) {
       else if (g.type === 'tower') drawTowerSeg(g, px, py, s, fine, now, col, besieged, aim);
       else if (g.type === 'gate') drawGateSeg(g, px, py, s, fine, now, col, besieged);
       else {
-        drawWallBody(g, px, py, s, fine, hash(g.i), g.hp / g.max);
-        if (fine && besieged && (g.i & 3) === 0 && g.hp > 0) drawArcher(px + s * 0.5, py + s * 0.32, s * 0.3, col, aim[0], aim[1]); // archers on the battlements
+        drawWallPiece(g, px, py, s, fine, hash(g.i), g.hp / g.max);
+        if (fine && besieged && (g.i & 3) === 0 && g.hp > 0) drawArcher(px + s * (g.orient === 'v' ? 0.3 : 0.5), py + s * (g.orient === 'v' ? 0.5 : 0.32), s * 0.3, col, aim[0], aim[1]); // archers on the battlements
       }
       if (fine && besieged && g.type !== 'gate' && g.hp > 0 && (g.i % 5) === 0) { // arrows fly at the besiegers
         const t = ((now / 800) + (g.i % 11) / 11) % 1;
@@ -766,7 +798,7 @@ function drawEngines(a, cx0, cy0, fx, fy, s, now, fine) {
   for (const c of state.cities) if (c.castle && Math.hypot(c.x + 0.5 - a.x, c.y + 0.5 - a.y) < c.castle.R + 9) { tx = (c.x + 0.5 - cam.x) * s + canvas.width / 2; ty = (c.y + 0.5 - cam.y) * s + canvas.height / 2; dx = c.x + 0.5 - a.x; dy = c.y + 0.5 - a.y; break; }
   const len = Math.hypot(dx, dy) || 1; dx /= len; dy /= len;
   const nx = -dy, ny = dx, sign = dx >= 0 ? 1 : -1, list = [];
-  for (const t of ['ram', 'cat', 'bal']) for (let k = 0; k < Math.min(3, e[t] || 0); k++) list.push(t);
+  for (const t of ['ram', 'cat', 'bal']) for (let k = 0; k < Math.min(2, e[t] || 0); k++) list.push(t);
   list.forEach((t, k) => {
     const lat = (k - (list.length - 1) / 2) * 0.55, x = cx0 + (nx * lat + dx * 0.95) * s, y = cy0 + (ny * lat + dy * 0.95) * s, u = s * 0.45;
     const ph = ((now / 2600) + (a.id * 7 + k * 3) % 10 / 10) % 1;
@@ -906,10 +938,31 @@ function separateShips() {
     }
 }
 
+// A ship (and each escort) is drawn at the middle of its tile, so the tile under it is floor(position + 0.5). Escorts drift
+// round their slot and get pushed apart, which can put them over land: pull such a ship back toward its leader (or the
+// leader toward the real tile the simulation has it on) until it floats on water again. Render-only.
+function waterAt(sh, x, y) {
+  const ix = Math.floor(x + 0.5), iy = Math.floor(y + 0.5), size = world.size;
+  if (ix < 0 || iy < 0 || ix >= size || iy >= size) return false;
+  return sh.river ? !!world.river[iy * size + ix] : isWater(world, ix, iy);
+}
+function keepFleetsOnWater() {
+  for (const sh of state.ships) {
+    if (sh.vx === undefined) continue;
+    if (!waterAt(sh, sh.vx, sh.vy)) { // the leader: back toward the tile the simulation has it on
+      for (const t of [0.75, 0.5, 0.25, 0]) { const x = sh.x + (sh.vx - sh.x) * t, y = sh.y + (sh.vy - sh.y) * t; if (t === 0 || waterAt(sh, x, y)) { sh.vx = x; sh.vy = y; break; } }
+    }
+    for (const m of sh.mates) {
+      if (waterAt(sh, m.px, m.py)) continue;
+      for (const t of [0.75, 0.5, 0.25, 0.1, 0]) { const x = sh.vx + (m.px - sh.vx) * t, y = sh.vy + (m.py - sh.vy) * t; if (t === 0 || waterAt(sh, x, y)) { m.px = x; m.py = y; break; } }
+    }
+  }
+}
+
 function drawShips(lod, now) {
   const W = canvas.width, H = canvas.height, s = cam.scale;
   for (const sh of state.ships) updateShipVisual(sh, now);
-  if (lod >= 3) separateShips();
+  if (lod >= 3) { separateShips(); keepFleetsOnWater(); }
   for (const sh of state.ships) {
     const px = (sh.vx - cam.x) * s + W / 2, py = (sh.vy - cam.y) * s + H / 2;
     if (px < -s * 4 || py < -s * 4 || px > W + s * 4 || py > H + s * 4) continue;
