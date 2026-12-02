@@ -45,18 +45,17 @@ function castleShape(world, state, c, extra = 0) {
   if (c.x < H + 3 || c.y < H + 3 || c.x >= size - H - 3 || c.y >= size - H - 3) return null;
   let m = new Uint8Array(D * D);
   m[H * D + H] = 1;
+  const core = [H * D + H]; // every house the walls are meant to hold
   for (let k = 0; k < c.size + extra && k < c.footprint.length; k++) {
     if (c.kinds[k] === 'bridge') continue;
     const t = c.footprint[k], x = (t % size) - c.x + H, y = ((t / size) | 0) - c.y + H;
-    if (x >= 0 && y >= 0 && x < D && y < D) m[y * D + x] = 1;
+    if (x >= 0 && y >= 0 && x < D && y < D) { m[y * D + x] = 1; core.push(y * D + x); }
   }
   m = morph(m, D, 1, true);                         // a margin round the houses
   m = morph(morph(m, D, 2, true), D, 2, false);     // closing: no bays
-  for (let y = 0; y < D; y++) for (let x = 0; x < D; x++) { // steep ground is left outside the walls
-    const t = world.tiles[c.y + y - H][c.x + x - H];
-    if ((t === T.MOUNTAIN || t === T.SNOW) && !(x === H && y === H)) m[y * D + x] = 0;
-  }
+  // (walls may stand on mountains too: houses on a mountain must be inside them)
   m = morph(morph(m, D, 1, false), D, 1, true);     // opening: no spikes
+  for (const i of core) m[i] = 1;                    // ...but a house is never left outside
   m = keepCenterAndFill(m, D, H);
   if (!m) return null;
   const region = [];

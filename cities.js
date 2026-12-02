@@ -123,6 +123,18 @@ function buildFootprint(world, x, y, maxTiles) {
   return { tiles: out, parents: out.map(t => (from.has(t) ? from.get(t) : -1)) }; // parents = the road each tile hangs on
 }
 
+// Is there a mountain (or snow peak) within r tiles? Mines only open near mountains.
+function nearMountain(world, x, y, r) {
+  const size = world.size;
+  for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++) {
+    const nx = x + dx, ny = y + dy;
+    if (nx < 0 || ny < 0 || nx >= size || ny >= size) continue;
+    const t = world.tiles[ny][nx];
+    if (t === T.MOUNTAIN || t === T.SNOW) return true;
+  }
+  return false;
+}
+
 const IND_KIND = { Timber: 'sawmill', Fish: 'fishery', Cattle: 'ranch', Iron: 'mine', Gold: 'mine', Spice: 'plantation', Grain: 'farm', Trade: 'warehouse', Crafts: 'smithy' };
 
 // What kind of building stands on footprint tile k
@@ -134,7 +146,7 @@ function pickKind(world, city, k) {
   if (k === 2 && n >= 12) return 'church';
   if (k === 5 && n >= 25) return 'tower';
   const ik = IND_KIND[city.industry]; // the main industry shows in the city: sawmills, mines, ranches...
-  if (ik && k > 3 && k > n * 0.3 && ((h >> 3) & 3) === 0 && (ik !== 'fishery' || touchesWater(world, x, y))) return ik;
+  if (ik && k > 3 && k > n * 0.3 && ((h >> 3) & 3) === 0 && (ik !== 'fishery' || touchesWater(world, x, y)) && (ik !== 'mine' || nearMountain(world, x, y, 3))) return ik;
   if ((city.dock || city.lakeDock) && touchesWater(world, x, y)) return (h & 1) ? 'warehouse' : 'house';
   if (k > n * 0.78 && n >= 16) return 'farm';
   if ((h & 15) === 3 && n >= 20) return 'longhouse';
