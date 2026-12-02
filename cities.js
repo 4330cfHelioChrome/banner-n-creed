@@ -91,11 +91,13 @@ function buildFootprint(world, x, y, maxTiles) {
       const nx = cx + dx, ny = cy + dy;
       if (nx < 0 || ny < 0 || nx >= size || ny >= size) continue;
       const j = ny * size + nx;
-      if (done.has(j) || isWater(world, nx, ny) || world.river[j]) continue;
+      if (done.has(j) || isWater(world, nx, ny)) continue;
+      if (world.river[j] && (world.river[i] || dx && dy)) continue; // a bridge crosses a river straight, one tile at a time
       let c = (FOOT_COST[world.tiles[ny][nx]] || 4) * Math.hypot(dx * ex, dy * ey);
       if (riverNear(world, nx, ny, 1) > 0) c *= 0.6;
       if (touchesWater(world, nx, ny)) c *= 0.75;
       c += fbm(noise, nx * 0.2, ny * 0.2, 2) * 1.6;
+      if (world.river[j]) c += 3.5; // building a bridge is expensive, so only large cities cross a river
       const g = key + c;
       if (!best.has(j) || g < best.get(j)) { best.set(j, g); from.set(j, i); heap.push(g, j); }
     }
@@ -107,6 +109,7 @@ function buildFootprint(world, x, y, maxTiles) {
 function pickKind(world, city, k) {
   const size = world.size, t = city.footprint[k], x = t % size, y = (t / size) | 0, h = hash(t), n = city.footprint.length;
   if (k === 0) return 'center';
+  if (world.river[t]) return 'bridge';
   if (k === 1) return 'market';
   if (k === 2 && n >= 12) return 'church';
   if (k === 5 && n >= 25) return 'tower';
@@ -148,8 +151,47 @@ function addCity(world, state, x, y, level) {
 
 // City population = a share of the nation's people, weighted by rank, harbor, land quality and industry.
 // The built-up area (size, in tiles) follows the population but is limited by the land available.
+// Do the built-up areas of two cities touch?
+function citiesTouch(a, b, size) {
+  const setA = new Set(a.footprint.slice(0, a.size));
+  for (let k = 0; k < b.size; k++) {
+    const t = b.footprint[k], x = t % size, y = (t / size) | 0;
+    if (setA.has(t)) return true;
+    for (const [dx, dy] of DIRS8) {
+      const nx = x + dx, ny = y + dy;
+      if (nx >= 0 && ny >= 0 && nx < size && ny < size && setA.has(ny * size + nx)) return true;
+    }
+  }
+  return false;
+}
+
+// Two touching cities grow together into one metropolis (the bigger one keeps going, with both areas and roads)
+function mergeCityPair(world, state, a, b) {
+  const keep = a.pop >= b.pop ? a : b, gone = keep === a ? b : a, size = world.size;
+  const seen = new Set(keep.footprint.slice(0, keep.size)), fp = keep.footprint.slice(0, keep.size), par = keep.parents.slice(0, keep.size);
+  for (let k = 0; k < gone.size; k++) {
+    const t = gone.footprint[k];
+    if (seen.has(t)) continue;
+    seen.add(t); fp.push(t);
+    par.push(k === 0 ? keep.footprint[0] : gone.parents[k]); // the old center joins the new one by an avenue
+  }
+  keep.footprint = fp; keep.parents = par; keep.size = fp.length; keep.level = 3;
+  keep.merged = (keep.merged || 0) + 1;
+  keep.suit = Math.max(keep.suit, gone.suit);
+  if (!keep.dock && gone.dock) { keep.dock = gone.dock; keep.berths = gone.berths; }
+  else if (keep.dock && gone.berths) for (const b2 of gone.berths) if (keep.berths.length < 14 && !keep.berths.some(q => q.x === b2.x && q.y === b2.y)) keep.berths.push(b2);
+  if (keep.dock) keep.industry = 'Trade';
+  for (const [t, y] of gone.ruins) keep.ruins.set(t, y);
+  keep.damage = Math.max(keep.damage || 0, gone.damage || 0);
+  keep.kinds = keep.footprint.map((t, k) => pickKind(world, keep, k));
+  state.cities.splice(state.cities.indexOf(gone), 1);
+  for (const sh of state.ships) if (sh.city === gone) sh.city = keep;
+  logEvent(state, `${state.nations[state.owner[keep.y * size + keep.x]].name}: two cities grow together into a metropolis`);
+}
+
 function updateCities(world, state) {
   const { nations, owner, cities, size } = state;
+  const centers = new Set(cities.map(c => c.y * size + c.x));
   const byNation = new Map();
   for (const c of cities) {
     const id = owner[c.y * size + c.x];
@@ -167,15 +209,42 @@ function updateCities(world, state) {
     }
     for (const c of list) {
       c.pop = n.pop * 100 * 0.6 * c.w / total; // about 60% of people live in cities
-      const room = Math.round(4 + c.suit * 0.8); // poor land cannot hold a big city
+      const room = Math.round((4 + c.suit * 0.8) * (1 + 0.6 * (c.merged || 0))); // poor land cannot hold a big city
       const want = Math.max(3, Math.min(c.footprint.length, Math.round(Math.sqrt(c.pop / 40)), room));
       c.size += Math.sign(want - c.size); // grows or shrinks one tile at a time
+      // An inland city that has grown to the coast builds a harbor
+      if (!c.dock) {
+        for (let k = 0; k < c.size && !c.dock; k++) {
+          const t = c.footprint[k], d = findDock(world, t % size, (t / size) | 0);
+          if (!d) continue;
+          c.dock = d; c.berths = findBerths(world, d);
+          c.kinds = c.footprint.map((tt, kk) => pickKind(world, c, kk));
+          if (c.size >= 10) logEvent(state, `A city of ${n.name} has grown to the coast and built a harbor`);
+        }
+      }
+      // The nation that owns a city also owns the land around it (a city can sit across a border)
+      for (let k = 1; k < c.size; k++) {
+        const t = c.footprint[k], o = owner[t];
+        if (o === id) continue;
+        if (o >= 0 && (nations[o].capital.y * size + nations[o].capital.x === t || centers.has(t))) continue; // never take another nation's capital or city center
+        owner[t] = id;
+      }
       if (!c.warYear || state.year - c.warYear > 8) { // war is far away: the town recovers
         c.damage = Math.max(0, c.damage - 0.05);
         if (c.ruins.size && Math.random() < 0.5) c.ruins.delete(c.ruins.keys().next().value);
         if (c.damage === 0) c.devastated = false;
       }
     }
+  }
+  // Cities of one nation whose built-up areas meet can grow together into a metropolis
+  for (const [id, list] of byNation) {
+    let merged = false;
+    for (let i = 0; i < list.length && !merged; i++)
+      for (let j = i + 1; j < list.length && !merged; j++) {
+        const a = list[i], b = list[j];
+        if (a.size < 10 || b.size < 10 || Math.hypot(a.x - b.x, a.y - b.y) > 40 || !citiesTouch(a, b, size)) continue;
+        if (Math.random() < 0.3) { mergeCityPair(world, state, a, b); merged = true; }
+      }
   }
 }
 
@@ -312,7 +381,7 @@ function findPortSite(world, state, ports, n) {
 
 // The fleet lands: the nation claims a patch of free land around the landing spot and founds a city
 function settle(world, state, s) {
-  const { owner, religion, size, nations } = state, rnd = Math.random;
+  const { owner, size, nations } = state, rnd = Math.random;
   const n = nations[s.nation], t = s.mission.target;
   s.mission = null;
   s.path = s.path.slice().reverse(); s.i = 0; // then sail home
@@ -334,7 +403,7 @@ function settle(world, state, s) {
   let count = 0;
   while (heap.size && count < want) {
     const i = heap.pop();
-    owner[i] = n.id; religion[i] = n.religion; count++;
+    owner[i] = n.id; count++;
     const x = i % size, y = (i / size) | 0;
     for (const [dx, dy] of DIRS) {
       const nx = x + dx, ny = y + dy;
@@ -377,7 +446,7 @@ function findLandingSite(world, state, ports, enemy) {
 // The army goes ashore: a beachhead of enemy tiles around the landing spot now belongs to us and cannot be
 // thrown back for a while. From here the normal border war goes on (the beachhead is a new front).
 function landArmy(world, state, s) {
-  const { owner, religion, size, nations } = state, rnd = Math.random;
+  const { owner, size, nations } = state, rnd = Math.random;
   const n = nations[s.nation], enemy = s.invasion.enemy;
   let t = s.invasion.target;
   s.invasion = null;
@@ -404,7 +473,7 @@ function landArmy(world, state, s) {
   let count = 0;
   while (heap.size && count < want) {
     const i = heap.pop();
-    owner[i] = n.id; religion[i] = n.religion; count++;
+    owner[i] = n.id; count++;
     state.holdUntil.set(i, state.year + 12);
     const x = i % size, y = (i / size) | 0;
     for (const [dx, dy] of DIRS) {
@@ -425,6 +494,7 @@ function landArmy(world, state, s) {
 function relocateShips(world, state, ports) {
   const { owner, size, nations } = state, lost = new Map();
   for (const s of state.ships) {
+    if (s.battle) continue; // ships in a fight stay where they are
     const home = s.city || (s.city = state.cities.find(c => c.dock && c.dock.x === s.home.x && c.dock.y === s.home.y));
     if (home && owner[home.y * size + home.x] === s.nation) continue;
     const comp = world.waterComp[s.home.y * size + s.home.x];
@@ -443,6 +513,28 @@ function relocateShips(world, state, ports) {
   }
   for (const [id, n] of lost) logEvent(state, `${nations[id].name} loses ${n} ship${n > 1 ? 's' : ''} with its last harbor on that sea`);
   state.ships = state.ships.filter(s => !s.dead);
+}
+
+// When a naval battle starts, idle war ships of the two nations (and their allies) may move their home to a port
+// that is clearly nearer to it and sail there, to be able to support the fight. Only ports on the same sea are possible.
+function reinforceBattle(world, state, ports, bt) {
+  const { nations, size } = state, rnd = Math.random;
+  const comp = world.waterComp[bt.a.y * size + bt.a.x], sides = new Set([bt.a.nation, bt.b.nation]);
+  for (const n of [...sides]) for (const al of alliesOf(state, n)) sides.add(al);
+  const moved = new Map();
+  for (const s of state.ships) {
+    if (s.kind !== 'war' || s.battle || s.dead || s.path || s.mission || s.invasion || !sides.has(s.nation)) continue;
+    if (world.waterComp[s.y * size + s.x] !== comp || rnd() > 0.35 || state.year - (s.movedYear ?? -99) < 25 || (moved.get(s.nation) || 0) >= 3) continue;
+    const opts = (ports.get(s.nation) || []).filter(c => world.waterComp[c.dock.y * size + c.dock.x] === comp);
+    let best = null, bd = Infinity;
+    for (const c of opts) { const d = Math.hypot(c.dock.x - bt.cx, c.dock.y - bt.cy); if (d < bd) { bd = d; best = c; } }
+    if (!best || best === s.city || bd > Math.hypot(s.home.x - bt.cx, s.home.y - bt.cy) - 8) continue; // only a clearly nearer port
+    const path = seaPath(world, { x: s.x, y: s.y }, best.dock);
+    if (!path || path.length > 200) continue;
+    s.home = best.dock; s.city = best; s.path = path; s.i = 0; s.movedYear = state.year;
+    moved.set(s.nation, (moved.get(s.nation) || 0) + 1);
+  }
+  for (const [id, n] of moved) logEvent(state, `${nations[id].name} redeploys ${n} war ship${n > 1 ? 's' : ''} to a port nearer the naval battle`);
 }
 
 function stepShips(world, state) {
@@ -525,6 +617,7 @@ function stepShips(world, state) {
   }
 
   for (const s of ships) {
+    if (s.battle) continue; // ships in a fight hold their position until it is decided
     if (s.path) { // merchants, and war ships carrying settlers (or sailing home), follow a fixed route
       if (rnd() > 0.7) continue;
       if (s.i < s.path.length - 1) { s.i++; const j = s.path[s.i]; s.x = j % size; s.y = (j / size) | 0; }
@@ -556,24 +649,43 @@ function stepShips(world, state) {
     s.x = bx; s.y = by;
   }
 
-  // Naval battles. War ships beat merchants most of the time; two merchants never fight.
+  // Naval battles are real engagements. Two enemy ships that meet stop and fight for a while, and only then does
+  // one of them go down and the other sail on. The outcome is fixed when they meet (war ships beat merchants most
+  // of the time; two merchants never fight); the damage shown on screen builds up to it.
+  state.wrecks = state.wrecks.filter(w => performance.now() - w.t0 < 3200);
+  for (const bt of state.battles) {
+    const { a, b } = bt;
+    if (a.dead || b.dead || !ships.includes(a) || !ships.includes(b) || !state.wars.has(pairKey(a.nation, b.nation))) {
+      a.battle = null; b.battle = null; bt.over = true; // the war ended or a ship was lost otherwise: both are released
+      continue;
+    }
+    if (state.year - bt.start < bt.dur) continue;
+    const w = bt.winner, l = bt.loser;
+    l.dead = true; w.battle = null; l.battle = null; bt.over = true;
+    nations[w.nation].gold += (l.kind === 'trade' ? 80 : 150);
+    state.wrecks.push({ ship: l, t0: performance.now(), dir: (l.id || 0) % 2 ? 1 : -1 }); // sinks on screen
+    logEvent(state, `Naval battle: ${nations[w.nation].name} sinks a ${nations[l.nation].name} ${l.kind === 'trade' ? 'merchant' : 'war'} ship${l.mission ? ' carrying settlers' : l.invasion ? ' carrying an army' : ''}`);
+  }
+  state.battles = state.battles.filter(bt => !bt.over);
   for (let i = 0; i < ships.length; i++) {
     const a = ships[i];
-    if (a.dead) continue;
+    if (a.dead || a.battle) continue;
     for (let j = i + 1; j < ships.length; j++) {
       const b = ships[j];
-      if (b.dead || a.nation === b.nation || !state.wars.has(pairKey(a.nation, b.nation))) continue;
+      if (b.dead || b.battle || a.nation === b.nation || !state.wars.has(pairKey(a.nation, b.nation))) continue;
       if (a.kind === 'trade' && b.kind === 'trade') continue;
       if (Math.abs(a.x - b.x) > 2 || Math.abs(a.y - b.y) > 2) continue;
       let aWins = rnd() < 0.5;
       if (a.kind === 'trade') aWins = rnd() < 0.15;
       else if (b.kind === 'trade') aWins = rnd() < 0.85;
-      const [w, l] = aWins ? [a, b] : [b, a];
-      l.dead = true;
-      // the visual battle (many ships, cannon fire, a sinking) is just decoration for this result
-      pushEffect(state, (a.x + b.x) / 2 + 0.5, (a.y + b.y) / 2 + 0.5, 'naval', { win: w.nation, lose: l.nation, nw: clamp(2 + (warCount.get(w.nation) || 0), 3, 12), nl: clamp(2 + (warCount.get(l.nation) || 0), 3, 12), lkind: l.kind });
-      nations[w.nation].gold += (l.kind === 'trade' ? 80 : 150);
-      logEvent(state, `Naval battle: ${nations[w.nation].name} sinks a ${nations[l.nation].name} ${l.kind === 'trade' ? 'merchant' : 'war'} ship${l.mission ? ' carrying settlers' : l.invasion ? ' carrying an army' : ''}`);
+      const trade = a.kind === 'trade' || b.kind === 'trade';
+      const bt = {
+        a, b, start: state.year, dur: trade ? 8 + Math.floor(rnd() * 6) : 24 + Math.floor(rnd() * 16),
+        winner: aWins ? a : b, loser: aWins ? b : a, cx: (a.x + b.x) / 2, cy: (a.y + b.y) / 2,
+      };
+      a.battle = bt; b.battle = bt;
+      state.battles.push(bt);
+      reinforceBattle(world, state, ports, bt);
       break;
     }
   }
