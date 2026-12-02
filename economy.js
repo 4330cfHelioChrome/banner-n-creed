@@ -1,0 +1,174 @@
+// economy.js: the economy of cities (goods, prices, income), trade between cities by land, sea and river,
+// roads between cities, and caravans. A nation's wealth, people and army are sums over its cities.
+const TAX = 0.35; // share of city income that goes to the nation's treasury; the city keeps the rest
+const FOOD_RES = [1, 3, 4]; // Fish, Grain, Cattle
+
+// What a city's people use up each year, and the stock level a city likes to keep
+function cityDemand(c) {
+  const d = new Array(8).fill(0), p = c.pop;
+  for (const r of FOOD_RES) d[r] = p / 60000;
+  d[2] = d[5] = p / 150000;   // timber, iron
+  d[6] = d[7] = p / 300000;   // gold, spice
+  return d;
+}
+const stockTarget = (c, r) => Math.max(2, cityDemand(c)[r] * 6);
+
+// Local price of a good: scarce goods cost up to 1.8x, plentiful ones 1.0x
+function cityPrice(c, r) {
+  const ratio = clamp(c.stock[r] / stockTarget(c, r), 0, 2);
+  return RES_VALUE[r] * 12 * (1.8 - 0.4 * ratio);
+}
+function foodSatisfaction(c) {
+  let have = 0, need = 0;
+  for (const r of FOOD_RES) { have += c.stock[r]; need += stockTarget(c, r); }
+  return clamp(have / Math.max(1, need), 0, 1);
+}
+
+// Production follows the resources around the city and the people who work them; stock changes by
+// production minus what the people use; income = taxes on people and trade + the value of what is produced.
+function updateCityEconomy(world, state, c, dt) {
+  const labor = clamp(c.pop / 15000, 0.1, 1.5), d = cityDemand(c);
+  let value = 0;
+  for (let r = 1; r < 8; r++) {
+    const p = c.resCount[r] * 0.4 * labor * (RES_NAMES[r] === c.industry ? 1.3 : 1);
+    c.prod[r] = p;
+    value += p * RES_VALUE[r] * 12 * 0.5;
+    c.stock[r] = clamp(c.stock[r] + (p - d[r]) * dt, 0, 80);
+  }
+  c.income = (c.pop * 0.0015 * (IND_FACTOR[c.industry] || 1) * (c.capital ? 1.3 : 1) + value) * (1 - 0.6 * (c.damage || 0));
+}
+
+// Two cities swap goods: each sells what it has in surplus to the other if that one is short of it, at the
+// average of the two local prices, and the buyer can only pay what it has. Used by ships, caravans and river boats.
+function exchangeGoods(a, b) {
+  let moved = 0;
+  for (let r = 1; r < 8; r++) {
+    const sa = a.stock[r] - stockTarget(a, r), sb = b.stock[r] - stockTarget(b, r);
+    let from, to, q;
+    if (sa > 1 && sb < -0.5) { from = a; to = b; q = Math.min(sa, -sb, 15); }
+    else if (sb > 1 && sa < -0.5) { from = b; to = a; q = Math.min(sb, -sa, 15); }
+    else continue;
+    const price = (cityPrice(from, r) + cityPrice(to, r)) / 2;
+    q = Math.min(q, to.gold / price);
+    if (q <= 0.1) continue;
+    from.stock[r] -= q; to.stock[r] += q; to.gold -= q * price; from.gold += q * price;
+    moved += q;
+  }
+  return moved;
+}
+
+// ---------- roads between cities ----------
+const ROAD_COST = { [T.BEACH]: 1, [T.PLAIN]: 1, [T.FOREST]: 1.6, [T.DESERT]: 1.4, [T.MOUNTAIN]: 4, [T.SNOW]: 5 };
+function landPath(world, state, a, b) {
+  const size = world.size, start = a.y * size + a.x, goal = b.y * size + b.x;
+  const heap = new MinHeap(), best = new Map([[start, 0]]), from = new Map(), done = new Set();
+  heap.push(0, start);
+  for (let n = 0; heap.size && n < 14000; n++) {
+    const key = heap.k[0], i = heap.pop();
+    if (done.has(i)) continue;
+    done.add(i);
+    if (i === goal) { const path = [i]; for (let k = i; from.has(k); k = from.get(k)) path.push(from.get(k)); return path.reverse(); }
+    const x = i % size, y = (i / size) | 0;
+    for (const [dx, dy] of DIRS) {
+      const nx = x + dx, ny = y + dy;
+      if (nx < 0 || ny < 0 || nx >= size || ny >= size) continue;
+      const j = ny * size + nx;
+      if (done.has(j) || isWater(world, nx, ny)) continue;
+      let c = ROAD_COST[world.tiles[ny][nx]] || 3;
+      if (world.river[j]) c += 6;                 // crossing a river needs a bridge
+      if (state.roadTiles.has(j)) c *= 0.4;       // existing roads are cheap to reuse, so roads form a network
+      const g = key + c;
+      if (!best.has(j) || g < best.get(j)) { best.set(j, g); from.set(j, i); heap.push(g, j); }
+    }
+  }
+  return null;
+}
+
+// Cities of one nation, or of two nations that trade, get a road between them (at most 3 per city)
+function buildRoutes(world, state) {
+  const { cities, owner, size } = state, rnd = Math.random;
+  if (cities.length < 2) return;
+  for (let t = 0; t < 8; t++) {
+    const a = cities[(rnd() * cities.length) | 0], b = cities[(rnd() * cities.length) | 0];
+    if (a === b || a.pop < 4000 || b.pop < 4000) continue;
+    const d = Math.hypot(a.x - b.x, a.y - b.y);
+    if (d < 8 || d > 70) continue;
+    if (state.routes.some(r => (r.a === a && r.b === b) || (r.a === b && r.b === a))) continue;
+    if (state.routes.filter(r => r.a === a || r.b === a).length >= 3 || state.routes.filter(r => r.a === b || r.b === b).length >= 3) continue;
+    const na = owner[a.y * size + a.x], nb = owner[b.y * size + b.x];
+    if (na < 0 || nb < 0 || (na !== nb && (!state.trades.has(pairKey(na, nb)) || state.wars.has(pairKey(na, nb))))) continue;
+    const path = landPath(world, state, a, b);
+    if (!path || path.length > 140) continue;
+    state.routes.push({ a, b, path });
+    for (const i of path) state.roadTiles.set(i, (state.roadTiles.get(i) || 0) + 1);
+    if (na !== nb) logEvent(state, `A road now links ${a.name} (${state.nations[na].name}) and ${b.name} (${state.nations[nb].name})`);
+    return;
+  }
+}
+
+// One caravan at a time walks each active road, carries goods between the two cities and trades them on arrival.
+function stepCaravans(world, state) {
+  const { owner, size } = state, rnd = Math.random;
+  state.routes = state.routes.filter(r => state.cities.includes(r.a) && state.cities.includes(r.b));
+  for (const r of state.routes) {
+    const na = owner[r.a.y * size + r.a.x], nb = owner[r.b.y * size + r.b.x];
+    r.active = na >= 0 && nb >= 0 && (na === nb || (state.trades.has(pairKey(na, nb)) && !state.wars.has(pairKey(na, nb))));
+    if (r.active && !r.caravan && rnd() < 0.03) { r.caravan = { route: r, dir: 1, i: 0, acc: 0, idx: 0 }; state.caravans.push(r.caravan); }
+  }
+  for (const car of state.caravans) {
+    const r = car.route, n = r.path.length - 1;
+    if (!r.active) { car.dead = true; continue; }
+    car.acc += 0.5; // half a tile per year, always the same speed
+    if (car.acc >= 1) { car.acc -= 1; car.i++; }
+    car.idx = car.dir > 0 ? car.i : n - car.i;
+    if (car.i >= n) { // arrived: trade the goods of the two cities, then turn around
+      exchangeGoods(car.dir > 0 ? r.a : r.b, car.dir > 0 ? r.b : r.a);
+      car.dir = -car.dir; car.i = 0;
+    }
+  }
+  state.caravans = state.caravans.filter(c => { if (c.dead) c.route.caravan = null; return !c.dead; });
+}
+
+// ---------- rivers ----------
+// River boats follow river tiles from one city's river dock to another's (cities on the same river)
+function riverPath(world, from, to) {
+  const size = world.size, start = from.y * size + from.x, goal = to.y * size + to.x;
+  if (start === goal) return [start];
+  const prev = new Map([[start, start]]), queue = [start];
+  for (let h = 0; h < queue.length; h++) {
+    const i = queue[h], x = i % size, y = (i / size) | 0;
+    for (const [dx, dy] of DIRS) {
+      const nx = x + dx, ny = y + dy;
+      if (nx < 0 || ny < 0 || nx >= size || ny >= size) continue;
+      const j = ny * size + nx;
+      if (!world.river[j] || prev.has(j)) continue;
+      prev.set(j, i);
+      if (j === goal) { const path = [j]; for (let k = j; k !== start; k = prev.get(k)) path.push(prev.get(k)); return path.reverse(); }
+      queue.push(j);
+    }
+  }
+  return null;
+}
+
+// Nations with cities on the same river can open river trade
+function riverTrade(world, state) {
+  const { owner, size, nations } = state, byComp = new Map(), rnd = Math.random;
+  for (const c of state.cities) {
+    if (!c.rdock) continue;
+    const id = owner[c.y * size + c.x];
+    if (id < 0) continue;
+    const comp = world.riverComp[c.rdock.y * size + c.rdock.x];
+    if (!byComp.has(comp)) byComp.set(comp, new Set());
+    byComp.get(comp).add(id);
+  }
+  for (const set of byComp.values()) {
+    const ids = [...set];
+    if (ids.length < 2) continue;
+    const a = ids[(rnd() * ids.length) | 0], b = ids[(rnd() * ids.length) | 0];
+    if (a === b) continue;
+    const key = pairKey(a, b);
+    if (state.trades.has(key) || state.wars.has(key) || rnd() > 0.3) continue;
+    state.trades.add(key);
+    logEvent(state, `${nations[a].name} and ${nations[b].name} open river trade on the river they share`);
+  }
+}
