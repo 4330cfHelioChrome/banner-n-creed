@@ -123,6 +123,81 @@ function drawDetail(t, px, py, s, i, lod) {
   }
 }
 
+// Roads between cities (with bridges where they cross a river)
+function drawRoutes(lod, now) {
+  if (lod < 2 || !state.routes.length) return;
+  const W = canvas.width, H = canvas.height, s = cam.scale, size = world.size;
+  ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+  ctx.strokeStyle = lod === 2 ? 'rgba(176,152,104,0.9)' : '#b79f6e'; ctx.lineWidth = lod === 2 ? 1 : Math.min(8, Math.max(1.5, s * 0.14));
+  for (const r of state.routes) {
+    ctx.beginPath();
+    for (let k = 0; k < r.path.length; k++) {
+      const i = r.path[k], x = ((i % size) - cam.x) * s + W / 2 + s / 2, y = (((i / size) | 0) - cam.y) * s + H / 2 + s / 2;
+      if (k) ctx.lineTo(x, y); else ctx.moveTo(x, y);
+    }
+    ctx.stroke();
+  }
+  if (lod < 3) return;
+  for (const r of state.routes) {
+    if (!r.bridgeTiles) r.bridgeTiles = r.path.filter(t => world.river[t]);
+    for (const t of r.bridgeTiles) {
+      const bx = ((t % size) - cam.x) * s + W / 2, by = (((t / size) | 0) - cam.y) * s + H / 2;
+      if (bx < -s * 2 || by < -s * 2 || bx > W + s * 2 || by > H + s * 2) continue;
+      drawBuilding('bridge', bx, by, s, '#fff', 0, lod === 4, now, t);
+    }
+  }
+}
+
+// Caravans: carts with an ox walking the roads at a constant pace
+function drawCaravans(lod, now) {
+  if (lod < 2) return;
+  const W = canvas.width, H = canvas.height, s = cam.scale, size = world.size;
+  for (const car of state.caravans) {
+    const p = car.route.path, n = p.length - 1, a = p[car.idx], b = p[clamp(car.idx + car.dir, 0, n)], f = car.acc;
+    const tx = (a % size) + ((b % size) - (a % size)) * f, ty = ((a / size) | 0) + (((b / size) | 0) - ((a / size) | 0)) * f;
+    const x = (tx - cam.x) * s + W / 2 + s / 2, y = (ty - cam.y) * s + H / 2 + s / 2;
+    if (x < -s || y < -s || x > W + s || y > H + s) continue;
+    if (lod === 2) { ctx.fillStyle = '#000'; ctx.fillRect(x - 2, y - 2, 4, 4); ctx.fillStyle = '#e8c070'; ctx.fillRect(x - 1, y - 1, 2, 2); continue; }
+    const face = ((b % size) - (a % size)) >= 0 ? 1 : -1;
+    ctx.fillStyle = '#7a5230'; ctx.fillRect(x - s * 0.2, y - s * 0.16, s * 0.34, s * 0.14);
+    ctx.fillStyle = '#efe6d0'; ctx.beginPath(); ctx.arc(x - s * 0.03, y - s * 0.17, s * 0.15, Math.PI, 0); ctx.fill();
+    ctx.fillStyle = '#2a2a2a'; disc(x - s * 0.12, y, s * 0.045); disc(x + s * 0.06, y, s * 0.045);
+    ctx.fillStyle = '#6b4a2b'; ctx.fillRect(x + face * s * 0.25 - s * 0.07, y - s * 0.12, s * 0.14, s * 0.1); // ox
+    ctx.fillStyle = '#d9d2c0'; ctx.fillRect(x + face * s * 0.34 - s * 0.01, y - s * 0.14, s * 0.04, s * 0.03);
+  }
+}
+
+// Armies that landed from the sea camp on the beachhead
+function drawLandings(lod, now) {
+  if (!state.landings.length) return;
+  const W = canvas.width, H = canvas.height, s = cam.scale;
+  for (const L of state.landings) {
+    const x = (L.x - cam.x) * s + W / 2, y = (L.y - cam.y) * s + H / 2;
+    if (x < -s * 2 || y < -s * 2 || x > W + s * 2 || y > H + s * 2) continue;
+    const col = state.nations[L.nation].color;
+    if (lod < 3) { ctx.fillStyle = '#000'; ctx.fillRect(x - 2, y - 2, 6, 6); ctx.fillStyle = col; ctx.fillRect(x - 1, y - 1, 4, 4); continue; }
+    ctx.fillStyle = '#d9d2c0'; for (let k = 0; k < 3; k++) tri(x + s * (0.2 + k * 0.28), y + s * (0.3 + (k % 2) * 0.25), s * 0.16, s * 0.2);
+    ctx.fillStyle = '#4b3320'; ctx.fillRect(x + s * 0.45, y - s * 0.1, Math.max(1, s * 0.04), s * 0.4); ctx.fillStyle = col; ctx.fillRect(x + s * 0.5, y - s * 0.1, s * 0.25, s * 0.15);
+  }
+}
+
+// City names
+function drawCityNames(lod) {
+  if (lod < 2) return;
+  const W = canvas.width, H = canvas.height, s = cam.scale, size = world.size;
+  ctx.textAlign = 'center'; ctx.lineJoin = 'round';
+  for (const c of state.cities) {
+    if (state.owner[c.y * size + c.x] < 0) continue;
+    if (lod === 2 && !(c.capital || c.size >= 22)) continue;
+    const px = (c.x - cam.x) * s + W / 2 + s / 2, py = (c.y - cam.y) * s + H / 2 - s * (c.capital ? 0.75 : 0.35);
+    if (px < -100 || py < -40 || px > W + 100 || py > H + 40) continue;
+    const fs = lod === 2 ? 10 : clamp(s * 0.8, 10, 15);
+    ctx.font = `${c.capital ? 'bold ' : ''}${fs}px sans-serif`;
+    ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(0,0,0,0.85)'; ctx.strokeText(c.name, px, py);
+    ctx.fillStyle = c.capital ? '#ffe08a' : '#f4efe0'; ctx.fillText(c.name, px, py);
+  }
+}
+
 // Wildfires and battle fires: flames and smoke over burning forest
 function drawFires(lod, now) {
   if (!state.fires.size || lod < 2) return;
@@ -203,7 +278,7 @@ function draw() {
       }
     }
   }
-  drawRivers(); drawFires(lod, now); drawCities(lod, now); drawShips(lod, now); drawWrecks(lod, now); drawArmies(lod, now); drawEffects(lod, now); drawLabels();
+  drawRivers(); drawFires(lod, now); drawRoutes(lod, now); drawCities(lod, now); drawCaravans(lod, now); drawShips(lod, now); drawWrecks(lod, now); drawArmies(lod, now); drawLandings(lod, now); drawEffects(lod, now); drawCityNames(lod); drawLabels();
 }
 
 // ---------- buildings ----------
@@ -220,7 +295,7 @@ function houseSprite(x, y, w, wall, roof, fine) { // (x, y) = top-left of its bo
   ctx.fillStyle = '#7d6b52'; ctx.fillRect(x + w * 0.74, y + rh * 0.1, w * 0.1, rh * 0.5); // chimney
 }
 
-function drawBuilding(kind, px, py, s, col, h, fine, now, tile) {
+function drawBuilding(kind, px, py, s, col, h, fine, now, tile, ind) {
   const wall = WALLS[h & 3], roof = ROOFS[(h >> 2) & 3];
   if (kind === 'bridge') { // a wooden bridge across the river, laid across its direction
     const size = world.size, x = tile % size, alongX = (x + 1 < size && world.river[tile + 1]) || (x > 0 && world.river[tile - 1]);
@@ -230,6 +305,45 @@ function drawBuilding(kind, px, py, s, col, h, fine, now, tile) {
     if (alongX) { ctx.fillRect(bx, by, Math.max(1, s * 0.04), bh); ctx.fillRect(bx + bw - Math.max(1, s * 0.04), by, Math.max(1, s * 0.04), bh); }
     else { ctx.fillRect(bx, by, bw, Math.max(1, s * 0.04)); ctx.fillRect(bx, by + bh - Math.max(1, s * 0.04), bw, Math.max(1, s * 0.04)); }
     if (fine) { ctx.fillStyle = 'rgba(0,0,0,0.25)'; for (let k = 1; k < 8; k++) { if (alongX) ctx.fillRect(bx, by + k * bh / 8, bw, Math.max(1, s * 0.01)); else ctx.fillRect(bx + k * bw / 8, by, Math.max(1, s * 0.01), bh); } }
+  } else if (kind === 'sawmill') { // logging camp: shed, log pile, saw blade
+    ctx.fillStyle = '#7a5a3a'; ctx.fillRect(px + s * 0.1, py + s * 0.45, s * 0.5, s * 0.4);
+    ctx.fillStyle = '#4b3a28'; tri(px + s * 0.35, py + s * 0.28, s * 0.36, s * 0.2);
+    for (let k = 0; k < 3; k++) for (let j = 0; j <= k; j++) { ctx.fillStyle = (k + j) % 2 ? '#a07a45' : '#8b6a3a'; disc(px + s * (0.72 + j * 0.1 - k * 0.05), py + s * (0.62 + k * 0.1), s * 0.05); }
+    ctx.fillStyle = '#6b4a2b'; ctx.fillRect(px + s * 0.12, py + s * 0.88, s * 0.12, s * 0.07); ctx.fillRect(px + s * 0.3, py + s * 0.9, s * 0.1, s * 0.06);
+    if (fine) { ctx.strokeStyle = '#d0d0d0'; ctx.lineWidth = Math.max(1, s * 0.02); const a = now / 120 + h; ctx.beginPath(); ctx.arc(px + s * 0.35, py + s * 0.65, s * 0.1, a, a + 4); ctx.stroke(); }
+  } else if (kind === 'fishery') { // drying racks with fish, a net and a hut
+    ctx.strokeStyle = '#5a3d22'; ctx.lineWidth = Math.max(1, s * 0.03);
+    for (let k = 0; k < 2; k++) { const y = py + s * (0.3 + k * 0.25); ctx.beginPath(); ctx.moveTo(px + s * 0.1, y); ctx.lineTo(px + s * 0.7, y); ctx.stroke(); for (let j = 0; j < 4; j++) { ctx.fillStyle = (j + k) % 2 ? '#c9d3da' : '#e0a060'; ctx.fillRect(px + s * (0.14 + j * 0.15), y, s * 0.07, s * 0.12); } }
+    ctx.fillStyle = '#8a7355'; ctx.fillRect(px + s * 0.62, py + s * 0.62, s * 0.3, s * 0.25); ctx.fillStyle = '#5b4636'; tri(px + s * 0.77, py + s * 0.5, s * 0.2, s * 0.14);
+    if (fine) { ctx.strokeStyle = 'rgba(220,220,220,0.6)'; for (let k = 0; k < 4; k++) { ctx.beginPath(); ctx.moveTo(px + s * 0.1, py + s * (0.78 + k * 0.04)); ctx.lineTo(px + s * 0.5, py + s * (0.78 + k * 0.04)); ctx.stroke(); } }
+  } else if (kind === 'ranch') { // fenced pen with cattle
+    ctx.strokeStyle = '#7a5230'; ctx.lineWidth = Math.max(1, s * 0.03); ctx.strokeRect(px + s * 0.08, py + s * 0.18, s * 0.84, s * 0.64);
+    ctx.fillStyle = '#9fcb62'; ctx.fillRect(px + s * 0.1, py + s * 0.2, s * 0.8, s * 0.6);
+    for (let k = 0; k < 3; k++) {
+      const cx = px + s * (0.25 + k * 0.25) + (fine ? Math.sin(now / 1500 + h + k) * s * 0.04 : 0), cy = py + s * (0.4 + (k % 2) * 0.2);
+      ctx.fillStyle = k === 1 ? '#6b4a2b' : '#f2efe6'; ctx.fillRect(cx - s * 0.08, cy, s * 0.16, s * 0.09);
+      ctx.fillStyle = '#3b2a1a'; ctx.fillRect(cx - s * 0.03 + k * s * 0.02, cy + s * 0.01, s * 0.05, s * 0.04);
+      ctx.fillRect(cx + s * 0.06, cy - s * 0.02, s * 0.05, s * 0.06);
+    }
+  } else if (kind === 'mine') { // mine: hill with an entrance, headframe, ore pile and cart
+    ctx.fillStyle = '#6f6a62'; tri(px + s * 0.45, py + s * 0.15, s * 0.45, s * 0.6);
+    ctx.fillStyle = '#1d1a17'; ctx.fillRect(px + s * 0.36, py + s * 0.5, s * 0.2, s * 0.25);
+    ctx.fillStyle = '#5a3d22'; ctx.fillRect(px + s * 0.34, py + s * 0.47, s * 0.24, s * 0.04);
+    ctx.fillStyle = '#4b3320'; ctx.fillRect(px + s * 0.74, py + s * 0.38, s * 0.06, s * 0.45); ctx.fillStyle = '#9a9a9a'; disc(px + s * 0.77, py + s * 0.4, s * 0.06);
+    const gold = ind === 'Gold';
+    for (let k = 0; k < 4; k++) { ctx.fillStyle = gold ? '#f2c94c' : '#4a4f55'; disc(px + s * (0.12 + k * 0.07), py + s * 0.85 - (k % 2) * s * 0.05, s * 0.05); }
+    ctx.strokeStyle = '#3b2a1a'; ctx.lineWidth = Math.max(1, s * 0.02); ctx.beginPath(); ctx.moveTo(px + s * 0.46, py + s * 0.75); ctx.lineTo(px + s * 0.46, py + s * 0.98); ctx.stroke();
+    if (fine && gold) { const tw = (now / 400 + h) % 1; if (tw < 0.3) { ctx.fillStyle = '#fff6c0'; ctx.fillRect(px + s * (0.12 + (h % 4) * 0.07), py + s * 0.76, s * 0.04, s * 0.04); } }
+    if (fine) { const u = (now / 4000 + (h & 7) / 8) % 1; ctx.fillStyle = '#6b4a2b'; ctx.fillRect(px + s * (0.46 + Math.sin(u * 6.28) * 0.05), py + s * (0.76 + u * 0.18), s * 0.08, s * 0.06); }
+  } else if (kind === 'plantation') { // rows of spice plants and a small house
+    for (let k = 0; k < 4; k++) { ctx.fillStyle = '#6c9a3c'; ctx.fillRect(px + s * 0.08, py + s * (0.12 + k * 0.11), s * 0.84, s * 0.05); for (let j = 0; j < 6; j++) { ctx.fillStyle = (j + k) % 2 ? '#c0392b' : '#e67e22'; ctx.fillRect(px + s * (0.12 + j * 0.13), py + s * (0.1 + k * 0.11), s * 0.05, s * 0.05); } }
+    ctx.fillStyle = '#d9cba5'; ctx.fillRect(px + s * 0.55, py + s * 0.62, s * 0.34, s * 0.26); ctx.fillStyle = '#a4472f'; tri(px + s * 0.72, py + s * 0.5, s * 0.22, s * 0.14);
+  } else if (kind === 'smithy') { // workshop: chimney smoke and a glowing forge
+    ctx.fillStyle = '#8a7355'; ctx.fillRect(px + s * 0.12, py + s * 0.4, s * 0.6, s * 0.45); ctx.fillStyle = '#4b3a28'; tri(px + s * 0.42, py + s * 0.24, s * 0.4, s * 0.18);
+    ctx.fillStyle = '#5a5a5a'; ctx.fillRect(px + s * 0.6, py + s * 0.2, s * 0.1, s * 0.28);
+    ctx.fillStyle = (fine && Math.sin(now / 130 + h) > 0) ? '#ff9a2a' : '#c0392b'; ctx.fillRect(px + s * 0.2, py + s * 0.6, s * 0.14, s * 0.12);
+    ctx.fillStyle = '#2a2a2a'; ctx.fillRect(px + s * 0.78, py + s * 0.72, s * 0.14, s * 0.1);
+    const u = (now / 1500 + (h & 7) / 8) % 1; ctx.fillStyle = `rgba(70,70,70,${0.5 * (1 - u)})`; disc(px + s * 0.65, py + s * 0.18 - u * s * 0.5, s * (0.06 + u * 0.1));
   } else if (kind === 'house') {
     if (fine) { // two small houses per tile, plus a garden bush
       houseSprite(px + s * 0.06, py + s * 0.1 + ((h >> 4) & 3) * s * 0.02, s * 0.42, wall, roof, true);
@@ -334,6 +448,15 @@ function drawPort(c, s, fine, now) {
     const b = c.berths[k], h = hash(c.x * 131 + c.y * 17 + k), type = (h & 1) ? TRADE_TYPES[h % 3] : WAR_TYPES[h % 3];
     shipSprite(type, (b.x - cam.x) * s + W / 2 + s / 2, (b.y - cam.y) * s + H / 2 + s * 0.6, s * 0.9, '#c9b78a', fine, now, h, false);
   }
+  if (c.industry === 'Fish' && c.berths.length > 3) { // fishing boats drift around the harbor
+    for (let k = 0; k < 3; k++) {
+      const b = c.berths[(k + 3) % c.berths.length], h = hash(c.x * 71 + c.y * 13 + k);
+      const ox = Math.sin(now / 2100 + h) * 0.4, oy = Math.cos(now / 2600 + h) * 0.3;
+      const bx = (b.x + ox - cam.x) * s + W / 2 + s / 2, by = (b.y + oy - cam.y) * s + H / 2 + s * 0.6;
+      shipSprite('sloop', bx, by, s * 0.55, '#c9b78a', fine, now, h, true);
+      if (fine) { ctx.strokeStyle = 'rgba(235,235,235,0.55)'; ctx.lineWidth = Math.max(1, s * 0.015); ctx.beginPath(); ctx.arc(bx - s * 0.3, by + s * 0.12, s * 0.22, 0.3, 2.6); ctx.stroke(); } // the net
+    }
+  }
 }
 
 // Cities occupy a terrain-shaped footprint with roads and different kinds of buildings
@@ -375,9 +498,9 @@ function drawCities(lod, now) {
     for (let n = 1; n < c.size; n++) {
       const h = c.footprint[n], hh = hash(h), bx = tileX(h), by = tileY(h);
       if (c.ruins.has(h)) { drawRuin(bx, by, s, state.year - c.ruins.get(h), hh, now); continue; }
-      drawBuilding(c.kinds[n], bx, by, s, col, hh, fine, now, h);
+      drawBuilding(c.kinds[n], bx, by, s, col, hh, fine, now, h, c.industry);
     }
-    if (c.level >= 3) { // castle with a flag
+    if (c.capital) { // the capital has a castle with a flag
       ctx.fillStyle = '#b9b2a3'; ctx.fillRect(px + s * 0.1, py + s * 0.3, s * 0.8, s * 0.65);
       for (let b = 0; b < 3; b++) ctx.fillRect(px + s * (0.1 + b * 0.3), py + s * 0.18, s * 0.2, s * 0.15);
       ctx.fillStyle = '#4b3320'; ctx.fillRect(px + s * 0.47, py - s * 0.35, Math.max(1, s * 0.06), s * 0.55);
@@ -432,6 +555,9 @@ function shipSprite(type, cx, y, w, col, fine, now, seed, moving) {
     ctx.fillStyle = '#f5f0e1'; ctx.fillRect(cx - w * 0.42, y - w * 0.95, w * 0.4, w * 0.35); ctx.fillRect(cx - w * 0.42, y - w * 0.55, w * 0.4, w * 0.3); ctx.fillRect(cx - w * 0.1, y - w * 0.8, w * 0.36, w * 0.5);
     flag(cx - w * 0.22, y - w * 1.12);
     if (fine) { ctx.fillStyle = '#000'; for (let k = 0; k < 4; k++) ctx.fillRect(cx - hw * 0.32 + k * hw * 0.18, y + hh * 0.45, w * 0.05, w * 0.05); }
+  } else if (type === 'barge') { // river barge: flat hull, crates and a small sail
+    ctx.fillStyle = '#8a6a3f'; for (let k = 0; k < 3; k++) ctx.fillRect(cx - w * 0.35 + k * w * 0.25, y - w * 0.16, w * 0.2, w * 0.16);
+    mast(cx + w * 0.2, y - w * 0.7); ctx.fillStyle = '#efe6d0'; tri(cx + w * 0.2, y - w * 0.68, w * 0.22, w * 0.5); flag(cx + w * 0.2, y - w * 0.78);
   } else { // longship
     ctx.fillStyle = '#6b4a2b'; ctx.fillRect(cx - hw / 2, y - hh * 0.9, w * 0.06, hh * 0.9); ctx.fillRect(cx + hw / 2 - w * 0.06, y - hh * 0.9, w * 0.06, hh * 0.9); // prows
     mast(cx, y - w * 0.8);
@@ -457,7 +583,7 @@ function updateShipVisual(sh, now) {
   const trade = sh.kind === 'trade', id = sh.id || 0;
   if (sh.vx === undefined) {
     sh.vx = sh.x; sh.vy = sh.y; sh.mates = [];
-    const types = trade ? TRADE_TYPES : WAR_TYPES, n = (trade ? 1 : 2) + (id % 3);
+    const types = trade ? TRADE_TYPES : WAR_TYPES, n = sh.river ? 1 : (trade ? 1 : 2) + (id % 3);
     for (let k = 1; k < n && k <= FLEET_SLOTS.length; k++) {
       const h = hash(id * 7 + k), slot = FLEET_SLOTS[k - 1];
       sh.mates.push({ slot, type: types[h % 3], px: sh.x + slot[0], py: sh.y + slot[1], ph1: (h & 255) / 40, ph2: ((h >> 8) & 255) / 40,
@@ -496,10 +622,32 @@ function fightFx(cx, y, w, dmg, now, seed, dir, s) {
   if (sp < 0.3) { ctx.fillStyle = 'rgba(255,255,255,0.7)'; ctx.fillRect(cx + dir * w * 0.1 + ((seed % 9) - 4) * w * 0.12, y + w * 0.25 - sp * s * 0.5, Math.max(2, s * 0.06), s * 0.2 * (1 - sp * 2)); }
 }
 
+// Ships (and their escorts) never overlap on screen: close sprites push each other apart
+function separateShips() {
+  const list = [];
+  for (const sh of state.ships) {
+    if (sh.vx === undefined) continue;
+    list.push({ o: sh, kx: 'vx', ky: 'vy', fixed: !!sh.battle });
+    for (const m of sh.mates) list.push({ o: m, kx: 'px', ky: 'py', fixed: false });
+  }
+  for (let i = 0; i < list.length; i++)
+    for (let j = i + 1; j < list.length; j++) {
+      const a = list[i], b = list[j], dx = b.o[b.kx] - a.o[a.kx], dy = b.o[b.ky] - a.o[a.ky];
+      if (Math.abs(dx) > 1 || Math.abs(dy) > 1) continue;
+      const d = Math.hypot(dx, dy);
+      if (d >= 0.95) continue;
+      const ux = d > 0.001 ? dx / d : 1, uy = d > 0.001 ? dy / d : 0, push = (0.95 - d) * 0.5;
+      const wa = a.fixed ? 0 : b.fixed ? 1 : 0.5, wb = 1 - wa;
+      a.o[a.kx] -= ux * push * 2 * wa; a.o[a.ky] -= uy * push * 2 * wa;
+      b.o[b.kx] += ux * push * 2 * wb; b.o[b.ky] += uy * push * 2 * wb;
+    }
+}
+
 function drawShips(lod, now) {
   const W = canvas.width, H = canvas.height, s = cam.scale;
+  for (const sh of state.ships) updateShipVisual(sh, now);
+  if (lod >= 3) separateShips();
   for (const sh of state.ships) {
-    updateShipVisual(sh, now);
     const px = (sh.vx - cam.x) * s + W / 2, py = (sh.vy - cam.y) * s + H / 2;
     if (px < -s * 4 || py < -s * 4 || px > W + s * 4 || py > H + s * 4) continue;
     const col = state.nations[sh.nation].color, trade = sh.kind === 'trade', bt = sh.battle;
@@ -512,7 +660,7 @@ function drawShips(lod, now) {
       }
       continue;
     }
-    const fine = lod === 4, w = s * (trade ? 1.3 : 1.2), id = sh.id || 0;
+    const fine = lod === 4, w = s * (sh.river ? 0.75 : trade ? 1.3 : 1.2), id = sh.id || 0;
     const members = [{ x: sh.vx, y: sh.vy, type: sh.type, sc: 1, k: 0 }];
     sh.mates.forEach((m, k) => members.push({ x: m.px, y: m.py, type: m.type, sc: 0.8, k: k + 1 }));
     members.sort((a, b) => a.y - b.y);
@@ -526,7 +674,7 @@ function drawShips(lod, now) {
     }
     const cx = px + s / 2, base = py + s * 0.65;
     if (sh.mission) { ctx.fillStyle = '#ffd9a0'; for (let k = 0; k < 3; k++) ctx.fillRect(cx - w * 0.3 + k * w * 0.25, base - Math.max(2, s * 0.2), Math.max(1.5, s * 0.12), Math.max(2, s * 0.2)); } // settlers on deck
-    if (sh.invasion) { ctx.fillStyle = '#cfd4da'; for (let k = 0; k < 4; k++) ctx.fillRect(cx - w * 0.3 + k * w * 0.2, base - Math.max(2, s * 0.22), Math.max(1.5, s * 0.1), Math.max(2, s * 0.22)); } // soldiers on deck
+    if ((sh.troops || 0) >= 60) { ctx.fillStyle = '#cfd4da'; for (let k = 0; k < Math.min(5, Math.ceil(sh.troops / 80)); k++) ctx.fillRect(cx - w * 0.3 + k * w * 0.15, base - Math.max(2, s * 0.22), Math.max(1.5, s * 0.1), Math.max(2, s * 0.22)); } // soldiers on deck (they drown if the ship sinks)
   }
 }
 
