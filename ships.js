@@ -415,7 +415,11 @@ function stepShips(world, state) {
               s.path.splice(s.i + 1, 0, q); s.wait = 0; break;
             }
           }
-          if (s.wait < 40) continue; // otherwise keep waiting (it only squeezes through after a very long jam)
+          // Never share a tile with another ship. After a very long jam a merchant gives up its trip and a plain
+          // returning war ship stops where it is; everything else keeps waiting.
+          if (s.wait >= 60 && s.kind === 'trade') s.dead = true;
+          else if (s.wait >= 60 && !s.mission && !s.invasion) { s.path = null; s.wait = 0; }
+          continue;
         }
         occ.delete(s.y * size + s.x); occ.set(j, s);
         s.i++; s.x = j % size; s.y = (j / size) | 0; s.wait = 0;

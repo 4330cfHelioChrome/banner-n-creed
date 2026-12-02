@@ -419,7 +419,7 @@ function stepEvents(world, state) {
     if (state.wars.has(key) || state.trades.has(key) || rnd() >= 0.01) continue;
     const [a, b] = pairIds(key);
     state.trades.add(key);
-    logEvent(state, `${nations[a].name} and ${nations[b].name} start trading (${nations[a].industry} for ${nations[b].industry})`);
+    logEvent(state, `${nations[a].name} and ${nations[b].name} start trading (${nations[a].industry === nations[b].industry ? 'both rich in ' + nations[a].industry : nations[a].industry + ' for ' + nations[b].industry})`);
   }
   for (const key of [...state.trades]) {
     const [a, b] = pairIds(key), na = nations[a], nb = nations[b];
