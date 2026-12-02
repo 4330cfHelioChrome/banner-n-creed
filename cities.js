@@ -332,7 +332,8 @@ function updateCities(world, state) {
       const food = foodSatisfaction(c);
       c.pop += c.pop * 0.03 * dt * (1 - c.pop / K) * (0.5 + 0.5 * food) * (1 - 0.5 * (c.damage || 0)) + c.pop * (Math.random() - 0.5) * 0.02;
       c.pop = Math.max(50, c.pop);
-      c.army += (Math.max(0, c.pop * 0.02 * (c.capital ? 1.5 : 1) * (1 - 0.7 * (c.damage || 0)) - (away.get(c) || 0)) - c.army) * 0.3; // recruitment
+      const armyGoal = Math.max(0, c.pop * 0.02 * (c.capital ? 1.5 : 1) * (1 - 0.7 * (c.damage || 0)) - (away.get(c) || 0));
+      c.army += (armyGoal - c.army) * (armyGoal < c.army ? 0.07 : 0.3); // recruitment is quick; extra soldiers (a returned army, reinforcements) are only slowly sent home
       updateCityEconomy(world, state, c, dt);
       let want = Math.max(3, Math.min(c.footprint.length, Math.round(Math.sqrt(c.pop / 60)), room));
       if (c.castle && want > c.size) { // a castle city does not build outside its walls: it asks for bigger walls instead
