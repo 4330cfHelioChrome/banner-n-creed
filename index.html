@@ -5,6 +5,15 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Banner &amp; Creed</title>
 <meta name="theme-color" content="#1b2024">
+<!-- Vercel Web Analytics and Speed Insights (these files exist once the site is deployed on Vercel) -->
+<script>
+  window.va = window.va || function () { (window.vaq = window.vaq || []).push(arguments); };
+</script>
+<script defer src="/_vercel/insights/script.js"></script>
+<script>
+  window.si = window.si || function () { (window.siq = window.siq || []).push(arguments); };
+</script>
+<script defer src="/_vercel/speed-insights/script.js"></script>
 <link rel="icon" type="image/svg+xml" href="favicon.svg">
 <link rel="icon" type="image/png" sizes="32x32" href="favicon-32.png">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
@@ -19,6 +28,8 @@
   aside { max-height: calc(100vh - 24px); overflow-y: auto; position: sticky; top: 8px; }
   @media (max-width: 800px) { aside { position: static; max-height: none; } }
   label { font-size: 14px; }
+  footer { margin-top: 16px; padding: 10px 0 4px; border-top: 1px solid #3a444b; font-size: 13px; color: #9aa3a8; text-align: center; }
+  footer a { color: #e8d9a8; }
   .brand { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; font-size: 20px; font-weight: 700; letter-spacing: .5px; color: #e8d9a8; }
   .brand svg { width: 32px; height: 32px; }
   @media (max-width: 800px) { .layout { grid-template-columns: 1fr; } }
@@ -33,7 +44,6 @@
   .flag.big { height: 40px; width: 60px; }
   select { background: #0f1316; color: #d8d2c4; border: 1px solid #3a444b; padding: 7px; }
   #log { background: #0f1316; margin: 0; padding: 8px; height: 240px; overflow: auto; font-size: 12px; white-space: pre-wrap; }
-  .faith { opacity: .8; font-size: 13px; }
 </style>
 </head>
 <body>
@@ -46,22 +56,24 @@
     <button id="zoomOut">Zoom -</button>
     <button id="pause">Pause</button>
     <label>Speed <select id="speed"><option value="0.25">0.25x</option><option value="0.5">0.5x</option><option value="1" selected>1x</option><option value="2">2x</option><option value="4">4x</option><option value="8">8x</option></select></label>
-    <button id="view">Show religions</button>
     <span id="year"></span>
     <span id="lod"></span>
-    <span id="crusade"></span>
     <span id="prices"></span>
   </div>
   <div class="layout">
     <div id="stage"><canvas id="map"></canvas></div>
     <aside>
       <div id="info"></div>
-      <p class="note">First flag = nation, second flag = religion</p>
+      <p class="note">Flag = nation, number = tiles</p>
       <ul id="legend"></ul>
       <p class="note">Event log</p>
       <pre id="log"></pre>
     </aside>
   </div>
+  <footer>
+    Made by <strong>4330chHelioChrome</strong> &middot;
+    <a href="https://github.com/4330cfHelioChrome/banner-n-creed" target="_blank" rel="noopener noreferrer">GitHub repo</a>
+  </footer>
   <!-- Order matters: map.js, nations.js, events.js, cities.js, war.js, render.js, then main.js -->
   <script src="map.js"></script>
   <script src="nations.js"></script>
