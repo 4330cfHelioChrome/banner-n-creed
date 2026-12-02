@@ -38,6 +38,8 @@
   canvas:active { cursor: grabbing; }
   aside h3 { margin: 6px 0; }
   #info { background: #232a2f; padding: 12px; min-height: 150px; margin-bottom: 12px; line-height: 1.6; }
+  .citybox { background: #2b343a; padding: 8px 10px; margin: -4px -4px 10px; border-left: 3px solid #e0b43c; font-size: 13px; line-height: 1.5; }
+  .citybox h3 { margin: 0 0 4px; }
   .note { font-size: 12px; opacity: .7; margin: 0 0 6px; }
   #legend { list-style: none; margin: 0; padding: 0; line-height: 2; }
   .flag { height: 14px; width: 21px; vertical-align: middle; }
@@ -74,11 +76,13 @@
     Made by <strong>4330chHelioChrome</strong> &middot;
     <a href="https://github.com/4330cfHelioChrome/banner-n-creed" target="_blank" rel="noopener noreferrer">GitHub repo</a>
   </footer>
-  <!-- Order matters: map.js, nations.js, events.js, cities.js, war.js, render.js, then main.js -->
+  <!-- Order matters: map.js, nations.js, events.js, cities.js, economy.js, ships.js, war.js, render.js, then main.js -->
   <script src="map.js"></script>
   <script src="nations.js"></script>
   <script src="events.js"></script>
   <script src="cities.js"></script>
+  <script src="economy.js"></script>
+  <script src="ships.js"></script>
   <script src="war.js"></script>
   <script src="render.js"></script>
   <script src="main.js"></script>
