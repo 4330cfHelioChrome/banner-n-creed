@@ -96,6 +96,7 @@ function stepWarEffects(world, state, edges) {
       const near = 1 - dmin / 10;
       c.damage = Math.min(1, (c.damage || 0) + 0.008 * near);
       c.warYear = state.year;
+      c.pop *= 1 - 0.004 * near; // war deaths
       if (rnd() < 0.02 + 0.15 * near) ruinBuilding(state, c);
       if (c.damage >= 0.5 && !c.devastated) {
         c.devastated = true;
