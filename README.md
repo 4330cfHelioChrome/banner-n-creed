@@ -46,7 +46,8 @@ allies, wars, trade partners, colony ties), the list of nations with their flags
   expensive, so a corps brings at most three. A castle city never grows outside its walls; when it is full the walls are rebuilt bigger.
   Crowded fleets at sea move like a fluid instead of bouncing off each other.
 - Trade over land across a border only runs between nations with a trade deal; when war breaks out the caravans turn round and walk back to the nearest city.
-- No trees grow where houses stand or inside and on castle walls.
+- Cities have a street plan (grid blocks, ring roads, winding lanes and branching streets can exist side by side) and many kinds of buildings: town houses, taverns, bakeries, stables, granaries, barns, orchards, guildhalls, wells and chapels besides the older ones.
+- No trees grow on roads, where houses stand or inside and on castle walls.
 - At the front, armies build camps (tents, barracks, campfires) and barricades along the border.
 - Wall corners have their own buttress model.
 - In peacetime nations also move soldiers between their own cities: surplus cities reinforce cities that are short, and border cities get more. Armies that come home join the garrison of the city they reach. Fishing boats sail far out from their harbors.
