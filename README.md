@@ -1,11 +1,89 @@
 # Banner & Creed
 
 A spectator medieval simulation in the browser, in the spirit of WorldBox. A random 256x256 map holds nations that
-grow, trade, fight, split and merge on their own. You only watch: zoom, drag, and click a nation or city.
+grow, trade, fight, split and merge on their own. You only watch: zoom, drag, and click a nation or a city.
 
-Plain HTML + JavaScript + Canvas. No build step, no npm, no libraries.
+Plain HTML + JavaScript + Canvas. **No build step, no npm, no libraries.**
 
 ## Run it
-Open `index.html` in a browser, or serve the folder with any static server. It deploys to Vercel as a static site.
+- Open `index.html` in a browser (double click works), or serve the folder with any static server.
+- It deploys to Vercel as a static site. `index.html` loads Vercel Analytics and Speed Insights from `/_vercel/...`;
+  those files only exist once deployed, so locally they 404 harmlessly.
 
-See `CLAUDE.md` for the code layout and the rules of the simulation.
+## Controls
+| control | what it does |
+|---|---|
+| Seed box + **Generate** | build the world for that seed (a number, or any text). The same seed gives the same map |
+| **Random** | build a world with a random seed |
+| Drag / one finger | pan the map |
+| Mouse wheel / pinch / **Zoom +** **Zoom -** | zoom (up to 200 pixels per tile) |
+| Click or tap | select a nation (and the city under the cursor); details show in the side panel |
+| **Pause** / **Resume** | stop or continue time |
+| **Speed** | 0.25x to 8x. One tick is one year |
+
+The side panel shows the selected nation (territory, people, army, treasury, main industry, resources, cities, ships,
+allies, wars, trade partners, colony ties), the list of nations with their flags, and the event log.
+
+## What happens in the world
+- **Map:** seeded noise makes seas, lakes, beaches, plains, forests, deserts, mountains, rivers and resources.
+- **Nations and cities:** nations expand over free land. Cities grow along a road tree, build harbors, absorb land and
+  merge. All people, armies and income are sums over the cities.
+- **Economy:** cities produce and price goods, trade by caravan, river barge and merchant ship, and pay taxes.
+  Prices follow a world price level.
+- **Diplomacy:** wars, peace, alliances, trade deals, land deals, colonies (vassals that pay tribute), revolts and mergers.
+  Nations can die and new ones appear (at most 24 live at once).
+- **War:** armies fight on the front, only city armies count, soldiers march 1.6 tiles a year. Frontier towns get damaged,
+  forests burn and slowly grow back.
+- **Ships:** war ships, merchants and river barges. War ships carry soldiers from their home city, fight timed naval
+  battles, and can land armies or carry settlers to found colonies. The number of war ships a nation keeps depends on its
+  ports, land and people (1 to 10 in peace, more in war); the whole world holds at most 160 ships.
+
+## Four levels of detail
+| LOD | zoom (pixels per tile) | what you see |
+|---|---|---|
+| 1 far | under 1.6 | terrain, borders, city markers, flags |
+| 2 mid | 1.6 to 6 | single tiles, rivers, city footprints, army dots |
+| 3 near | 6 to 16 | houses, roads, trees, harbors, ship fleets, soldiers |
+| 4 close-up | 16 and more | each tile split into 4x4 voxels, detailed buildings, people, pixel trees, naval battles |
+
+The extra detail is decoration drawn from simulation results. It never changes the outcome of the simulation.
+LOD 1 and 2 use one cached picture of the whole map that is rebuilt once per simulated year, which keeps them fast.
+
+## Project layout
+| file | what it holds |
+|---|---|
+| `index.html` | page, controls, styles, footer, script tags (their order matters) |
+| `map.js` | seeded noise, map generation, rivers, resources, helpers |
+| `nations.js` | nation creation, flags, stats, land expansion |
+| `events.js` | diplomacy and war year, revolts, mergers, price level |
+| `cities.js` | city creation, growth, buildings, harbors, merging |
+| `economy.js` | goods, prices, roads, caravans, river trade |
+| `ships.js` | ships, naval battles, colonies, invasions, the yearly city and ship step |
+| `war.js` | war visuals, frontier damage, forest fires and regrowth |
+| `render.js` | all drawing (4 levels of detail), terrain cache, sprites, labels |
+| `main.js` | setup, input (mouse and touch), event loop, side panels |
+| `images/` | favicon, Apple touch icon and logo |
+| `CLAUDE.md` | notes for working on the code: data model, rules, tuning knobs, how to test |
+
+All scripts are classic `<script>` tags and everything is global, so two files must never declare the same top-level
+name. See `CLAUDE.md` for the details.
+
+## Test without a browser
+The simulation files never touch the page, so they run in Node:
+```js
+const fs = require('fs');
+const src = ['map.js','nations.js','events.js','cities.js','economy.js','ships.js','war.js']
+  .map(f => fs.readFileSync(f, 'utf8')).join('\n');
+eval(src + `
+  const w = generateMap(256, 12345), s = createNations(w); updateFlagSpots(s);
+  for (let i = 0; i < 1500; i++) { stepNations(w, s); stepEvents(w, s); stepCities(w, s); }
+  console.log(s.nations.filter(n => n.tiles > 0).length, 'nations alive');
+`);
+```
+Good checks: no two ships on one tile, no ship moves more than one tile per year, alive nations at most 24,
+about 10 ms per tick or less.
+
+## Credits
+Made by 4330chHelioChrome. Source: https://github.com/4330cfHelioChrome/banner-n-creed
+
+Licensed under the terms in `LICENSE`.
