@@ -7,6 +7,7 @@ function makeShip(state, props) {
   return Object.assign({ id, acc: 0, type: props.river ? 'barge' : (props.kind === 'trade' ? TRADE_TYPES : WAR_TYPES)[id % 3] }, props);
 }
 const MIN_SEA = 250; // water bodies smaller than this are lakes: no ports, no ships
+const MIN_LAKE = 30; // a lake at least this big can hold a fishing harbor (fishing boats only); smaller ponds are just water
 const isWater = (world, x, y) => { const t = world.tiles[y][x]; return t === T.DEEP || t === T.SHALLOW; };
 
 function touchesWater(world, x, y) {
@@ -25,6 +26,18 @@ function findDock(world, x, y) {
     const nx = x + dx, ny = y + dy;
     if (nx < 0 || ny < 0 || nx >= size || ny >= size || !isWater(world, nx, ny)) continue;
     if (world.waterSize[world.waterComp[ny * size + nx]] >= MIN_SEA) return { x: nx, y: ny };
+  }
+  return null;
+}
+
+// A water tile next to (x, y) that belongs to a lake big enough for fishing boats
+function findLakeDock(world, x, y) {
+  const size = world.size;
+  for (const [dx, dy] of DIRS8) {
+    const nx = x + dx, ny = y + dy;
+    if (nx < 0 || ny < 0 || nx >= size || ny >= size || !isWater(world, nx, ny)) continue;
+    const sz = world.waterSize[world.waterComp[ny * size + nx]];
+    if (sz >= MIN_LAKE && sz < MIN_SEA) return { x: nx, y: ny };
   }
   return null;
 }
@@ -67,10 +80,11 @@ function countResources(world, x, y) { // how many tiles of each resource lie wi
     }
   return count;
 }
-function industryOf(count, port) {
+function industryOf(count, port, lake) {
   let best = 'Crafts', bv = 3;
   for (let r = 1; r < 8; r++) { const v = count[r] * RES_VALUE[r]; if (v > bv) { bv = v; best = RES_NAMES[r]; } }
   if (port && bv < 12) best = 'Trade';
+  else if (lake && bv < 12) best = 'Fish'; // a lake town without a stronger trade lives from fishing
   return best;
 }
 
@@ -121,7 +135,7 @@ function pickKind(world, city, k) {
   if (k === 5 && n >= 25) return 'tower';
   const ik = IND_KIND[city.industry]; // the main industry shows in the city: sawmills, mines, ranches...
   if (ik && k > 3 && k > n * 0.3 && ((h >> 3) & 3) === 0 && (ik !== 'fishery' || touchesWater(world, x, y))) return ik;
-  if (city.dock && touchesWater(world, x, y)) return (h & 1) ? 'warehouse' : 'house';
+  if ((city.dock || city.lakeDock) && touchesWater(world, x, y)) return (h & 1) ? 'warehouse' : 'house';
   if (k > n * 0.78 && n >= 16) return 'farm';
   if ((h & 15) === 3 && n >= 20) return 'longhouse';
   if ((h & 31) === 7 && n >= 30) return 'windmill';
@@ -135,7 +149,7 @@ function findBerths(world, dock) {
   for (let dy = -3; dy <= 3; dy++)
     for (let dx = -3; dx <= 3; dx++) {
       const nx = dock.x + dx, ny = dock.y + dy;
-      if ((dx || dy) && nx >= 0 && ny >= 0 && nx < size && ny < size && isWater(world, nx, ny)) out.push({ x: nx, y: ny, d: dx * dx + dy * dy });
+      if ((dx || dy) && nx >= 0 && ny >= 0 && nx < size && ny < size && isWater(world, nx, ny) && world.waterComp[ny * size + nx] === world.waterComp[dock.y * size + dock.x]) out.push({ x: nx, y: ny, d: dx * dx + dy * dy });
     }
   return out.sort((a, b) => a.d - b.d).slice(0, 10);
 }
@@ -177,7 +191,9 @@ function addCity(world, state, x, y, level) {
   };
   city.army = city.pop * 0.02;
   city.resCount = countResources(world, x, y);
-  city.industry = industryOf(city.resCount, !!city.dock);
+  city.lakeDock = city.dock ? null : findLakeDock(world, x, y); // a lake harbor: fishing boats only
+  city.lakeBerths = findBerths(world, city.lakeDock);
+  city.industry = industryOf(city.resCount, !!city.dock, !!city.lakeDock);
   city.kinds = city.footprint.map((t, k) => pickKind(world, city, k));
   city.berths = findBerths(world, city.dock);
   city.rdock = findRiverDock(world, city);
@@ -200,18 +216,51 @@ function indexCities(state) {
 
 // Capital system: every nation with a city has one capital city (its biggest). If the capital is lost, the
 // biggest remaining city becomes the new capital.
+// The capital may move when it is in real trouble: an enemy army stands before it (or the city is besieged), it is
+// ruined, or another city has outgrown it by far. Moves are at least 30 years apart (12 when under attack).
+function capitalMove(state, n, list) {
+  const cap = n.capitalCity, danger = n.capDanger || (n.capDanger = new Map());
+  if (list.length < 2) return null;
+  const foes = state.corps.filter(k => k.nation !== n.id && !k.sortie && state.wars.has(pairKey(k.nation, n.id)));
+  const unsafe = (c) => (typeof castleBesieged === 'function' && c.castle && castleBesieged(state, c)) || foes.some(k => Math.hypot(k.x - c.x, k.y - c.y) < 9 && k.troops > c.army * 0.8);
+  const threatened = unsafe(cap), ruined = (cap.damage || 0) > 0.6;
+  let big = null;
+  for (const c of list) if (!big || c.pop > big.pop) big = c;
+  const shrunk = big !== cap && cap.pop < 0.45 * big.pop;
+  if (!threatened && !ruined && !shrunk) return null;
+  if (state.year - (n.capMoved ?? -99) < (threatened ? 12 : 30)) return null;
+  let best = null;
+  for (const c of list) if (c !== cap && !unsafe(c) && (c.damage || 0) < 0.4 && c.pop >= 0.4 * cap.pop && (!best || c.pop > best.pop)) best = c;
+  return best ? { to: best, why: threatened ? 'the old capital is under threat' : ruined ? 'the old capital lies in ruins' : 'it is now the largest city' } : null;
+}
+
 function assignCapitals(state) {
-  const { nations } = state;
+  const { nations, owner, size } = state;
+  for (const c of state.cities) { // a city is a capital only of the nation that owns it and has chosen it (annexed or conquered capitals lose the title)
+    if (!c.capital) continue;
+    const n = nations[owner[c.y * size + c.x]];
+    if (!n || n.capitalCity !== c) c.capital = false;
+  }
   for (const n of nations) {
     if (n.tiles === 0) continue;
     const list = state.byNation.get(n.id) || [];
-    if (n.capitalCity && list.includes(n.capitalCity)) continue;
+    if (n.capitalCity && list.includes(n.capitalCity)) {
+      n.capitalCity.capital = true;
+      const mv = state.corps && state.year % 2 === 0 ? capitalMove(state, n, list) : null;
+      if (mv) {
+        const old = n.capitalCity;
+        old.capital = false; mv.to.capital = true; mv.to.level = 3; n.capitalCity = mv.to; n.capMoved = state.year;
+        n.capital = { x: mv.to.x, y: mv.to.y };
+        logEvent(state, `${n.name} moves its capital from ${old.name} to ${mv.to.name} (${mv.why})`);
+      }
+      continue;
+    }
     if (n.capitalCity) n.capitalCity.capital = false;
     if (!list.length) { n.capitalCity = null; continue; }
     let best = list[0];
     for (const c of list) if (c.pop > best.pop) best = c;
     const moved = !!n.capitalCity;
-    best.capital = true; best.level = 3; n.capitalCity = best;
+    best.capital = true; best.level = 3; n.capitalCity = best; n.capMoved = state.year;
     n.capital = { x: best.x, y: best.y };
     if (moved) logEvent(state, `${n.name} moves its capital to ${best.name}`);
   }
@@ -246,6 +295,7 @@ function mergeCityPair(world, state, a, b) {
     par.push(skipped.has(parent) ? keep.footprint[0] : parent);
   }
   keep.footprint = fp; keep.parents = par; keep.size = fp.length;
+  if (keep.castle && keep.kinds && fp.some((t, k) => !castleHolds(keep, k))) keep.castle.full = true; // the merged city is bigger than its walls
   keep.pop += gone.pop; keep.army += gone.army; keep.gold += gone.gold;
   for (let r = 1; r < 8; r++) { keep.stock[r] += gone.stock[r]; keep.resCount[r] += gone.resCount[r]; }
   if (gone.capital) { const own = state.nations[state.owner[keep.y * size + keep.x]]; if (own && own.capitalCity === gone) { own.capitalCity = keep; keep.capital = true; } }
@@ -254,7 +304,9 @@ function mergeCityPair(world, state, a, b) {
   keep.suit = Math.max(keep.suit, gone.suit);
   if (!keep.dock && gone.dock) { keep.dock = gone.dock; keep.berths = gone.berths; }
   else if (keep.dock && gone.berths) for (const b2 of gone.berths) if (keep.berths.length < 14 && !keep.berths.some(q => q.x === b2.x && q.y === b2.y)) keep.berths.push(b2);
-  keep.industry = industryOf(keep.resCount, !!keep.dock);
+  if (!keep.dock && !keep.lakeDock && gone.lakeDock) { keep.lakeDock = gone.lakeDock; keep.lakeBerths = gone.lakeBerths; }
+  if (keep.dock) keep.lakeDock = null;
+  keep.industry = industryOf(keep.resCount, !!keep.dock, !!keep.lakeDock);
   for (const [t, y] of gone.ruins) keep.ruins.set(t, y);
   keep.damage = Math.max(keep.damage || 0, gone.damage || 0);
   keep.kinds = keep.footprint.map((t, k) => pickKind(world, keep, k));
@@ -282,17 +334,29 @@ function updateCities(world, state) {
       c.pop = Math.max(50, c.pop);
       c.army += (Math.max(0, c.pop * 0.02 * (c.capital ? 1.5 : 1) * (1 - 0.7 * (c.damage || 0)) - (away.get(c) || 0)) - c.army) * 0.3; // recruitment
       updateCityEconomy(world, state, c, dt);
-      const want = Math.max(3, Math.min(c.footprint.length, Math.round(Math.sqrt(c.pop / 60)), room));
+      let want = Math.max(3, Math.min(c.footprint.length, Math.round(Math.sqrt(c.pop / 60)), room));
+      if (c.castle && want > c.size) { // a castle city does not build outside its walls: it asks for bigger walls instead
+        if (!castleHolds(c, c.size)) { want = c.size; c.castle.full = true; } else c.castle.full = false;
+      }
       c.size += Math.sign(want - c.size); // grows or shrinks one tile at a time
       // An inland city that has grown to the coast builds a harbor
       if (!c.dock && !c.castle) { // (a castle city stays inland: walls and a harbor do not go together)
         for (let k = 0; k < c.size && !c.dock; k++) {
           const t = c.footprint[k], d = findDock(world, t % size, (t / size) | 0);
           if (!d) continue;
-          c.dock = d; c.berths = findBerths(world, d);
+          c.dock = d; c.berths = findBerths(world, d); c.lakeDock = null;
           c.industry = industryOf(c.resCount, true);
           c.kinds = c.footprint.map((tt, kk) => pickKind(world, c, kk));
           if (c.size >= 10) logEvent(state, `${c.name}, a city of ${n.name}, has grown to the coast and built a harbor`);
+        }
+      }
+      if (!c.dock && !c.lakeDock && !c.castle) { // a city that has grown to a lake builds a fishing harbor
+        for (let k = 0; k < c.size && !c.lakeDock; k++) {
+          const t = c.footprint[k], d = findLakeDock(world, t % size, (t / size) | 0);
+          if (!d) continue;
+          c.lakeDock = d; c.lakeBerths = findBerths(world, d);
+          if (c.industry === 'Crafts') c.industry = industryOf(c.resCount, false, true);
+          if (c.size >= 10) logEvent(state, `${c.name}, a city of ${n.name}, has built a fishing harbor on the lake`);
         }
       }
       if (!c.rdock) c.rdock = findRiverDock(world, c);
@@ -319,7 +383,7 @@ function updateCities(world, state) {
     for (let i = 0; i < list.length && !merged; i++)
       for (let j = i + 1; j < list.length && !merged; j++) {
         const a = list[i], b = list[j];
-        if (a.size < 10 || b.size < 10 || Math.hypot(a.x - b.x, a.y - b.y) > 40 || !citiesTouch(a, b, size)) continue;
+        if (a.castle || b.castle || a.size < 10 || b.size < 10 || Math.hypot(a.x - b.x, a.y - b.y) > 40 || !citiesTouch(a, b, size)) continue;
         if (Math.random() < 0.3) { mergeCityPair(world, state, a, b); merged = true; }
       }
   }
