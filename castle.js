@@ -39,13 +39,13 @@ function keepCenterAndFill(m, D, H) { // only the blob that contains the centre,
   return out2;
 }
 
-function castleShape(world, state, c) {
-  if (c.dock || c.rdock) return null;
+function castleShape(world, state, c, extra = 0) {
+  if (c.dock || c.rdock || c.lakeDock) return null;
   const size = world.size, H = 10, D = 2 * H + 1, id = state.owner[c.y * size + c.x];
   if (c.x < H + 3 || c.y < H + 3 || c.x >= size - H - 3 || c.y >= size - H - 3) return null;
   let m = new Uint8Array(D * D);
   m[H * D + H] = 1;
-  for (let k = 0; k < c.size && k < c.footprint.length; k++) {
+  for (let k = 0; k < c.size + extra && k < c.footprint.length; k++) {
     if (c.kinds[k] === 'bridge') continue;
     const t = c.footprint[k], x = (t % size) - c.x + H, y = ((t / size) | 0) - c.y + H;
     if (x >= 0 && y >= 0 && x < D && y < D) m[y * D + x] = 1;
@@ -81,6 +81,24 @@ function castleShape(world, state, c) {
   return { H, R, wall: wall.map(([x, y]) => [c.x + x - H, c.y + y - H]), region: region.map(([x, y]) => (c.y + y - H) * size + (c.x + x - H)) };
 }
 
+// Is footprint tile number k inside the walls (or is there no castle)? A city never builds houses outside its walls.
+// (Bridges over rivers are part of the city anyway.)
+function castleHolds(c, k) {
+  const cs = c.castle, tile = c.footprint[k];
+  if (!cs || k < (cs.planSize || 0) || c.kinds[k] === 'bridge') return true; // (the planned part is inside by design, bar steep ground)
+  if (!cs.rset || cs.rset.size !== cs.region.length) cs.rset = new Set(cs.region);
+  return cs.rset.has(tile);
+}
+// Roads that cross a new wall anywhere but at a gate are removed (they get rebuilt through a gate later)
+function dropRoadsThroughWall(state, c) {
+  const keep = new Set(c.castle.segs.filter(g => g.type === 'gate').map(g => g.i)), wallTiles = new Set(c.castle.segs.filter(g => g.type !== 'gate').map(g => g.i));
+  state.routes = state.routes.filter(r => {
+    const bad = r.path.some(t => wallTiles.has(t) && !keep.has(t));
+    if (bad) { for (const t of r.path) { const v = (state.roadTiles.get(t) || 1) - 1; if (v <= 0) state.roadTiles.delete(t); else state.roadTiles.set(t, v); } if (r.caravan) r.caravan.dead = true; }
+    return !bad;
+  });
+}
+
 const castleBuilt = (c) => c.castle && c.castle.progress >= c.castle.segs.length * 0.6;
 const castleBesieged = (state, c) => !!(c.castle && c.castle.siege && c.castle.siege.year >= state.year - 1);
 
@@ -112,8 +130,8 @@ function castleShields(state, tile) {
   return !!c && castleHealth(c).wall > 0.25;
 }
 
-function planCastle(world, state, c) {
-  const shape = castleShape(world, state, c);
+function planCastle(world, state, c, extra = 0) {
+  const shape = castleShape(world, state, c, extra);
   if (!shape) return null;
   const size = world.size, wallSet = new Map(shape.wall.map(([x, y], k) => [y * size + x, k])), n = shape.wall.length;
   const has = (x, y) => wallSet.has(y * size + x);
@@ -150,7 +168,7 @@ function planCastle(world, state, c) {
   });
   // the wall rises from a random point round the circle (the pieces are sorted by their angle)
   const start = Math.floor(Math.random() * n), order = segs.map((g, k) => segs[(start + k) % n]);
-  return { R: shape.R, region: shape.region, segs, order, progress: 0, since: state.year, siege: null, nextWorks: 0 };
+  return { R: shape.R, region: shape.region, planSize: c.size + extra, segs, order, progress: 0, since: state.year, siege: null, nextWorks: 0 };
 }
 
 function rebuildCastleMaps(state) {
@@ -269,13 +287,7 @@ function stepCastles(world, state) {
       c.castle = plan;
       have.set(id, (have.get(id) || 0) + 1);
       logEvent(state, `${c.name} (${n.name}) begins to build castle walls`);
-      // roads that would cross a wall (not at a gate) are removed and get rebuilt through a gate later
-      const keep = new Set(c.castle.segs.filter(g => g.type === 'gate').map(g => g.i)), wallTiles = new Set(c.castle.segs.filter(g => g.type !== 'gate').map(g => g.i));
-      state.routes = state.routes.filter(r => {
-        const bad = r.path.some(t => wallTiles.has(t) && !keep.has(t));
-        if (bad) { for (const t of r.path) { const v = (state.roadTiles.get(t) || 1) - 1; if (v <= 0) state.roadTiles.delete(t); else state.roadTiles.set(t, v); } if (r.caravan) r.caravan.dead = true; }
-        return !bad;
-      });
+      dropRoadsThroughWall(state, c);
       changed = true;
     }
   }
@@ -290,6 +302,20 @@ function stepCastles(world, state) {
       for (let k = 0; k < CASTLE_BUILD_STEP && cs.progress < cs.segs.length; k++) { const g = cs.order[cs.progress++]; g.on = true; g.hp = g.max; }
       if (cs.progress >= cs.segs.length) logEvent(state, `${c.name} (${nations[id].name}) has finished its castle walls`);
       changed = true;
+    }
+    // The city has filled the ground inside its walls (or merged with another): in peace the walls are moved outward
+    if (cs.progress >= cs.segs.length && (cs.full || c.footprint.slice(0, c.size).some((t, k) => !castleHolds(c, k))) && !castleBesieged(state, c) && !besiegersOf(state, c).length && state.year % 3 === 0 && state.year - cs.since >= 15 && state.year - (cs.noGrow ?? -99) >= 20) {
+      const cost = spend(state, CASTLE_COST, id) * 0.5;
+      if (c.gold >= cost * 2 && nations[id].gold >= cost) {
+        const plan = planCastle(world, state, c, 10);
+        if (!plan) cs.noGrow = state.year; // no room to grow: the city stays within the old walls
+        else {
+          c.gold -= cost * 0.6; nations[id].gold -= cost * 0.4;
+          c.castle = plan; dropRoadsThroughWall(state, c);
+          logEvent(state, `${c.name} (${nations[id].name}) has outgrown its walls and builds new ones`);
+          rebuildCastleMaps(state); changed = true; continue;
+        }
+      }
     }
     const foes = besiegersOf(state, c);
     if (foes.length && castleBuilt(c)) { stepSiege(world, state, c, foes); changed = true; }
