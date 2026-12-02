@@ -20,7 +20,8 @@ no direct control. Plain HTML + JavaScript + Canvas. **No build step, no npm, no
 | `cities.js` | city creation (`addCity`), footprint shape, building kinds, capitals, `updateCities` (growth, harbor, merging, land absorption), `growCities` |
 | `economy.js` | city goods/prices/income, `exchangeGoods`, roads (`landPath`, `buildRoutes`), caravans, river paths and river trade |
 | `ships.js` | ships (war, merchant, river barge), movement rules, naval battles, colonies/invasions, `relocateShips`, `stepCities` (the yearly city+ship step) |
-| `war.js` | war visuals and frontier damage: effects, armies on the front, forest scorch/fires/regrowth |
+| `war.js` | war visuals and frontier damage: effects, forest scorch/fires/regrowth |
+| `corps.js` | field armies (corps): cities send troops to the front, they march, fight battles, win or lose border land, and walk home |
 | `render.js` | everything that draws (4 levels of detail), ship/army/effect sprites, labels |
 | `main.js` | state setup, UI, input (mouse + touch), event loop, info panels |
 | `index.html` | page, controls, styles, footer, script tags |
@@ -60,7 +61,17 @@ with an error in the console (this already happened once with `clamp`). Grep bef
   another ship holds (`occ` map in `stepShips`), never teleport; home-port changes follow a real `seaPath`.
   A war ship loads soldiers from its home city (`TROOPS`), they drown if it sinks. Naval battles are timed
   engagements (24–40 years, 8–13 vs merchants): the result is fixed when they meet, the loser sinks at the end.
-- War strength on the front is **local** (`localStrength`): only city armies count, soldiers march 1.6 tiles/year,
+- Land wars are fought by **corps** (`corps.js`, `state.corps`, `state.fights`). `stepCorps` (called from `stepEvents`) shares a
+  nation's troops between all its fronts: front sectors (14x14 cells of border) get a want = 60% of its soldiers weighted by
+  sqrt(border length) x threat (enemy vs own troops nearby); cities send corps to the biggest deficit (at most 5-12 corps per
+  nation, each at least 5% of its soldiers), idle corps move from over-full to under-full sectors, friendly corps merge.
+  Corps march 1.6 tiles/year over land. Enemy corps within 2.2 tiles fight a timed battle (3-6 years); the winner is fixed
+  when they meet (strength^1.5, +15% on own land), the loser dies, the winner keeps the rest. Border tiles flip only in
+  `fightFront`: where a corps stands (7 tiles), no battle runs within 9 tiles, weighed against garrisons (city armies).
+  A corps' soldiers are taken from its home city and count for recruitment (`away` in `updateCities`), so the army is not
+  created twice; when the war ends the corps walks to the nearest own city and rejoins it. National strength (`support`)
+  counts soldiers in the field and is only used for the surrender check.
+- Old rule kept: far-from-city fronts are weak and slow because corps march 1.6 tiles/year,
   so far-from-city fronts are weak and slow. National strength (`support`) is only used for the surrender check.
 - A city's owner takes the land around the city (`updateCities`) **except during a war**.
 - A city has at most two bridges (also after merging). A city can start inland and build a harbor when it grows to the coast.
@@ -87,13 +98,14 @@ One flag per separate piece of a nation's land (`updateFlagSpots`), however smal
 - `economy.js`: `TAX` (0.35), demand/price formulas, caravan speed.
 - `ships.js`: `BUILD_COST`, `MAX_SHIPS` (160, whole world), `warShipLimit` (war ships per nation, 1-10, from ports, land and people; +50% in war), `TROOPS`, speeds, battle length.
 - `cities.js`: city spacing (12/20 tiles), growth `K = room * 2500`, `room = 4 + suit * 0.8`.
+- `corps.js`: `CORPS_MIN`, `SECTOR`, `CORPS_REACH`, commit share `0.6`, flip chance `0.1`, battle length and `^1.5` strength.
 - `war.js`: fire spread `0.06`, regrowth `1.4` per year (about 180 years for a fully burnt forest).
 
 ## How to test without a browser
 Simulation files do not touch the DOM (`makeCanvas` returns null without `document`), so they run in Node:
 ```js
 const fs = require('fs');
-const src = ['map.js','nations.js','events.js','cities.js','economy.js','ships.js','war.js']
+const src = ['map.js','nations.js','events.js','cities.js','economy.js','ships.js','war.js','corps.js']
   .map(f => fs.readFileSync(f, 'utf8')).join('\n');
 eval(src + `
   const w = generateMap(256, 12345), s = createNations(w); updateFlagSpots(s);
