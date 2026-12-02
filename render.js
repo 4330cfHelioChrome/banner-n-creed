@@ -521,6 +521,47 @@ function drawPerson(x, y, s, col, h, now) {
 }
 const PERSON_COLORS = ['#2f5d8a', '#6b8e3d', '#b08a4a', '#8a4a6b'];
 
+// Fishing boats sail out from their harbor along a water route (a breadth-first path over the same body of water, up to maxD
+// tiles away) and back again, so they get a long way out instead of circling the pier. Render-only.
+function fishRoutes(c, dock, maxD) {
+  if (c._fr && c._fr.dock === dock) return c._fr.routes;
+  const size = world.size, start = dock.y * size + dock.x, comp = world.waterComp[start];
+  const par = new Map([[start, -1]]), depth = new Map([[start, 0]]), q = [start];
+  for (let h = 0; h < q.length; h++) {
+    const i = q[h], d = depth.get(i);
+    if (d >= maxD) continue;
+    const x = i % size, y = (i / size) | 0;
+    for (const [dx, dy] of DIRS) {
+      const nx = x + dx, ny = y + dy;
+      if (nx < 0 || ny < 0 || nx >= size || ny >= size) continue;
+      const j = ny * size + nx;
+      if (par.has(j) || !isWater(world, nx, ny) || world.waterComp[j] !== comp) continue;
+      par.set(j, i); depth.set(j, d + 1); q.push(j);
+    }
+  }
+  const far = q.filter(i => depth.get(i) >= Math.min(maxD, 4)), pool = far.length ? far : q, routes = [];
+  for (let k = 0; k < 5; k++) {
+    const path = [];
+    for (let i = pool[hash(c.x * 31 + c.y * 17 + k * 101) % pool.length]; i !== -1; i = par.get(i)) path.push(i);
+    routes.push(path.reverse().map(i => [i % size, (i / size) | 0]));
+  }
+  c._fr = { dock, routes };
+  return routes;
+}
+function drawFishingBoats(c, dock, n, maxD, s, fine, now) {
+  const W = canvas.width, H = canvas.height, routes = fishRoutes(c, dock, maxD);
+  for (let k = 0; k < n; k++) {
+    const route = routes[k % routes.length], len = route.length - 1, h = hash(c.x * 71 + c.y * 13 + k);
+    if (len < 1) continue;
+    const ph = (now / (15000 + (h % 7000)) + (h % 97) / 97) % 1, tri = ph < 0.5 ? ph * 2 : 2 - ph * 2, f = tri * tri * (3 - 2 * tri) * len; // out and back, slowing at both ends
+    const i = Math.min(len - 1, Math.floor(f)), u = f - i, wx = route[i][0] + (route[i + 1][0] - route[i][0]) * u, wy = route[i][1] + (route[i + 1][1] - route[i][1]) * u;
+    const bx = (wx - cam.x) * s + W / 2 + s / 2, by = (wy - cam.y) * s + H / 2 + s * 0.6 + Math.sin(now / 700 + h) * s * 0.02;
+    if (bx < -s * 2 || by < -s * 2 || bx > W + s * 2 || by > H + s * 2) continue;
+    shipSprite('sloop', bx, by, s * 0.55, '#c9b78a', fine, now, h, true);
+    if (fine) { ctx.strokeStyle = 'rgba(235,235,235,0.55)'; ctx.lineWidth = Math.max(1, s * 0.015); ctx.beginPath(); ctx.arc(bx - s * 0.3, by + s * 0.12, s * 0.22, 0.3, 2.6); ctx.stroke(); } // the net
+  }
+}
+
 function drawPort(c, s, fine, now) {
   const W = canvas.width, H = canvas.height;
   const dx = (c.dock.x - cam.x) * s + W / 2, dy = (c.dock.y - cam.y) * s + H / 2;
@@ -547,15 +588,7 @@ function drawPort(c, s, fine, now) {
     const b = c.berths[k], h = hash(c.x * 131 + c.y * 17 + k), type = (h & 1) ? TRADE_TYPES[h % 3] : WAR_TYPES[h % 3];
     shipSprite(type, (b.x - cam.x) * s + W / 2 + s / 2, (b.y - cam.y) * s + H / 2 + s * 0.6, s * 0.9, '#c9b78a', fine, now, h, false);
   }
-  if (c.industry === 'Fish' && c.berths.length > 3) { // fishing boats drift around the harbor
-    for (let k = 0; k < 3; k++) {
-      const b = c.berths[(k + 3) % c.berths.length], h = hash(c.x * 71 + c.y * 13 + k);
-      const ox = Math.sin(now / 2100 + h) * 0.4, oy = Math.cos(now / 2600 + h) * 0.3;
-      const bx = (b.x + ox - cam.x) * s + W / 2 + s / 2, by = (b.y + oy - cam.y) * s + H / 2 + s * 0.6;
-      shipSprite('sloop', bx, by, s * 0.55, '#c9b78a', fine, now, h, true);
-      if (fine) { ctx.strokeStyle = 'rgba(235,235,235,0.55)'; ctx.lineWidth = Math.max(1, s * 0.015); ctx.beginPath(); ctx.arc(bx - s * 0.3, by + s * 0.12, s * 0.22, 0.3, 2.6); ctx.stroke(); } // the net
-    }
-  }
+  if (c.industry === 'Fish' && c.berths.length > 3) drawFishingBoats(c, c.dock, 3 + (c.size >= 25 ? 1 : 0), 9, s, fine, now); // fishing boats sail well out to sea
 }
 
 // A fishing harbor on a lake: a little pier and fishing boats that drift over the lake and trail nets (they never leave the lake)
@@ -564,14 +597,7 @@ function drawLakePort(c, s, fine, now) {
   const dx = (d.x - cam.x) * s + W / 2, dy = (d.y - cam.y) * s + H / 2;
   ctx.fillStyle = '#7a5230'; ctx.fillRect(dx + s * 0.25, dy + s * 0.15, s * 0.5, s * 0.14); ctx.fillRect(dx + s * 0.4, dy + s * 0.1, s * 0.16, s * 0.6);
   if (fine) { ctx.fillStyle = '#a07a45'; ctx.fillRect(dx + s * 0.28, dy + s * 0.18, s * 0.1, s * 0.1); ctx.fillStyle = '#3b2a1a'; ctx.fillRect(dx + s * 0.34, dy + s * 0.5, s * 0.04, s * 0.04); ctx.fillRect(dx + s * 0.58, dy + s * 0.5, s * 0.04, s * 0.04); }
-  const bs = c.lakeBerths || [], n = Math.min(bs.length, 2 + Math.floor(c.size / 20));
-  for (let k = 0; k < n; k++) {
-    const b = bs[(k * 2 + 1) % bs.length], h = hash(c.x * 71 + c.y * 13 + k);
-    const ox = Math.sin(now / 2300 + h) * 0.22, oy = Math.cos(now / 2900 + h) * 0.18; // stays inside its own water tile
-    const bx = (b.x + ox - cam.x) * s + W / 2 + s / 2, by = (b.y + oy - cam.y) * s + H / 2 + s * 0.6;
-    shipSprite('sloop', bx, by, s * 0.5, '#c9b78a', fine, now, h, true);
-    if (fine) { ctx.strokeStyle = 'rgba(235,235,235,0.55)'; ctx.lineWidth = Math.max(1, s * 0.015); ctx.beginPath(); ctx.arc(bx - s * 0.28, by + s * 0.12, s * 0.2, 0.3, 2.6); ctx.stroke(); }
-  }
+  drawFishingBoats(c, d, Math.min(4, 2 + Math.floor(c.size / 20)), 8, s, fine, now); // across the whole lake
 }
 
 // Cities occupy a terrain-shaped footprint with roads and different kinds of buildings
