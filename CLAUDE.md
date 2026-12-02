@@ -78,7 +78,9 @@ with an error in the console (this already happened once with `clamp`). Grep bef
   they stand on after 4-6 years). When a war is over a corps walks home along that field (never across third countries)
   and rejoins the nearest city. `state.fades` is render-only: it lets troops walk into the city gate and fade instead of popping.
 - **Castles** (`castle.js`, `city.castle`): a big (pop >= 70000, size >= 24), rich (city gold >= 2x cost, nation gold >= cost) inland city
-  builds a square ring of wall pieces round its core (radius 3-6). **Never near water**: no water within R+2 tiles, no
+  builds a closed wall loop that follows the city's shape and the terrain (`castleShape`: city footprint dilated, closed, mountains/snow
+  removed, holes filled; `planCastle` gives each piece an orientation `h`/`v`/`c` and `arms`; `drawWallPiece` draws h = front model, v = side model
+  `drawWallV`, c = both). Fails (30-year cooldown `noCastle`) if the shape is too small/large or near water. **Never near water**: no water within R+2 tiles, no
   `dock`/`rdock`, and a castle city never builds a harbor (`updateCities`). Pieces are `wall` (100 hp), `tower` (180, corners and
   every 6th), `gate` (70, where roads already cross, else 2-4 on opposite sides); they rise 4 per year. Hit points are damaged by
   siege engines, repaired 5% a year in peace, destroyed pieces (hp 0, rubble, a breach) are rebuilt after 5 years.
@@ -87,7 +89,7 @@ with an error in the console (this already happened once with `clamp`). Grep bef
   `state.castleZone` (ground inside the walls) is not touched by border fighting (`castleShields`) and cannot be entered by
   enemy corps (`corpsBlocked`) while walls are above 25%. The garrison counts `cityDefense` = 1 + 2.2 x wall health.
   Sieges: a nation only targets an enemy castle (a siege sector in `frontSectors`) when 60% of its soldiers reach 70% of the
-  garrison's strength and it can pay for engines; corps sent there get engines (`giveEngines`: ram, catapult, ballista).
+  garrison's strength and it can pay for engines; corps sent there get engines (`giveEngines`: ram, catapult, ballista; costs `ENGINE_COST`, at most 3 per corps, at most 2 of each kind drawn).
   `stepSiege`: rams hit walls and gates, catapults walls and towers, ballistae kill defenders; defenders' archers kill attackers
   (more with towers alive), may destroy engines, sally out (`sortieFrom`, a corps with `sortie: true`, not counted in front
   allocation); after a breach (or 10 years of siege) the assault is fought round by round and the city can be stormed:
@@ -115,6 +117,8 @@ LOD 3-4 take plain ground, nation tint and borders from the yearly cache (`ensur
 `drawBorderPieces`); the tile loop only draws details. `drawTileFine` reads voxel patterns cached per tile (`fineTile`).
 Do not use `>>` on `hash()` results for modulo or divisors (negative values): use `>>>`. A negative `lag` once made the escort
 sprites NaN, and a NaN `ctx.translate` is silently ignored, so sinking ships were drawn in the top-left corner.
+`keepFleetsOnWater` (render-only, LOD 3+) pulls escort ships back toward the leader until `waterAt` says water, so fleets never draw over land.
+There are no zoom buttons or LOD indicator: zoom is wheel/pinch only.
 One flag per separate piece of a nation's land (`updateFlagSpots`), however small.
 
 ## Tuning knobs (search for these)
