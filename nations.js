@@ -70,7 +70,7 @@ function createNations(world) {
     minDist -= Math.round(4 * sc);
   }
 
-  const state = { nations, owner, size, year: 0, usedNames, alliances: new Map(), wars: new Set(), trades: new Set(), log: [], cities: [], ships: [], effects: [], armies: [], corps: [], fights: [], fades: [], freeIds: [], loss: new Map(), fires: new Map(), battles: [], wrecks: [], routes: [], roadTiles: new Map(), caravans: [], warStart: new Map(), landings: [], byNation: new Map(), vassals: new Map(), seaWars: new Map(), holdUntil: new Map() };
+  const state = { nations, owner, size, year: 0, usedNames, alliances: new Map(), wars: new Set(), trades: new Set(), log: [], cities: [], ships: [], effects: [], armies: [], corps: [], fights: [], fades: [], wallBlock: new Set(), castleZone: new Map(), freeIds: [], loss: new Map(), fires: new Map(), battles: [], wrecks: [], routes: [], roadTiles: new Map(), caravans: [], warStart: new Map(), landings: [], byNation: new Map(), vassals: new Map(), seaWars: new Map(), holdUntil: new Map() };
   for (const n of nations) addCity(world, state, n.capital.x, n.capital.y, 3);
   indexCities(state);
   updateStats(world, state, false);

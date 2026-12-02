@@ -335,6 +335,7 @@ function stepEvents(world, state) {
 
   // Fighting: cities send corps to the front, corps march and fight, and border tiles change hands where they press
   stepCorps(world, state, edges);
+  stepCastles(world, state);
   for (const key of [...state.wars]) {
     const [a, b] = pairIds(key), na = nations[a], nb = nations[b];
     const list = edges.get(key);

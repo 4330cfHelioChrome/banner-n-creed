@@ -285,7 +285,7 @@ function updateCities(world, state) {
       const want = Math.max(3, Math.min(c.footprint.length, Math.round(Math.sqrt(c.pop / 60)), room));
       c.size += Math.sign(want - c.size); // grows or shrinks one tile at a time
       // An inland city that has grown to the coast builds a harbor
-      if (!c.dock) {
+      if (!c.dock && !c.castle) { // (a castle city stays inland: walls and a harbor do not go together)
         for (let k = 0; k < c.size && !c.dock; k++) {
           const t = c.footprint[k], d = findDock(world, t % size, (t / size) | 0);
           if (!d) continue;

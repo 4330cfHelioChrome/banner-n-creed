@@ -104,6 +104,13 @@ function corpsTroops(state, id) {
   return sum;
 }
 
+// All soldiers of a nation: city armies plus corps in the field
+function nationTroops(state, id) {
+  let sum = corpsTroops(state, id);
+  for (const c of state.byNation.get(id) || []) sum += c.army;
+  return sum;
+}
+
 // Combined strength of the nation's corps near a point (only corps that are free to fight)
 function corpsNear(state, id, x, y, r) {
   let sum = 0;
@@ -114,7 +121,7 @@ function corpsNear(state, id, x, y, r) {
 // Garrisons: city armies near a point (own at 0.6, allies and colonies of the nation at 0.3), plus landed armies
 function garrisonNear(state, id, x, y, r) {
   let sum = 0;
-  const add = (nid, w) => { for (const c of state.byNation.get(nid) || []) if (Math.hypot(c.x - x, c.y - y) <= r) sum += c.army * w; };
+  const add = (nid, w) => { for (const c of state.byNation.get(nid) || []) if (Math.hypot(c.x - x, c.y - y) <= r) sum += c.army * w * cityDefense(c); };
   add(id, 0.6);
   for (const a of alliesOf(state, id)) add(a, 0.3);
   for (const [v, o] of state.vassals) if (o.lord === id) add(v, 0.3);
@@ -139,20 +146,57 @@ function frontSectors(state, id, edges) {
     }
     for (const c of cells.values()) out.push({ enemy, x: c.sx / c.w + 0.5, y: c.sy / c.w + 0.5, w: c.w });
   }
+  // castles of the enemies: a siege target just outside the walls, on the side facing our nearest city
+  for (const key of state.wars) {
+    const ids = pairIds(key);
+    if (!ids.includes(id)) continue;
+    const enemy = ids[0] === id ? ids[1] : ids[0];
+    for (const cc of state.byNation.get(enemy) || []) {
+      if (!cc.castle || !castleBuilt(cc)) continue;
+      let near = null, nd = 60;
+      for (const mine of state.byNation.get(id) || []) { const d = Math.hypot(mine.x - cc.x, mine.y - cc.y); if (d < nd) { nd = d; near = mine; } }
+      if (!near) continue;
+      // only worth a siege when the nation can field enough soldiers (and has gold for engines) against the garrison and the walls
+      const def = cc.army * cityDefense(cc);
+      if (nationTroops(state, id) * 0.6 < def * 0.7 || state.nations[id].gold < spend(state, 120, id) * 3) continue;
+      const dx = near.x - cc.x, dy = near.y - cc.y, d = Math.hypot(dx, dy) || 1, r = cc.castle.R + 2.5;
+      out.push({ enemy, x: cc.x + 0.5 + dx / d * r, y: cc.y + 0.5 + dy / d * r, w: 12, siege: cc, def });
+    }
+  }
   return out;
 }
 
 // One step of a corps toward a point over land. It slides around water and never leaves a coast it cannot cross.
-function marchCorps(world, c, tx, ty) {
+// Enemy corps cannot enter the ground inside the walls of a castle (they have to besiege it)
+function corpsBlocked(state, c, ix, iy) {
+  const city = state.castleZone && state.castleZone.get(iy * state.size + ix);
+  if (!city || c.sortie) return false;
+  const id = state.owner[city.y * state.size + city.x];
+  return id !== c.nation && state.wars.has(pairKey(id, c.nation)) && castleHealth(city).wall > 0.25;
+}
+
+function marchCorps(world, state, c, tx, ty) {
   const dx = tx - c.x, dy = ty - c.y, d = Math.hypot(dx, dy), size = world.size;
   if (d < 0.05) return;
   const step = Math.min(CORPS_SPEED * groundAt(world, c.x, c.y).speed, d), base = Math.atan2(dy, dx);
   for (const turn of [0, 0.5, -0.5, 1, -1, 1.5, -1.5]) {
     const a = base + turn, nx = c.x + Math.cos(a) * step, ny = c.y + Math.sin(a) * step, ix = Math.floor(nx), iy = Math.floor(ny);
-    if (ix < 0 || iy < 0 || ix >= size || iy >= size || isWater(world, ix, iy)) continue;
+    if (ix < 0 || iy < 0 || ix >= size || iy >= size || isWater(world, ix, iy) || corpsBlocked(state, c, ix, iy)) continue;
     if (Math.hypot(tx - nx, ty - ny) > d + 0.3) continue; // no detours that lead away
     c.x = nx; c.y = ny; return;
   }
+}
+
+// Corps that march against a castle bring siege engines (rams, catapults, ballistae). They cost gold and are lost with the corps.
+function giveEngines(state, c) {
+  const n = state.nations[c.nation];
+  let k = clamp(Math.floor(c.troops / 150), 1, 10);
+  const price = spend(state, 120, c.nation);
+  k = Math.min(k, Math.floor(Math.max(0, n.gold) / price));
+  if (k < 1) return;
+  n.gold -= price * k;
+  const ram = Math.ceil(k * 0.4), cat = Math.ceil((k - ram) * 0.7);
+  c.engines = { ram, cat, bal: Math.max(0, k - ram - cat) };
 }
 
 function sendCorps(state, city, enemy, sector, troops) {
@@ -179,7 +223,7 @@ function stepCorps(world, state, edges) {
     const sectors = frontSectors(state, n.id, edges);
     if (!sectors.length) continue;
     sectorsOf.set(n.id, sectors);
-    const mine = state.corps.filter(c => c.nation === n.id && c.mode !== 'home');
+    const mine = state.corps.filter(c => c.nation === n.id && c.mode !== 'home' && !c.sortie);
     const cities = state.byNation.get(n.id) || [];
     let total = mine.reduce((a, c) => a + c.troops, 0);
     for (const c of cities) total += c.army;
@@ -192,7 +236,7 @@ function stepCorps(world, state, edges) {
       s.weight = Math.sqrt(s.w) * clamp((enemyNear + 30) / (ownNear + 30), 0.5, 3);
       sumW += s.weight;
     }
-    for (const s of sectors) { s.want = commit * s.weight / sumW; s.have = 0; }
+    for (const s of sectors) { s.want = commit * s.weight / sumW; s.have = 0; if (s.siege) s.want = Math.max(s.want, Math.min(commit * 0.8, s.def * 1.3)); } // a siege needs an army that can beat the garrison
     const nearest = (x, y, enemy) => { let best = null, bd = Infinity; for (const s of sectors) { if (s.enemy !== enemy) continue; const d = Math.hypot(s.x - x, s.y - y); if (d < bd) { bd = d; best = s; } } return best ? [best, bd] : [null, Infinity]; };
     // corps already on the way count toward the sector they head for; a corps whose front is gone picks a new one
     for (const c of mine) {
@@ -230,7 +274,8 @@ function stepCorps(world, state, edges) {
       }
       if (!best) continue;
       const amount = Math.min(avail, Math.max(minCorps, best.want - best.have));
-      sendCorps(state, city, best.enemy, best, amount);
+      const sent = sendCorps(state, city, best.enemy, best, amount);
+      if (best.siege) giveEngines(state, sent);
       best.have += amount; count++;
     }
   }
@@ -262,7 +307,11 @@ function stepCorps(world, state, edges) {
       continue; // it cannot move
     }
     if (c.troops < 8) { addFade(state, c, c.x, c.y, 2000); c.dead = true; continue; }
-    if (c.mode !== 'home' && !corpsWar(state, c)) {
+    if (c.sortie) { // a sortie hunts the nearest besieger and goes home when there is none (or the war is over)
+      let tgt = null, bd = 14;
+      for (const k of state.corps) if (k.nation === c.enemy && !k.sortie && k.mode !== 'home') { const d = Math.hypot(k.x - c.x, k.y - c.y); if (d < bd) { bd = d; tgt = k; } }
+      if (tgt && corpsWar(state, c)) { c.tx = tgt.x; c.ty = tgt.y; c.mode = 'march'; } else c.mode = 'home';
+    } else if (c.mode !== 'home' && !corpsWar(state, c)) {
       // another war may still need it: retarget to a sector of its nation, else go home
       const sectors = sectorsOf.get(c.nation);
       if (sectors && sectors.length) { const sec = sectors[Math.floor(rnd() * sectors.length)]; c.enemy = sec.enemy; c.tx = sec.x; c.ty = sec.y; }
@@ -274,7 +323,7 @@ function stepCorps(world, state, edges) {
       continue;
     }
     c.fx = c.tx - c.x; c.fy = c.ty - c.y;
-    marchCorps(world, c, c.tx, c.ty);
+    marchCorps(world, state, c, c.tx, c.ty);
   }
 
   // 4. Enemy corps that meet start a battle; the winner is fixed now and the damage builds up until the end
@@ -317,10 +366,11 @@ function stepCorps(world, state, edges) {
     if (a.dead || a.fight) continue;
     for (let j = i + 1; j < live.length; j++) {
       const b = live[j];
-      if (b.dead || b.fight || a.nation !== b.nation || a.mode !== b.mode || a.enemy !== b.enemy || Math.hypot(a.x - b.x, a.y - b.y) > 3) continue;
+      if (b.dead || b.fight || a.sortie || b.sortie || a.nation !== b.nation || a.mode !== b.mode || a.enemy !== b.enemy || Math.hypot(a.x - b.x, a.y - b.y) > 3) continue;
       if (Math.hypot(a.tx - b.tx, a.ty - b.ty) > SECTOR) continue;
       if (b.troops > a.troops) { a.x = b.x; a.y = b.y; } // the merged corps stands where the bigger one stood (always on land)
       a.troops += b.troops; b.dead = true; addFade(state, b, a.x, a.y, 1400);
+      if (b.engines) { a.engines = a.engines || { ram: 0, cat: 0, bal: 0 }; for (const t of ['ram', 'cat', 'bal']) a.engines[t] += b.engines[t] || 0; }
     }
   }
   state.corps = state.corps.filter(c => !c.dead);
@@ -341,6 +391,7 @@ function fightFront(world, state, a, b, list) {
     if (rnd() > 0.1) continue;
     const fx = ia % size, fy = (ia / size) | 0, gx = ib % size, gy = (ib / size) | 0;
     if (state.fights.some(f => Math.hypot(f.x - fx, f.y - fy) < 9)) continue; // the battle there decides first
+    if (castleShields(state, ia) || castleShields(state, ib)) continue; // walls protect the land inside them
     const ca = corpsNear(state, a, fx, fy, 7), cb = corpsNear(state, b, gx, gy, 7);
     if (ca < CORPS_MIN && cb < CORPS_MIN) continue; // nobody is pushing here
     const pa = ca + garrisonNear(state, a, fx, fy, 6), pb = cb + garrisonNear(state, b, gx, gy, 6);

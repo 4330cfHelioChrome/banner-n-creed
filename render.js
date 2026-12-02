@@ -67,19 +67,38 @@ function cliffFace(t, i, px, py, s, size) {
 }
 // Close-up: every tile is 4x4 voxels. Voxels on the rim sometimes take the neighbor's color (ragged, organic
 // borders between terrain types) and a few get a barely visible tint.
-function drawTileFine(x, y, i, px, py, s, base) {
-  const sub = s / 4;
+// The voxel pattern of a tile (which of its 4x4 voxels take the colour of a neighbouring tile, which are speckled) never
+// changes for a given map, so it is worked out once per tile (16 hashes) and then only read. Code per voxel:
+// bits 0-1: 1 = colour of the horizontal neighbour, 2 = colour of the vertical neighbour; bits 2-3: 1 = light speckle, 2 = dark speckle.
+let fineCodes = null, fineWorld = null;
+function fineTile(i) {
+  if (fineWorld !== world) { fineWorld = world; fineCodes = new Uint8Array(world.size * world.size * 16); fineSeen = new Uint8Array(world.size * world.size); }
+  if (fineSeen[i]) return fineCodes;
+  fineSeen[i] = 1;
   for (let v = 0; v < 4; v++)
     for (let u = 0; u < 4; u++) {
-      const h = hash(i * 16 + v * 4 + u + 7);
-      const ex = u === 0 ? -1 : u === 3 ? 1 : 0, ey = v === 0 ? -1 : v === 3 ? 1 : 0;
+      const h = hash(i * 16 + v * 4 + u + 7), ex = u === 0 ? -1 : u === 3 ? 1 : 0, ey = v === 0 ? -1 : v === 3 ? 1 : 0;
+      let code = 0;
+      if ((ex || ey) && (h & 3) < 2) code = (ex && (!ey || (h & 4))) ? 1 : 2;
+      if (((h >> 3) & 7) === 0) code |= ((h & 1) ? 1 : 2) << 2;
+      fineCodes[i * 16 + v * 4 + u] = code;
+    }
+  return fineCodes;
+}
+let fineSeen = null;
+function drawTileFine(x, y, i, px, py, s, base) {
+  const sub = s / 4, codes = fineTile(i), o = i * 16;
+  for (let v = 0; v < 4; v++)
+    for (let u = 0; u < 4; u++) {
+      const code = codes[o + v * 4 + u];
+      if (!code) continue;
       let col = null;
-      if ((ex || ey) && (h & 3) < 2) {
-        const c2 = (ex && (!ey || (h & 4))) ? tileColorAt(x + ex, y) : tileColorAt(x, y + ey);
+      if (code & 3) {
+        const c2 = (code & 3) === 1 ? tileColorAt(x + (u === 0 ? -1 : 1), y) : tileColorAt(x, y + (v === 0 ? -1 : 1));
         if (c2 && c2 !== base) col = c2;
       }
       if (col) { ctx.fillStyle = col; ctx.fillRect(px + u * sub, py + v * sub, sub + 0.5, sub + 0.5); }
-      else if (((h >> 3) & 7) === 0) { ctx.fillStyle = (h & 1) ? 'rgba(255,255,255,0.03)' : 'rgba(0,0,0,0.035)'; ctx.fillRect(px + u * sub, py + v * sub, sub + 0.5, sub + 0.5); }
+      else if (code >> 2) { ctx.fillStyle = (code >> 2) === 1 ? 'rgba(255,255,255,0.03)' : 'rgba(0,0,0,0.035)'; ctx.fillRect(px + u * sub, py + v * sub, sub + 0.5, sub + 0.5); }
     }
 }
 
@@ -271,31 +290,60 @@ function rgbOfColor(str) { // '#rrggbb' or 'rgb(r,g,b)' -> [r, g, b] (cached)
   return v;
 }
 const packRgb = (r, g, b) => (255 << 24) | (b << 16) | (g << 8) | r;
+function layer(tc, name, W) {
+  if (!tc[name] || tc[name].cv.width !== W) {
+    const cv = document.createElement('canvas'); cv.width = cv.height = W;
+    const c = cv.getContext('2d'), img = c.createImageData(W, W);
+    tc[name] = { cv, ctx: c, img, px: new Uint32Array(img.data.buffer) };
+  }
+  return tc[name];
+}
 function buildTerrainCache() {
   const N = world.size, K = TERRAIN_K, W = N * K, tc = terrainCache;
-  if (!tc.cv || tc.cv.width !== W) {
-    tc.cv = document.createElement('canvas'); tc.cv.width = tc.cv.height = W;
-    tc.ctx = tc.cv.getContext('2d'); tc.img = tc.ctx.createImageData(W, W); tc.px = new Uint32Array(tc.img.data.buffer);
-  }
-  const px = tc.px, owner = state.owner, nat = state.nations, wars = state.wars;
-  const WAR = packRgb(255, 42, 42), VASSAL = packRgb(224, 180, 60), PLAIN = packRgb(17, 17, 17);
+  const all = layer(tc, 'all', W), ground = layer(tc, 'ground', W), tint = layer(tc, 'tint', W);
+  const px = all.px, gp = ground.px, tp = tint.px, owner = state.owner, nat = state.nations, wars = state.wars;
+  const WAR = packRgb(255, 42, 42), VASSAL = packRgb(224, 180, 60), PLAIN = packRgb(17, 17, 17), borders = [];
+  tp.fill(0);
   for (let y = 0; y < N; y++) {
     for (let x = 0; x < N; x++) {
-      const i = y * N + x, o = owner[i];
-      let c = rgbOfColor(tileColorAt(x, y));
-      if (o >= 0) { const t = rgbOfColor(nat[o].color); c = [c[0] + (t[0] - c[0]) * 0.45, c[1] + (t[1] - c[1]) * 0.45, c[2] + (t[2] - c[2]) * 0.45]; }
-      const col = packRgb(c[0] | 0, c[1] | 0, c[2] | 0), p = y * K * W + x * K;
+      const i = y * N + x, o = owner[i], c0 = rgbOfColor(tileColorAt(x, y)), p = y * K * W + x * K;
+      const g = packRgb(c0[0] | 0, c0[1] | 0, c0[2] | 0);
+      gp[p] = g; gp[p + 1] = g; gp[p + W] = g; gp[p + W + 1] = g;
+      let col = g;
+      if (o >= 0) {
+        const t = rgbOfColor(nat[o].color), tc2 = packRgb(t[0] | 0, t[1] | 0, t[2] | 0);
+        tp[p] = tc2; tp[p + 1] = tc2; tp[p + W] = tc2; tp[p + W + 1] = tc2;
+        col = packRgb((c0[0] + (t[0] - c0[0]) * 0.45) | 0, (c0[1] + (t[1] - c0[1]) * 0.45) | 0, (c0[2] + (t[2] - c0[2]) * 0.45) | 0);
+      }
       px[p] = col; px[p + 1] = col; px[p + W] = col; px[p + W + 1] = col;
-      if (x + 1 < N) { const r = owner[i + 1]; if (r !== o && (o >= 0 || r >= 0)) { const bc = o >= 0 && r >= 0 && wars.has(pairKey(o, r)) ? WAR : vassalPair(o, r) ? VASSAL : PLAIN; px[p + 1] = bc; px[p + W + 1] = bc; } }
-      if (y + 1 < N) { const d = owner[i + N]; if (d !== o && (o >= 0 || d >= 0)) { const bc = o >= 0 && d >= 0 && wars.has(pairKey(o, d)) ? WAR : vassalPair(o, d) ? VASSAL : PLAIN; px[p + W] = bc; px[p + W + 1] = bc; } }
+      if (x + 1 < N) { const r = owner[i + 1]; if (r !== o && (o >= 0 || r >= 0)) { const k = o >= 0 && r >= 0 && wars.has(pairKey(o, r)) ? 1 : vassalPair(o, r) ? 2 : 0, bc = k === 1 ? WAR : k === 2 ? VASSAL : PLAIN; px[p + 1] = bc; px[p + W + 1] = bc; borders.push(i, 0, k); } }
+      if (y + 1 < N) { const d = owner[i + N]; if (d !== o && (o >= 0 || d >= 0)) { const k = o >= 0 && d >= 0 && wars.has(pairKey(o, d)) ? 1 : vassalPair(o, d) ? 2 : 0, bc = k === 1 ? WAR : k === 2 ? VASSAL : PLAIN; px[p + W] = bc; px[p + W + 1] = bc; borders.push(i, 1, k); } }
     }
   }
-  tc.ctx.putImageData(tc.img, 0, 0);
+  for (const l of [all, ground, tint]) l.ctx.putImageData(l.img, 0, 0);
+  tc.cv = all.cv; tc.borders = borders;
   tc.state = state; tc.year = state.year;
+}
+function ensureTerrainCache() { if (terrainCache.state !== state || terrainCache.year !== state.year) buildTerrainCache(); }
+const BORDER_COLORS = ['#111', '#ff2a2a', '#e0b43c'];
+// Near and close-up views: plain ground and nation tint come from the cache, so the tile loop only paints details
+function drawGroundCache(tintAlpha) {
+  const tc = terrainCache, s = cam.scale, N = world.size, x = (0 - cam.x) * s + canvas.width / 2, y = (0 - cam.y) * s + canvas.height / 2;
+  ctx.drawImage(tc.ground.cv, x, y, N * s, N * s);
+  return () => { ctx.globalAlpha = tintAlpha; ctx.drawImage(tc.tint.cv, x, y, N * s, N * s); ctx.globalAlpha = 1; };
+}
+function drawBorderPieces(bs, bt) {
+  const tc = terrainCache, W = canvas.width, H = canvas.height, s = cam.scale, N = world.size, b = tc.borders;
+  for (let k = 0; k < b.length; k += 3) {
+    const i = b[k], px = ((i % N) - cam.x) * s + W / 2, py = (((i / N) | 0) - cam.y) * s + H / 2;
+    if (px < -s || py < -s || px > W + s || py > H + s) continue;
+    ctx.fillStyle = BORDER_COLORS[b[k + 2]];
+    if (b[k + 1] === 0) ctx.fillRect(px + bs - bt, py, bt, bs); else ctx.fillRect(px, py + bs - bt, bs, bt);
+  }
 }
 function drawTerrainCache() {
   const tc = terrainCache, s = cam.scale, N = world.size;
-  if (tc.state !== state || tc.year !== state.year) buildTerrainCache();
+  ensureTerrainCache();
   ctx.imageSmoothingEnabled = false;
   ctx.drawImage(tc.cv, (0 - cam.x) * s + canvas.width / 2, (0 - cam.y) * s + canvas.height / 2, N * s, N * s);
 }
@@ -311,38 +359,28 @@ function draw() {
 
   ctx.imageSmoothingEnabled = false; // crisp pixel trees and voxels
   if (lod <= 2) drawTerrainCache(); // far and mid views: the whole map is one cached picture, redrawn only when a year passes
-  else for (let y = y0 - (y0 % step); y < y1; y += step) {
-    for (let x = x0 - (x0 % step); x < x1; x += step) {
-      const i = at(x + half, y + half), tx = i % size, ty = (i / size) | 0, t = world.tiles[ty][tx];
-      const px = (x - cam.x) * s + W / 2, py = (y - cam.y) * s + H / 2, base = tileColorAt(tx, ty);
-      ctx.fillStyle = base; ctx.fillRect(px, py, bs + 1, bs + 1);
-      if (lod === 4) drawTileFine(tx, ty, i, px, py, s, base);
-      else if (lod === 3) blockLook(i, px, py, s);
-      if (lod >= 3) cliffFace(t, i, px, py, s, size);
-
-      const id = state.owner[i];
-      if (id >= 0) {
-        ctx.globalAlpha = lod === 4 ? 0.2 : lod === 3 ? 0.3 : 0.45; // lighter tint when zoomed in so details stay visible
-        ctx.fillStyle = state.nations[id].color;
-        ctx.fillRect(px, py, bs + 1, bs + 1);
-        ctx.globalAlpha = 1;
-      }
-      if (lod >= 3) drawDetail(t, px, py, s, i, lod);
-
-      // Borders between different owners (red where the two nations are at war)
-      const o = state.owner[i];
-      if (x + step < size) {
-        const or = state.owner[at(x + step + half, y + half)];
-        if (or !== o && (o >= 0 || or >= 0)) { const w = o >= 0 && or >= 0 && state.wars.has(pairKey(o, or)); ctx.fillStyle = w ? '#ff2a2a' : vassalPair(o, or) ? '#e0b43c' : '#111'; ctx.fillRect(px + bs - bt, py, bt, bs); }
-      }
-      if (y + step < size) {
-        const ob = state.owner[at(x + half, y + step + half)];
-        if (ob !== o && (o >= 0 || ob >= 0)) { const w = o >= 0 && ob >= 0 && state.wars.has(pairKey(o, ob)); ctx.fillStyle = w ? '#ff2a2a' : vassalPair(o, ob) ? '#e0b43c' : '#111'; ctx.fillRect(px, py + bs - bt, bs, bt); }
+  else {
+    ensureTerrainCache();
+    const tintLayer = drawGroundCache(lod === 4 ? 0.2 : 0.3); // plain ground comes from the cache; the nation tint goes over the ground details
+    for (let y = y0; y < y1; y++) {
+      for (let x = x0; x < x1; x++) {
+        const i = y * size + x, t = world.tiles[y][x];
+        if (lod === 4) drawTileFine(x, y, i, (x - cam.x) * s + W / 2, (y - cam.y) * s + H / 2, s, tileColorAt(x, y));
+        else blockLook(i, (x - cam.x) * s + W / 2, (y - cam.y) * s + H / 2, s);
+        cliffFace(t, i, (x - cam.x) * s + W / 2, (y - cam.y) * s + H / 2, s, size);
       }
     }
+    tintLayer();
+    for (let y = y0; y < y1; y++) {
+      for (let x = x0; x < x1; x++) {
+        const t = world.tiles[y][x];
+        if (t === T.FOREST || (lod === 4 && t === T.PLAIN)) drawDetail(t, (x - cam.x) * s + W / 2, (y - cam.y) * s + H / 2, s, y * size + x, lod); // trees, grass
+      }
+    }
+    drawBorderPieces(s, bt);
   }
   ctx.imageSmoothingEnabled = true;
-  drawRivers(); drawFires(lod, now); drawRoutes(lod, now); drawCities(lod, now); drawCaravans(lod, now); drawShips(lod, now); drawWrecks(lod, now); drawArmies(lod, now); drawFades(lod, now); drawLandings(lod, now); drawEffects(lod, now); drawCityNames(lod); drawLabels();
+  drawRivers(); drawFires(lod, now); drawRoutes(lod, now); drawCities(lod, now); drawCastles(lod, now); drawCaravans(lod, now); drawShips(lod, now); drawWrecks(lod, now); drawArmies(lod, now); drawFades(lod, now); drawLandings(lod, now); drawEffects(lod, now); drawCityNames(lod); drawLabels();
 }
 
 // ---------- buildings ----------
@@ -592,6 +630,166 @@ function drawCities(lod, now) {
   }
 }
 
+// ---------- castles ----------
+// Wall rings with towers (open tops with archers) and gates, built piece by piece. Hit points show as cracks, missing
+// battlements and rubble. During a siege the gates are shut and archers shoot at the besiegers. Pieces are drawn row by row
+// from the top of the map to the bottom, so lower pieces cover the ones behind them.
+const STONE = '#8f8b82', STONE_LIGHT = '#aaa69b', STONE_DARK = '#6d6a63';
+function castleRows(cs) { if (!cs.byY) cs.byY = cs.segs.slice().sort((a, b) => a.y - b.y || a.x - b.x); return cs.byY; }
+
+function drawArcher(x, y, u, col, tx, ty) { // a small archer; u = size in px, he aims at (tx, ty)
+  ctx.fillStyle = col; ctx.fillRect(x - u * 0.25, y - u * 0.7, u * 0.5, u * 0.7);
+  ctx.fillStyle = '#f0d2a8'; ctx.fillRect(x - u * 0.2, y - u * 1.1, u * 0.4, u * 0.4);
+  const dx = tx - x, dy = ty - y, l = Math.hypot(dx, dy) || 1, a = Math.atan2(dy, dx);
+  ctx.strokeStyle = '#5a3d22'; ctx.lineWidth = Math.max(1, u * 0.12);
+  ctx.beginPath(); ctx.arc(x + dx / l * u * 0.5, y - u * 0.45 + dy / l * u * 0.5, u * 0.5, a - 1.1, a + 1.1); ctx.stroke();
+}
+
+function drawArrow(x0, y0, x1, y1, t, s) { // an arrow on its way, flying in an arc
+  const x = x0 + (x1 - x0) * t, y = y0 + (y1 - y0) * t - Math.sin(Math.PI * t) * s * 0.9;
+  ctx.fillStyle = '#3b2a1a'; ctx.fillRect(x, y, Math.max(2, s * 0.09), Math.max(1, s * 0.025));
+}
+
+function drawCrack(px, py, s, h) {
+  ctx.strokeStyle = '#2b2926'; ctx.lineWidth = Math.max(1, s * 0.035);
+  const x = px + s * (0.2 + (h & 3) * 0.16);
+  ctx.beginPath(); ctx.moveTo(x, py + s * 0.3); ctx.lineTo(x + s * 0.08, py + s * 0.5); ctx.lineTo(x - s * 0.05, py + s * 0.68); ctx.lineTo(x + s * 0.06, py + s * 0.9); ctx.stroke();
+}
+
+function drawRubbleSeg(g, px, py, s, fine, now) {
+  ctx.fillStyle = STONE_DARK; ctx.fillRect(px + s * 0.06, py + s * 0.72, s * 0.88, s * 0.28);
+  for (let k = 0; k < 6; k++) { const h = hash(g.i * 7 + k); ctx.fillStyle = (h & 1) ? STONE : '#58544d'; ctx.fillRect(px + ((h >> 3) & 7) / 8 * s * 0.8 + s * 0.05, py + s * 0.55 + ((h >> 6) & 3) * s * 0.1, s * 0.16, s * 0.14); }
+  if (fine && state.year - (g.fell ?? -99) < 3) { // freshly fallen: smoke and flames
+    const u = (now / 1100 + (g.i % 7) / 7) % 1;
+    ctx.fillStyle = 'rgba(70,70,70,' + (0.5 * (1 - u)) + ')'; disc(px + s * 0.5, py + s * 0.5 - u * s * 0.7, s * (0.15 + u * 0.2));
+    const fl = 0.6 + 0.4 * Math.sin(now / 90 + g.i); ctx.fillStyle = '#e8541c'; tri(px + s * 0.4, py + s * 0.72 - s * 0.3 * fl, s * 0.1, s * 0.3 * fl);
+  }
+}
+
+function drawWallBody(g, px, py, s, fine, h, hpF) {
+  ctx.fillStyle = STONE; ctx.fillRect(px, py + s * 0.3, s + 0.5, s * 0.7);
+  ctx.fillStyle = STONE_LIGHT; ctx.fillRect(px, py + s * 0.3, s + 0.5, s * 0.1);
+  for (let k = 0; k < 3; k++) if (hpF > 0.6 || ((h >> k) & 1)) { ctx.fillStyle = STONE_LIGHT; ctx.fillRect(px + s * (0.05 + k * 0.34), py + s * 0.15, s * 0.24, s * 0.17); } // battlements (some are shot away)
+  if (fine) {
+    ctx.fillStyle = 'rgba(0,0,0,0.16)'; ctx.fillRect(px, py + s * 0.55, s, Math.max(1, s * 0.02)); ctx.fillRect(px, py + s * 0.78, s, Math.max(1, s * 0.02));
+    for (let r = 0; r < 2; r++) for (let k = 0; k < 3; k++) ctx.fillRect(px + s * (0.18 + k * 0.33 + r * 0.16), py + s * (0.4 + r * 0.23), Math.max(1, s * 0.02), s * 0.15);
+  }
+  if (hpF < 0.6) drawCrack(px, py, s, h);
+  if (hpF < 0.3) { ctx.fillStyle = '#4a4540'; ctx.fillRect(px + s * 0.5, py + s * 0.3, s * 0.35, s * 0.3); } // a chunk is gone
+}
+
+function drawTowerSeg(g, px, py, s, fine, now, col, besieged, aim) {
+  const h = hash(g.i), hpF = g.hp / g.max;
+  ctx.fillStyle = STONE; ctx.fillRect(px + s * 0.08, py - s * 0.35, s * 0.84, s * 1.35);
+  ctx.fillStyle = 'rgba(0,0,0,0.13)'; ctx.fillRect(px + s * 0.66, py - s * 0.35, s * 0.26, s * 1.35);
+  ctx.fillStyle = STONE_LIGHT; ctx.fillRect(px + s * 0.02, py - s * 0.5, s * 0.96, s * 0.18);
+  for (let k = 0; k < 4; k++) if (hpF > 0.5 || ((h >> k) & 1)) ctx.fillRect(px + s * (0.02 + k * 0.25), py - s * 0.66, s * 0.17, s * 0.17); // battlements
+  ctx.fillStyle = '#1d1a17'; ctx.fillRect(px + s * 0.44, py + s * 0.05, s * 0.12, s * 0.28); // arrow slit
+  if (fine) { ctx.fillStyle = 'rgba(0,0,0,0.16)'; ctx.fillRect(px + s * 0.08, py + s * 0.4, s * 0.84, Math.max(1, s * 0.02)); ctx.fillRect(px + s * 0.08, py + s * 0.7, s * 0.84, Math.max(1, s * 0.02)); }
+  ctx.fillStyle = '#4b3320'; ctx.fillRect(px + s * 0.5, py - s * 1.05, Math.max(1, s * 0.03), s * 0.45); // flagpole and flag
+  ctx.fillStyle = col; ctx.fillRect(px + s * 0.52, py - s * 1.05 + Math.sin(now / 250 + g.i) * s * 0.01, s * 0.3, s * 0.18);
+  if (hpF < 0.5) drawCrack(px, py - s * 0.2, s * 1.2, h);
+  if (hpF < 0.25) { ctx.fillStyle = '#4a4540'; ctx.fillRect(px + s * 0.1, py - s * 0.35, s * 0.5, s * 0.4); }
+  if (fine && besieged && hpF > 0.2) drawArcher(px + s * 0.5, py - s * 0.5, s * 0.34, col, aim[0], aim[1]);
+}
+
+function drawGateSeg(g, px, py, s, fine, now, col, besieged) {
+  const h = hash(g.i), hpF = g.hp / g.max;
+  drawWallBody(g, px, py, s, fine, h, hpF);
+  ctx.fillStyle = '#1d1a17'; ctx.fillRect(px + s * 0.26, py + s * 0.55, s * 0.48, s * 0.45); // the archway
+  ctx.beginPath(); ctx.arc(px + s * 0.5, py + s * 0.55, s * 0.24, Math.PI, 0); ctx.fill();
+  if (besieged) { // shut: wooden doors with iron bands
+    ctx.fillStyle = '#6b4a2b'; ctx.fillRect(px + s * 0.3, py + s * 0.58, s * 0.4, s * 0.42); ctx.beginPath(); ctx.arc(px + s * 0.5, py + s * 0.58, s * 0.2, Math.PI, 0); ctx.fill();
+    ctx.fillStyle = '#2b2b2b'; ctx.fillRect(px + s * 0.3, py + s * 0.7, s * 0.4, Math.max(1, s * 0.03)); ctx.fillRect(px + s * 0.3, py + s * 0.85, s * 0.4, Math.max(1, s * 0.03)); ctx.fillRect(px + s * 0.49, py + s * 0.4, Math.max(1, s * 0.03), s * 0.6);
+  } else if (fine) { ctx.strokeStyle = '#555'; ctx.lineWidth = Math.max(1, s * 0.02); for (let k = 0; k < 4; k++) { const x = px + s * (0.32 + k * 0.12); ctx.beginPath(); ctx.moveTo(x, py + s * 0.5); ctx.lineTo(x, py + s * 0.62); ctx.stroke(); } } // raised portcullis
+  ctx.fillStyle = col; ctx.fillRect(px + s * 0.4, py - s * 0.05, s * 0.2, s * 0.22); // banner above the gate
+}
+
+function drawScaffold(px, py, s) {
+  ctx.strokeStyle = '#8a6a3f'; ctx.lineWidth = Math.max(1, s * 0.05);
+  ctx.beginPath(); ctx.moveTo(px + s * 0.1, py + s); ctx.lineTo(px + s * 0.1, py + s * 0.2); ctx.moveTo(px + s * 0.9, py + s); ctx.lineTo(px + s * 0.9, py + s * 0.2);
+  ctx.moveTo(px + s * 0.1, py + s * 0.5); ctx.lineTo(px + s * 0.9, py + s * 0.5); ctx.moveTo(px + s * 0.1, py + s * 0.8); ctx.lineTo(px + s * 0.9, py + s * 0.2); ctx.stroke();
+}
+
+function drawCastles(lod, now) {
+  if (lod < 2) return;
+  const W = canvas.width, H = canvas.height, s = cam.scale, size = world.size;
+  for (const c of state.cities) {
+    const cs = c.castle;
+    if (!cs) continue;
+    const id = state.owner[c.y * size + c.x];
+    if (id < 0) continue;
+    const cx = (c.x + 0.5 - cam.x) * s + W / 2, cy = (c.y + 0.5 - cam.y) * s + H / 2, m = (cs.R + 3) * s + 30;
+    if (cx < -m || cy < -m || cx > W + m || cy > H + m) continue;
+    const col = state.nations[id].color, besieged = castleBesieged(state, c);
+    if (lod === 2) { // small stone dots round the city; a flashing frame when it is besieged
+      const d = Math.max(1.5, s * 0.8);
+      for (const g of cs.segs) {
+        if (!g.on) continue;
+        ctx.fillStyle = g.hp <= 0 ? '#3c3834' : g.type === 'tower' ? '#d4cebf' : g.type === 'gate' ? '#7a5230' : STONE;
+        ctx.fillRect((g.x - cam.x) * s + W / 2 + (s - d) / 2, (g.y - cam.y) * s + H / 2 + (s - d) / 2, d, d);
+      }
+      if (besieged) { ctx.strokeStyle = (now / 300) % 1 < 0.5 ? '#ff4a4a' : '#ffd24a'; ctx.lineWidth = 2; const r = (cs.R + 1) * s; ctx.strokeRect(cx - r, cy - r, 2 * r, 2 * r); }
+      continue;
+    }
+    const fine = lod === 4;
+    let aim = [cx, cy + s * 6]; // where the archers shoot: at the nearest besieger
+    if (besieged && state.corps) {
+      let bd = Infinity;
+      for (const k of state.corps) { if (k.nation === id || k.sortie) continue; const d = Math.hypot(k.x - c.x, k.y - c.y); if (d < bd && d < cs.R + 8 && state.wars.has(pairKey(k.nation, id))) { bd = d; aim = [((k.vx ?? k.x) - cam.x) * s + W / 2, ((k.vy ?? k.y) - cam.y) * s + H / 2]; } }
+    }
+    const next = cs.progress < cs.segs.length ? cs.order[cs.progress] : null;
+    for (const g of castleRows(cs)) {
+      const px = (g.x - cam.x) * s + W / 2, py = (g.y - cam.y) * s + H / 2;
+      if (px < -s * 2 || py < -s * 2 || px > W + s * 2 || py > H + s * 2) continue;
+      if (!g.on) { if (g === next) drawScaffold(px, py, s); continue; }
+      if (g.hp <= 0) drawRubbleSeg(g, px, py, s, fine, now);
+      else if (g.type === 'tower') drawTowerSeg(g, px, py, s, fine, now, col, besieged, aim);
+      else if (g.type === 'gate') drawGateSeg(g, px, py, s, fine, now, col, besieged);
+      else {
+        drawWallBody(g, px, py, s, fine, hash(g.i), g.hp / g.max);
+        if (fine && besieged && (g.i & 3) === 0 && g.hp > 0) drawArcher(px + s * 0.5, py + s * 0.32, s * 0.3, col, aim[0], aim[1]); // archers on the battlements
+      }
+      if (fine && besieged && g.type !== 'gate' && g.hp > 0 && (g.i % 5) === 0) { // arrows fly at the besiegers
+        const t = ((now / 800) + (g.i % 11) / 11) % 1;
+        drawArrow(px + s * 0.5, py + s * 0.3, aim[0] + ((g.i * 7) % 5 - 2) * s * 0.2, aim[1], t, s);
+      }
+    }
+  }
+}
+
+// Siege engines that a corps brings: rams, catapults and ballistae stand in front of it, facing the castle
+function drawEngines(a, cx0, cy0, fx, fy, s, now, fine) {
+  const e = a.engines;
+  if (!e || s < 6) return;
+  let dx = fx, dy = fy, tx = null, ty = null;
+  for (const c of state.cities) if (c.castle && Math.hypot(c.x + 0.5 - a.x, c.y + 0.5 - a.y) < c.castle.R + 9) { tx = (c.x + 0.5 - cam.x) * s + canvas.width / 2; ty = (c.y + 0.5 - cam.y) * s + canvas.height / 2; dx = c.x + 0.5 - a.x; dy = c.y + 0.5 - a.y; break; }
+  const len = Math.hypot(dx, dy) || 1; dx /= len; dy /= len;
+  const nx = -dy, ny = dx, sign = dx >= 0 ? 1 : -1, list = [];
+  for (const t of ['ram', 'cat', 'bal']) for (let k = 0; k < Math.min(3, e[t] || 0); k++) list.push(t);
+  list.forEach((t, k) => {
+    const lat = (k - (list.length - 1) / 2) * 0.55, x = cx0 + (nx * lat + dx * 0.95) * s, y = cy0 + (ny * lat + dy * 0.95) * s, u = s * 0.45;
+    const ph = ((now / 2600) + (a.id * 7 + k * 3) % 10 / 10) % 1;
+    ctx.fillStyle = '#2a2a2a'; disc(x - u * 0.4, y + u * 0.05, u * 0.16); disc(x + u * 0.4, y + u * 0.05, u * 0.16); // wheels
+    if (t === 'ram') {
+      ctx.fillStyle = '#7a5230'; ctx.fillRect(x - u * 0.55, y - u * 0.4, u * 1.1, u * 0.45);
+      ctx.fillStyle = '#5a3d22'; tri(x, y - u * 0.95, u * 0.7, u * 0.55);                   // roof
+      const swing = Math.sin(ph * 6.2832) * u * 0.18;
+      ctx.fillStyle = '#4b3320'; ctx.fillRect(x + sign * (u * 0.3 + swing) - u * 0.3, y - u * 0.25, u * 0.9 * (sign > 0 ? 1 : 0.8), u * 0.16); // the log
+    } else if (t === 'cat') {
+      ctx.fillStyle = '#7a5230'; ctx.fillRect(x - u * 0.5, y - u * 0.25, u, u * 0.3);
+      // the arm snaps forward, then is wound back
+      const ang = (ph < 0.15 ? -1.2 + (ph / 0.15) * 2.0 : 0.8 - ((ph - 0.15) / 0.85) * 2.0) * -sign;
+      ctx.strokeStyle = '#4b3320'; ctx.lineWidth = Math.max(2, u * 0.12); ctx.beginPath(); ctx.moveTo(x, y - u * 0.2); ctx.lineTo(x + Math.sin(ang) * u * 0.9, y - u * 0.2 - Math.cos(ang) * u * 0.9); ctx.stroke();
+      if (fine && tx !== null && ph > 0.15 && ph < 0.55) { const q = (ph - 0.15) / 0.4; ctx.fillStyle = '#555'; disc(x + (tx - x) * q, y + (ty - y) * q - Math.sin(Math.PI * q) * s * 1.6, Math.max(2, u * 0.16)); } // a boulder flies at the walls
+    } else {
+      ctx.fillStyle = '#7a5230'; ctx.fillRect(x - u * 0.45, y - u * 0.22, u * 0.9, u * 0.26);
+      ctx.strokeStyle = '#3b2a1a'; ctx.lineWidth = Math.max(1.5, u * 0.1); ctx.beginPath(); ctx.arc(x + sign * u * 0.25, y - u * 0.35, u * 0.4, sign > 0 ? -1.4 : Math.PI - 1.4 + 0, sign > 0 ? 1.4 : Math.PI + 1.4); ctx.stroke();
+      if (fine && tx !== null && ph > 0.5 && ph < 0.8) { const q = (ph - 0.5) / 0.3; ctx.fillStyle = '#3b2a1a'; ctx.fillRect(x + (tx - x) * q, y + (ty - y) * q - Math.sin(Math.PI * q) * s * 0.5, Math.max(3, u * 0.35), Math.max(1, u * 0.05)); } // a bolt
+    }
+  });
+}
+
 // ---------- ships ----------
 // type: cog / caravel / sloop (merchants), galleon / longship / sloop (war ships)
 function shipSprite(type, cx, y, w, col, fine, now, seed, moving) {
@@ -820,6 +1018,7 @@ function drawArmies(lod, now) {
         ctx.fillStyle = '#3b2a1a'; ctx.fillRect(ax, ay, Math.max(2, s * 0.06), Math.max(1, s * 0.015));
       }
     }
+    if (a.engines) drawEngines(a, cx0, cy0, fx, fy, s, now, fine);
     if (fighting && (now / 260 + a.id) % 1 < 0.35) { ctx.fillStyle = '#fff2b0'; disc(cx0 + fx * s * 0.55, cy0 + fy * s * 0.55 - s * 0.1, Math.max(2, s * 0.1)); } // clash
     if (s >= 7) { // troop count
       ctx.font = 'bold ' + clamp(s * 0.28, 9, 14) + 'px sans-serif'; ctx.textAlign = 'center'; ctx.lineWidth = 3; ctx.strokeStyle = '#000'; ctx.fillStyle = '#fff';
