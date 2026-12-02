@@ -67,24 +67,13 @@ function stepWarEffects(world, state, edges) {
   const { owner, size, cities, nations } = state, rnd = Math.random, now = performance.now();
   stepFires(world, state);
   state.effects = state.effects.filter(e => now - e.t0 < EFFECT_LIFE[e.kind]);
-  state.armies = [];
-  for (const key of state.wars) {
+  for (const key of state.wars) { // (the armies themselves are the corps of corps.js)
     const list = edges.get(key);
     if (!list || !list.length) continue;
     const [a, b] = pairIds(key);
     // sample points along the front line
     const stride = Math.max(1, Math.floor(list.length / 20)), front = [];
     for (let k = Math.floor(rnd() * stride); k < list.length; k += stride) front.push(list[k]);
-    const share = nations[a].army / Math.max(1, nations[a].army + nations[b].army); // only changes the picture
-    for (const [ia, ib] of front) {
-      const ax = ia % size, ay = (ia / size) | 0, bx = ib % size, by = (ib / size) | 0;
-      state.armies.push({ nation: a, x: ax, y: ay, fx: bx - ax, fy: by - ay, share });
-      state.armies.push({ nation: b, x: bx, y: by, fx: ax - bx, fy: ay - by, share: 1 - share });
-    }
-    if (rnd() < 0.5) {
-      const [ia, ib] = list[Math.floor(rnd() * list.length)];
-      pushEffect(state, ((ia % size) + (ib % size)) / 2 + 0.5, (((ia / size) | 0) + ((ib / size) | 0)) / 2 + 0.5, 'boom');
-    }
     for (const [ia] of front) if (rnd() < 0.1) scorch(world, state, ia, 1, 90, 0.03); // armies trample and burn the woods
     // towns near the front get damaged
     for (const c of cities) {

@@ -26,7 +26,7 @@ function support(state, id) {
   let s = state.nations[id].army;
   for (const a of alliesOf(state, id)) s += state.nations[a].army * 0.5;
   for (const [v, o] of state.vassals) if (o.lord === id) s += state.nations[v].army * 0.5; // colonies send troops
-  return Math.max(1, s);
+  return Math.max(1, s + corpsTroops(state, id)); // soldiers in the field count too
 }
 
 function dropRelations(state, id) {
@@ -278,24 +278,6 @@ function makeColony(world, state, weak, lord, list, key) {
   logEvent(state, `${w.name} surrenders to ${l.name} and becomes its colony (${terms}); it must keep paying tribute`);
 }
 
-// How strong a nation is at one place on the front: only its cities' armies count, and soldiers need time to get
-// there. A city nearby sends its troops at once; far from any city the army takes years to arrive and is thin.
-// Landed armies fight where they stand. Allies and colonies help at half strength.
-function localStrength(state, id, x, y, age) {
-  let sum = 0;
-  const add = (nid, w) => {
-    for (const c of state.byNation.get(nid) || []) {
-      const d = Math.hypot(c.x - x, c.y - y), reach = age * 1.6; // soldiers march about 1.6 tiles a year
-      sum += c.army * w * (d <= 6 ? 1 : Math.min(1, reach / d) / (1 + d / 40));
-    }
-  };
-  add(id, 1);
-  for (const a of alliesOf(state, id)) add(a, 0.5);
-  for (const [v, o] of state.vassals) if (o.lord === id) add(v, 0.5);
-  for (const L of state.landings) if (L.nation === id && Math.hypot(L.x - x, L.y - y) < 18) sum += L.troops * 1.5;
-  return sum;
-}
-
 function stepEvents(world, state) {
   const rnd = Math.random;
   const { nations, owner, size } = state;
@@ -351,7 +333,8 @@ function stepEvents(world, state) {
     logEvent(state, `${att.name} declares war on ${def.name} across the sea`);
   }
 
-  // Fighting: border tiles flip toward the stronger side
+  // Fighting: cities send corps to the front, corps march and fight, and border tiles change hands where they press
+  stepCorps(world, state, edges);
   for (const key of [...state.wars]) {
     const [a, b] = pairIds(key), na = nations[a], nb = nations[b];
     const list = edges.get(key);
@@ -362,8 +345,6 @@ function stepEvents(world, state) {
       continue;
     }
     if (!state.warStart.has(key)) state.warStart.set(key, state.year);
-    const age = state.year - state.warStart.get(key);
-    const held = (t) => (state.holdUntil.get(t) || 0) > state.year; // freshly landed troops cannot be thrown back at once
     const sa = support(state, a), sb = support(state, b), pa = sa / (sa + sb);
     // A nation that is clearly losing may surrender and become a colony of the winner
     const weak = pa < 0.35 ? a : pa > 0.65 ? b : -1;
@@ -374,13 +355,7 @@ function stepEvents(world, state) {
         continue;
       }
     }
-    for (const [ia, ib] of list) {
-      if (rnd() > 0.08) continue;
-      const fx = ia % size, fy = (ia / size) | 0;
-      const la = localStrength(state, a, fx, fy, age), lb = localStrength(state, b, fx, fy, age), lp = la + lb < 1 ? 0.5 : la / (la + lb);
-      if (rnd() < lp) { if (held(ib)) continue; owner[ib] = a; warFlash(world, state, ib); }
-      else { if (held(ia)) continue; owner[ia] = b; warFlash(world, state, ia); }
-    }
+    fightFront(world, state, a, b, list);
     na.gold -= spend(state, warCost(na), a); nb.gold -= spend(state, warCost(nb), b);
   }
 

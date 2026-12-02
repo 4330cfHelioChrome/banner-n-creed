@@ -32,8 +32,10 @@ allies, wars, trade partners, colony ties), the list of nations with their flags
   Prices follow a world price level.
 - **Diplomacy:** wars, peace, alliances, trade deals, land deals, colonies (vassals that pay tribute), revolts and mergers.
   Nations can die and new ones appear (at most 24 live at once).
-- **War:** armies fight on the front, only city armies count, soldiers march 1.6 tiles a year. Frontier towns get damaged,
-  forests burn and slowly grow back.
+- **War:** when two nations fight, nearby cities send real armies (corps) to the border. A nation at war on several fronts
+  shares its soldiers between them by need. Corps march 1.6 tiles a year; when enemy corps meet they fight a battle, the
+  winner presses on and takes border land, the loser loses land. After the war the soldiers walk home. Frontier towns get
+  damaged, forests burn and slowly grow back.
 - **Ships:** war ships, merchants and river barges. War ships carry soldiers from their home city, fight timed naval
   battles, and can land armies or carry settlers to found colonies. The number of war ships a nation keeps depends on its
   ports, land and people (1 to 10 in peace, more in war); the whole world holds at most 160 ships.
@@ -60,6 +62,7 @@ LOD 1 and 2 use one cached picture of the whole map that is rebuilt once per sim
 | `economy.js` | goods, prices, roads, caravans, river trade |
 | `ships.js` | ships, naval battles, colonies, invasions, the yearly city and ship step |
 | `war.js` | war visuals, frontier damage, forest fires and regrowth |
+| `corps.js` | field armies: troops sent from cities, marching, battles, border changes |
 | `render.js` | all drawing (4 levels of detail), terrain cache, sprites, labels |
 | `main.js` | setup, input (mouse and touch), event loop, side panels |
 | `images/` | favicon, Apple touch icon and logo |
@@ -72,7 +75,7 @@ name. See `CLAUDE.md` for the details.
 The simulation files never touch the page, so they run in Node:
 ```js
 const fs = require('fs');
-const src = ['map.js','nations.js','events.js','cities.js','economy.js','ships.js','war.js']
+const src = ['map.js','nations.js','events.js','cities.js','economy.js','ships.js','war.js','corps.js']
   .map(f => fs.readFileSync(f, 'utf8')).join('\n');
 eval(src + `
   const w = generateMap(256, 12345), s = createNations(w); updateFlagSpots(s);
