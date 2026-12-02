@@ -7,6 +7,7 @@
 const CORPS_SPEED = 1.6;      // tiles per year
 const CORPS_MIN = 25;         // smallest corps worth sending
 const SECTOR = 14;            // front sectors are 14x14 tile cells
+const ENGINE_COST = 450;       // one siege engine (scaled by the price level)
 const CORPS_MEET = 2.2;       // enemy corps closer than this fight
 const CORPS_REACH = 70;       // cities farther than this from a front do not send troops there
 
@@ -158,7 +159,7 @@ function frontSectors(state, id, edges) {
       if (!near) continue;
       // only worth a siege when the nation can field enough soldiers (and has gold for engines) against the garrison and the walls
       const def = cc.army * cityDefense(cc);
-      if (nationTroops(state, id) * 0.6 < def * 0.7 || state.nations[id].gold < spend(state, 120, id) * 3) continue;
+      if (nationTroops(state, id) * 0.6 < def * 0.7 || state.nations[id].gold < spend(state, ENGINE_COST, id) * 3) continue;
       const dx = near.x - cc.x, dy = near.y - cc.y, d = Math.hypot(dx, dy) || 1, r = cc.castle.R + 2.5;
       out.push({ enemy, x: cc.x + 0.5 + dx / d * r, y: cc.y + 0.5 + dy / d * r, w: 12, siege: cc, def });
     }
@@ -190,8 +191,8 @@ function marchCorps(world, state, c, tx, ty) {
 // Corps that march against a castle bring siege engines (rams, catapults, ballistae). They cost gold and are lost with the corps.
 function giveEngines(state, c) {
   const n = state.nations[c.nation];
-  let k = clamp(Math.floor(c.troops / 150), 1, 10);
-  const price = spend(state, 120, c.nation);
+  let k = clamp(Math.floor(c.troops / 800), 1, 3); // engines are expensive: at most three per corps
+  const price = spend(state, ENGINE_COST, c.nation);
   k = Math.min(k, Math.floor(Math.max(0, n.gold) / price));
   if (k < 1) return;
   n.gold -= price * k;
