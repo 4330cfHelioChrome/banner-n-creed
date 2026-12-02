@@ -9,7 +9,7 @@ const infoEl = document.getElementById('info');
 const legendEl = document.getElementById('legend');
 
 let world = null, state = null, timer = null;
-let paused = false, viewMode = 'nation', selected = -1;
+let paused = false, selected = -1;
 const cam = { x: MAP_SIZE / 2, y: MAP_SIZE / 2, scale: 5 }; // x,y = tile at screen center, scale = pixels per tile
 
 // clamp() comes from map.js
@@ -35,13 +35,10 @@ function seedFrom(text) {
 function updateLegend() {
   const sorted = state.nations.filter(n => n.tiles > 0).sort((a, b) => b.tiles - a.tiles);
   legendEl.innerHTML = sorted.map(n => {
-    const r = state.religions[n.religion];
-    return `<li><img class="flag" src="${n.url}" alt=""> ${n.name} <b>${n.tiles}</b>` +
-           ` <img class="flag" src="${r.url}" alt=""> <span class="faith">${r.name}</span></li>`;
+    return `<li><img class="flag" src="${n.url}" alt=""> ${n.name} <b>${n.tiles}</b></li>`;
   }).join('');
   document.getElementById('year').textContent = 'Year ' + state.year;
   document.getElementById('prices').textContent = `Prices x${priceLevel(state).toFixed(2)}`;
-  document.getElementById('crusade').textContent = state.crusade ? `Holy war: ${state.religions[state.crusade.faith].name} until year ${state.crusade.until}` : '';
 }
 
 // Population trend: average of the last 10 ticks compared with the 10 ticks before
@@ -56,13 +53,12 @@ function popTrend(n) {
 
 function updateInfo() {
   if (selected < 0) { infoEl.innerHTML = '<i>Click a nation on the map</i>'; return; }
-  const n = state.nations[selected], r = state.religions[n.religion];
+  const n = state.nations[selected];
   const top = n.res.map((c, k) => [k, c]).filter(([k, c]) => k && c)
     .sort((a, b) => b[1] * RES_VALUE[b[0]] - a[1] * RES_VALUE[a[0]]).slice(0, 4)
     .map(([k, c]) => `${RES_NAMES[k]} ${c}`).join(', ');
   infoEl.innerHTML =
     `<img class="flag big" src="${n.url}" alt=""><h3>${n.name}</h3>` +
-    `<div>Faith: <img class="flag" src="${r.url}" alt=""> ${r.name}</div>` +
     `<div>Territory: ${n.tiles} tiles</div><div>Population: ${Math.round(n.pop * 100).toLocaleString()} ${popTrend(n)}</div>` +
     `<div>Army: ${n.army.toLocaleString()}</div><div>Treasury: ${Math.round(n.gold).toLocaleString()} gold</div>` +
     `<div>Main industry: ${n.industry}</div><div>Resources: ${top || 'none'}</div>` +
@@ -208,11 +204,6 @@ document.getElementById('speed').addEventListener('change', e => { speed = Numbe
 document.getElementById('zoomIn').addEventListener('click', () => zoomAt(canvas.width / 2, canvas.height / 2, 1.4));
 document.getElementById('zoomOut').addEventListener('click', () => zoomAt(canvas.width / 2, canvas.height / 2, 0.7));
 document.getElementById('pause').addEventListener('click', e => { paused = !paused; e.target.textContent = paused ? 'Resume' : 'Pause'; });
-document.getElementById('view').addEventListener('click', e => {
-  viewMode = viewMode === 'nation' ? 'religion' : 'nation';
-  e.target.textContent = viewMode === 'nation' ? 'Show religions' : 'Show nations';
-  draw();
-});
 
 resize();
 newWorld('');
@@ -225,6 +216,6 @@ function animLoop(now) {
   if (!state || now - lastAnim < 70) return;
   const lod = lodOf(cam.scale), t = performance.now();
   state.effects = state.effects.filter(e => t - e.t0 < EFFECT_LIFE[e.kind]);
-  if (lod === 4 || (lod === 3 && (state.effects.length || state.armies.length)) || (lod >= 2 && state.effects.length)) { lastAnim = now; draw(); }
+  if (lod === 4 || (lod === 3 && (state.effects.length || state.armies.length)) || (lod >= 2 && (state.effects.length || state.fires.size || state.wrecks.length || state.battles.length))) { lastAnim = now; draw(); }
 }
 requestAnimationFrame(animLoop);
