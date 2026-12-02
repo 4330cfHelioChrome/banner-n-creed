@@ -94,9 +94,19 @@ with an error in the console (this already happened once with `clamp`). Grep bef
   (more with towers alive), may destroy engines, sally out (`sortieFrom`, a corps with `sortie: true`, not counted in front
   allocation); after a breach (or 10 years of siege) the assault is fought round by round and the city can be stormed:
   the ground inside the walls changes owner, the garrison is replaced, the city loses people and gold.
+  A castle city never builds outside its walls: `castleHolds(c, k)` stops growth at the walls (`cs.full`), and in peace the walls are
+  replanned bigger (`planCastle(..., extra)`, `planSize`, 15+ years apart, half price, `noGrow` cooldown if there is no room). Castle cities do not merge.
 - Old rule kept: far-from-city fronts are weak and slow because corps march 1.6 tiles/year,
   so far-from-city fronts are weak and slow. National strength (`support`) is only used for the surrender check.
 - A city's owner takes the land around the city (`updateCities`) **except during a war**.
+- **Lakes:** water bodies under `MIN_SEA` (250) have no ships, but a lake of at least `MIN_LAKE` (30) tiles lets a city next to it have a fishing
+  harbor (`city.lakeDock`, `lakeBerths`; found by `findLakeDock`, never together with a sea `dock`, not for castle cities). It only draws fishing boats
+  (`drawLakePort`), no ship is simulated; a lake town without a stronger trade gets the Fish industry (`industryOf(count, port, lake)`).
+- **Capitals:** exactly one per nation. `assignCapitals` (called in `stepEvents` and at the end of `stepCities`) clears the `capital` flag of cities that
+  another nation owns now (annexed or conquered), and may move a capital (`capitalMove`: enemy army near or besieged, ruined, or smaller than 45% of the
+  biggest city; at least 30 years apart, 12 when threatened; `n.capMoved`).
+- Fades (`state.fades`): a non-moving fade is soldiers who fell (collapse, blood, lie, fade); a moving fade is troops going home or merging (the leader
+  carries a banner, they walk to the gate and fade).
 - A city has at most two bridges (also after merging). A city can start inland and build a harbor when it grows to the coast.
 - Land handed over (colony surrender, land deals, landings) is one compact chunk from one border tile, never scattered.
 - Costs scale with the price level (`priceLevel`, `spend`): both the world's average treasury and the nations involved
@@ -117,7 +127,8 @@ LOD 3-4 take plain ground, nation tint and borders from the yearly cache (`ensur
 `drawBorderPieces`); the tile loop only draws details. `drawTileFine` reads voxel patterns cached per tile (`fineTile`).
 Do not use `>>` on `hash()` results for modulo or divisors (negative values): use `>>>`. A negative `lag` once made the escort
 sprites NaN, and a NaN `ctx.translate` is silently ignored, so sinking ships were drawn in the top-left corner.
-`keepFleetsOnWater` (render-only, LOD 3+) pulls escort ships back toward the leader until `waterAt` says water, so fleets never draw over land.
+`fluidShips` (render-only, LOD 3+) replaces pairwise bouncing: every ship/escort sprite is an SPH particle (Navier-Stokes: pressure gradient from
+density + viscosity, `FLUID` constants), so crowded fleets flow round each other. `keepFleetsOnWater` (render-only, LOD 3+) pulls escort ships back toward the leader until `waterAt` says water, so fleets never draw over land.
 There are no zoom buttons or LOD indicator: zoom is wheel/pinch only.
 One flag per separate piece of a nation's land (`updateFlagSpots`), however small.
 
