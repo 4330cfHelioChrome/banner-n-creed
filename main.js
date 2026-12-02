@@ -82,7 +82,7 @@ function updateInfo() {
     return `<div class="citybox"><h3>${c.name}${c.capital ? ' &#9813; capital' : ''}${c.merged ? ' (metropolis)' : ''}</h3>` +
       `<div>Population: ${Math.round(c.pop).toLocaleString()} &middot; Army: ${Math.round(c.army).toLocaleString()}</div>` +
       `<div>City treasury: ${Math.round(c.gold).toLocaleString()} gold &middot; Income: ${Math.round(c.income).toLocaleString()} / year</div>` +
-      `<div>Main industry: ${c.industry}${c.dock ? ', harbor' : ''}${c.rdock ? ', river port' : ''}</div>` +
+      `<div>Main industry: ${c.industry}${c.dock ? ', harbor' : c.lakeDock ? ', fishing harbor' : ''}${c.rdock ? ', river port' : ''}</div>` +
       `<div>Goods in stock: ${goods.length ? goods.join(', ') : 'none'}</div>` +
       (c.damage > 0.05 ? `<div>War damage: ${Math.round(c.damage * 100)}%</div>` : '') +
       (c.castle ? `<div>Castle: walls ${Math.round(castleHealth(c).wall * 100)}%, towers ${Math.round(castleHealth(c).towers * 100)}%, gates ${c.castle.segs.filter(g => g.type === 'gate').length}${castleBesieged(state, c) ? ' &mdash; <b>under siege</b>' : ''}${c.castle.progress < c.castle.segs.length ? ' (under construction)' : ''}</div>` : '') + `</div>`;

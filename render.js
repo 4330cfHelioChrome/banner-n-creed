@@ -558,6 +558,22 @@ function drawPort(c, s, fine, now) {
   }
 }
 
+// A fishing harbor on a lake: a little pier and fishing boats that drift over the lake and trail nets (they never leave the lake)
+function drawLakePort(c, s, fine, now) {
+  const W = canvas.width, H = canvas.height, d = c.lakeDock;
+  const dx = (d.x - cam.x) * s + W / 2, dy = (d.y - cam.y) * s + H / 2;
+  ctx.fillStyle = '#7a5230'; ctx.fillRect(dx + s * 0.25, dy + s * 0.15, s * 0.5, s * 0.14); ctx.fillRect(dx + s * 0.4, dy + s * 0.1, s * 0.16, s * 0.6);
+  if (fine) { ctx.fillStyle = '#a07a45'; ctx.fillRect(dx + s * 0.28, dy + s * 0.18, s * 0.1, s * 0.1); ctx.fillStyle = '#3b2a1a'; ctx.fillRect(dx + s * 0.34, dy + s * 0.5, s * 0.04, s * 0.04); ctx.fillRect(dx + s * 0.58, dy + s * 0.5, s * 0.04, s * 0.04); }
+  const bs = c.lakeBerths || [], n = Math.min(bs.length, 2 + Math.floor(c.size / 20));
+  for (let k = 0; k < n; k++) {
+    const b = bs[(k * 2 + 1) % bs.length], h = hash(c.x * 71 + c.y * 13 + k);
+    const ox = Math.sin(now / 2300 + h) * 0.22, oy = Math.cos(now / 2900 + h) * 0.18; // stays inside its own water tile
+    const bx = (b.x + ox - cam.x) * s + W / 2 + s / 2, by = (b.y + oy - cam.y) * s + H / 2 + s * 0.6;
+    shipSprite('sloop', bx, by, s * 0.5, '#c9b78a', fine, now, h, true);
+    if (fine) { ctx.strokeStyle = 'rgba(235,235,235,0.55)'; ctx.lineWidth = Math.max(1, s * 0.015); ctx.beginPath(); ctx.arc(bx - s * 0.28, by + s * 0.12, s * 0.2, 0.3, 2.6); ctx.stroke(); }
+  }
+}
+
 // Cities occupy a terrain-shaped footprint with roads and different kinds of buildings
 function drawCities(lod, now) {
   const W = canvas.width, H = canvas.height, s = cam.scale, size = world.size;
@@ -582,6 +598,7 @@ function drawCities(lod, now) {
       ctx.fillStyle = '#000'; ctx.fillRect(px + s / 2 - sz / 2 - 1, py + s / 2 - sz / 2 - 1, sz + 2, sz + 2);
       ctx.fillStyle = col; ctx.fillRect(px + s / 2 - sz / 2, py + s / 2 - sz / 2, sz, sz);
       if (c.dock) { ctx.fillStyle = '#7a5230'; ctx.fillRect((c.dock.x - cam.x) * s + W / 2, (c.dock.y - cam.y) * s + H / 2, Math.max(2, s * 0.8), Math.max(2, s * 0.8)); }
+      else if (c.lakeDock) { ctx.fillStyle = '#9a7a55'; ctx.fillRect((c.lakeDock.x - cam.x) * s + W / 2, (c.lakeDock.y - cam.y) * s + H / 2, Math.max(2, s * 0.6), Math.max(2, s * 0.6)); }
       continue;
     }
     const fine = lod === 4;
@@ -623,7 +640,7 @@ function drawCities(lod, now) {
         ctx.fillStyle = '#6b4a2b'; ctx.fillRect(ax - s * 0.09, ay - s * 0.07, s * 0.18, s * 0.09); ctx.fillStyle = '#2a2a2a'; disc(ax - s * 0.05, ay + s * 0.03, s * 0.03); disc(ax + s * 0.05, ay + s * 0.03, s * 0.03);
       } else drawPerson(ax, ay, s, (hh & 3) === 0 ? col : PERSON_COLORS[hh & 3], hh, now);
     }
-    if (c.dock) drawPort(c, s, fine, now);
+    if (c.dock) drawPort(c, s, fine, now); else if (c.lakeDock) drawLakePort(c, s, fine, now);
   }
 }
 
@@ -916,27 +933,68 @@ function fightFx(cx, y, w, dmg, now, seed, dir, s) {
   if (sp < 0.3) { ctx.fillStyle = 'rgba(255,255,255,0.7)'; ctx.fillRect(cx + dir * w * 0.1 + ((seed % 9) - 4) * w * 0.12, y + w * 0.25 - sp * s * 0.5, Math.max(2, s * 0.06), s * 0.2 * (1 - sp * 2)); }
 }
 
-// Ships (and their escorts) never overlap on screen: close sprites push each other apart
-function separateShips() {
-  const list = [];
+// Crowded ships move like a fluid. Every sprite (a ship or an escort) is a particle of a weakly compressible fluid and the
+// Navier-Stokes equations are solved for it in their particle form (smoothed-particle hydrodynamics):
+//   dv/dt = -(1/rho) grad p + nu laplacian v     (pressure pushes crowded particles apart, viscosity makes neighbours move alike)
+// Density rho comes from the neighbours, pressure p = K (rho - rho0) only where it is crowded (no suction). The gliding of
+// updateShipVisual acts as the body force that pulls each sprite toward its place. The flow only shifts the sprites a little,
+// so ships squeeze past each other and slide smoothly instead of jumping apart. Render-only: the simulation never sees it.
+const FLUID = { hSame: 1.7, hOther: 3.1, rho0: 0.05, K: 600, nu: 5, drag: 2.2, vmax: 3 };
+let fluidT = 0, fluidList = [], fluidHead = new Int32Array(0), fluidNext = new Int32Array(0), fluidW = 0;
+function fluidShips(now) {
+  const dt = Math.min(0.05, Math.max(0.001, (now - fluidT) / 1000)); fluidT = now;
+  const list = fluidList; list.length = 0;
   for (const sh of state.ships) {
     if (sh.vx === undefined) continue;
     list.push({ o: sh, kx: 'vx', ky: 'vy', fixed: !!sh.battle, f: sh });
     for (const m of sh.mates) list.push({ o: m, kx: 'px', ky: 'py', fixed: false, f: sh });
   }
-  for (let i = 0; i < list.length; i++)
-    for (let j = i + 1; j < list.length; j++) {
-      const a = list[i], b = list[j], dx = b.o[b.kx] - a.o[a.kx], dy = b.o[b.ky] - a.o[a.ky];
-      const gap = a.f === b.f ? 1.3 : 3; // ships of one fleet keep 1.3 tiles apart, different fleets keep 3 tiles apart
-      if (Math.abs(dx) > gap || Math.abs(dy) > gap) continue;
-      const d = Math.hypot(dx, dy);
-      if (d >= gap) continue;
-      const ux = d > 0.001 ? dx / d : 1, uy = d > 0.001 ? dy / d : 0, push = (gap - d) * 0.5;
-      const wa = a.fixed ? 0 : b.fixed ? 1 : 0.5, wb = 1 - wa;
-      a.o[a.kx] -= ux * push * 2 * wa; a.o[a.ky] -= uy * push * 2 * wa;
-      b.o[b.kx] += ux * push * 2 * wb; b.o[b.ky] += uy * push * 2 * wb;
+  const n = list.length, cell = FLUID.hOther, W = Math.ceil(world.size / cell) + 2;
+  if (fluidHead.length < W * W) { fluidHead = new Int32Array(W * W); fluidW = W; }
+  if (fluidNext.length < n) fluidNext = new Int32Array(n * 2);
+  const head = fluidHead, next = fluidNext; head.fill(-1, 0, W * W);
+  for (let i = 0; i < n; i++) {
+    const p = list[i]; p.x = p.o[p.kx]; p.y = p.o[p.ky]; p.rho = 0; p.fx = 0; p.fy = 0;
+    if (p.o.fvx === undefined) { p.o.fvx = 0; p.o.fvy = 0; }
+    const c = Math.max(0, Math.min(W - 1, Math.floor(p.x / cell) + 1)) + Math.max(0, Math.min(W - 1, Math.floor(p.y / cell) + 1)) * W;
+    p.cell = c; next[i] = head[c]; head[c] = i;
+  }
+  const pairs = (fn) => {
+    for (let i = 0; i < n; i++) {
+      const a = list[i], cx = a.cell % W, cy = (a.cell / W) | 0;
+      for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+        const X = cx + dx, Y = cy + dy; if (X < 0 || Y < 0 || X >= W || Y >= W) continue;
+        for (let j = head[X + Y * W]; j >= 0; j = next[j]) if (j > i) fn(a, list[j]);
+      }
     }
+  };
+  pairs((a, b) => { // density
+    const dx = b.x - a.x, dy = b.y - a.y, h = a.f === b.f ? FLUID.hSame : FLUID.hOther, r2 = dx * dx + dy * dy;
+    if (r2 >= h * h) return;
+    const q = 1 - Math.sqrt(r2) / h, w = q * q; a.rho += w; b.rho += w;
+  });
+  for (let i = 0; i < n; i++) list[i].p = FLUID.K * Math.max(0, list[i].rho - FLUID.rho0);
+  pairs((a, b) => { // pressure gradient and viscosity
+    let dx = b.x - a.x, dy = b.y - a.y; const h = a.f === b.f ? FLUID.hSame : FLUID.hOther, r2 = dx * dx + dy * dy;
+    if (r2 >= h * h) return;
+    let r = Math.sqrt(r2);
+    if (r < 0.001) { const ang = (hash((a.o.id || 0) * 31 + (b.o.id || 0) + i0(a) + i0(b)) % 628) / 100; dx = Math.cos(ang) * 0.001; dy = Math.sin(ang) * 0.001; r = 0.001; }
+    const ux = dx / r, uy = dy / r, q = 1 - r / h;
+    const f = (a.p + b.p) * 2 * q / h;                       // magnitude of the pressure force, along the line between the two
+    const visc = FLUID.nu * q;                                // viscosity: the relative velocity is damped
+    const dvx = b.o.fvx - a.o.fvx, dvy = b.o.fvy - a.o.fvy;
+    a.fx += -ux * f + dvx * visc; a.fy += -uy * f + dvy * visc;
+    b.fx += ux * f - dvx * visc; b.fy += uy * f - dvy * visc;
+  });
+  const damp = Math.exp(-FLUID.drag * dt);
+  for (const p of list) {
+    if (p.fixed) { p.o.fvx = 0; p.o.fvy = 0; continue; }       // ships in a naval battle hold their place; the others flow round them
+    let vx = (p.o.fvx + p.fx * dt) * damp, vy = (p.o.fvy + p.fy * dt) * damp;
+    const sp = Math.hypot(vx, vy); if (sp > FLUID.vmax) { vx *= FLUID.vmax / sp; vy *= FLUID.vmax / sp; }
+    p.o.fvx = vx; p.o.fvy = vy; p.o[p.kx] += vx * dt; p.o[p.ky] += vy * dt;
+  }
 }
+const i0 = (p) => (p.kx === 'vx' ? 0 : 7);
 
 // A ship (and each escort) is drawn at the middle of its tile, so the tile under it is floor(position + 0.5). Escorts drift
 // round their slot and get pushed apart, which can put them over land: pull such a ship back toward its leader (or the
@@ -962,7 +1020,7 @@ function keepFleetsOnWater() {
 function drawShips(lod, now) {
   const W = canvas.width, H = canvas.height, s = cam.scale;
   for (const sh of state.ships) updateShipVisual(sh, now);
-  if (lod >= 3) { separateShips(); keepFleetsOnWater(); }
+  if (lod >= 3) { fluidShips(now); keepFleetsOnWater(); }
   for (const sh of state.ships) {
     const px = (sh.vx - cam.x) * s + W / 2, py = (sh.vy - cam.y) * s + H / 2;
     if (px < -s * 4 || py < -s * 4 || px > W + s * 4 || py > H + s * 4) continue;
@@ -1095,7 +1153,9 @@ function drawFades(lod, now) {
     if (lod === 2) {
       const px = (f.x + (f.tx - f.x) * t - cam.x) * s + W / 2, py = (f.y + (f.ty - f.y) * t - cam.y) * s + H / 2, d = Math.max(3, s * 0.5);
       if (px < -s || py < -s || px > W + s || py > H + s) continue;
-      ctx.globalAlpha = 1 - t; ctx.fillStyle = col; ctx.fillRect(px - d / 2, py - d / 2, d, d); ctx.globalAlpha = 1;
+      if (moving) { ctx.globalAlpha = 1 - t; ctx.fillStyle = col; ctx.fillRect(px - d / 2, py - d / 2, d, d); }
+      else { ctx.globalAlpha = 1 - clamp((t - 0.6) / 0.4, 0, 1); ctx.fillStyle = t < 0.12 ? col : '#7a1a1a'; ctx.fillRect(px - d / 2, py - d / 2, d, d * (t < 0.12 ? 1 : 0.45)); } // the fallen: the dot turns dark red and flattens
+      ctx.globalAlpha = 1;
       continue;
     }
     const fine = lod === 4, count = clamp(Math.round(3 + Math.sqrt(f.troops) * (fine ? 0.5 : 0.3)), 3, fine ? 28 : 16), cols = Math.ceil(Math.sqrt(count * 1.6));
@@ -1104,17 +1164,24 @@ function drawFades(lod, now) {
     for (let k = 0; k < count; k++) {
       const hh = hash(h0 + k), row = Math.floor(k / cols), c2 = k % cols, inRow = Math.min(cols, count - row * cols);
       const lat = (c2 - (inRow - 1) / 2) * 0.2, depth = -row * 0.2;
-      let a, ox, oy; // each soldier has its own moment to vanish: the front rows go first, the rest follow
+      let a, ox, oy, fall = -1; // each soldier has its own moment to vanish: the front rows go first, the rest follow
       if (moving) {
         const delay = (k / count) * 0.45, u = clamp((t - delay * 0.5) / 0.55, 0, 1); // walk toward the gate
         ox = f.x + (f.tx - f.x) * u; oy = f.y + (f.ty - f.y) * u;
         a = 1 - clamp((t - 0.3 - delay) / 0.25, 0, 1);
-      } else { ox = f.x; oy = f.y; a = 1 - clamp((t - (hh & 7) / 20) / 0.6, 0, 1); }
+      } else { // fell in battle or starved: the soldier collapses, lies where it fell for a while, then fades away
+        ox = f.x; oy = f.y; fall = clamp((t - (hh & 7) / 24) / 0.14, 0, 1);
+        a = 1 - clamp((t - 0.62 - ((hh >> 3) & 3) / 30) / 0.38, 0, 1);
+      }
       if (a <= 0) continue;
       const x = (ox - cam.x) * s + W / 2 + (nx * lat + fx * depth) * s, y = (oy - cam.y) * s + H / 2 + (ny * lat + fy * depth) * s;
       if (x < -s || y < -s || x > W + s || y > H + s) continue;
       ctx.globalAlpha = a;
-      drawSoldier(x, y, s, col, fx, fy, fine, false, now, hh);
+      if (fall >= 0) {
+        if (lod >= 3 && fall > 0) { ctx.fillStyle = 'rgba(140,25,25,0.6)'; disc(x + (hh & 1 ? 0.2 : -0.2) * s * 0.3, y + s * 0.03, s * 0.07 * fall); } // blood on the ground
+        ctx.save(); ctx.translate(x, y); ctx.rotate((hh & 1 ? 1 : -1) * fall * Math.PI / 2);
+        drawSoldier(0, 0, s, col, fx, fy, fine, false, now, hh); ctx.restore();
+      } else drawSoldier(x, y, s, col, fx, fy, fine, k === 0, now, hh); // marching home: the leader carries the banner
     }
     ctx.globalAlpha = 1;
   }
