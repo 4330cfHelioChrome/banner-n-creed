@@ -270,6 +270,8 @@ function updateCities(world, state) {
   const { nations, owner, cities, size } = state, dt = 4;
   const centers = new Set(cities.map(c => c.y * size + c.x));
   const byNation = indexCities(state);
+  const away = new Map(); // soldiers of each city that are out in the field: they count toward its army, so no double recruiting
+  for (const k of state.corps || []) away.set(k.home, (away.get(k.home) || 0) + k.troops);
   for (const [id, list] of byNation) {
     const n = nations[id];
     for (const c of list) {
@@ -278,7 +280,7 @@ function updateCities(world, state) {
       const food = foodSatisfaction(c);
       c.pop += c.pop * 0.03 * dt * (1 - c.pop / K) * (0.5 + 0.5 * food) * (1 - 0.5 * (c.damage || 0)) + c.pop * (Math.random() - 0.5) * 0.02;
       c.pop = Math.max(50, c.pop);
-      c.army += (c.pop * 0.02 * (c.capital ? 1.5 : 1) * (1 - 0.7 * (c.damage || 0)) - c.army) * 0.3; // recruitment
+      c.army += (Math.max(0, c.pop * 0.02 * (c.capital ? 1.5 : 1) * (1 - 0.7 * (c.damage || 0)) - (away.get(c) || 0)) - c.army) * 0.3; // recruitment
       updateCityEconomy(world, state, c, dt);
       const want = Math.max(3, Math.min(c.footprint.length, Math.round(Math.sqrt(c.pop / 60)), room));
       c.size += Math.sign(want - c.size); // grows or shrinks one tile at a time
