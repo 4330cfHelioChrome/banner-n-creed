@@ -45,6 +45,7 @@ allies, wars, trade partners, colony ties), the list of nations with their flags
   inside); north-south stretches use a side-view wall model and east-west stretches a front-view model. Siege engines are
   expensive, so a corps brings at most three. A castle city never grows outside its walls; when it is full the walls are rebuilt bigger.
   Crowded fleets at sea move like a fluid instead of bouncing off each other.
+- Trade over land across a border only runs between nations with a trade deal; when war breaks out the caravans turn round and walk back to the nearest city.
 - At the front, armies build camps (tents, barracks, campfires) and barricades along the border.
 - Wall corners have their own buttress model.
 - In peacetime nations also move soldiers between their own cities: surplus cities reinforce cities that are short, and border cities get more. Armies that come home join the garrison of the city they reach. Fishing boats sail far out from their harbors.

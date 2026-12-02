@@ -115,14 +115,23 @@ function stepCaravans(world, state) {
     const na = owner[r.a.y * size + r.a.x], nb = owner[r.b.y * size + r.b.x];
     r.active = na >= 0 && nb >= 0 && (na === nb || (state.trades.has(pairKey(na, nb)) && !state.wars.has(pairKey(na, nb))));
     if (r.active && (castleBesieged(state, r.a) || castleBesieged(state, r.b))) r.active = false; // the gates are shut during a siege
+    if (r.active) for (const t of r.path) { // the road may not run through the land of a nation that is at war with either end
+      const o = owner[t];
+      if (o >= 0 && o !== na && o !== nb && (state.wars.has(pairKey(o, na)) || state.wars.has(pairKey(o, nb)))) { r.active = false; break; }
+    }
     if (r.active && !r.caravan && rnd() < 0.03) { r.caravan = { route: r, dir: 1, i: 0, acc: 0, idx: 0 }; state.caravans.push(r.caravan); }
   }
   for (const car of state.caravans) {
     const r = car.route, n = r.path.length - 1;
-    if (!r.active) { car.dead = true; continue; }
+    if (!r.active && !car.returning) { // trade is cut (war, no trade deal, siege): the caravan turns round and walks to the nearest city
+      const here = car.dir > 0 ? car.i : n - car.i;
+      if (here <= n - here) { car.dir = -1; car.i = n - here; } else { car.dir = 1; car.i = here; }
+      car.returning = true;
+    }
     car.acc += 0.5; // half a tile per year, always the same speed
     if (car.acc >= 1) { car.acc -= 1; car.i++; }
     car.idx = car.dir > 0 ? car.i : n - car.i;
+    if (car.i >= n && car.returning) { car.dead = true; continue; } // it is home: no trade
     if (car.i >= n) { // arrived: trade the goods of the two cities, then turn around
       exchangeGoods(car.dir > 0 ? r.a : r.b, car.dir > 0 ? r.b : r.a);
       car.dir = -car.dir; car.i = 0;
