@@ -30,13 +30,13 @@ function groundAt(world, x, y) {
 // and land of its allies and lords/colonies. Foreign land is only entered for a few steps (up to 8), so an army never
 // "walks home" across another country. dist = -1 means no way home. foreign = steps spent on foreign land (0 = at home).
 const FOREIGN_STEPS = 8;
-function homeField(world, state, id) {
+function homeField(world, state, id, only) { // only: a field that leads to just this one city (for troop transfers)
   const { size, owner } = state, N = size * size, dist = new Int16Array(N).fill(-1), foreign = new Uint8Array(N).fill(255);
   const friend = new Set([id, ...alliesOf(state, id)]);
   for (const [v, o] of state.vassals) { if (v === id) friend.add(o.lord); if (o.lord === id) friend.add(v); }
   const cityAt = new Map(), queue = new Int32Array(N), rim = [];
   let qh = 0, qt = 0;
-  for (const c of state.byNation.get(id) || []) { const t = c.y * size + c.x; cityAt.set(t, c); dist[t] = 0; foreign[t] = 0; queue[qt++] = t; }
+  for (const c of only ? [only] : state.byNation.get(id) || []) { const t = c.y * size + c.x; cityAt.set(t, c); dist[t] = 0; foreign[t] = 0; queue[qt++] = t; }
   const land = (x, y) => !isWater(world, x, y);
   while (qh < qt) { // own, free and friendly land first
     const i = queue[qh++], x = i % size, y = (i / size) | 0;
@@ -115,7 +115,7 @@ function nationTroops(state, id) {
 // Combined strength of the nation's corps near a point (only corps that are free to fight)
 function corpsNear(state, id, x, y, r) {
   let sum = 0;
-  for (const c of state.corps) if (c.nation === id && c.mode !== 'home' && Math.abs(c.x - x) <= r && Math.abs(c.y - y) <= r && Math.hypot(c.x - x, c.y - y) <= r) sum += c.troops;
+  for (const c of state.corps) if (c.nation === id && c.mode !== 'home' && c.mode !== 'transfer' && Math.abs(c.x - x) <= r && Math.abs(c.y - y) <= r && Math.hypot(c.x - x, c.y - y) <= r) sum += c.troops;
   return sum;
 }
 
@@ -208,6 +208,47 @@ function sendCorps(state, city, enemy, sector, troops) {
   return c;
 }
 
+// Peacetime troop movements: a nation not at war moves soldiers from cities that have more than they need (for instance
+// after a returning army) to cities that are short, and prefers its border cities. The corps walks over its own land
+// and its soldiers join the garrison of the city it reaches.
+function stepTransfers(world, state) {
+  if (state.year % 3 !== 0) return;
+  const { owner, size, nations } = state;
+  for (const n of nations) {
+    if (!n.tiles || atWar(state, n.id)) continue;
+    const list = state.byNation.get(n.id) || [];
+    if (list.length < 2 || state.corps.filter(k => k.nation === n.id && k.mode === 'transfer').length >= 4) continue;
+    const friend = new Set([n.id, ...alliesOf(state, n.id)]);
+    const info = list.map(c => {
+      let exposed = false; // foreign soil within 9 tiles
+      for (let dy = -9; dy <= 9 && !exposed; dy += 3) for (let dx = -9; dx <= 9; dx += 3) {
+        const x = c.x + dx, y = c.y + dy;
+        if (x < 0 || y < 0 || x >= size || y >= size) continue;
+        const o = owner[y * size + x];
+        if (o >= 0 && !friend.has(o)) { exposed = true; break; }
+      }
+      const target = c.pop * 0.02 * (c.capital ? 1.5 : 1) * (1 - 0.7 * (c.damage || 0)), want = target * (exposed ? 1.4 : 0.85);
+      return { c, spare: c.army - want * 1.1, need: want * 0.85 - c.army };
+    });
+    const sources = info.filter(i => i.spare >= CORPS_MIN * 1.2 && state.year - (i.c.sentYear ?? -9) >= 3 && !castleBesieged(state, i.c)).sort((a, b) => b.spare - a.spare);
+    const sinks = info.filter(i => i.need >= CORPS_MIN).sort((a, b) => b.need - a.need);
+    let made = 0;
+    for (const src of sources) {
+      if (made >= 2) break;
+      let best = null, bd = 75;
+      for (const k of sinks) { const d = Math.hypot(k.c.x - src.c.x, k.c.y - src.c.y); if (k.c !== src.c && k.need >= CORPS_MIN && d < bd) { bd = d; best = k; } }
+      if (!best) continue;
+      const amount = Math.min(src.spare * 0.8, best.need * 1.2);
+      if (amount < CORPS_MIN) continue;
+      const fld = homeField(world, state, n.id, best.c), si = src.c.y * size + src.c.x;
+      if (fld.dist[si] < 0 || fld.foreign[si] !== 0 || fld.dist[si] > 110) continue; // no way over its own land
+      const k = sendCorps(state, src.c, -1, { x: best.c.x + 0.5, y: best.c.y + 0.5 }, amount);
+      k.mode = 'transfer'; k.dest = best.c; k.tfld = fld;
+      best.need -= amount; made++;
+    }
+  }
+}
+
 function stepCorps(world, state, edges) {
   const { nations, owner, size } = state, rnd = Math.random;
   if (!state.corps) { state.corps = []; state.fights = []; }
@@ -224,7 +265,7 @@ function stepCorps(world, state, edges) {
     const sectors = frontSectors(state, n.id, edges);
     if (!sectors.length) continue;
     sectorsOf.set(n.id, sectors);
-    const mine = state.corps.filter(c => c.nation === n.id && c.mode !== 'home' && !c.sortie);
+    const mine = state.corps.filter(c => c.nation === n.id && c.mode !== 'home' && c.mode !== 'transfer' && !c.sortie);
     const cities = state.byNation.get(n.id) || [];
     let total = mine.reduce((a, c) => a + c.troops, 0);
     for (const c of cities) total += c.army;
@@ -281,6 +322,8 @@ function stepCorps(world, state, edges) {
     }
   }
 
+  stepTransfers(world, state);
+
   // 3. Ground, supply and march. Harsh ground kills soldiers and slows the march; an army far from friendly land
   // starves; an army that cannot reach friendly land at all is stranded and starves or surrenders. When a war is over
   // (or its front is gone) corps walk home over friendly land and rejoin their city.
@@ -308,6 +351,15 @@ function stepCorps(world, state, edges) {
       continue; // it cannot move
     }
     if (c.troops < 8) { addFade(state, c, c.x, c.y, 2000); c.dead = true; continue; }
+    if (c.mode === 'transfer') { // troops moving between two cities of their own nation: they join the garrison of the city they reach
+      const dest = c.dest;
+      if (!dest || !state.cities.includes(dest) || owner[dest.y * size + dest.x] !== c.nation || c.tfld.dist[idx] < 0) c.mode = 'home';
+      else {
+        const city = walkHome(world, state, c, c.tfld, CORPS_SPEED * g.speed);
+        if (city) { city.army += c.troops; c.home = city; addFade(state, c, city.x + 0.5, city.y + 0.5, 2600); c.dead = true; }
+        continue;
+      }
+    }
     if (c.sortie) { // a sortie hunts the nearest besieger and goes home when there is none (or the war is over)
       let tgt = null, bd = 14;
       for (const k of state.corps) if (k.nation === c.enemy && !k.sortie && k.mode !== 'home') { const d = Math.hypot(k.x - c.x, k.y - c.y); if (d < bd) { bd = d; tgt = k; } }
@@ -346,10 +398,10 @@ function stepCorps(world, state, edges) {
   const live = state.corps;
   for (let i = 0; i < live.length; i++) {
     const a = live[i];
-    if (a.fight || a.dead || a.mode === 'home') continue;
+    if (a.fight || a.dead || a.mode === 'home' || a.mode === 'transfer') continue;
     for (let j = i + 1; j < live.length; j++) {
       const b = live[j];
-      if (b.fight || b.dead || b.mode === 'home' || a.nation === b.nation || !state.wars.has(pairKey(a.nation, b.nation))) continue;
+      if (b.fight || b.dead || b.mode === 'home' || b.mode === 'transfer' || a.nation === b.nation || !state.wars.has(pairKey(a.nation, b.nation))) continue;
       if (Math.hypot(a.x - b.x, a.y - b.y) > CORPS_MEET) continue;
       const home = (c) => owner[Math.floor(c.y) * size + Math.floor(c.x)] === c.nation ? 1.15 : 1; // a bit stronger on its own land
       const sa = Math.pow(a.troops * home(a), 1.5), sb = Math.pow(b.troops * home(b), 1.5), aWins = rnd() < sa / (sa + sb);
@@ -367,7 +419,7 @@ function stepCorps(world, state, edges) {
     if (a.dead || a.fight) continue;
     for (let j = i + 1; j < live.length; j++) {
       const b = live[j];
-      if (b.dead || b.fight || a.sortie || b.sortie || a.nation !== b.nation || a.mode !== b.mode || a.enemy !== b.enemy || Math.hypot(a.x - b.x, a.y - b.y) > 3) continue;
+      if (b.dead || b.fight || a.sortie || b.sortie || a.mode === 'transfer' || a.nation !== b.nation || a.mode !== b.mode || a.enemy !== b.enemy || Math.hypot(a.x - b.x, a.y - b.y) > 3) continue;
       if (Math.hypot(a.tx - b.tx, a.ty - b.ty) > SECTOR) continue;
       if (b.troops > a.troops) { a.x = b.x; a.y = b.y; } // the merged corps stands where the bigger one stood (always on land)
       a.troops += b.troops; b.dead = true; addFade(state, b, a.x, a.y, 1400);
