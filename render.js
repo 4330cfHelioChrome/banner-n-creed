@@ -247,7 +247,15 @@ const terrainCache = { cv: null, ctx: null, img: null, px: null, state: null, ye
 const rgbCache = new Map();
 function rgbOfColor(str) { // '#rrggbb' or 'rgb(r,g,b)' -> [r, g, b] (cached)
   let v = rgbCache.get(str);
-  if (!v) { v = str[0] === '#' ? [1, 3, 5].map(k => parseInt(str.substr(k, 2), 16)) : str.match(/\d+/g).map(Number); rgbCache.set(str, v); }
+  if (!v) {
+    if (str[0] === '#') v = [1, 3, 5].map(k => parseInt(str.substr(k, 2), 16));
+    else if (str.startsWith('hsl')) { // nations born in a revolt get 'hsl(h, s%, l%)'
+      const [h, s, l] = str.match(/[\d.]+/g).map(Number), sat = s / 100, lig = l / 100, a = sat * Math.min(lig, 1 - lig);
+      const f = (n) => { const k = (n + h / 30) % 12; return Math.round(255 * (lig - a * Math.max(-1, Math.min(k - 3, 9 - k, 1)))); };
+      v = [f(0), f(8), f(4)];
+    } else v = str.match(/\d+/g).map(Number);
+    rgbCache.set(str, v);
+  }
   return v;
 }
 const packRgb = (r, g, b) => (255 << 24) | (b << 16) | (g << 8) | r;
@@ -761,31 +769,45 @@ function drawSoldier(x, y, s, col, fx, fy, fine, leader, now, h) {
     ctx.fillStyle = col; ctx.fillRect(x - u * 0.8, y - u * 1.9 + Math.sin(now / 250 + h) * u * 0.05, u * 0.7, u * 0.45);
   }
 }
-// Stronger side shows more soldiers and presses forward; soldiers lunge and archers shoot (all just for show)
+// Corps (field armies from corps.js): they march in a column, and two enemy corps that meet stand face to face and fight.
+// More troops show more soldiers. Positions glide between ticks (render-only fields vx, vy).
 function drawArmies(lod, now) {
-  if (lod < 2 || !state.armies.length) return;
+  const corps = state.corps;
+  if (lod < 2 || !corps || !corps.length) return;
   const W = canvas.width, H = canvas.height, s = cam.scale;
-  for (const a of state.armies) {
-    const px = (a.x - cam.x) * s + W / 2, py = (a.y - cam.y) * s + H / 2;
-    if (px < -s || py < -s || px > W + s || py > H + s) continue;
-    const col = state.nations[a.nation].color;
+  for (const a of corps) {
+    if (a.vx === undefined) { a.vx = a.x; a.vy = a.y; a.vt = now; }
+    const k = 1 - Math.exp(-Math.min(250, now - a.vt) / 400); a.vt = now;
+    a.vx += (a.x - a.vx) * k; a.vy += (a.y - a.vy) * k;
+    const cx0 = (a.vx - cam.x) * s + W / 2, cy0 = (a.vy - cam.y) * s + H / 2;
+    if (cx0 < -s * 3 || cy0 < -s * 3 || cx0 > W + s * 3 || cy0 > H + s * 3) continue;
+    const col = state.nations[a.nation].color, fighting = !!a.fight;
     if (lod === 2) {
-      const d = Math.max(2, s * 0.6);
-      ctx.fillStyle = '#111'; ctx.fillRect(px + s / 2 - d / 2 - 1, py + s / 2 - d / 2 - 1, d + 2, d + 2);
-      ctx.fillStyle = col; ctx.fillRect(px + s / 2 - d / 2, py + s / 2 - d / 2, d, d);
+      const d = Math.max(3, Math.min(s * 1.4, s * 0.5 + Math.sqrt(a.troops) * s * 0.012));
+      if (fighting) { ctx.fillStyle = (now / 200) % 1 < 0.5 ? '#ff9a2a' : '#fff2b0'; ctx.fillRect(cx0 - d / 2 - 3, cy0 - d / 2 - 3, d + 6, d + 6); }
+      ctx.fillStyle = '#111'; ctx.fillRect(cx0 - d / 2 - 1, cy0 - d / 2 - 1, d + 2, d + 2);
+      ctx.fillStyle = col; ctx.fillRect(cx0 - d / 2, cy0 - d / 2, d, d);
       continue;
     }
     const len = Math.hypot(a.fx, a.fy) || 1, fx = a.fx / len, fy = a.fy / len, nx = -fy, ny = fx;
-    const fine = lod === 4, count = fine ? 4 + Math.round(a.share * 8) : 3, push = (a.share - 0.5) * 0.5, h0 = hash(a.x * 4099 + a.y * 131 + a.nation);
-    for (let k = 0; k < count; k++) {
-      const hh = hash(h0 + k), lat = ((k + 0.5) / count - 0.5) * 0.9 + ((hh & 7) - 3.5) * 0.015;
-      const back = (k % 2) * 0.12, lunge = Math.max(0, Math.sin(now / 170 + hh)) * 0.08;
-      const cx = px + s / 2 + (nx * lat + fx * (push + 0.1 - back + lunge)) * s, cy = py + s / 2 + (ny * lat + fy * (push + 0.1 - back + lunge)) * s;
-      drawSoldier(cx, cy, s, col, fx, fy, fine, k === 0, now, hh);
-      if (fine && (hh & 3) === 0) { // an arrow flying toward the enemy
-        const t = ((now / 900) + (hh >> 4) / 255) % 1, ax = cx + fx * s * 0.9 * t, ay = cy + fy * s * 0.9 * t - Math.sin(Math.PI * t) * s * 0.25;
+    const fine = lod === 4, count = clamp(Math.round(3 + Math.sqrt(a.troops) * (fine ? 0.5 : 0.3)), 3, fine ? 28 : 16), cols = Math.ceil(Math.sqrt(count * 1.6));
+    const h0 = hash(a.id * 977 + a.nation);
+    for (let k2 = 0; k2 < count; k2++) {
+      const hh = hash(h0 + k2), row = Math.floor(k2 / cols), col2 = k2 % cols, inRow = Math.min(cols, count - row * cols);
+      const lat = (col2 - (inRow - 1) / 2) * 0.2 + ((hh & 7) - 3.5) * 0.01, depth = -row * 0.2 + ((hh >> 3 & 7) - 3.5) * 0.01;
+      const lunge = fighting ? Math.max(0, Math.sin(now / 170 + hh)) * 0.12 : 0, bob = fighting ? 0 : Math.abs(Math.sin(now / 220 + hh)) * 0.025;
+      const x = cx0 + (nx * lat + fx * (depth + lunge + (fighting ? 0.25 : 0))) * s, y = cy0 + (ny * lat + fy * (depth + lunge + (fighting ? 0.25 : 0)) - bob) * s;
+      drawSoldier(x, y, s, col, fx, fy, fine, k2 === 0, now, hh);
+      if (fighting && fine && (hh & 3) === 0) { // an arrow flying toward the enemy
+        const t = ((now / 900) + (hh >> 4) / 255) % 1, ax = x + fx * s * 0.9 * t, ay = y + fy * s * 0.9 * t - Math.sin(Math.PI * t) * s * 0.25;
         ctx.fillStyle = '#3b2a1a'; ctx.fillRect(ax, ay, Math.max(2, s * 0.06), Math.max(1, s * 0.015));
       }
+    }
+    if (fighting && (now / 260 + a.id) % 1 < 0.35) { ctx.fillStyle = '#fff2b0'; disc(cx0 + fx * s * 0.55, cy0 + fy * s * 0.55 - s * 0.1, Math.max(2, s * 0.1)); } // clash
+    if (s >= 7) { // troop count
+      ctx.font = 'bold ' + clamp(s * 0.28, 9, 14) + 'px sans-serif'; ctx.textAlign = 'center'; ctx.lineWidth = 3; ctx.strokeStyle = '#000'; ctx.fillStyle = '#fff';
+      const label = Math.round(a.troops).toString(), ly = cy0 - s * (0.35 + Math.ceil(count / cols) * 0.1) - 4;
+      ctx.strokeText(label, cx0, ly); ctx.fillText(label, cx0, ly);
     }
   }
 }
