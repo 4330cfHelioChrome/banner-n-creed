@@ -9,29 +9,76 @@ const SEG_HP = { wall: 100, tower: 180, gate: 70 };
 const CASTLE_BUILD_STEP = 4;     // wall segments finished per year
 const CASTLE_WATER_GAP = 2;      // no water within R + this many tiles of the city (no castles on the coast)
 
-// Tiles of the wall ring (Chebyshev distance R from the city), clockwise from the top-left corner
-function castleRing(R, cx, cy) {
-  const out = [];
-  for (let dx = -R; dx < R; dx++) out.push([cx + dx, cy - R]);
-  for (let dy = -R; dy < R; dy++) out.push([cx + R, cy + dy]);
-  for (let dx = R; dx > -R; dx--) out.push([cx + dx, cy + R]);
-  for (let dy = R; dy > -R; dy--) out.push([cx - R, cy + dy]);
+// The wall follows the city: the region inside the walls starts from the built-up core of the city, gets a margin, is
+// smoothed (closing, then opening) so it has no narrow bays or spikes, and loses steep ground (mountains, snow) and water.
+// Holes are filled, so the region is one solid blob; its wall is every region tile that touches the outside (8 neighbours),
+// which is always one closed, 4-connected loop with no gaps. Walls running east-west and north-south are separate models.
+function morph(m, D, r, grow) {
+  const out = new Uint8Array(D * D);
+  for (let y = 0; y < D; y++)
+    for (let x = 0; x < D; x++) {
+      let v = grow ? 0 : 1;
+      for (let dy = -r; dy <= r && v === (grow ? 0 : 1); dy++)
+        for (let dx = -r; dx <= r; dx++) {
+          const xx = x + dx, yy = y + dy, val = xx >= 0 && yy >= 0 && xx < D && yy < D ? m[yy * D + xx] : 0;
+          if (grow ? val : !val) { v = grow ? 1 : 0; break; }
+        }
+      out[y * D + x] = v;
+    }
   return out;
 }
+function keepCenterAndFill(m, D, H) { // only the blob that contains the centre, holes filled
+  const seen = new Uint8Array(D * D), st = [H * D + H], out = new Uint8Array(D * D);
+  if (!m[H * D + H]) return null;
+  seen[H * D + H] = 1;
+  while (st.length) { const i = st.pop(); out[i] = 1; const x = i % D, y = (i / D) | 0; for (const [dx, dy] of DIRS) { const nx = x + dx, ny = y + dy; if (nx < 0 || ny < 0 || nx >= D || ny >= D) continue; const j = ny * D + nx; if (m[j] && !seen[j]) { seen[j] = 1; st.push(j); } } }
+  const out2 = new Uint8Array(D * D), sea = new Uint8Array(D * D), q = [];
+  for (let k = 0; k < D; k++) for (const j of [k, (D - 1) * D + k, k * D, k * D + D - 1]) if (!out[j] && !sea[j]) { sea[j] = 1; q.push(j); }
+  while (q.length) { const i = q.pop(), x = i % D, y = (i / D) | 0; for (const [dx, dy] of DIRS) { const nx = x + dx, ny = y + dy; if (nx < 0 || ny < 0 || nx >= D || ny >= D) continue; const j = ny * D + nx; if (!out[j] && !sea[j]) { sea[j] = 1; q.push(j); } } }
+  for (let i = 0; i < D * D; i++) out2[i] = sea[i] ? 0 : 1;
+  return out2;
+}
 
-function castleRadius(c) { return clamp(Math.round(Math.sqrt(c.size) * 0.55) + 1, 3, 6); }
-
-// Can the city have walls? Not near any water (sea, lake): a walled city beside the water looks wrong and has a harbor anyway.
-function castleSiteOk(world, state, c, R) {
-  if (c.dock || c.rdock) return false;
-  const size = world.size, r = R + CASTLE_WATER_GAP;
-  if (c.x - r < 1 || c.y - r < 1 || c.x + r >= size - 1 || c.y + r >= size - 1) return false;
-  for (let dy = -r; dy <= r; dy++)
-    for (let dx = -r; dx <= r; dx++) if (isWater(world, c.x + dx, c.y + dy)) return false;
-  const id = state.owner[c.y * size + c.x];
-  let own = 0, n = 0;
-  for (const [x, y] of castleRing(R, c.x, c.y)) { n++; if (state.owner[y * size + x] === id) own++; }
-  return own >= n * 0.85;
+function castleShape(world, state, c) {
+  if (c.dock || c.rdock) return null;
+  const size = world.size, H = 10, D = 2 * H + 1, id = state.owner[c.y * size + c.x];
+  if (c.x < H + 3 || c.y < H + 3 || c.x >= size - H - 3 || c.y >= size - H - 3) return null;
+  let m = new Uint8Array(D * D);
+  m[H * D + H] = 1;
+  for (let k = 0; k < c.size && k < c.footprint.length; k++) {
+    if (c.kinds[k] === 'bridge') continue;
+    const t = c.footprint[k], x = (t % size) - c.x + H, y = ((t / size) | 0) - c.y + H;
+    if (x >= 0 && y >= 0 && x < D && y < D) m[y * D + x] = 1;
+  }
+  m = morph(m, D, 1, true);                         // a margin round the houses
+  m = morph(morph(m, D, 2, true), D, 2, false);     // closing: no bays
+  for (let y = 0; y < D; y++) for (let x = 0; x < D; x++) { // steep ground is left outside the walls
+    const t = world.tiles[c.y + y - H][c.x + x - H];
+    if ((t === T.MOUNTAIN || t === T.SNOW) && !(x === H && y === H)) m[y * D + x] = 0;
+  }
+  m = morph(morph(m, D, 1, false), D, 1, true);     // opening: no spikes
+  m = keepCenterAndFill(m, D, H);
+  if (!m) return null;
+  const region = [];
+  for (let y = 0; y < D; y++) for (let x = 0; x < D; x++) if (m[y * D + x]) { if (x === 0 || y === 0 || x === D - 1 || y === D - 1) return null; region.push([x, y]); }
+  if (region.length < 18 || region.length > 190) return null;
+  const inR = (x, y) => x >= 0 && y >= 0 && x < D && y < D && m[y * D + x] === 1;
+  const wall = [];
+  for (const [x, y] of region) {
+    let edge = false;
+    for (let dy = -1; dy <= 1 && !edge; dy++) for (let dx = -1; dx <= 1; dx++) if ((dx || dy) && !inR(x + dx, y + dy)) { edge = true; break; }
+    if (edge) wall.push([x, y]);
+  }
+  let R = 0;
+  for (const [x, y] of wall) R = Math.max(R, Math.abs(x - H), Math.abs(y - H));
+  // never on the coast: no water within R + 2 tiles of the city
+  const r = R + CASTLE_WATER_GAP;
+  if (c.x - r < 1 || c.y - r < 1 || c.x + r >= size - 1 || c.y + r >= size - 1) return null;
+  for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++) if (isWater(world, c.x + dx, c.y + dy)) return null;
+  let own = 0;
+  for (const [x, y] of wall) if (state.owner[(c.y + y - H) * size + (c.x + x - H)] === id) own++;
+  if (own < wall.length * 0.85) return null;
+  return { H, R, wall: wall.map(([x, y]) => [c.x + x - H, c.y + y - H]), region: region.map(([x, y]) => (c.y + y - H) * size + (c.x + x - H)) };
 }
 
 const castleBuilt = (c) => c.castle && c.castle.progress >= c.castle.segs.length * 0.6;
@@ -65,21 +112,45 @@ function castleShields(state, tile) {
   return !!c && castleHealth(c).wall > 0.25;
 }
 
-function planCastle(world, state, c, R) {
-  const size = world.size, ring = castleRing(R, c.x, c.y), gates = new Set(), len = ring.length;
-  // gates where roads already cross the ring; at least two (opposite sides) otherwise
-  const idxOf = new Map(ring.map(([x, y], k) => [y * size + x, k]));
-  const cross = [];
-  for (const r of state.routes) for (const t of r.path) if (idxOf.has(t)) { const k = idxOf.get(t); if (!cross.some(q => Math.min((q - k + len) % len, (k - q + len) % len) < 3)) cross.push(k); }
-  for (const k of cross.slice(0, 6)) gates.add(k);
-  if (gates.size < 2) for (const k of [R, 3 * R, 5 * R, 7 * R]) { if (gates.size >= 4) break; if (![...gates].some(q => Math.min((q - k + len) % len, (k - q + len) % len) < 3)) gates.add(k); }
-  const segs = ring.map(([x, y], k) => {
-    const corner = k % (2 * R) === 0, type = gates.has(k) ? 'gate' : (corner || k % 6 === 3) ? 'tower' : 'wall';
-    return { x, y, i: y * size + x, type, hp: 0, max: SEG_HP[type], on: false };
+function planCastle(world, state, c) {
+  const shape = castleShape(world, state, c);
+  if (!shape) return null;
+  const size = world.size, wallSet = new Map(shape.wall.map(([x, y], k) => [y * size + x, k])), n = shape.wall.length;
+  const has = (x, y) => wallSet.has(y * size + x);
+  const info = shape.wall.map(([x, y]) => {
+    const l = has(x - 1, y), r = has(x + 1, y), u = has(x, y - 1), d = has(x, y + 1);
+    const orient = l && r && !u && !d ? 'h' : u && d && !l && !r ? 'v' : 'c'; // straight runs are separate models; the rest are corners/junctions
+    return { x, y, orient, arms: { l, r, u, d }, ang: Math.atan2(y - c.y, x - c.x) };
   });
-  // the wall rises from a random point round the ring
-  const start = Math.floor(Math.random() * len), order = segs.map((g, k) => segs[(start + k) % len]);
-  return { R, segs, order, progress: 0, since: state.year, siege: null, nextWorks: 0 };
+  info.sort((a, b) => a.ang - b.ang);
+  // towers: at big corners, and along long straight runs; never closer than 3 (corners) / 5 (runs) tiles to another
+  const towers = [], near = (g, d) => towers.some(t => Math.max(Math.abs(t.x - g.x), Math.abs(t.y - g.y)) < d);
+  for (const g of info) if (g.orient === 'c' && !near(g, 3)) towers.push(g);
+  for (const g of info) if (g.orient !== 'c' && !near(g, 5)) towers.push(g);
+  const tw = new Set(towers);
+  // gates: on straight pieces where roads already cross the wall; otherwise two far apart (and a third on big walls)
+  const straight = info.filter(g => g.orient !== 'c' && !tw.has(g)), gates = new Set(), far = (g, d) => [...gates].every(t => Math.max(Math.abs(t.x - g.x), Math.abs(t.y - g.y)) >= d);
+  for (const r of state.routes) for (const t of r.path) {
+    const k = wallSet.get(t);
+    if (k === undefined) continue;
+    const gx = t % size, gy = (t / size) | 0;
+    let best = null, bd = 3;
+    for (const g of straight) { const d = Math.max(Math.abs(g.x - gx), Math.abs(g.y - gy)); if (d < bd) { bd = d; best = g; } }
+    if (best && far(best, 4) && gates.size < 5) gates.add(best);
+  }
+  while (gates.size < 2 && straight.length) {
+    let best = null, bv = -1;
+    for (const g of straight) { if (gates.has(g)) continue; const v = gates.size ? Math.min(...[...gates].map(t => Math.hypot(t.x - g.x, t.y - g.y))) : 0; if (v > bv) { bv = v; best = g; } }
+    if (!best) break;
+    gates.add(best);
+  }
+  const segs = info.map(g => {
+    const type = tw.has(g) ? 'tower' : gates.has(g) ? 'gate' : 'wall';
+    return { x: g.x, y: g.y, i: g.y * size + g.x, type, orient: g.orient, arms: g.arms, hp: 0, max: SEG_HP[type], on: false };
+  });
+  // the wall rises from a random point round the circle (the pieces are sorted by their angle)
+  const start = Math.floor(Math.random() * n), order = segs.map((g, k) => segs[(start + k) % n]);
+  return { R: shape.R, region: shape.region, segs, order, progress: 0, since: state.year, siege: null, nextWorks: 0 };
 }
 
 function rebuildCastleMaps(state) {
@@ -88,7 +159,7 @@ function rebuildCastleMaps(state) {
     const cs = c.castle;
     if (!cs) continue;
     for (const g of cs.segs) if (g.on && g.hp > 0 && g.type !== 'gate') block.add(g.i);
-    if (castleBuilt(c)) for (let dy = -cs.R; dy <= cs.R; dy++) for (let dx = -cs.R; dx <= cs.R; dx++) zone.set((c.y + dy) * size + (c.x + dx), c);
+    if (castleBuilt(c)) for (const t of cs.region) zone.set(t, c);
   }
   state.wallBlock = block; state.castleZone = zone;
 }
@@ -120,11 +191,8 @@ function nearestSeg(c, x, y, pred) {
 }
 
 function captureCastle(world, state, c, att, def, troops) {
-  const { owner, size, nations } = state, R = c.castle.R;
-  for (let dy = -R; dy <= R; dy++) for (let dx = -R; dx <= R; dx++) {
-    const x = c.x + dx, y = c.y + dy;
-    if (x >= 0 && y >= 0 && x < size && y < size && owner[y * size + x] === def) owner[y * size + x] = att;
-  }
+  const { owner, size, nations } = state;
+  for (const t of c.castle.region) if (owner[t] === def) owner[t] = att;
   for (const t of c.footprint.slice(0, c.size)) if (owner[t] === def) owner[t] = att;
   const loot = c.gold * 0.5;
   nations[att].gold += loot; c.gold -= loot;
@@ -153,8 +221,8 @@ function stepSiege(world, state, c, foes) {
   for (const k of foes) {
     const e = k.engines;
     if (!e || k.fight) continue;
-    for (let n = 0; n < (e.ram || 0); n++) { const g = nearestSeg(c, k.x, k.y, (q) => q.type !== 'tower'); if (g) damageSeg(state, c, g, 14 + rnd() * 10, 'ram'); }
-    for (let n = 0; n < (e.cat || 0); n++) { const g = nearestSeg(c, k.x + (rnd() - 0.5) * 6, k.y + (rnd() - 0.5) * 6, rnd() < 0.4 ? (q) => q.type === 'tower' : null); if (g) damageSeg(state, c, g, 7 + rnd() * 7, 'catapult'); }
+    for (let n = 0; n < (e.ram || 0); n++) { const g = nearestSeg(c, k.x, k.y, (q) => q.type !== 'tower'); if (g) damageSeg(state, c, g, 26 + rnd() * 16, 'ram'); }
+    for (let n = 0; n < (e.cat || 0); n++) { const g = nearestSeg(c, k.x + (rnd() - 0.5) * 6, k.y + (rnd() - 0.5) * 6, rnd() < 0.4 ? (q) => q.type === 'tower' : null); if (g) damageSeg(state, c, g, 14 + rnd() * 10, 'catapult'); }
     for (let n = 0; n < (e.bal || 0); n++) c.army = Math.max(0, c.army - 3 - rnd() * 5);
   }
   // archers on the towers and battlements shoot the besiegers; defenders also burn and wreck engines
@@ -189,16 +257,16 @@ function stepCastles(world, state) {
     for (const c of cities) if (c.castle) { const id = owner[c.y * size + c.x]; have.set(id, (have.get(id) || 0) + 1); }
     for (const c of cities) {
       const id = owner[c.y * size + c.x];
-      if (id < 0 || c.castle || c.dock || c.rdock || c.pop < CASTLE_MIN_POP || c.size < CASTLE_MIN_SIZE) continue;
+      if (id < 0 || c.castle || c.dock || c.rdock || c.pop < CASTLE_MIN_POP || c.size < CASTLE_MIN_SIZE || state.year - (c.noCastle ?? -99) < 30) continue;
       const n = nations[id], mine = (state.byNation.get(id) || []).length;
       if ((have.get(id) || 0) >= Math.max(1, Math.floor(mine / 3))) continue;
       const cost = spend(state, CASTLE_COST, id);
       if (c.gold < cost * 2 || n.gold < cost) continue; // castles need real wealth
       if (rnd() > 0.05 * (atWar(state, id) ? 4 : 1) * (c.capital ? 2 : 1)) continue;
-      const R = castleRadius(c);
-      if (!castleSiteOk(world, state, c, R)) continue;
+      const plan = planCastle(world, state, c);
+      if (!plan) { c.noCastle = state.year; continue; }
       c.gold -= cost * 0.6; n.gold -= cost * 0.4;
-      c.castle = planCastle(world, state, c, R);
+      c.castle = plan;
       have.set(id, (have.get(id) || 0) + 1);
       logEvent(state, `${c.name} (${n.name}) begins to build castle walls`);
       // roads that would cross a wall (not at a gate) are removed and get rebuilt through a gate later
