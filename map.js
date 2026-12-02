@@ -93,7 +93,8 @@ function generateMap(size, seed) {
   for (let i = 0; i < size * size; i++) if (river[i]) riverList.push(i);
   const res = makeResources(tiles, size, rand);
   const water = labelWater(tiles, size);
-  return { size, seed, tiles, height, river, riverList, res, dens, waterComp: water.comp, waterSize: water.sizes };
+  const rcomp = labelRivers(river, size);
+  return { size, seed, tiles, height, river, riverList, res, dens, waterComp: water.comp, waterSize: water.sizes, riverComp: rcomp.comp, riverSize: rcomp.sizes };
 }
 
 // Resources (local specialties)
@@ -225,4 +226,23 @@ function hash(n) {
   n = Math.imul(n ^ (n >>> 16), 2246822507);
   n = Math.imul(n ^ (n >>> 13), 3266489909);
   return (n ^ (n >>> 16)) >>> 0;
+}
+
+// Label each connected river (4-neighbour). Cities on the same river can trade by river boat.
+function labelRivers(river, size) {
+  const comp = new Int32Array(size * size).fill(-1), sizes = [], stack = [];
+  for (let s0 = 0; s0 < size * size; s0++) {
+    if (!river[s0] || comp[s0] !== -1) continue;
+    const id = sizes.length;
+    let count = 0;
+    comp[s0] = id; stack.push(s0);
+    while (stack.length) {
+      const i = stack.pop(), x = i % size, y = (i / size) | 0;
+      count++;
+      for (const j of [x + 1 < size ? i + 1 : -1, x > 0 ? i - 1 : -1, y + 1 < size ? i + size : -1, y > 0 ? i - size : -1])
+        if (j >= 0 && river[j] && comp[j] === -1) { comp[j] = id; stack.push(j); }
+    }
+    sizes.push(count);
+  }
+  return { comp, sizes };
 }
