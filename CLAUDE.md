@@ -135,6 +135,7 @@ In `main.js` use `requestDraw()` (one draw per screen frame) for pan/zoom/tick; 
 Trees are stamped from a cached 6x7 sprite (`treeSprite`): do not go back to one `fillRect` per pixel, it made forests lag.
 LOD 3-4 take plain ground, nation tint and borders from the yearly cache (`ensureTerrainCache`, `drawGroundCache`,
 `drawBorderPieces`); the tile loop only draws details. `drawTileFine` reads voxel patterns cached per tile (`fineTile`).
+No trees (or grass) are drawn on tiles under houses or inside castle walls: `builtTiles()` (a set rebuilt once per year) is checked before `drawDetail`.
 Do not use `>>` on `hash()` results for modulo or divisors (negative values): use `>>>`. A negative `lag` once made the escort
 sprites NaN, and a NaN `ctx.translate` is silently ignored, so sinking ships were drawn in the top-left corner.
 Fishing boats (`drawFishingBoats`, `fishRoutes`) sail along a breadth-first water route up to 9 tiles (lakes 8) from their dock and back; render-only.
