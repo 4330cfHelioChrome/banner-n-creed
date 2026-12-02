@@ -120,7 +120,15 @@ function makeResources(tiles, size, rand) {
   for (let y = 0; y < size; y++)
     for (let x = 0; x < size; x++) {
       const opts = table[tiles[y][x]];
-      if (opts) res[y * size + x] = pick(opts);
+      if (opts) {
+        let r = pick(opts);
+        if (r === R.GOLD && tiles[y][x] === T.DESERT) { // ore lies in the mountains: desert gold only close to them
+          let near = false;
+          for (let dy = -3; dy <= 3 && !near; dy++) for (let dx = -3; dx <= 3; dx++) { const t = (tiles[y + dy] || [])[x + dx]; if (t === T.MOUNTAIN || t === T.SNOW) { near = true; break; } }
+          if (!near) r = R.NONE;
+        }
+        res[y * size + x] = r;
+      }
     }
   return res;
 }
