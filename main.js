@@ -232,8 +232,6 @@ window.addEventListener('resize', () => { resize(); draw(); });
 document.getElementById('generate').addEventListener('click', () => newWorld(document.getElementById('seed').value));
 document.getElementById('random').addEventListener('click', () => newWorld(''));
 document.getElementById('speed').addEventListener('change', e => { speed = Number(e.target.value); restartTimer(); });
-document.getElementById('zoomIn').addEventListener('click', () => zoomAt(canvas.width / 2, canvas.height / 2, 1.4));
-document.getElementById('zoomOut').addEventListener('click', () => zoomAt(canvas.width / 2, canvas.height / 2, 0.7));
 document.getElementById('pause').addEventListener('click', e => { paused = !paused; e.target.textContent = paused ? 'Resume' : 'Pause'; });
 
 resize();
