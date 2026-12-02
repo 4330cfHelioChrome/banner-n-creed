@@ -125,15 +125,15 @@ function pixelTree(x, y, h, dense) { // h = total height in px
 }
 
 // Tiles under houses and inside castle walls (and the walls themselves): no trees grow there. Rebuilt once per simulated year.
-let builtSet = null, builtState = null, builtYear = -1, builtCities = -1;
+let builtSet = null, builtState = null, builtYear = -1, builtCities = -1, builtRoads = -1;
 function builtTiles() {
-  if (builtSet && builtState === state && builtYear === state.year && builtCities === state.cities.length) return builtSet;
-  const set = new Set();
+  if (builtSet && builtState === state && builtYear === state.year && builtCities === state.cities.length && builtRoads === state.roadTiles.size) return builtSet;
+  const set = new Set(state.roadTiles.keys()); // roads between cities too
   for (const c of state.cities) {
     for (let k = 0; k < c.size && k < c.footprint.length; k++) set.add(c.footprint[k]);
     if (c.castle) for (const t of c.castle.region) set.add(t);
   }
-  builtSet = set; builtState = state; builtYear = state.year; builtCities = state.cities.length;
+  builtSet = set; builtState = state; builtYear = state.year; builtCities = state.cities.length; builtRoads = state.roadTiles.size;
   return set;
 }
 
@@ -502,6 +502,62 @@ function drawBuilding(kind, px, py, s, col, h, fine, now, tile, ind) {
     ctx.fillStyle = '#a63d2f'; ctx.fillRect(px + s * 0.5, py + s * 0.55, s * 0.4, s * 0.3);
     ctx.fillStyle = '#5b2a20'; tri(px + s * 0.7, py + s * 0.42, s * 0.26, s * 0.14);
     if (fine) { ctx.fillStyle = '#e8d9a8'; ctx.fillRect(px + s * 0.66, py + s * 0.68, s * 0.08, s * 0.17); }
+  } else if (kind === 'townhouse') { // a tall narrow house of two storeys, shoulder to shoulder with its neighbours
+    const x = px + s * 0.24, w = s * 0.52, top = py + s * 0.3;
+    ctx.fillStyle = wall; ctx.fillRect(x, top, w, s * 0.6);
+    ctx.fillStyle = 'rgba(90,60,40,0.55)'; ctx.fillRect(x, top + s * 0.28, w, Math.max(1, s * 0.03));
+    ctx.fillStyle = roof; tri(x + w / 2, py + s * 0.05, w * 0.62, s * 0.27);
+    ctx.fillStyle = '#7d6b52'; ctx.fillRect(x + w * 0.7, py + s * 0.1, w * 0.13, s * 0.15);
+    if (fine) { ctx.fillStyle = '#f5e6a8'; for (let k = 0; k < 2; k++) { ctx.fillRect(x + w * 0.15, top + s * (0.06 + k * 0.28), w * 0.2, s * 0.1); ctx.fillRect(x + w * 0.62, top + s * (0.06 + k * 0.28), w * 0.2, s * 0.1); } ctx.fillStyle = '#5a3d22'; ctx.fillRect(x + w * 0.38, top + s * 0.44, w * 0.24, s * 0.16); }
+  } else if (kind === 'tavern') { // a wide inn with a hanging sign and smoke
+    const x = px + s * 0.1, w = s * 0.8;
+    ctx.fillStyle = wall; ctx.fillRect(x, py + s * 0.42, w, s * 0.46);
+    ctx.fillStyle = '#5b3a24'; ctx.fillRect(x - s * 0.03, py + s * 0.36, w + s * 0.06, s * 0.1); tri(x + w / 2, py + s * 0.2, w * 0.55, s * 0.18);
+    ctx.fillStyle = '#3b2a1a'; ctx.fillRect(x + w * 0.42, py + s * 0.58, w * 0.16, s * 0.3);
+    ctx.fillStyle = '#7a5230'; ctx.fillRect(x + w * 0.86, py + s * 0.46, s * 0.02 + 1, s * 0.12); ctx.fillStyle = '#e0a030'; ctx.fillRect(x + w * 0.84, py + s * 0.57, s * 0.1, s * 0.09); // the sign
+    if (fine) { const u = (now / 2000 + (h & 7) / 8) % 1; ctx.fillStyle = 'rgba(80,80,80,' + 0.4 * (1 - u) + ')'; disc(x + w * 0.2, py + s * 0.18 - u * s * 0.4, s * (0.05 + u * 0.08)); ctx.fillStyle = '#f5e6a8'; ctx.fillRect(x + w * 0.12, py + s * 0.55, s * 0.08, s * 0.08); ctx.fillRect(x + w * 0.74, py + s * 0.55, s * 0.08, s * 0.08); }
+  } else if (kind === 'bakery') { // a small house with a big chimney and warm smoke
+    ctx.fillStyle = wall; ctx.fillRect(px + s * 0.18, py + s * 0.45, s * 0.5, s * 0.42);
+    ctx.fillStyle = roof; tri(px + s * 0.43, py + s * 0.27, s * 0.34, s * 0.2);
+    ctx.fillStyle = '#6d6a63'; ctx.fillRect(px + s * 0.62, py + s * 0.2, s * 0.12, s * 0.35);
+    const u = (now / 1700 + (h & 7) / 8) % 1; ctx.fillStyle = 'rgba(235,235,235,' + 0.55 * (1 - u) + ')'; disc(px + s * 0.68, py + s * 0.16 - u * s * 0.45, s * (0.05 + u * 0.09));
+    ctx.fillStyle = '#e8b86a'; ctx.fillRect(px + s * 0.72, py + s * 0.66, s * 0.18, s * 0.06); ctx.fillRect(px + s * 0.74, py + s * 0.74, s * 0.14, s * 0.06); // loaves on a shelf
+    if (fine) { ctx.fillStyle = '#ff9a2a'; ctx.fillRect(px + s * 0.28, py + s * 0.66, s * 0.12, s * 0.1); }
+  } else if (kind === 'stable') { // a long low shed with a horse
+    ctx.fillStyle = '#7a5a3a'; ctx.fillRect(px + s * 0.08, py + s * 0.45, s * 0.84, s * 0.4);
+    ctx.fillStyle = '#4b3a28'; ctx.fillRect(px + s * 0.04, py + s * 0.38, s * 0.92, s * 0.1);
+    ctx.fillStyle = '#2a1f18'; ctx.fillRect(px + s * 0.14, py + s * 0.55, s * 0.34, s * 0.3);
+    const hx = px + s * (0.22 + (fine ? Math.sin(now / 1800 + h) * 0.03 : 0)); ctx.fillStyle = (h & 1) ? '#5a3a22' : '#e8e2d4'; ctx.fillRect(hx, py + s * 0.62, s * 0.2, s * 0.12); ctx.fillRect(hx + s * 0.16, py + s * 0.56, s * 0.07, s * 0.1); ctx.fillRect(hx + s * 0.02, py + s * 0.72, s * 0.03, s * 0.1); ctx.fillRect(hx + s * 0.14, py + s * 0.72, s * 0.03, s * 0.1);
+    ctx.fillStyle = '#d9c36a'; ctx.fillRect(px + s * 0.6, py + s * 0.62, s * 0.26, s * 0.2); // hay
+  } else if (kind === 'granary') { // a hut raised on stilts, with sacks
+    ctx.fillStyle = '#5a3d22'; for (let k = 0; k < 3; k++) ctx.fillRect(px + s * (0.22 + k * 0.22), py + s * 0.7, s * 0.05, s * 0.2);
+    ctx.fillStyle = '#9c7a4a'; ctx.fillRect(px + s * 0.18, py + s * 0.42, s * 0.6, s * 0.3);
+    ctx.fillStyle = '#6b4a2b'; tri(px + s * 0.48, py + s * 0.22, s * 0.36, s * 0.22);
+    ctx.fillStyle = '#e8d9a8'; ctx.fillRect(px + s * 0.8, py + s * 0.72, s * 0.12, s * 0.14); ctx.fillRect(px + s * 0.7, py + s * 0.78, s * 0.1, s * 0.1);
+  } else if (kind === 'barn') { // a big red barn with white-crossed doors
+    ctx.fillStyle = '#a63d2f'; ctx.fillRect(px + s * 0.1, py + s * 0.4, s * 0.8, s * 0.48);
+    ctx.fillStyle = '#6b2a20'; tri(px + s * 0.5, py + s * 0.15, s * 0.46, s * 0.27);
+    ctx.fillStyle = '#e8e2d4'; ctx.fillRect(px + s * 0.38, py + s * 0.56, s * 0.24, s * 0.32);
+    ctx.strokeStyle = '#a63d2f'; ctx.lineWidth = Math.max(1, s * 0.02); ctx.beginPath(); ctx.moveTo(px + s * 0.38, py + s * 0.56); ctx.lineTo(px + s * 0.62, py + s * 0.88); ctx.moveTo(px + s * 0.62, py + s * 0.56); ctx.lineTo(px + s * 0.38, py + s * 0.88); ctx.stroke();
+  } else if (kind === 'orchard') { // rows of fruit trees
+    ctx.fillStyle = '#8fbf4a'; ctx.fillRect(px + s * 0.05, py + s * 0.08, s * 0.9, s * 0.84);
+    for (let r = 0; r < 3; r++) for (let q = 0; q < 3; q++) { const x = px + s * (0.22 + q * 0.28), y = py + s * (0.24 + r * 0.26); ctx.fillStyle = '#5a3d22'; ctx.fillRect(x - s * 0.01, y, s * 0.03, s * 0.09); ctx.fillStyle = '#3d8a35'; disc(x, y - s * 0.02, s * 0.09); if (fine || (r + q) % 2) { ctx.fillStyle = ((h >> (r * 3 + q)) & 1) ? '#c0392b' : '#e8c040'; ctx.fillRect(x + s * 0.02, y - s * 0.04, s * 0.04, s * 0.04); } }
+  } else if (kind === 'guildhall') { // a wide stone hall with a banner and steps
+    ctx.fillStyle = '#b9b2a3'; ctx.fillRect(px + s * 0.06, py + s * 0.38, s * 0.88, s * 0.5);
+    ctx.fillStyle = '#6d6a63'; ctx.fillRect(px + s * 0.02, py + s * 0.3, s * 0.96, s * 0.1);
+    ctx.fillStyle = '#7a4a3a'; tri(px + s * 0.5, py + s * 0.1, s * 0.42, s * 0.2);
+    ctx.fillStyle = '#d8d2c4'; for (let k = 0; k < 4; k++) ctx.fillRect(px + s * (0.14 + k * 0.22), py + s * 0.42, s * 0.06, s * 0.42);
+    ctx.fillStyle = col; ctx.fillRect(px + s * 0.44, py + s * 0.5, s * 0.12, s * 0.22);
+    ctx.fillStyle = '#9a948a'; ctx.fillRect(px + s * 0.3, py + s * 0.84, s * 0.4, s * 0.06);
+  } else if (kind === 'well') { // a village well on a little square
+    ctx.fillStyle = '#c9b78a'; ctx.fillRect(px + s * 0.1, py + s * 0.1, s * 0.8, s * 0.8);
+    ctx.fillStyle = '#8f8b82'; disc(px + s * 0.5, py + s * 0.62, s * 0.2); ctx.fillStyle = '#2f5d8a'; disc(px + s * 0.5, py + s * 0.62, s * 0.13);
+    ctx.fillStyle = '#5a3d22'; ctx.fillRect(px + s * 0.32, py + s * 0.3, s * 0.04, s * 0.32); ctx.fillRect(px + s * 0.64, py + s * 0.3, s * 0.04, s * 0.32); ctx.fillStyle = '#a4472f'; tri(px + s * 0.5, py + s * 0.18, s * 0.26, s * 0.14);
+  } else if (kind === 'chapel') { // a small chapel with a cross
+    ctx.fillStyle = '#d8d2c4'; ctx.fillRect(px + s * 0.28, py + s * 0.5, s * 0.44, s * 0.38);
+    ctx.fillStyle = '#7a5a4a'; tri(px + s * 0.5, py + s * 0.3, s * 0.32, s * 0.22);
+    ctx.fillStyle = '#f2c94c'; ctx.fillRect(px + s * 0.49, py + s * 0.14, s * 0.03, s * 0.18); ctx.fillRect(px + s * 0.44, py + s * 0.19, s * 0.13, s * 0.03);
+    if (fine) { ctx.fillStyle = '#5a3d22'; ctx.fillRect(px + s * 0.44, py + s * 0.68, s * 0.12, s * 0.2); ctx.fillStyle = '#7ec0e8'; ctx.fillRect(px + s * 0.34, py + s * 0.58, s * 0.08, s * 0.1); ctx.fillRect(px + s * 0.58, py + s * 0.58, s * 0.08, s * 0.1); }
   } else if (kind === 'windmill') {
     const cx = px + s * 0.5, cy = py + s * 0.35;
     ctx.fillStyle = '#d8cfb8'; ctx.beginPath(); ctx.moveTo(cx - s * 0.14, py + s * 0.9); ctx.lineTo(cx + s * 0.14, py + s * 0.9); ctx.lineTo(cx + s * 0.07, cy); ctx.lineTo(cx - s * 0.07, cy); ctx.closePath(); ctx.fill();
@@ -642,14 +698,14 @@ function drawCities(lod, now) {
       continue;
     }
     const fine = lod === 4;
-    // roads: every tile hangs on the road of the tile it grew from; the middle is paved
+    // streets: the city's street plan (grid, ring, winding and branching streets); main streets are paved
     ctx.lineCap = 'round'; ctx.lineJoin = 'round';
-    for (let n = 1; n < c.size; n++) {
-      const p = c.parents[n];
-      if (p < 0) continue;
-      const t = c.footprint[n], paved = fine && n < 10;
-      ctx.strokeStyle = paved ? '#a8a39a' : '#b79f6e'; ctx.lineWidth = Math.max(1, s * (paved ? 0.2 : 0.14));
-      ctx.beginPath(); ctx.moveTo(tileX(p) + s / 2, tileY(p) + s / 2); ctx.lineTo(tileX(t) + s / 2, tileY(t) + s / 2); ctx.stroke();
+    const sts = c.streets;
+    for (let e = 0; e < sts.length; e += 3) {
+      if (sts[e + 1] >= c.size) continue;
+      const ta = c.footprint[sts[e]], tb = c.footprint[sts[e + 1]], paved = sts[e + 2] === 1;
+      ctx.strokeStyle = paved ? '#a8a39a' : '#b79f6e'; ctx.lineWidth = Math.max(1, s * (paved ? 0.2 : 0.13));
+      ctx.beginPath(); ctx.moveTo(tileX(ta) + s / 2, tileY(ta) + s / 2); ctx.lineTo(tileX(tb) + s / 2, tileY(tb) + s / 2); ctx.stroke();
     }
     for (let n = 1; n < c.size; n++) {
       const h = c.footprint[n], hh = hash(h), bx = tileX(h), by = tileY(h);
@@ -670,9 +726,9 @@ function drawCities(lod, now) {
     // townsfolk: tiny dots at the near level, walking people and carts when close
     const agents = Math.min(c.size - 1, fine ? 18 : 10);
     for (let a = 0; a < agents; a++) {
-      const hh = hash(c.x * 977 + c.y * 31 + a), n = 1 + (hh % Math.max(1, c.size - 1)), p = c.parents[n];
-      if (p < 0 || c.ruins.has(c.footprint[n])) continue;
-      const t = c.footprint[n], sp = 6000 + ((hh >>> 4) % 5000);
+      const hh = hash(c.x * 977 + c.y * 31 + a), ne = sts.length / 3, e = (hh % Math.max(1, ne)) * 3;
+      if (!ne || sts[e + 1] >= c.size || c.ruins.has(c.footprint[sts[e + 1]])) continue; // people walk along the streets
+      const p = c.footprint[sts[e]], t = c.footprint[sts[e + 1]], sp = 6000 + ((hh >>> 4) % 5000);
       let u = ((now / sp) + ((hh >> 9) & 255) / 255) % 1; u = u < 0.5 ? u * 2 : 2 - u * 2;
       const x0 = tileX(p) + s / 2, y0 = tileY(p) + s / 2, ax = x0 + (tileX(t) + s / 2 - x0) * u, ay = y0 + (tileY(t) + s / 2 - y0) * u;
       if (!fine) { ctx.fillStyle = (hh & 1) ? '#2f5d8a' : '#f0d2a8'; ctx.fillRect(ax - 1, ay - 1, 2, 2); continue; }
