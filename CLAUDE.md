@@ -46,7 +46,7 @@ with an error in the console (this already happened once with `clamp`). Grep bef
   (cities by nation, rebuilt every tick), `freeIds`, `usedNames`, `log` (capped at 300 lines).
 - Nation: `id, name, color, flag, gold` (treasury), `capital {x,y}`, `capitalCity`. Derived each `updateStats`:
   `tiles, pop, army, income, cities, wealth` (**all people/army/income are sums over cities**; no city = no people).
-- City: `x,y,name,footprint[]` (tiles in growth order), `parents[]` (road tree), `size` (tiles built so far), `kinds[]`
+- City: `x,y,name,footprint[]` (tiles in growth order), `parents[]` (the way each tile grew; tile numbers), `plan`, `styles[]` (district per footprint tile: G grid, O organic, R radial/ring, B branch), `streets[]` (flat `[a, b, kind, ...]` pieces between footprint indices, from `buildStreets`; always connected; kind 1 = paved), `size` (tiles built so far), `kinds[]`
   (building per tile), `pop, army, gold, stock[8], prod[8], income, industry, dock, rdock, berths, capital, ruins, damage`.
 - Ship: `kind` (`war`/`trade`), `type`, `nation`, `x,y`, `home` (dock), `city`, `path/i` (route), `acc` (speed
   accumulator), `troops`, `mission` (settlers), `invasion`, `battle`, `river`. Render-only fields: `vx, vy, mates`.
@@ -135,7 +135,8 @@ In `main.js` use `requestDraw()` (one draw per screen frame) for pan/zoom/tick; 
 Trees are stamped from a cached 6x7 sprite (`treeSprite`): do not go back to one `fillRect` per pixel, it made forests lag.
 LOD 3-4 take plain ground, nation tint and borders from the yearly cache (`ensureTerrainCache`, `drawGroundCache`,
 `drawBorderPieces`); the tile loop only draws details. `drawTileFine` reads voxel patterns cached per tile (`fineTile`).
-No trees (or grass) are drawn on tiles under houses or inside castle walls: `builtTiles()` (a set rebuilt once per year) is checked before `drawDetail`.
+Streets are drawn from `city.streets` (grid, ring and winding streets, not the growth tree); people walk along them. `pickKind` chooses buildings from the district style and the distance to the middle (townhouse, tavern, bakery, stable, granary, barn, orchard, guildhall, well, chapel, ...); `buildStreets` must run before `pickKind` (done in `addCity` and `mergeCityPair`).
+No trees (or grass) are drawn on tiles under houses, on roads or inside castle walls: `builtTiles()` (a set rebuilt once per year) is checked before `drawDetail`.
 Do not use `>>` on `hash()` results for modulo or divisors (negative values): use `>>>`. A negative `lag` once made the escort
 sprites NaN, and a NaN `ctx.translate` is silently ignored, so sinking ships were drawn in the top-left corner.
 Fishing boats (`drawFishingBoats`, `fishRoutes`) sail along a breadth-first water route up to 9 tiles (lakes 8) from their dock and back; render-only.
