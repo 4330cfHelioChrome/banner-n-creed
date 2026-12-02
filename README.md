@@ -34,7 +34,9 @@ allies, wars, trade partners, colony ties), the list of nations with their flags
   Nations can die and new ones appear (at most 24 live at once).
 - **War:** when two nations fight, nearby cities send real armies (corps) to the border. A nation at war on several fronts
   shares its soldiers between them by need. Corps march 1.6 tiles a year; when enemy corps meet they fight a battle, the
-  winner presses on and takes border land, the loser loses land. After the war the soldiers walk home. Frontier towns get
+  winner presses on and takes border land, the loser loses land. Mountains, snow, desert and thick forest slow the march and
+  kill soldiers, and an army far from its own land starves. After the war the soldiers walk home over friendly land and
+  rejoin their city; an army cut off from home starves or surrenders. Frontier towns get
   damaged, forests burn and slowly grow back.
 - **Ships:** war ships, merchants and river barges. War ships carry soldiers from their home city, fight timed naval
   battles, and can land armies or carry settlers to found colonies. The number of war ships a nation keeps depends on its
