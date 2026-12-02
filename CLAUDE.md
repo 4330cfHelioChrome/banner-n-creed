@@ -96,7 +96,10 @@ with an error in the console (this already happened once with `clamp`). Grep bef
   A castle city never builds outside its walls: `castleHolds(c, k)` stops growth at the walls (`cs.full`), and in peace the walls are
   replanned bigger (`planCastle(..., extra)`, `planSize`, 15+ years apart, half price, `noGrow` cooldown if there is no room). Castle cities do not merge.
 - Mines: `pickKind` only places a `mine` building within 3 tiles of a mountain/snow tile (`nearMountain`); desert gold ore in `makeResources` likewise.
-- Troop transfers (`stepTransfers`, every 3rd year, nations not at war): cities with spare soldiers send a corps with `mode: 'transfer'` (`dest`, `tfld`, a
+- Front camps (`stepCamps`, `state.camps`, decoration only): a corps that has reached its sector in a war gets a camp (tents, barracks hut if >= 300 men, fire, flag) and
+  one barricade a year on border tiles near it (max 90 barricades, 160 entries); they go 5 years after the corps leaves or the war ends. Drawn by `drawCamps` (LOD 3+).
+- Wall corners and junctions (`orient: 'c'`) have their own model `drawWallCorner` (post + only the arms that exist).
+- Troop transfers (`stepTransfers`, every 8th year, nations not at war): cities with spare soldiers send a corps with `mode: 'transfer'` (`dest`, `tfld`, a
   `homeField` that leads only to the destination) to cities that are short, border cities (foreign soil within 9 tiles) wanting more. It walks over its own land
   only and its soldiers join the destination's `army`. Transfer corps are not front troops, do not fight and are not merged. Troops that walk home or arrive
   join the army of the city they reach; extra soldiers above a city's recruitment goal fade only slowly (factor 0.07 instead of 0.3 in `updateCities`).

@@ -377,7 +377,7 @@ function draw() {
     drawBorderPieces(s, bt);
   }
   ctx.imageSmoothingEnabled = true;
-  drawRivers(); drawFires(lod, now); drawRoutes(lod, now); drawCities(lod, now); drawCastles(lod, now); drawCaravans(lod, now); drawShips(lod, now); drawWrecks(lod, now); drawArmies(lod, now); drawFades(lod, now); drawLandings(lod, now); drawEffects(lod, now); drawCityNames(lod); drawLabels();
+  drawRivers(); drawFires(lod, now); drawRoutes(lod, now); drawCities(lod, now); drawCastles(lod, now); drawCamps(lod, now); drawCaravans(lod, now); drawShips(lod, now); drawWrecks(lod, now); drawArmies(lod, now); drawFades(lod, now); drawLandings(lod, now); drawEffects(lod, now); drawCityNames(lod); drawLabels();
 }
 
 // ---------- buildings ----------
@@ -743,14 +743,34 @@ function drawWallV(px, py, s, fine, h, hpF, y0, y1) {
 }
 
 // One wall piece: by its orientation a front wall (h), a side wall (v) or a corner/junction (c) made of both
+// A corner (or junction) of the wall: a square buttress post where the arms meet. Only the arms that really exist are drawn
+// (a front face towards west and/or east, a side wall towards north and/or south), so every corner looks different.
+function drawWallCorner(g, px, py, s, fine, h, hpF) {
+  const a = g.arms || {};
+  if (a.l || a.r) { // the front faces end at the post (or run out through the tile)
+    const x0 = a.l ? 0 : 0.28, x1 = a.r ? 1 : 0.72;
+    ctx.save(); ctx.beginPath(); ctx.rect(px + s * x0, py, s * (x1 - x0) + 0.5, s); ctx.clip();
+    drawWallBody(g, px, py, s, fine, h, hpF);
+    ctx.restore();
+  }
+  if (a.u || a.d) drawWallV(px, py, s, fine, h, hpF, a.u ? 0 : 0.42, a.d ? 1 : 0.7);
+  const x = px + s * 0.2, w = s * 0.6;                                      // the post
+  ctx.fillStyle = STONE; ctx.fillRect(x, py + s * 0.2, w, s * 0.75);
+  ctx.fillStyle = STONE_DARK; ctx.fillRect(x + w * 0.8, py + s * 0.2, w * 0.2, s * 0.75);
+  ctx.fillStyle = STONE_LIGHT; ctx.fillRect(x - s * 0.03, py + s * 0.1, w + s * 0.06, s * 0.14);     // the top
+  if (hpF > 0.5 || (h & 1)) ctx.fillRect(x - s * 0.03, py - s * 0.02, s * 0.16, s * 0.14);          // merlons on its corners
+  if (hpF > 0.5 || (h & 2)) ctx.fillRect(x + w - s * 0.13, py - s * 0.02, s * 0.16, s * 0.14);
+  if (fine) { ctx.fillStyle = 'rgba(0,0,0,0.16)'; ctx.fillRect(x, py + s * 0.45, w, Math.max(1, s * 0.02)); ctx.fillRect(x, py + s * 0.7, w, Math.max(1, s * 0.02)); }
+  if (hpF < 0.6) drawCrack(px, py, s, h);
+  if (hpF < 0.3) { ctx.fillStyle = '#4a4540'; ctx.fillRect(x + w * 0.1, py + s * 0.25, w * 0.5, s * 0.3); }
+}
+
 function drawWallPiece(g, px, py, s, fine, h, hpF) {
   const a = g.arms || {}, hor = a.l || a.r, ver = a.u || a.d;
   if (g.orient === 'v') { drawWallV(px, py, s, fine, h, hpF, 0, 1); return; }
   if (g.orient === 'h' || !ver) { drawWallBody(g, px, py, s, fine, h, hpF); return; }
   if (!hor) { drawWallV(px, py, s, fine, h, hpF, a.u ? 0 : 0.3, a.d ? 1 : 0.8); return; }
-  drawWallBody(g, px, py, s, fine, h, hpF);                                 // corner: the front wall plus the side wall joined to it
-  drawWallV(px, py, s, fine, h, hpF, a.u ? 0 : 0.3, a.d ? 1 : 0.7);
-  ctx.fillStyle = STONE_LIGHT; ctx.fillRect(px + s * 0.28, py + s * 0.22, s * 0.44, s * 0.18);
+  drawWallCorner(g, px, py, s, fine, h, hpF);                               // corners, junctions: their own model
 }
 
 function drawGateV(g, px, py, s, fine, h, hpF, col, besieged) { // a gate in a north-south wall: the road runs through it from side to side
@@ -799,6 +819,51 @@ function drawScaffold(px, py, s) {
   ctx.strokeStyle = '#8a6a3f'; ctx.lineWidth = Math.max(1, s * 0.05);
   ctx.beginPath(); ctx.moveTo(px + s * 0.1, py + s); ctx.lineTo(px + s * 0.1, py + s * 0.2); ctx.moveTo(px + s * 0.9, py + s); ctx.lineTo(px + s * 0.9, py + s * 0.2);
   ctx.moveTo(px + s * 0.1, py + s * 0.5); ctx.lineTo(px + s * 0.9, py + s * 0.5); ctx.moveTo(px + s * 0.1, py + s * 0.8); ctx.lineTo(px + s * 0.9, py + s * 0.2); ctx.stroke();
+}
+
+// Camps and barricades on the front (state.camps, see corps.js). Camp: tents in the colors of the nation, a barracks hut for a big
+// army, a campfire and a flag. Barricade: a barrier of sharpened stakes on the edge of the tile that faces the enemy. They grow over two years.
+function drawCamps(lod, now) {
+  const camps = state.camps;
+  if (lod < 3 || !camps || !camps.size) return;
+  const W = canvas.width, H = canvas.height, s = cam.scale, fine = lod === 4;
+  for (const v of camps.values()) {
+    const px = (v.x - cam.x) * s + W / 2, py = (v.y - cam.y) * s + H / 2;
+    if (px < -s * 2 || py < -s * 2 || px > W + s * 2 || py > H + s * 2) continue;
+    const nat = state.nations[v.nation];
+    if (nat !== v.ref) continue;
+    const t = clamp((state.year - v.born + 1) / 2, 0.35, 1), h = hash(v.x * 131 + v.y * 7);
+    if (v.kind === 'barricade') {
+      const east = v.dx > 0, south = v.dy > 0, vert = v.dx !== 0;
+      ctx.strokeStyle = '#6b4a2b'; ctx.lineWidth = Math.max(1, s * 0.07);
+      ctx.beginPath();
+      if (vert) { const x = px + s * (east ? 0.86 : 0.14); ctx.moveTo(x, py + s * 0.05); ctx.lineTo(x, py + s * (0.05 + 0.9 * t)); for (let k = 0; k < 3; k++) { const y = py + s * (0.2 + k * 0.3); if (0.2 + k * 0.3 < t) { ctx.moveTo(x - s * 0.1, y - s * 0.1); ctx.lineTo(x + s * 0.1, y + s * 0.1); ctx.moveTo(x + s * 0.1, y - s * 0.1); ctx.lineTo(x - s * 0.1, y + s * 0.1); } } }
+      else { const y = py + s * (south ? 0.88 : 0.12); ctx.moveTo(px + s * 0.05, y); ctx.lineTo(px + s * (0.05 + 0.9 * t), y); for (let k = 0; k < 3; k++) { const x = px + s * (0.2 + k * 0.3); if (0.2 + k * 0.3 < t) { ctx.moveTo(x - s * 0.1, y - s * 0.1); ctx.lineTo(x + s * 0.1, y + s * 0.1); ctx.moveTo(x + s * 0.1, y - s * 0.1); ctx.lineTo(x - s * 0.1, y + s * 0.1); } } }
+      ctx.stroke();
+      if (fine) { ctx.fillStyle = '#a07a45'; const bx = vert ? px + s * (east ? 0.7 : 0.18) : px + s * (0.3 + (h & 3) * 0.12), by = vert ? py + s * (0.3 + (h & 3) * 0.12) : py + s * (south ? 0.72 : 0.16); ctx.fillRect(bx, by, s * 0.12, s * 0.12); ctx.fillRect(bx + s * 0.1, by + s * 0.04, s * 0.1, s * 0.1); } // crates / sandbags
+      continue;
+    }
+    const col = nat.color;
+    const tent = (cx, by, w, k) => { // a tent
+      ctx.fillStyle = col; ctx.beginPath(); ctx.moveTo(cx - w / 2, by); ctx.lineTo(cx, by - w * 0.8 * t); ctx.lineTo(cx + w / 2, by); ctx.closePath(); ctx.fill();
+      ctx.fillStyle = 'rgba(255,255,255,0.35)'; ctx.beginPath(); ctx.moveTo(cx - w * 0.12, by); ctx.lineTo(cx, by - w * 0.8 * t); ctx.lineTo(cx + w * 0.12, by); ctx.closePath(); ctx.fill();
+      ctx.fillStyle = '#1d1a17'; ctx.fillRect(cx - w * 0.07, by - w * 0.28 * t, w * 0.14, w * 0.28 * t);
+    };
+    tent(px + s * 0.22, py + s * 0.62, s * 0.34, 0); tent(px + s * 0.62, py + s * 0.7, s * 0.3, 1);
+    if (v.big) { // a barracks hut with a roof
+      const bx = px + s * 0.5, by = py + s * 0.3;
+      ctx.fillStyle = '#7a5a3a'; ctx.fillRect(bx, by, s * 0.42 * t, s * 0.22 * t);
+      ctx.fillStyle = '#4b3320'; ctx.fillRect(bx - s * 0.03, by - s * 0.07 * t, s * 0.48 * t, s * 0.09 * t);
+    }
+    ctx.fillStyle = '#4b3320'; ctx.fillRect(px + s * 0.08, py + s * 0.12, Math.max(1, s * 0.03), s * 0.32 * t); // flagpole
+    if (nat.canvas) ctx.drawImage(nat.canvas, px + s * 0.1, py + s * 0.12, s * 0.2 * t, s * 0.13 * t); else { ctx.fillStyle = col; ctx.fillRect(px + s * 0.1, py + s * 0.12, s * 0.2 * t, s * 0.13 * t); }
+    if (fine) { // campfire and a spear rack
+      const f = 0.7 + 0.3 * Math.sin(now / 90 + h);
+      ctx.fillStyle = '#5a3a22'; ctx.fillRect(px + s * 0.4, py + s * 0.82, s * 0.12, s * 0.04);
+      ctx.fillStyle = '#e8541c'; ctx.beginPath(); ctx.moveTo(px + s * 0.42, py + s * 0.82); ctx.lineTo(px + s * 0.46, py + s * (0.82 - 0.16 * f)); ctx.lineTo(px + s * 0.5, py + s * 0.82); ctx.fill();
+      ctx.strokeStyle = '#c9c9c9'; ctx.lineWidth = Math.max(1, s * 0.015); ctx.beginPath(); for (let k = 0; k < 3; k++) { ctx.moveTo(px + s * (0.78 + k * 0.05), py + s * 0.9); ctx.lineTo(px + s * (0.8 + k * 0.05), py + s * 0.62); } ctx.stroke();
+    }
+  }
 }
 
 function drawCastles(lod, now) {

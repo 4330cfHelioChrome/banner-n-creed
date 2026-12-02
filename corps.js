@@ -208,11 +208,46 @@ function sendCorps(state, city, enemy, sector, troops) {
   return c;
 }
 
+// The front gets built up. Where a corps stands guard at a border in a war it sets up a camp (tents, a barracks hut when it is big,
+// a campfire) and its soldiers put barricades along the border tiles close to it, a few every year. They are decoration only
+// (state.camps is read by the renderer and by nothing else) and are taken down some years after the corps leaves or the war ends.
+function stepCamps(world, state) {
+  if (!state.camps) state.camps = new Map();
+  const { owner, size, nations } = state, camps = state.camps;
+  let nBar = 0;
+  for (const v of camps.values()) if (v.kind === 'barricade') nBar++;
+  for (const c of state.corps) {
+    if (c.mode !== 'march' || c.sortie || c.enemy === undefined || c.enemy < 0 || c.troops < CORPS_MIN || !corpsWar(state, c)) continue;
+    if (!c.fight && Math.hypot(c.tx - c.x, c.ty - c.y) > 4) continue; // only corps that have reached their sector
+    const cx = Math.floor(c.x), cy = Math.floor(c.y);
+    let has = false;
+    for (const v of camps.values()) if (v.kind === 'camp' && v.ref === c.ref && Math.abs(v.x - cx) <= 3 && Math.abs(v.y - cy) <= 3) { v.seen = state.year; v.big = v.big || c.troops >= 300; has = true; break; }
+    if (!has && camps.size < 160 && !isWater(world, cx, cy)) camps.set(cy * size + cx, { kind: 'camp', nation: c.nation, ref: c.ref, enemy: c.enemy, x: cx, y: cy, born: state.year, seen: state.year, big: c.troops >= 300 });
+    let made = 0;
+    for (let dy = -5; dy <= 5; dy++) for (let dx = -5; dx <= 5; dx++) {
+      const x = cx + dx, y = cy + dy;
+      if (x < 0 || y < 0 || x >= size || y >= size) continue;
+      const i = y * size + x;
+      if (owner[i] !== c.nation) continue;
+      const old = camps.get(i);
+      if (old) { if (old.kind === 'barricade') old.seen = state.year; continue; }
+      if (made >= 1 || nBar >= 90 || camps.size >= 160 || isWater(world, x, y)) continue;
+      for (const [ex, ey] of DIRS) {
+        const nx = x + ex, ny = y + ey;
+        if (nx >= 0 && ny >= 0 && nx < size && ny < size && owner[ny * size + nx] === c.enemy) { camps.set(i, { kind: 'barricade', nation: c.nation, ref: c.ref, enemy: c.enemy, x, y, dx: ex, dy: ey, born: state.year, seen: state.year }); made++; nBar++; break; }
+      }
+    }
+  }
+  for (const [i, v] of camps) {
+    if (nations[v.nation] !== v.ref || state.year - v.seen > 5 || !state.wars.has(pairKey(v.nation, v.enemy)) || (v.kind === 'barricade' && owner[i] !== v.nation)) camps.delete(i);
+  }
+}
+
 // Peacetime troop movements: a nation not at war moves soldiers from cities that have more than they need (for instance
 // after a returning army) to cities that are short, and prefers its border cities. The corps walks over its own land
 // and its soldiers join the garrison of the city it reaches.
 function stepTransfers(world, state) {
-  if (state.year % 3 !== 0) return;
+  if (state.year % 8 !== 0) return; // a slow rhythm: peacetime reshuffling is not urgent
   const { owner, size, nations } = state;
   for (const n of nations) {
     if (!n.tiles || atWar(state, n.id)) continue;
@@ -323,6 +358,7 @@ function stepCorps(world, state, edges) {
   }
 
   stepTransfers(world, state);
+  stepCamps(world, state);
 
   // 3. Ground, supply and march. Harsh ground kills soldiers and slows the march; an army far from friendly land
   // starves; an army that cannot reach friendly land at all is stranded and starves or surrenders. When a war is over
