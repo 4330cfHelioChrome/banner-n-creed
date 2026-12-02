@@ -651,6 +651,17 @@ function drawCities(lod, now) {
 const STONE = '#8f8b82', STONE_LIGHT = '#aaa69b', STONE_DARK = '#6d6a63';
 function castleRows(cs) { if (!cs.byY) cs.byY = cs.segs.slice().sort((a, b) => a.y - b.y || a.x - b.x); return cs.byY; }
 
+// The flag of the nation that owns the castle (its real flag picture, waving); a plain patch if there is no picture
+let castleFlag = null;
+function drawBanner(x, y, w, h, col, now, phase, wave) {
+  const cv = castleFlag;
+  if (!cv) { ctx.fillStyle = col; ctx.fillRect(x, y, w, h); return; }
+  if (!wave || w < 6) { ctx.drawImage(cv, x, y, w, h); return; }
+  const n = 4, sw = cv.width / n;
+  for (let k = 0; k < n; k++) ctx.drawImage(cv, k * sw, 0, sw, cv.height, x + k * w / n, y + Math.sin(now / 250 + phase + k * 0.9) * h * 0.07 * k, w / n + 0.6, h);
+  ctx.strokeStyle = 'rgba(0,0,0,0.55)'; ctx.lineWidth = Math.max(1, h * 0.05); ctx.strokeRect(x, y, w, h);
+}
+
 function drawArcher(x, y, u, col, tx, ty) { // a small archer; u = size in px, he aims at (tx, ty)
   ctx.fillStyle = col; ctx.fillRect(x - u * 0.25, y - u * 0.7, u * 0.5, u * 0.7);
   ctx.fillStyle = '#f0d2a8'; ctx.fillRect(x - u * 0.2, y - u * 1.1, u * 0.4, u * 0.4);
@@ -723,7 +734,7 @@ function drawGateV(g, px, py, s, fine, h, hpF, col, besieged) { // a gate in a n
   ctx.fillStyle = STONE_LIGHT; ctx.fillRect(px + s * 0.2, py + s * 0.26, s * 0.6, s * 0.08); // lintel
   if (besieged) { ctx.fillStyle = '#6b4a2b'; ctx.fillRect(px + s * 0.28, py + s * 0.36, s * 0.44, s * 0.32); ctx.fillStyle = '#2b2b2b'; ctx.fillRect(px + s * 0.28, py + s * 0.46, s * 0.44, Math.max(1, s * 0.03)); ctx.fillRect(px + s * 0.28, py + s * 0.58, s * 0.44, Math.max(1, s * 0.03)); }
   else if (fine) { ctx.fillStyle = '#6a6458'; ctx.fillRect(px + s * 0.2, py + s * 0.68, s * 0.6, s * 0.04); } // the sill
-  ctx.fillStyle = col; ctx.fillRect(px + s * 0.74, py + s * 0.12, s * 0.2, s * 0.14); // banner
+  drawBanner(px + s * 0.62, py + s * 0.02, s * 0.33, s * 0.22, col, 0, g.i, false); // the nation's flag
 }
 
 function drawTowerSeg(g, px, py, s, fine, now, col, besieged, aim) {
@@ -735,10 +746,15 @@ function drawTowerSeg(g, px, py, s, fine, now, col, besieged, aim) {
   ctx.fillStyle = '#1d1a17'; ctx.fillRect(px + s * 0.44, py + s * 0.05, s * 0.12, s * 0.28); // arrow slit
   if (fine) { ctx.fillStyle = 'rgba(0,0,0,0.16)'; ctx.fillRect(px + s * 0.08, py + s * 0.4, s * 0.84, Math.max(1, s * 0.02)); ctx.fillRect(px + s * 0.08, py + s * 0.7, s * 0.84, Math.max(1, s * 0.02)); }
   ctx.fillStyle = '#4b3320'; ctx.fillRect(px + s * 0.5, py - s * 1.05, Math.max(1, s * 0.03), s * 0.45); // flagpole and flag
-  ctx.fillStyle = col; ctx.fillRect(px + s * 0.52, py - s * 1.05 + Math.sin(now / 250 + g.i) * s * 0.01, s * 0.3, s * 0.18);
+  drawBanner(px + s * 0.52, py - s * 1.1, s * 0.42, s * 0.28, col, now, g.i, fine); // the nation's flag
   if (hpF < 0.5) drawCrack(px, py - s * 0.2, s * 1.2, h);
   if (hpF < 0.25) { ctx.fillStyle = '#4a4540'; ctx.fillRect(px + s * 0.1, py - s * 0.35, s * 0.5, s * 0.4); }
-  if (fine && besieged && hpF > 0.2) drawArcher(px + s * 0.5, py - s * 0.5, s * 0.34, col, aim[0], aim[1]);
+  if (s >= 7 && hpF > 0.2) { // archers are always on watch on the tower; they shoot when the castle is besieged
+    const idleX = px + s * 0.5 + (px + s * 0.5 > aim[2] ? 1 : -1) * s * 3, idleY = py - s * 0.5;
+    const tx = besieged ? aim[0] : idleX, ty = besieged ? aim[1] : idleY;
+    drawArcher(px + s * 0.5, py - s * 0.5, s * 0.34, col, tx, ty);
+    if (fine) drawArcher(px + s * 0.22, py - s * 0.5, s * 0.3, col, tx, ty);
+  }
 }
 
 function drawGateSeg(g, px, py, s, fine, now, col, besieged) {
@@ -751,7 +767,7 @@ function drawGateSeg(g, px, py, s, fine, now, col, besieged) {
     ctx.fillStyle = '#6b4a2b'; ctx.fillRect(px + s * 0.3, py + s * 0.58, s * 0.4, s * 0.42); ctx.beginPath(); ctx.arc(px + s * 0.5, py + s * 0.58, s * 0.2, Math.PI, 0); ctx.fill();
     ctx.fillStyle = '#2b2b2b'; ctx.fillRect(px + s * 0.3, py + s * 0.7, s * 0.4, Math.max(1, s * 0.03)); ctx.fillRect(px + s * 0.3, py + s * 0.85, s * 0.4, Math.max(1, s * 0.03)); ctx.fillRect(px + s * 0.49, py + s * 0.4, Math.max(1, s * 0.03), s * 0.6);
   } else if (fine) { ctx.strokeStyle = '#555'; ctx.lineWidth = Math.max(1, s * 0.02); for (let k = 0; k < 4; k++) { const x = px + s * (0.32 + k * 0.12); ctx.beginPath(); ctx.moveTo(x, py + s * 0.5); ctx.lineTo(x, py + s * 0.62); ctx.stroke(); } } // raised portcullis
-  ctx.fillStyle = col; ctx.fillRect(px + s * 0.4, py - s * 0.05, s * 0.2, s * 0.22); // banner above the gate
+  drawBanner(px + s * 0.3, py - s * 0.2, s * 0.4, s * 0.26, col, now, g.i, fine); // the nation's flag above the gate
 }
 
 function drawScaffold(px, py, s) {
@@ -771,6 +787,7 @@ function drawCastles(lod, now) {
     const cx = (c.x + 0.5 - cam.x) * s + W / 2, cy = (c.y + 0.5 - cam.y) * s + H / 2, m = (cs.R + 3) * s + 30;
     if (cx < -m || cy < -m || cx > W + m || cy > H + m) continue;
     const col = state.nations[id].color, besieged = castleBesieged(state, c);
+    castleFlag = state.nations[id].canvas || null;
     if (lod === 2) { // small stone dots round the city; a flashing frame when it is besieged
       const d = Math.max(1.5, s * 0.8);
       for (const g of cs.segs) {
@@ -782,10 +799,10 @@ function drawCastles(lod, now) {
       continue;
     }
     const fine = lod === 4;
-    let aim = [cx, cy + s * 6]; // where the archers shoot: at the nearest besieger
+    let aim = [cx, cy + s * 6, cx]; // where the archers shoot: at the nearest besieger (the third number is the city's middle, for 'outward')
     if (besieged && state.corps) {
       let bd = Infinity;
-      for (const k of state.corps) { if (k.nation === id || k.sortie) continue; const d = Math.hypot(k.x - c.x, k.y - c.y); if (d < bd && d < cs.R + 8 && state.wars.has(pairKey(k.nation, id))) { bd = d; aim = [((k.vx ?? k.x) - cam.x) * s + W / 2, ((k.vy ?? k.y) - cam.y) * s + H / 2]; } }
+      for (const k of state.corps) { if (k.nation === id || k.sortie) continue; const d = Math.hypot(k.x - c.x, k.y - c.y); if (d < bd && d < cs.R + 8 && state.wars.has(pairKey(k.nation, id))) { bd = d; aim = [((k.vx ?? k.x) - cam.x) * s + W / 2, ((k.vy ?? k.y) - cam.y) * s + H / 2, cx]; } }
     }
     const next = cs.progress < cs.segs.length ? cs.order[cs.progress] : null;
     for (const g of castleRows(cs)) {
@@ -797,7 +814,12 @@ function drawCastles(lod, now) {
       else if (g.type === 'gate') drawGateSeg(g, px, py, s, fine, now, col, besieged);
       else {
         drawWallPiece(g, px, py, s, fine, hash(g.i), g.hp / g.max);
-        if (fine && besieged && (g.i & 3) === 0 && g.hp > 0) drawArcher(px + s * (g.orient === 'v' ? 0.3 : 0.5), py + s * (g.orient === 'v' ? 0.5 : 0.32), s * 0.3, col, aim[0], aim[1]); // archers on the battlements
+        if (s >= 7 && g.hp > g.max * 0.3 && g.i % 3 === 0) { // archers are always posted on the battlements: they pace to and fro in peace, and shoot when besieged
+          const v = g.orient === 'v', walk = besieged ? 0 : Math.sin(now / 1700 + g.i) * s * 0.18;
+          const ax = px + s * (v ? 0.3 : 0.5) + (v ? 0 : walk), ay = py + s * (v ? 0.5 : 0.32) + (v ? walk : 0);
+          const ox = (g.x - c.x) || 0, oy = (g.y - c.y) || 0, ol = Math.hypot(ox, oy) || 1;
+          drawArcher(ax, ay, s * 0.3, col, besieged ? aim[0] : ax + ox / ol * s * 3, besieged ? aim[1] : ay + oy / ol * s * 3);
+        }
       }
       if (fine && besieged && g.type !== 'gate' && g.hp > 0 && (g.i % 5) === 0) { // arrows fly at the besiegers
         const t = ((now / 800) + (g.i % 11) / 11) % 1;
@@ -1004,15 +1026,21 @@ function waterAt(sh, x, y) {
   if (ix < 0 || iy < 0 || ix >= size || iy >= size) return false;
   return sh.river ? !!world.river[iy * size + ix] : isWater(world, ix, iy);
 }
+// The whole hull must float, not just its middle: the sprite is about 0.9 tiles wide (0.7 for escorts) and sits a little below
+// the tile's middle, so test its two ends and its middle. Ships that would overlap the shore are pulled back.
+function hullOnWater(sh, x, y, sc) {
+  const hw = 0.42 * sc;
+  return waterAt(sh, x, y + 0.15) && waterAt(sh, x - hw, y + 0.15) && waterAt(sh, x + hw, y + 0.15) && waterAt(sh, x, y - 0.1);
+}
 function keepFleetsOnWater() {
   for (const sh of state.ships) {
     if (sh.vx === undefined) continue;
-    if (!waterAt(sh, sh.vx, sh.vy)) { // the leader: back toward the tile the simulation has it on
-      for (const t of [0.75, 0.5, 0.25, 0]) { const x = sh.x + (sh.vx - sh.x) * t, y = sh.y + (sh.vy - sh.y) * t; if (t === 0 || waterAt(sh, x, y)) { sh.vx = x; sh.vy = y; break; } }
+    if (!hullOnWater(sh, sh.vx, sh.vy, 1)) { // the leader: back toward the tile the simulation has it on
+      for (const t of [0.75, 0.5, 0.25, 0]) { const x = sh.x + (sh.vx - sh.x) * t, y = sh.y + (sh.vy - sh.y) * t; if (t === 0 || hullOnWater(sh, x, y, 1)) { sh.vx = x; sh.vy = y; sh.fvx = 0; sh.fvy = 0; break; } }
     }
     for (const m of sh.mates) {
-      if (waterAt(sh, m.px, m.py)) continue;
-      for (const t of [0.75, 0.5, 0.25, 0.1, 0]) { const x = sh.vx + (m.px - sh.vx) * t, y = sh.vy + (m.py - sh.vy) * t; if (t === 0 || waterAt(sh, x, y)) { m.px = x; m.py = y; break; } }
+      if (hullOnWater(sh, m.px, m.py, 0.8)) continue;
+      for (const t of [0.8, 0.6, 0.4, 0.25, 0.1, 0]) { const x = sh.vx + (m.px - sh.vx) * t, y = sh.vy + (m.py - sh.vy) * t; if (t === 0 || hullOnWater(sh, x, y, 0.8)) { m.px = x; m.py = y; m.fvx = 0; m.fvy = 0; break; } }
     }
   }
 }
