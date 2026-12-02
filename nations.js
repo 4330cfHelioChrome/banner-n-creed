@@ -70,50 +70,48 @@ function createNations(world) {
     minDist -= Math.round(4 * sc);
   }
 
-  const state = { nations, owner, size, year: 0, usedNames, alliances: new Map(), wars: new Set(), trades: new Set(), log: [], cities: [], ships: [], effects: [], armies: [], freeIds: [], loss: new Map(), fires: new Map(), battles: [], wrecks: [], vassals: new Map(), seaWars: new Map(), holdUntil: new Map() };
+  const state = { nations, owner, size, year: 0, usedNames, alliances: new Map(), wars: new Set(), trades: new Set(), log: [], cities: [], ships: [], effects: [], armies: [], freeIds: [], loss: new Map(), fires: new Map(), battles: [], wrecks: [], routes: [], roadTiles: new Map(), caravans: [], warStart: new Map(), landings: [], byNation: new Map(), vassals: new Map(), seaWars: new Map(), holdUntil: new Map() };
   for (const n of nations) addCity(world, state, n.capital.x, n.capital.y, 3);
-  updateStats(world, state);
+  indexCities(state);
+  updateStats(world, state, false);
+  assignCapitals(state);
   return state;
 }
 
 // Recount population, resources and map centers; update army, gold, industry
 function updateStats(world, state, pay = true) {
   const { size, owner, nations } = state;
-  for (const n of nations) { n.tiles = 0; n.cap = 0; n.res = new Array(8).fill(0); n.sx = 0; n.sy = 0; }
+  for (const n of nations) { n.tiles = 0; n.res = new Array(8).fill(0); n.sx = 0; n.sy = 0; n.pop = 0; n.army = 0; n.income = 0; n.cityGold = 0; n.cities = 0; n.ind = {}; }
   for (let i = 0; i < size * size; i++) {
     const id = owner[i];
     if (id < 0) continue;
     const n = nations[id];
-    const x = i % size, y = (i / size) | 0;
-    n.tiles++; n.sx += x; n.sy += y;
-    n.cap += POP[world.tiles[y][x]] + (world.river[i] ? 4 : 0); // land capacity
+    n.tiles++; n.sx += i % size; n.sy += (i / size) | 0;
     n.res[world.res[i]]++;
+  }
+  // People, army and wealth of a nation are the sums over its cities (no city: no people, no army, no income)
+  for (const c of state.cities) {
+    const id = owner[c.y * size + c.x];
+    if (id < 0) continue;
+    const n = nations[id];
+    n.cities++; n.pop += c.pop; n.army += c.army; n.income += c.income * TAX; n.cityGold += c.gold;
+    n.ind[c.industry] = (n.ind[c.industry] || 0) + c.income;
+    if (pay) c.gold += c.income * (1 - TAX) - Math.max(0, c.gold) * 0.003;
   }
   for (const n of nations) {
     const k = Math.max(1, n.tiles);
     n.cx = n.sx / k; n.cy = n.sy / k;
-    // Population grows toward what the land can feed (logistic), with small random swings.
-    // Losing land makes it shrink; war and plague (events.js) hit it directly.
-    if (n.pop === undefined) n.pop = n.cap * 0.3;
     if (!n.popHist) n.popHist = []; // recent population values, used for the trend arrow
     if (pay && n.tiles > 0) {
-      const prev = n.pop;
-      n.pop += n.pop * 0.03 * (1 - n.pop / Math.max(1, n.cap)) + n.pop * (Math.random() - 0.5) * 0.01;
-      n.pop = Math.max(1, n.pop);
-      n.popDelta = n.pop - prev;
+      n.popDelta = n.pop - (n.popHist.length ? n.popHist[n.popHist.length - 1] : n.pop);
       n.popHist.push(n.pop);
       if (n.popHist.length > 20) n.popHist.shift();
     }
-    n.army = Math.round(n.pop * 2);
-    let income = 0, best = 0;
     n.industry = 'None';
-    for (let r = 1; r < 8; r++) {
-      const v = n.res[r] * RES_VALUE[r];
-      income += v * 0.1;
-      if (v > best) { best = v; n.industry = RES_NAMES[r]; }
-    }
-    n.income = income;
-    if (pay && n.tiles > 0) n.gold += income - n.army * 0.001;
+    let best = 0;
+    for (const key in n.ind) if (n.ind[key] > best) { best = n.ind[key]; n.industry = key; }
+    n.wealth = n.gold + n.cityGold;
+    if (pay && n.tiles > 0) n.gold += n.income - n.army * 0.008 - Math.max(0, n.gold) * 0.004; // administration eats a little of a big treasury
   }
 }
 
