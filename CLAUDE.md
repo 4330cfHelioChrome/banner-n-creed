@@ -22,6 +22,7 @@ no direct control. Plain HTML + JavaScript + Canvas. **No build step, no npm, no
 | `ships.js` | ships (war, merchant, river barge), movement rules, naval battles, colonies/invasions, `relocateShips`, `stepCities` (the yearly city+ship step) |
 | `war.js` | war visuals and frontier damage: effects, forest scorch/fires/regrowth |
 | `corps.js` | field armies (corps): cities send troops to the front, they march, fight battles, win or lose border land, and walk home |
+| `castle.js` | castles: wall rings with towers and gates, wall hit points, repair, sieges (engines, archers, sorties, storming) |
 | `render.js` | everything that draws (4 levels of detail), ship/army/effect sprites, labels |
 | `main.js` | state setup, UI, input (mouse + touch), event loop, info panels |
 | `index.html` | page, controls, styles, footer, script tags |
@@ -76,6 +77,21 @@ with an error in the console (this already happened once with `clamp`). Grep bef
   year to hunger, corps with no way home are `stranded` (12% a year, then they starve or surrender to the nation whose land
   they stand on after 4-6 years). When a war is over a corps walks home along that field (never across third countries)
   and rejoins the nearest city. `state.fades` is render-only: it lets troops walk into the city gate and fade instead of popping.
+- **Castles** (`castle.js`, `city.castle`): a big (pop >= 70000, size >= 24), rich (city gold >= 2x cost, nation gold >= cost) inland city
+  builds a square ring of wall pieces round its core (radius 3-6). **Never near water**: no water within R+2 tiles, no
+  `dock`/`rdock`, and a castle city never builds a harbor (`updateCities`). Pieces are `wall` (100 hp), `tower` (180, corners and
+  every 6th), `gate` (70, where roads already cross, else 2-4 on opposite sides); they rise 4 per year. Hit points are damaged by
+  siege engines, repaired 5% a year in peace, destroyed pieces (hp 0, rubble, a breach) are rebuilt after 5 years.
+  `state.wallBlock` (intact non-gate pieces) is an obstacle for `landPath`, so roads and caravans go through gates; routes that
+  would cross a wall are deleted when the castle is planned. Besieged cities shut their gates: their caravans stop.
+  `state.castleZone` (ground inside the walls) is not touched by border fighting (`castleShields`) and cannot be entered by
+  enemy corps (`corpsBlocked`) while walls are above 25%. The garrison counts `cityDefense` = 1 + 2.2 x wall health.
+  Sieges: a nation only targets an enemy castle (a siege sector in `frontSectors`) when 60% of its soldiers reach 70% of the
+  garrison's strength and it can pay for engines; corps sent there get engines (`giveEngines`: ram, catapult, ballista).
+  `stepSiege`: rams hit walls and gates, catapults walls and towers, ballistae kill defenders; defenders' archers kill attackers
+  (more with towers alive), may destroy engines, sally out (`sortieFrom`, a corps with `sortie: true`, not counted in front
+  allocation); after a breach (or 10 years of siege) the assault is fought round by round and the city can be stormed:
+  the ground inside the walls changes owner, the garrison is replaced, the city loses people and gold.
 - Old rule kept: far-from-city fronts are weak and slow because corps march 1.6 tiles/year,
   so far-from-city fronts are weak and slow. National strength (`support`) is only used for the surrender check.
 - A city's owner takes the land around the city (`updateCities`) **except during a war**.
@@ -95,6 +111,8 @@ LOD 1-2 do not draw tiles: `drawTerrainCache` paints terrain, tint and borders o
 (2x2 px per tile) once per `state.year` and scales it. `draw()` is cheap there, but the cache must be rebuilt when the owner map changes.
 In `main.js` use `requestDraw()` (one draw per screen frame) for pan/zoom/tick; the side panels refresh about 3 times a second.
 Trees are stamped from a cached 6x7 sprite (`treeSprite`): do not go back to one `fillRect` per pixel, it made forests lag.
+LOD 3-4 take plain ground, nation tint and borders from the yearly cache (`ensureTerrainCache`, `drawGroundCache`,
+`drawBorderPieces`); the tile loop only draws details. `drawTileFine` reads voxel patterns cached per tile (`fineTile`).
 Do not use `>>` on `hash()` results for modulo or divisors (negative values): use `>>>`. A negative `lag` once made the escort
 sprites NaN, and a NaN `ctx.translate` is silently ignored, so sinking ships were drawn in the top-left corner.
 One flag per separate piece of a nation's land (`updateFlagSpots`), however small.
@@ -104,6 +122,7 @@ One flag per separate piece of a nation's land (`updateFlagSpots`), however smal
 - `economy.js`: `TAX` (0.35), demand/price formulas, caravan speed.
 - `ships.js`: `BUILD_COST`, `MAX_SHIPS` (160, whole world), `warShipLimit` (war ships per nation, 1-10, from ports, land and people; +50% in war), `TROOPS`, speeds, battle length.
 - `cities.js`: city spacing (12/20 tiles), growth `K = room * 2500`, `room = 4 + suit * 0.8`.
+- `castle.js`: `CASTLE_COST`, `CASTLE_MIN_POP`, `CASTLE_MIN_SIZE`, `SEG_HP`, `CASTLE_BUILD_STEP`, siege damage in `stepSiege`.
 - `corps.js`: `MARCH_SPEED`, `GROUND_DEATH`, `FOREIGN_STEPS`, `CORPS_MIN`, `SECTOR`, `CORPS_REACH`, commit share `0.6`, flip chance `0.1`, battle length and `^1.5` strength.
 - `war.js`: fire spread `0.06`, regrowth `1.4` per year (about 180 years for a fully burnt forest).
 
@@ -111,7 +130,7 @@ One flag per separate piece of a nation's land (`updateFlagSpots`), however smal
 Simulation files do not touch the DOM (`makeCanvas` returns null without `document`), so they run in Node:
 ```js
 const fs = require('fs');
-const src = ['map.js','nations.js','events.js','cities.js','economy.js','ships.js','war.js','corps.js']
+const src = ['map.js','nations.js','events.js','cities.js','economy.js','ships.js','war.js','corps.js','castle.js']
   .map(f => fs.readFileSync(f, 'utf8')).join('\n');
 eval(src + `
   const w = generateMap(256, 12345), s = createNations(w); updateFlagSpots(s);
