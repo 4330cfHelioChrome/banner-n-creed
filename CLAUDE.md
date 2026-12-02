@@ -96,6 +96,10 @@ with an error in the console (this already happened once with `clamp`). Grep bef
   the ground inside the walls changes owner, the garrison is replaced, the city loses people and gold.
   A castle city never builds outside its walls: `castleHolds(c, k)` stops growth at the walls (`cs.full`), and in peace the walls are
   replanned bigger (`planCastle(..., extra)`, `planSize`, 15+ years apart, half price, `noGrow` cooldown if there is no room). Castle cities do not merge.
+- Troop transfers (`stepTransfers`, every 3rd year, nations not at war): cities with spare soldiers send a corps with `mode: 'transfer'` (`dest`, `tfld`, a
+  `homeField` that leads only to the destination) to cities that are short, border cities (foreign soil within 9 tiles) wanting more. It walks over its own land
+  only and its soldiers join the destination's `army`. Transfer corps are not front troops, do not fight and are not merged. Troops that walk home or arrive
+  join the army of the city they reach; extra soldiers above a city's recruitment goal fade only slowly (factor 0.07 instead of 0.3 in `updateCities`).
 - Old rule kept: far-from-city fronts are weak and slow because corps march 1.6 tiles/year,
   so far-from-city fronts are weak and slow. National strength (`support`) is only used for the surrender check.
 - A city's owner takes the land around the city (`updateCities`) **except during a war**.
@@ -127,6 +131,7 @@ LOD 3-4 take plain ground, nation tint and borders from the yearly cache (`ensur
 `drawBorderPieces`); the tile loop only draws details. `drawTileFine` reads voxel patterns cached per tile (`fineTile`).
 Do not use `>>` on `hash()` results for modulo or divisors (negative values): use `>>>`. A negative `lag` once made the escort
 sprites NaN, and a NaN `ctx.translate` is silently ignored, so sinking ships were drawn in the top-left corner.
+Fishing boats (`drawFishingBoats`, `fishRoutes`) sail along a breadth-first water route up to 9 tiles (lakes 8) from their dock and back; render-only.
 `fluidShips` (render-only, LOD 3+) replaces pairwise bouncing: every ship/escort sprite is an SPH particle (Navier-Stokes: pressure gradient from
 density + viscosity, `FLUID` constants), so crowded fleets flow round each other. `keepFleetsOnWater` (render-only, LOD 3+) pulls ships back toward the leader / their tile until `hullOnWater` is true (middle and both ends of the hull on water), so sprites never overlap the shore.
 Castle towers and gates fly the owner's real flag (`drawBanner` with `nation.canvas`); archers always stand on towers and every third wall piece (pacing in peace, shooting when besieged; LOD 3+).
