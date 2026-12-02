@@ -246,6 +246,6 @@ function animLoop(now) {
   if (!state || now - lastAnim < (cam.scale >= 16 ? 90 : 70)) return; // the close-up is heavier, so it animates a bit slower
   const lod = lodOf(cam.scale), t = performance.now();
   state.effects = state.effects.filter(e => t - e.t0 < EFFECT_LIFE[e.kind]);
-  if (lod === 4 || (lod === 3 && (state.effects.length || state.armies.length)) || (lod >= 2 && (state.effects.length || state.fires.size || state.wrecks.length || state.battles.length))) { lastAnim = now; draw(); }
+  if (lod === 4 || (lod === 3 && (state.effects.length || state.armies.length)) || (lod >= 2 && (state.effects.length || state.corps.length || state.fires.size || state.wrecks.length || state.battles.length))) { lastAnim = now; draw(); }
 }
 requestAnimationFrame(animLoop);
