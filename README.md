@@ -38,6 +38,10 @@ allies, wars, trade partners, colony ties), the list of nations with their flags
   kill soldiers, and an army far from its own land starves. After the war the soldiers walk home over friendly land and
   rejoin their city; an army cut off from home starves or surrenders. Frontier towns get
   damaged, forests burn and slowly grow back.
+- **Castles:** big, rich inland cities build walls with towers and gates (never cities on a coast or with a harbor). Walls have
+  hit points. Roads and trade caravans pass through the gates. Archers on towers and battlements defend, garrisons sally out,
+  and attackers bring siege engines (rams, catapults, ballistae) to breach the walls and storm the city. Walls are repaired in
+  peace and rebuilt when destroyed.
 - **Ships:** war ships, merchants and river barges. War ships carry soldiers from their home city, fight timed naval
   battles, and can land armies or carry settlers to found colonies. The number of war ships a nation keeps depends on its
   ports, land and people (1 to 10 in peace, more in war); the whole world holds at most 160 ships.
@@ -65,6 +69,7 @@ LOD 1 and 2 use one cached picture of the whole map that is rebuilt once per sim
 | `ships.js` | ships, naval battles, colonies, invasions, the yearly city and ship step |
 | `war.js` | war visuals, frontier damage, forest fires and regrowth |
 | `corps.js` | field armies: troops sent from cities, marching, battles, border changes |
+| `castle.js` | castles: walls, towers, gates, wall damage and repair, sieges |
 | `render.js` | all drawing (4 levels of detail), terrain cache, sprites, labels |
 | `main.js` | setup, input (mouse and touch), event loop, side panels |
 | `images/` | favicon, Apple touch icon and logo |
@@ -77,7 +82,7 @@ name. See `CLAUDE.md` for the details.
 The simulation files never touch the page, so they run in Node:
 ```js
 const fs = require('fs');
-const src = ['map.js','nations.js','events.js','cities.js','economy.js','ships.js','war.js','corps.js']
+const src = ['map.js','nations.js','events.js','cities.js','economy.js','ships.js','war.js','corps.js','castle.js']
   .map(f => fs.readFileSync(f, 'utf8')).join('\n');
 eval(src + `
   const w = generateMap(256, 12345), s = createNations(w); updateFlagSpots(s);
