@@ -74,6 +74,7 @@ function landPath(world, state, a, b) {
       if (nx < 0 || ny < 0 || nx >= size || ny >= size) continue;
       const j = ny * size + nx;
       if (done.has(j) || isWater(world, nx, ny)) continue;
+      if (j !== goal && state.wallBlock && state.wallBlock.has(j)) continue; // walls: roads only pass through gates
       let c = ROAD_COST[world.tiles[ny][nx]] || 3;
       if (world.river[j]) c += 6;                 // crossing a river needs a bridge
       if (state.roadTiles.has(j)) c *= 0.4;       // existing roads are cheap to reuse, so roads form a network
@@ -113,6 +114,7 @@ function stepCaravans(world, state) {
   for (const r of state.routes) {
     const na = owner[r.a.y * size + r.a.x], nb = owner[r.b.y * size + r.b.x];
     r.active = na >= 0 && nb >= 0 && (na === nb || (state.trades.has(pairKey(na, nb)) && !state.wars.has(pairKey(na, nb))));
+    if (r.active && (castleBesieged(state, r.a) || castleBesieged(state, r.b))) r.active = false; // the gates are shut during a siege
     if (r.active && !r.caravan && rnd() < 0.03) { r.caravan = { route: r, dir: 1, i: 0, acc: 0, idx: 0 }; state.caravans.push(r.caravan); }
   }
   for (const car of state.caravans) {
