@@ -1,4 +1,4 @@
-// Diplomacy and history: war, religion spread, alliances, trade, revolutions, mergers
+// Diplomacy and history: war, alliances, trade, land deals, colonies, revolutions, mergers
 const MAX_NATIONS = 24;
 const DIRS = [[1, 0], [-1, 0], [0, 1], [0, -1]];
 const pairKey = (a, b) => (a < b ? a + '-' + b : b + '-' + a);
@@ -33,10 +33,20 @@ function dropRelations(state, id) {
   for (const key of [...state.alliances.keys()]) if (pairIds(key).includes(id)) state.alliances.delete(key);
   for (const key of [...state.wars]) if (pairIds(key).includes(id)) state.wars.delete(key);
   for (const key of [...state.trades]) if (pairIds(key).includes(id)) state.trades.delete(key);
-  for (const key of [...state.holy]) if (pairIds(key).includes(id)) state.holy.delete(key);
   for (const key of [...state.seaWars.keys()]) if (pairIds(key).includes(id)) state.seaWars.delete(key);
   state.vassals.delete(id); // a fallen nation is no longer a colony, and its colonies go free
   for (const [v, o] of [...state.vassals]) if (o.lord === id) state.vassals.delete(v);
+}
+
+// Are both nations at war with the same third nation?
+function commonEnemy(state, a, b) {
+  for (const key of state.wars) {
+    const ids = pairIds(key);
+    if (!ids.includes(a)) continue;
+    const z = ids[0] === a ? ids[1] : ids[0];
+    if (z !== b && state.wars.has(pairKey(b, z))) return true;
+  }
+  return false;
 }
 
 // Find every border between two different nations
@@ -59,28 +69,40 @@ function scanBorders(state) {
   return { edges, any };
 }
 
-function newNation(state, rnd, religion, capital, gold) {
-  const id = state.nations.length;
+// A dead nation's slot (id, name) is freed for reuse, so nations can come and go forever
+// (only living nations count towards the limit).
+function freeNation(state, id) {
+  const n = state.nations[id];
+  if (n.freed) return;
+  n.freed = true;
+  state.freeIds.push(id);
+  state.usedNames.delete(n.name);
+  if (state.topId === id) state.topId = null;
+  for (const sh of state.ships) if (sh.invasion && sh.invasion.enemy === id) sh.invasion = null;
+  state.ships = state.ships.filter(sh => sh.nation !== id && sh.partner !== id);
+}
+
+function newNation(state, rnd, capital, gold) {
+  const id = state.freeIds.length ? state.freeIds.pop() : state.nations.length;
   const color = `hsl(${Math.floor(rnd() * 360)}, 65%, 55%)`;
   const flag = { c1: color, c2: pickFrom(rnd, FLAG_ALT), p: Math.floor(rnd() * 4) };
-  const n = { id, name: uniqueName(rnd, state.usedNames, SYL_A, SYL_B, ''), color, flag, religion, capital, gold };
+  const n = { id, name: uniqueName(rnd, state.usedNames, SYL_A, SYL_B, ''), color, flag, capital, gold };
   n.canvas = makeCanvas((c, w, h) => drawFlag(c, w, h, flag), 60, 40);
   n.url = n.canvas ? n.canvas.toDataURL() : '';
-  state.nations.push(n);
+  state.nations[id] = n;
   return n;
 }
 
 // A region of a large nation breaks away and starts a war with its former ruler
 function revolt(world, state, parent, why) {
-  const { owner, religion, size } = state, rnd = Math.random;
+  const { owner, size } = state, rnd = Math.random;
   let seed = -1;
   for (let t = 0; t < 300; t++) {
     const i = Math.floor(rnd() * size * size);
     if (owner[i] === parent.id) { seed = i; break; }
   }
   if (seed < 0) return;
-  const faith = rnd() < 0.3 ? Math.floor(rnd() * RELIGION_COUNT) : parent.religion;
-  const rebel = newNation(state, rnd, faith, { x: seed % size, y: (seed / size) | 0 }, Math.max(0, parent.gold) / 2);
+  const rebel = newNation(state, rnd, { x: seed % size, y: (seed / size) | 0 }, Math.max(0, parent.gold) / 2);
   parent.gold -= rebel.gold;
   const target = Math.floor(parent.tiles * (0.3 + rnd() * 0.15));
   // The breakaway region grows along low values of a noise field (plus a small distance cost),
@@ -96,7 +118,7 @@ function revolt(world, state, parent, why) {
   let count = 0;
   while (heap.size && count < target) {
     const i = heap.pop();
-    owner[i] = rebel.id; religion[i] = faith; count++;
+    owner[i] = rebel.id; count++;
     const x = i % size, y = (i / size) | 0;
     for (const [dx, dy] of DIRS) {
       const nx = x + dx, ny = y + dy;
@@ -128,14 +150,15 @@ function mergeNations(state, a, b, forceBig) {
   state.ships = state.ships.filter(sh => !(sh.kind === 'trade' && sh.partner === sh.nation)); // no trading with yourself
   small.tiles = 0; small.dead = true;
   dropRelations(state, small.id);
+  freeNation(state, small.id);
   logEvent(state, `${small.name} merges into ${big.name}`);
 }
 
 // Flag positions: one per separate piece of territory (pieces separated by sea, other nations or distance).
 // Each flag sits on a tile of its own piece, near its middle. Small pieces only get a flag if they are
-// big enough; the largest piece of every nation (or faith) always gets one.
+// big enough; the largest piece of every nation always gets one.
 function updateFlagSpots(state) {
-  const { size, owner, religion, nations, religions } = state, N = size * size;
+  const { size, owner, nations } = state, N = size * size;
   function label(grid, groups, minSize) {
     const seen = new Uint8Array(N), spots = groups.map(() => []), stack = [];
     for (let s0 = 0; s0 < N; s0++) {
@@ -165,8 +188,6 @@ function updateFlagSpots(state) {
   }
   const ns = label(owner, nations, 25);
   nations.forEach((n, i) => { n.spots = ns[i]; });
-  const rs = label(religion, religions, 150);
-  religions.forEach((r, i) => { r.spots = rs[i]; });
 }
 
 // What a war costs a nation every year: a fixed amount plus upkeep that grows with its army
@@ -190,7 +211,7 @@ function priceLevel(state, ...ids) {
 }
 const spend = (state, base, ...ids) => base * priceLevel(state, ...ids);
 
-// Border land is bought and sold for gold between nations that are not at war (people keep their faith)
+// Border land is bought and sold for gold between nations that are not at war
 function landDeal(world, state, buyer, seller, list) {
   const { owner, size } = state, rnd = Math.random;
   const cap = seller.capital.y * size + seller.capital.x;
@@ -199,7 +220,10 @@ function landDeal(world, state, buyer, seller, list) {
   if (maxTiles < 8) return;
   const cityAt = new Set(state.cities.map(c => c.y * size + c.x));
   const heap = new MinHeap(), seen = new Set(), taken = [];
-  for (const [ia, ib] of list) { const t = seller.id < buyer.id ? ia : ib; if (!seen.has(t)) { seen.add(t); heap.push(rnd(), t); } }
+  const seeds = list.map(([ia, ib]) => (seller.id < buyer.id ? ia : ib)).filter(t => t !== cap);
+  if (!seeds.length) return;
+  const seed = seeds[Math.floor(rnd() * seeds.length)], sx = seed % size, sy = (seed / size) | 0; // one chunk, from one border tile
+  seen.add(seed); heap.push(0, seed);
   let price = 0;
   while (heap.size && taken.length < maxTiles) {
     const i = heap.pop();
@@ -212,7 +236,7 @@ function landDeal(world, state, buyer, seller, list) {
       const nx = x + dx, ny = y + dy;
       if (nx < 0 || ny < 0 || nx >= size || ny >= size) continue;
       const j = ny * size + nx;
-      if (!seen.has(j) && owner[j] === seller.id) { seen.add(j); heap.push(rnd(), j); }
+      if (!seen.has(j) && owner[j] === seller.id) { seen.add(j); heap.push(Math.hypot(nx - sx, ny - sy) + rnd() * 1.5, j); }
     }
   }
   if (taken.length < 8) return;
@@ -234,7 +258,9 @@ function makeColony(world, state, weak, lord, list, key) {
   } else {
     const want = Math.max(10, Math.floor(w.tiles * (0.1 + rnd() * 0.15)));
     const heap = new MinHeap(), seen = new Set();
-    for (const [ia, ib] of list) { const t = weak < lord ? ia : ib; if (!seen.has(t)) { seen.add(t); heap.push(rnd(), t); } }
+    // one compact chunk, grown from a single tile on the front (not scattered pieces)
+    const [pa0, pb0] = list[Math.floor(rnd() * list.length)], seed = weak < lord ? pa0 : pb0, sx = seed % size, sy = (seed / size) | 0;
+    seen.add(seed); heap.push(0, seed);
     let count = 0;
     while (heap.size && count < want) {
       const i = heap.pop();
@@ -245,25 +271,25 @@ function makeColony(world, state, weak, lord, list, key) {
         const nx = x + dx, ny = y + dy;
         if (nx < 0 || ny < 0 || nx >= size || ny >= size) continue;
         const j = ny * size + nx;
-        if (!seen.has(j) && owner[j] === weak) { seen.add(j); heap.push(rnd(), j); }
+        if (!seen.has(j) && owner[j] === weak) { seen.add(j); heap.push(Math.hypot(nx - sx, ny - sy) + rnd() * 1.5, j); }
       }
     }
     terms = `cedes ${count} tiles`;
   }
   state.vassals.set(weak, { lord, since: state.year, rate: 0 });
-  for (const set of [state.wars, state.holy, state.trades]) set.delete(key);
+  for (const set of [state.wars, state.trades]) set.delete(key);
   state.seaWars.delete(key); state.alliances.delete(key);
   logEvent(state, `${w.name} surrenders to ${l.name} and becomes its colony (${terms}); it must keep paying tribute`);
 }
 
 function stepEvents(world, state) {
   const rnd = Math.random;
-  const { nations, religions, owner, religion, size } = state;
+  const { nations, owner, size } = state;
   const { edges, any } = scanBorders(state);
 
   // Fallen nations and lost capitals
   for (const n of nations) {
-    if (n.tiles === 0 && !n.dead) { n.dead = true; logEvent(state, `${n.name} has fallen`); dropRelations(state, n.id); }
+    if (n.tiles === 0 && !n.dead) { n.dead = true; logEvent(state, `${n.name} has fallen`); dropRelations(state, n.id); freeNation(state, n.id); }
     if (n.tiles > 0 && owner[n.capital.y * size + n.capital.x] !== n.id && any[n.id] !== undefined) {
       const i = any[n.id];
       n.capital = { x: i % size, y: (i / size) | 0 };
@@ -271,56 +297,20 @@ function stepEvents(world, state) {
     }
   }
 
-  // Religion spreads across borders (nations convert when most tiles change)
-  for (let k = 0; k < 6000; k++) {
-    const i = Math.floor(rnd() * size * size);
-    if (owner[i] < 0) continue;
-    const [dx, dy] = DIRS[Math.floor(rnd() * 4)];
-    const x = (i % size) + dx, y = ((i / size) | 0) + dy;
-    if (x < 0 || y < 0 || x >= size || y >= size) continue;
-    const j = y * size + x;
-    if (owner[j] < 0 || religion[j] === religion[i]) continue;
-    if (rnd() < 0.1) religion[j] = religion[i];
-  }
-
-  // Holy war (crusade): one faith rallies against all other faiths for a few decades
-  if (state.crusade) {
-    if (state.year >= state.crusade.until) {
-      logEvent(state, `The ${religions[state.crusade.faith].name} crusade comes to an end`);
-      state.crusade = null; state.nextCrusade = state.year + 120;
-    }
-  } else if (state.year >= state.nextCrusade && rnd() < 0.002) {
-    const faiths = [...new Set(nations.filter(n => n.tiles > 0).map(n => n.religion))];
-    const eligible = faiths.filter(f => [...edges.keys()].some(k => {
-      const [a, b] = pairIds(k);
-      return (nations[a].religion === f) !== (nations[b].religion === f); // borders another faith
-    }));
-    if (eligible.length) {
-      const f = eligible[Math.floor(rnd() * eligible.length)];
-      state.crusade = { faith: f, until: state.year + 50 + Math.floor(rnd() * 40) };
-      logEvent(state, `HOLY WAR! The ${religions[f].name} faithful rise against all other faiths`);
-    }
-  }
-
-  // War declarations: neighbors only, more likely between different faiths
+  // War declarations: neighbors only
   for (const [key, list] of edges) {
     if (state.wars.has(key) || state.alliances.has(key)) continue;
     const [a, b] = pairIds(key), na = nations[a], nb = nations[b];
     if (state.vassals.get(a)?.lord === b || state.vassals.get(b)?.lord === a) continue; // lord and colony do not fight
-    const cr = state.crusade;
-    const holy = !!cr && (na.religion === cr.faith) !== (nb.religion === cr.faith);
-    let p = 0.0025 * (na.religion !== nb.religion ? 2.5 : 0.6) * (state.trades.has(key) ? 0.4 : 1);
+    let p = 0.0025 * (state.trades.has(key) ? 0.4 : 1);
     if (list.length < 8) p *= 0.3;
     if (state.vassals.has(a) || state.vassals.has(b)) p *= 0.15;
-    if (holy) p = 0.05; // crusaders attack every neighbor of another faith
     if (rnd() >= p) continue;
-    const [att, def] = holy ? (na.religion === cr.faith ? [na, nb] : [nb, na]) : (rnd() < 0.5 ? [na, nb] : [nb, na]);
+    const [att, def] = rnd() < 0.5 ? [na, nb] : [nb, na];
     state.wars.add(key);
     state.trades.delete(key);
     att.gold -= spend(state, 200, att.id) + Math.max(0, att.gold) * 0.05; // mobilization costs money
-    if (holy) state.holy.add(key);
-    logEvent(state, holy ? `${att.name} wages holy war on ${def.name}`
-      : `${att.name} declares war on ${def.name}` + (na.religion !== nb.religion ? ' (religious conflict)' : ' (border dispute)'));
+    logEvent(state, `${att.name} declares war on ${def.name} (border dispute)`);
   }
 
   // Wars across the sea: nations with ports on the same sea can fight without a shared border
@@ -335,14 +325,11 @@ function stepEvents(world, state) {
     if (!px.length || !py.length) continue;
     const seas = new Set(py.map(c => world.waterComp[c.dock.y * size + c.dock.x]));
     if (!px.some(c => seas.has(world.waterComp[c.dock.y * size + c.dock.x]))) continue;
-    const cr = state.crusade, holy = !!cr && (x.religion === cr.faith) !== (y.religion === cr.faith);
-    let p = 0.01 * (x.religion !== y.religion ? 2.5 : 0.5) * (state.trades.has(key) ? 0.4 : 1);
+    let p = 0.01 * (state.trades.has(key) ? 0.4 : 1);
     if (vl.has(x.id)) p *= 0.15;
-    if (holy) p = 0.08;
     if (rnd() >= p) continue;
-    const att = holy && y.religion === cr.faith ? y : x, def = att === x ? y : x;
+    const att = rnd() < 0.5 ? x : y, def = att === x ? y : x;
     state.wars.add(key); state.seaWars.set(key, state.year); state.trades.delete(key);
-    if (holy) state.holy.add(key);
     att.gold -= spend(state, 200, att.id) + Math.max(0, att.gold) * 0.05;
     logEvent(state, `${att.name} declares war on ${def.name} across the sea`);
   }
@@ -351,16 +338,14 @@ function stepEvents(world, state) {
   for (const key of [...state.wars]) {
     const [a, b] = pairIds(key), na = nations[a], nb = nations[b];
     const list = edges.get(key);
-    const holyWar = state.holy.has(key) && !!state.crusade;
     if (!list && state.seaWars.has(key) && na.tiles && nb.tiles && rnd() >= 0.006) { na.gold -= spend(state, warCost(na), a) * 0.5; nb.gold -= spend(state, warCost(nb), b) * 0.5; continue; } // sea war: waiting for a fleet to land (still costs money)
-    if (!list || na.tiles === 0 || nb.tiles === 0 || rnd() < (holyWar ? 0.002 : 0.008) + (na.gold < 0 || nb.gold < 0 ? 0.02 : 0)) { // a broke nation wants peace
-      state.wars.delete(key); state.holy.delete(key); state.seaWars.delete(key);
+    if (!list || na.tiles === 0 || nb.tiles === 0 || rnd() < 0.008 + (na.gold < 0 || nb.gold < 0 ? 0.02 : 0)) { // a broke nation wants peace
+      state.wars.delete(key); state.seaWars.delete(key);
       if (na.tiles && nb.tiles) logEvent(state, `${na.name} and ${nb.name} make peace`);
       continue;
     }
-    const crus = (n) => holyWar && n.religion === state.crusade.faith; // crusaders fight harder
     const held = (t) => (state.holdUntil.get(t) || 0) > state.year; // freshly landed troops cannot be thrown back at once
-    const sa = support(state, a) * (crus(na) ? 1.25 : 1), sb = support(state, b) * (crus(nb) ? 1.25 : 1), pa = sa / (sa + sb);
+    const sa = support(state, a), sb = support(state, b), pa = sa / (sa + sb);
     // A nation that is clearly losing may surrender and become a colony of the winner
     const weak = pa < 0.35 ? a : pa > 0.65 ? b : -1;
     if (weak >= 0) {
@@ -372,8 +357,8 @@ function stepEvents(world, state) {
     }
     for (const [ia, ib] of list) {
       if (rnd() > 0.08) continue;
-      if (rnd() < pa) { if (held(ib)) continue; owner[ib] = a; warFlash(state, ib); if (rnd() < (crus(na) ? 0.9 : 0.5)) religion[ib] = religion[ia]; } // forced conversion
-      else { if (held(ia)) continue; owner[ia] = b; warFlash(state, ia); if (rnd() < (crus(nb) ? 0.9 : 0.5)) religion[ia] = religion[ib]; }
+      if (rnd() < pa) { if (held(ib)) continue; owner[ib] = a; warFlash(world, state, ib); }
+      else { if (held(ia)) continue; owner[ia] = b; warFlash(world, state, ia); }
     }
     na.gold -= spend(state, warCost(na), a); nb.gold -= spend(state, warCost(nb), b);
     na.pop *= 0.996; nb.pop *= 0.996; // war deaths // war is expensive
@@ -381,12 +366,12 @@ function stepEvents(world, state) {
 
   stepWarEffects(world, state, edges);
 
-  // Alliances: more likely between neighbors of the same faith
+  // Alliances between neighbors (more likely against a common enemy)
   for (const [key] of edges) {
     if (state.wars.has(key) || state.alliances.has(key)) continue;
     const [a, b] = pairIds(key);
     if (state.vassals.get(a)?.lord === b || state.vassals.get(b)?.lord === a) continue;
-    let p = 0.003 * (nations[a].religion === nations[b].religion ? 8 : 0.3) * (state.trades.has(key) ? 2 : 1);
+    let p = 0.003 * (state.trades.has(key) ? 2 : 1) * (commonEnemy(state, a, b) ? 4 : 1);
     if (rnd() < p) { state.alliances.set(key, state.year); logEvent(state, `${nations[a].name} and ${nations[b].name} form an alliance`); }
   }
   for (const key of [...state.alliances.keys()]) {
@@ -397,15 +382,16 @@ function stepEvents(world, state) {
     }
   }
 
-  // Co-religionists also ally with each other across the map
+  // Nations fighting the same enemy sometimes ally, even without a shared border
   const liveList = nations.filter(n => n.tiles > 0);
   for (let k = 0; k < 4 && liveList.length > 1; k++) {
     const x = liveList[Math.floor(rnd() * liveList.length)], y = liveList[Math.floor(rnd() * liveList.length)];
-    if (x === y || x.religion !== y.religion) continue;
+    if (x === y) continue;
     const key = pairKey(x.id, y.id);
-    if (state.wars.has(key) || state.alliances.has(key) || state.vassals.get(x.id)?.lord === y.id || state.vassals.get(y.id)?.lord === x.id || rnd() >= 0.03) continue;
+    if (state.wars.has(key) || state.alliances.has(key) || state.vassals.get(x.id)?.lord === y.id || state.vassals.get(y.id)?.lord === x.id) continue;
+    if (!commonEnemy(state, x.id, y.id) || rnd() >= 0.05) continue;
     state.alliances.set(key, state.year);
-    logEvent(state, `${x.name} and ${y.name} ally as followers of the ${religions[x.religion].name}`);
+    logEvent(state, `${x.name} and ${y.name} ally against their common enemy`);
   }
 
   // Trade: neighbors not at war swap their main products and both earn gold
@@ -444,7 +430,7 @@ function stepEvents(world, state) {
 
   // Revolution: big nations that are broke or at war can split
   for (const n of nations) {
-    if (n.tiles < 800 || liveNow.length >= MAX_NATIONS || nations.length >= 120) continue;
+    if (n.tiles < 800 || liveNow.length >= MAX_NATIONS) continue;
     const reign = n.id === state.topId ? state.year - state.topSince : 0;
     const dom = reign > 20 ? Math.min(0.03, (reign - 20) / 10 * 0.0005) : 0;
     const big = Math.min(3, (n.tiles - 800) / 2000) * 0.0012; // the bigger, the harder to govern
@@ -476,17 +462,12 @@ function stepEvents(world, state) {
     }
   }
 
-  // Merger: long-time allies of the same faith can unite
+  // Merger: long-time allies can unite
   for (const [key, start] of [...state.alliances]) {
     const [a, b] = pairIds(key);
-    if (state.year - start >= 80 && nations[a].religion === nations[b].religion && rnd() < 0.004) { mergeNations(state, a, b); break; }
+    if (state.year - start >= 80 && rnd() < 0.004) { mergeNations(state, a, b); break; }
   }
 
   updateStats(world, state, false);
   if (state.year % 3 === 0 || !nations[0].spots) updateFlagSpots(state);
-  for (const n of nations) {
-    if (n.tiles > 0 && n.lastFaith !== undefined && n.lastFaith !== n.religion)
-      logEvent(state, `${n.name} converts to ${religions[n.religion].name}`);
-    n.lastFaith = n.religion;
-  }
 }
