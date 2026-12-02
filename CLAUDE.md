@@ -69,8 +69,13 @@ with an error in the console (this already happened once with `clamp`). Grep bef
   when they meet (strength^1.5, +15% on own land), the loser dies, the winner keeps the rest. Border tiles flip only in
   `fightFront`: where a corps stands (7 tiles), no battle runs within 9 tiles, weighed against garrisons (city armies).
   A corps' soldiers are taken from its home city and count for recruitment (`away` in `updateCities`), so the army is not
-  created twice; when the war ends the corps walks to the nearest own city and rejoins it. National strength (`support`)
-  counts soldiers in the field and is only used for the surrender check.
+  created twice. National strength (`support`) counts soldiers in the field and is only used for the surrender check.
+- Corps and the land: `groundAt` gives march speed and yearly death rate by terrain (plain 1.0/0%, forest 0.7/0.4-1.6%, desert
+  0.65/3%, mountain 0.4/2.5%, snow 0.3/6%, rivers x0.8). `homeField` (a BFS from a nation's cities over its own, free, allied
+  and colony land, plus at most 8 steps of foreign land) gives the way home: corps deep in foreign land (> 3 steps) lose 4% a
+  year to hunger, corps with no way home are `stranded` (12% a year, then they starve or surrender to the nation whose land
+  they stand on after 4-6 years). When a war is over a corps walks home along that field (never across third countries)
+  and rejoins the nearest city. `state.fades` is render-only: it lets troops walk into the city gate and fade instead of popping.
 - Old rule kept: far-from-city fronts are weak and slow because corps march 1.6 tiles/year,
   so far-from-city fronts are weak and slow. National strength (`support`) is only used for the surrender check.
 - A city's owner takes the land around the city (`updateCities`) **except during a war**.
@@ -89,6 +94,7 @@ armies → landings → effects → city names → nation flags. Time-based anim
 LOD 1-2 do not draw tiles: `drawTerrainCache` paints terrain, tint and borders of the whole map into an offscreen picture
 (2x2 px per tile) once per `state.year` and scales it. `draw()` is cheap there, but the cache must be rebuilt when the owner map changes.
 In `main.js` use `requestDraw()` (one draw per screen frame) for pan/zoom/tick; the side panels refresh about 3 times a second.
+Trees are stamped from a cached 6x7 sprite (`treeSprite`): do not go back to one `fillRect` per pixel, it made forests lag.
 Do not use `>>` on `hash()` results for modulo or divisors (negative values): use `>>>`. A negative `lag` once made the escort
 sprites NaN, and a NaN `ctx.translate` is silently ignored, so sinking ships were drawn in the top-left corner.
 One flag per separate piece of a nation's land (`updateFlagSpots`), however small.
@@ -98,7 +104,7 @@ One flag per separate piece of a nation's land (`updateFlagSpots`), however smal
 - `economy.js`: `TAX` (0.35), demand/price formulas, caravan speed.
 - `ships.js`: `BUILD_COST`, `MAX_SHIPS` (160, whole world), `warShipLimit` (war ships per nation, 1-10, from ports, land and people; +50% in war), `TROOPS`, speeds, battle length.
 - `cities.js`: city spacing (12/20 tiles), growth `K = room * 2500`, `room = 4 + suit * 0.8`.
-- `corps.js`: `CORPS_MIN`, `SECTOR`, `CORPS_REACH`, commit share `0.6`, flip chance `0.1`, battle length and `^1.5` strength.
+- `corps.js`: `MARCH_SPEED`, `GROUND_DEATH`, `FOREIGN_STEPS`, `CORPS_MIN`, `SECTOR`, `CORPS_REACH`, commit share `0.6`, flip chance `0.1`, battle length and `^1.5` strength.
 - `war.js`: fire spread `0.06`, regrowth `1.4` per year (about 180 years for a fully burnt forest).
 
 ## How to test without a browser
