@@ -31,12 +31,22 @@ function seedFrom(text) {
   return h >>> 0;
 }
 
+// Draw at most once per screen frame: dragging, zooming and ticks only ask for a redraw
+let drawQueued = false;
+function requestDraw() {
+  if (drawQueued) return;
+  drawQueued = true;
+  requestAnimationFrame(() => { drawQueued = false; draw(); });
+}
+
 // ---- side panels ----
+let lastLegend = '', lastUi = 0;
 function updateLegend() {
   const sorted = state.nations.filter(n => n.tiles > 0).sort((a, b) => b.tiles - a.tiles);
-  legendEl.innerHTML = sorted.map(n => {
+  const html = sorted.map(n => {
     return `<li><img class="flag" src="${n.url}" alt=""> ${n.name} <b>${n.tiles}</b></li>`;
   }).join('');
+  if (html !== lastLegend) { lastLegend = html; legendEl.innerHTML = html; } // only touch the page when something changed
   document.getElementById('year').textContent = 'Year ' + state.year;
   document.getElementById('prices').textContent = `Prices x${priceLevel(state).toFixed(2)}`;
 }
@@ -120,7 +130,9 @@ function tick(steps = 1) {
     stepEvents(world, state);
     stepCities(world, state);
   }
-  draw(); updateLegend(); updateInfo(); updateLog();
+  requestDraw();
+  const now = performance.now(); // the side panels are rebuilt at most about 3 times a second, not on every tick
+  if (now - lastUi > 300) { lastUi = now; updateLegend(); updateInfo(); updateLog(); }
 }
 
 function newWorld(seedText) {
@@ -147,7 +159,7 @@ function zoomAt(mx, my, factor) {
   cam.scale = clamp(cam.scale * factor, minScale(), MAX_SCALE);
   cam.x = clamp(bx - (mx - W / 2) / cam.scale, 0, MAP_SIZE);
   cam.y = clamp(by - (my - H / 2) / cam.scale, 0, MAP_SIZE);
-  draw();
+  requestDraw();
 }
 
 let drag = null;
@@ -157,7 +169,7 @@ window.addEventListener('mousemove', e => {
   cam.x = clamp(cam.x - (e.clientX - drag.x) / cam.scale, 0, MAP_SIZE);
   cam.y = clamp(cam.y - (e.clientY - drag.y) / cam.scale, 0, MAP_SIZE);
   drag.x = e.clientX; drag.y = e.clientY;
-  draw();
+  requestDraw();
 });
 window.addEventListener('mouseup', e => {
   if (drag && e.target === canvas && Math.hypot(e.clientX - drag.sx, e.clientY - drag.sy) < 5) {
@@ -200,7 +212,7 @@ canvas.addEventListener('touchmove', e => {
     cam.y = clamp(cam.y - (t[0].clientY - touch.y) / cam.scale, 0, MAP_SIZE);
     touch.x = t[0].clientX; touch.y = t[0].clientY;
     if (Math.hypot(touch.x - touch.sx, touch.y - touch.sy) > 8) touch.moved = true;
-    draw();
+    requestDraw();
   }
 }, { passive: false });
 canvas.addEventListener('touchend', e => {
@@ -231,7 +243,7 @@ window.addEventListener('load', () => { resize(); draw(); });
 let lastAnim = 0;
 function animLoop(now) {
   requestAnimationFrame(animLoop);
-  if (!state || now - lastAnim < 70) return;
+  if (!state || now - lastAnim < (cam.scale >= 16 ? 90 : 70)) return; // the close-up is heavier, so it animates a bit slower
   const lod = lodOf(cam.scale), t = performance.now();
   state.effects = state.effects.filter(e => t - e.t0 < EFFECT_LIFE[e.kind]);
   if (lod === 4 || (lod === 3 && (state.effects.length || state.armies.length)) || (lod >= 2 && (state.effects.length || state.fires.size || state.wrecks.length || state.battles.length))) { lastAnim = now; draw(); }

@@ -24,7 +24,7 @@ no direct control. Plain HTML + JavaScript + Canvas. **No build step, no npm, no
 | `render.js` | everything that draws (4 levels of detail), ship/army/effect sprites, labels |
 | `main.js` | state setup, UI, input (mouse + touch), event loop, info panels |
 | `index.html` | page, controls, styles, footer, script tags |
-| `favicon.svg`, `favicon-32.png`, `apple-touch-icon.png`, `logo-512.png` | logo |
+| `images/` (`favicon.svg`, `favicon-32.png`, `apple-touch-icon.png`, `logo-512.png`) | logo |
 
 Because everything is global, **a duplicate top-level `const`/`function` name in two files breaks the whole game**
 with an error in the console (this already happened once with `clamp`). Grep before adding a name.
@@ -75,12 +75,17 @@ Four levels of detail by zoom (`lodOf(s)`, s = pixels per tile): 1 far (<1.6, 4x
 trees, roads, ship fleets, soldiers), 4 close-up (≥16: each tile split into 4x4 voxels, detailed buildings, people,
 pixel trees). Max zoom 200. Draw order in `draw()`: terrain → rivers → fires → roads → cities → caravans → ships → wrecks →
 armies → landings → effects → city names → nation flags. Time-based animation uses `performance.now()`.
+LOD 1-2 do not draw tiles: `drawTerrainCache` paints terrain, tint and borders of the whole map into an offscreen picture
+(2x2 px per tile) once per `state.year` and scales it. `draw()` is cheap there, but the cache must be rebuilt when the owner map changes.
+In `main.js` use `requestDraw()` (one draw per screen frame) for pan/zoom/tick; the side panels refresh about 3 times a second.
+Do not use `>>` on `hash()` results for modulo or divisors (negative values): use `>>>`. A negative `lag` once made the escort
+sprites NaN, and a NaN `ctx.translate` is silently ignored, so sinking ships were drawn in the top-left corner.
 One flag per separate piece of a nation's land (`updateFlagSpots`), however small.
 
 ## Tuning knobs (search for these)
 - `events.js`: `MAX_NATIONS`, `BASE_GOLD`, revolt formula (`sizeF`, `0.0003`), war cost (`warCost`), land-deal chance `0.0012`.
 - `economy.js`: `TAX` (0.35), demand/price formulas, caravan speed.
-- `ships.js`: `BUILD_COST`, `MAX_SHIPS`, `TROOPS`, speeds, battle length.
+- `ships.js`: `BUILD_COST`, `MAX_SHIPS` (160, whole world), `warShipLimit` (war ships per nation, 1-10, from ports, land and people; +50% in war), `TROOPS`, speeds, battle length.
 - `cities.js`: city spacing (12/20 tiles), growth `K = room * 2500`, `room = 4 + suit * 0.8`.
 - `war.js`: fire spread `0.06`, regrowth `1.4` per year (about 180 years for a fully burnt forest).
 

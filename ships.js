@@ -4,7 +4,7 @@
 // soldiers taken from their home city; if the ship goes down, they drown. A war makes a loaded war ship an
 // invasion ship: it sails to the enemy coast and lands its soldiers.
 const TROOPS = { galleon: 300, longship: 200, sloop: 80 }; // soldiers a war ship can carry
-const BUILD_COST = 1500, MERCHANT_COST = 400, SETTLER_COST = 900, MAX_SHIPS = 48;
+const BUILD_COST = 1500, MERCHANT_COST = 400, SETTLER_COST = 900, MAX_SHIPS = 160; // all ships of the world together
 
 // Shortest water route between two docks (list of tile indexes, start included)
 function seaPath(world, from, to) {
@@ -310,6 +310,11 @@ function relocateShips(world, state, ports) {
   state.ships = state.ships.filter(s => !s.dead);
 }
 
+// How many war ships a nation may keep in peace: grows with its land, its people and its number of ports (1 to 10)
+function warShipLimit(n, ports) {
+  return Math.max(1, Math.min(10, 1 + Math.floor(ports / 2) + Math.floor(n.tiles / 1500) + Math.floor(n.pop / 1500000)));
+}
+
 function stepShips(world, state) {
   const { nations, owner, cities, size } = state, rnd = Math.random;
   state.ships = state.ships.filter(s => nations[s.nation].tiles > 0);
@@ -340,7 +345,7 @@ function stepShips(world, state) {
     for (const n of nations) {
       const p = ports.get(n.id);
       if (!p || n.tiles === 0) continue;
-      const want = Math.min(2, 1 + Math.floor(p.length / 3)) + (atWar(state, n.id) ? 1 : 0), cost = spend(state, BUILD_COST, n.id);
+      const want = warShipLimit(n, p.length) + (atWar(state, n.id) ? Math.ceil(warShipLimit(n, p.length) / 2) : 0), cost = spend(state, BUILD_COST, n.id);
       if ((warCount.get(n.id) || 0) >= want || n.gold < cost * 4 || rnd() > 0.02) continue;
       const c = p[Math.floor(rnd() * p.length)], spot = freeSpot(c, occ, size);
       if (!spot) continue;

@@ -239,6 +239,47 @@ function drawRivers() {
 const vassalPair = (a, b) => a >= 0 && b >= 0 && (state.vassals.get(a)?.lord === b || state.vassals.get(b)?.lord === a);
 
 // ---------- the main draw ----------
+// ---------- cached terrain for the far and mid views ----------
+// Terrain, nation tint and borders of the whole map are painted into an offscreen picture (2x2 pixels per tile) once per
+// simulation year and then just scaled onto the screen. This replaces about 100,000 fillRect calls per frame.
+const TERRAIN_K = 2;
+const terrainCache = { cv: null, ctx: null, img: null, px: null, state: null, year: -1 };
+const rgbCache = new Map();
+function rgbOfColor(str) { // '#rrggbb' or 'rgb(r,g,b)' -> [r, g, b] (cached)
+  let v = rgbCache.get(str);
+  if (!v) { v = str[0] === '#' ? [1, 3, 5].map(k => parseInt(str.substr(k, 2), 16)) : str.match(/\d+/g).map(Number); rgbCache.set(str, v); }
+  return v;
+}
+const packRgb = (r, g, b) => (255 << 24) | (b << 16) | (g << 8) | r;
+function buildTerrainCache() {
+  const N = world.size, K = TERRAIN_K, W = N * K, tc = terrainCache;
+  if (!tc.cv || tc.cv.width !== W) {
+    tc.cv = document.createElement('canvas'); tc.cv.width = tc.cv.height = W;
+    tc.ctx = tc.cv.getContext('2d'); tc.img = tc.ctx.createImageData(W, W); tc.px = new Uint32Array(tc.img.data.buffer);
+  }
+  const px = tc.px, owner = state.owner, nat = state.nations, wars = state.wars;
+  const WAR = packRgb(255, 42, 42), VASSAL = packRgb(224, 180, 60), PLAIN = packRgb(17, 17, 17);
+  for (let y = 0; y < N; y++) {
+    for (let x = 0; x < N; x++) {
+      const i = y * N + x, o = owner[i];
+      let c = rgbOfColor(tileColorAt(x, y));
+      if (o >= 0) { const t = rgbOfColor(nat[o].color); c = [c[0] + (t[0] - c[0]) * 0.45, c[1] + (t[1] - c[1]) * 0.45, c[2] + (t[2] - c[2]) * 0.45]; }
+      const col = packRgb(c[0] | 0, c[1] | 0, c[2] | 0), p = y * K * W + x * K;
+      px[p] = col; px[p + 1] = col; px[p + W] = col; px[p + W + 1] = col;
+      if (x + 1 < N) { const r = owner[i + 1]; if (r !== o && (o >= 0 || r >= 0)) { const bc = o >= 0 && r >= 0 && wars.has(pairKey(o, r)) ? WAR : vassalPair(o, r) ? VASSAL : PLAIN; px[p + 1] = bc; px[p + W + 1] = bc; } }
+      if (y + 1 < N) { const d = owner[i + N]; if (d !== o && (o >= 0 || d >= 0)) { const bc = o >= 0 && d >= 0 && wars.has(pairKey(o, d)) ? WAR : vassalPair(o, d) ? VASSAL : PLAIN; px[p + W] = bc; px[p + W + 1] = bc; } }
+    }
+  }
+  tc.ctx.putImageData(tc.img, 0, 0);
+  tc.state = state; tc.year = state.year;
+}
+function drawTerrainCache() {
+  const tc = terrainCache, s = cam.scale, N = world.size;
+  if (tc.state !== state || tc.year !== state.year) buildTerrainCache();
+  ctx.imageSmoothingEnabled = false;
+  ctx.drawImage(tc.cv, (0 - cam.x) * s + canvas.width / 2, (0 - cam.y) * s + canvas.height / 2, N * s, N * s);
+}
+
 function draw() {
   const W = canvas.width, H = canvas.height, s = cam.scale, size = world.size, now = performance.now();
   ctx.fillStyle = '#0f1316'; ctx.fillRect(0, 0, W, H);
@@ -248,7 +289,8 @@ function draw() {
   const y0 = Math.max(0, Math.floor(cam.y - H / 2 / s)), y1 = Math.min(size, Math.ceil(cam.y + H / 2 / s));
   const at = (x, y) => Math.min(size - 1, y) * size + Math.min(size - 1, x);
 
-  for (let y = y0 - (y0 % step); y < y1; y += step) {
+  if (lod <= 2) drawTerrainCache(); // far and mid views: the whole map is one cached picture, redrawn only when a year passes
+  else for (let y = y0 - (y0 % step); y < y1; y += step) {
     for (let x = x0 - (x0 % step); x < x1; x += step) {
       const i = at(x + half, y + half), tx = i % size, ty = (i / size) | 0, t = world.tiles[ty][tx];
       const px = (x - cam.x) * s + W / 2, py = (y - cam.y) * s + H / 2, base = tileColorAt(tx, ty);
@@ -516,7 +558,7 @@ function drawCities(lod, now) {
     for (let a = 0; a < agents; a++) {
       const hh = hash(c.x * 977 + c.y * 31 + a), n = 1 + (hh % Math.max(1, c.size - 1)), p = c.parents[n];
       if (p < 0 || c.ruins.has(c.footprint[n])) continue;
-      const t = c.footprint[n], sp = 6000 + ((hh >> 4) % 5000);
+      const t = c.footprint[n], sp = 6000 + ((hh >>> 4) % 5000);
       let u = ((now / sp) + ((hh >> 9) & 255) / 255) % 1; u = u < 0.5 ? u * 2 : 2 - u * 2;
       const x0 = tileX(p) + s / 2, y0 = tileY(p) + s / 2, ax = x0 + (tileX(t) + s / 2 - x0) * u, ay = y0 + (tileY(t) + s / 2 - y0) * u;
       if (!fine) { ctx.fillStyle = (hh & 1) ? '#2f5d8a' : '#f0d2a8'; ctx.fillRect(ax - 1, ay - 1, 2, 2); continue; }
@@ -587,7 +629,7 @@ function updateShipVisual(sh, now) {
     for (let k = 1; k < n && k <= FLEET_SLOTS.length; k++) {
       const h = hash(id * 7 + k), slot = FLEET_SLOTS[k - 1];
       sh.mates.push({ slot, type: types[h % 3], px: sh.x + slot[0], py: sh.y + slot[1], ph1: (h & 255) / 40, ph2: ((h >> 8) & 255) / 40,
-        f1: 1700 + (h >> 4) % 900, f2: 2100 + (h >> 12) % 1100, amp: 0.18 + ((h >> 20) & 7) * 0.03, lag: 250 + (h >> 6) % 500 });
+        f1: 1700 + (h >>> 4) % 900, f2: 2100 + (h >>> 12) % 1100, amp: 0.18 + ((h >> 20) & 7) * 0.03, lag: 250 + (h >>> 6) % 500 });
     }
   }
   let tx = sh.x, ty = sh.y;
