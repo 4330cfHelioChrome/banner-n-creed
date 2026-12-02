@@ -124,6 +124,19 @@ function pixelTree(x, y, h, dense) { // h = total height in px
   ctx.drawImage(treeSprite(dense), x, y, h * 6 / 7, h);
 }
 
+// Tiles under houses and inside castle walls (and the walls themselves): no trees grow there. Rebuilt once per simulated year.
+let builtSet = null, builtState = null, builtYear = -1, builtCities = -1;
+function builtTiles() {
+  if (builtSet && builtState === state && builtYear === state.year && builtCities === state.cities.length) return builtSet;
+  const set = new Set();
+  for (const c of state.cities) {
+    for (let k = 0; k < c.size && k < c.footprint.length; k++) set.add(c.footprint[k]);
+    if (c.castle) for (const t of c.castle.region) set.add(t);
+  }
+  builtSet = set; builtState = state; builtYear = state.year; builtCities = state.cities.length;
+  return set;
+}
+
 function drawDetail(t, px, py, s, i, lod) {
   if (t === T.FOREST) { // trees at random spots; denser forest = more trees
     const l = state.loss.get(i) || 0, d = Math.max(0, world.dens[i] - l), n = d < 25 ? 0 : 1 + (d >> 6); // only surviving trees
@@ -368,10 +381,11 @@ function draw() {
       }
     }
     tintLayer();
+    const built = builtTiles();
     for (let y = y0; y < y1; y++) {
       for (let x = x0; x < x1; x++) {
         const t = world.tiles[y][x];
-        if (t === T.FOREST || (lod === 4 && t === T.PLAIN)) drawDetail(t, (x - cam.x) * s + W / 2, (y - cam.y) * s + H / 2, s, y * size + x, lod); // trees, grass
+        if ((t === T.FOREST || (lod === 4 && t === T.PLAIN)) && !built.has(y * size + x)) drawDetail(t, (x - cam.x) * s + W / 2, (y - cam.y) * s + H / 2, s, y * size + x, lod); // trees, grass
       }
     }
     drawBorderPieces(s, bt);
