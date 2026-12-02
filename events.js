@@ -34,6 +34,7 @@ function dropRelations(state, id) {
   for (const key of [...state.wars]) if (pairIds(key).includes(id)) state.wars.delete(key);
   for (const key of [...state.trades]) if (pairIds(key).includes(id)) state.trades.delete(key);
   for (const key of [...state.seaWars.keys()]) if (pairIds(key).includes(id)) state.seaWars.delete(key);
+  for (const key of [...state.warStart.keys()]) if (pairIds(key).includes(id)) state.warStart.delete(key);
   state.vassals.delete(id); // a fallen nation is no longer a colony, and its colonies go free
   for (const [v, o] of [...state.vassals]) if (o.lord === id) state.vassals.delete(v);
 }
@@ -96,12 +97,10 @@ function newNation(state, rnd, capital, gold) {
 // A region of a large nation breaks away and starts a war with its former ruler
 function revolt(world, state, parent, why) {
   const { owner, size } = state, rnd = Math.random;
-  let seed = -1;
-  for (let t = 0; t < 300; t++) {
-    const i = Math.floor(rnd() * size * size);
-    if (owner[i] === parent.id) { seed = i; break; }
-  }
-  if (seed < 0) return;
+  // the breakaway region is centered on one of the parent's cities (never its capital), so the new nation has a city
+  const cands = (state.byNation.get(parent.id) || []).filter(c => !c.capital);
+  if (!cands.length) return;
+  const sc = cands[Math.floor(rnd() * cands.length)], seed = sc.y * size + sc.x;
   const rebel = newNation(state, rnd, { x: seed % size, y: (seed / size) | 0 }, Math.max(0, parent.gold) / 2);
   parent.gold -= rebel.gold;
   const target = Math.floor(parent.tiles * (0.3 + rnd() * 0.15));
@@ -127,9 +126,6 @@ function revolt(world, state, parent, why) {
       if (!seen.has(j) && owner[j] === parent.id) { seen.add(j); heap.push(keyOf(j), j); }
     }
   }
-  rebel.pop = parent.pop * count / Math.max(1, parent.tiles);
-  parent.pop -= rebel.pop;
-  addCity(world, state, rebel.capital.x, rebel.capital.y, 2);
   state.wars.add(pairKey(parent.id, rebel.id));
   logEvent(state, `Revolution in ${parent.name}: ${rebel.name} breaks away with ${count} tiles${why ? ' (' + why + ')' : ''}`);
 }
@@ -140,7 +136,6 @@ function mergeNations(state, a, b, forceBig) {
     : nations[a].tiles >= nations[b].tiles ? [nations[a], nations[b]] : [nations[b], nations[a]];
   for (let i = 0; i < owner.length; i++) if (owner[i] === small.id) owner[i] = big.id;
   big.gold += Math.max(0, small.gold);
-  big.pop += small.pop;
   for (const sh of state.ships) { // the fallen nation's whole fleet now belongs to the winner
     if (sh.nation === small.id) sh.nation = big.id;
     if (sh.partner === small.id) sh.partner = big.id;
@@ -195,7 +190,7 @@ const warCost = (n) => 60 + n.army * 0.006;
 
 // Price level: everything that costs gold is scaled by how much gold exists in the world (average treasury)
 // and how rich the nations involved are. When the world is flush, prices rise; poor nations pay little.
-const BASE_GOLD = 50000; // an average treasury of this size means a price level of 1
+const BASE_GOLD = 150000; // an average treasury of this size means a price level of 1
 function worldAvgGold(state) {
   if (state.avgYear !== state.year) {
     const live = state.nations.filter(n => n.tiles > 0);
@@ -278,23 +273,45 @@ function makeColony(world, state, weak, lord, list, key) {
   }
   state.vassals.set(weak, { lord, since: state.year, rate: 0 });
   for (const set of [state.wars, state.trades]) set.delete(key);
+  state.warStart.delete(key);
   state.seaWars.delete(key); state.alliances.delete(key);
   logEvent(state, `${w.name} surrenders to ${l.name} and becomes its colony (${terms}); it must keep paying tribute`);
+}
+
+// How strong a nation is at one place on the front: only its cities' armies count, and soldiers need time to get
+// there. A city nearby sends its troops at once; far from any city the army takes years to arrive and is thin.
+// Landed armies fight where they stand. Allies and colonies help at half strength.
+function localStrength(state, id, x, y, age) {
+  let sum = 0;
+  const add = (nid, w) => {
+    for (const c of state.byNation.get(nid) || []) {
+      const d = Math.hypot(c.x - x, c.y - y), reach = age * 1.6; // soldiers march about 1.6 tiles a year
+      sum += c.army * w * (d <= 6 ? 1 : Math.min(1, reach / d) / (1 + d / 40));
+    }
+  };
+  add(id, 1);
+  for (const a of alliesOf(state, id)) add(a, 0.5);
+  for (const [v, o] of state.vassals) if (o.lord === id) add(v, 0.5);
+  for (const L of state.landings) if (L.nation === id && Math.hypot(L.x - x, L.y - y) < 18) sum += L.troops * 1.5;
+  return sum;
 }
 
 function stepEvents(world, state) {
   const rnd = Math.random;
   const { nations, owner, size } = state;
   const { edges, any } = scanBorders(state);
+  indexCities(state);
+  assignCapitals(state);
+  state.landings = state.landings.filter(L => { // landed armies fade away when their beachhead is gone
+    L.troops *= 0.985;
+    if (state.year - L.born > 40 || L.troops < 5) return false;
+    for (let dy = -3; dy <= 3; dy++) for (let dx = -3; dx <= 3; dx++) { const x = L.x + dx, y = L.y + dy; if (x >= 0 && y >= 0 && x < size && y < size && owner[y * size + x] === L.nation) return true; }
+    return false;
+  });
 
-  // Fallen nations and lost capitals
+  // Fallen nations (capitals move automatically when a capital city is lost)
   for (const n of nations) {
     if (n.tiles === 0 && !n.dead) { n.dead = true; logEvent(state, `${n.name} has fallen`); dropRelations(state, n.id); freeNation(state, n.id); }
-    if (n.tiles > 0 && owner[n.capital.y * size + n.capital.x] !== n.id && any[n.id] !== undefined) {
-      const i = any[n.id];
-      n.capital = { x: i % size, y: (i / size) | 0 };
-      addCity(world, state, n.capital.x, n.capital.y, 2);
-    }
   }
 
   // War declarations: neighbors only
@@ -340,10 +357,12 @@ function stepEvents(world, state) {
     const list = edges.get(key);
     if (!list && state.seaWars.has(key) && na.tiles && nb.tiles && rnd() >= 0.006) { na.gold -= spend(state, warCost(na), a) * 0.5; nb.gold -= spend(state, warCost(nb), b) * 0.5; continue; } // sea war: waiting for a fleet to land (still costs money)
     if (!list || na.tiles === 0 || nb.tiles === 0 || rnd() < 0.008 + (na.gold < 0 || nb.gold < 0 ? 0.02 : 0)) { // a broke nation wants peace
-      state.wars.delete(key); state.seaWars.delete(key);
+      state.wars.delete(key); state.seaWars.delete(key); state.warStart.delete(key);
       if (na.tiles && nb.tiles) logEvent(state, `${na.name} and ${nb.name} make peace`);
       continue;
     }
+    if (!state.warStart.has(key)) state.warStart.set(key, state.year);
+    const age = state.year - state.warStart.get(key);
     const held = (t) => (state.holdUntil.get(t) || 0) > state.year; // freshly landed troops cannot be thrown back at once
     const sa = support(state, a), sb = support(state, b), pa = sa / (sa + sb);
     // A nation that is clearly losing may surrender and become a colony of the winner
@@ -357,11 +376,12 @@ function stepEvents(world, state) {
     }
     for (const [ia, ib] of list) {
       if (rnd() > 0.08) continue;
-      if (rnd() < pa) { if (held(ib)) continue; owner[ib] = a; warFlash(world, state, ib); }
+      const fx = ia % size, fy = (ia / size) | 0;
+      const la = localStrength(state, a, fx, fy, age), lb = localStrength(state, b, fx, fy, age), lp = la + lb < 1 ? 0.5 : la / (la + lb);
+      if (rnd() < lp) { if (held(ib)) continue; owner[ib] = a; warFlash(world, state, ib); }
       else { if (held(ia)) continue; owner[ia] = b; warFlash(world, state, ia); }
     }
     na.gold -= spend(state, warCost(na), a); nb.gold -= spend(state, warCost(nb), b);
-    na.pop *= 0.996; nb.pop *= 0.996; // war deaths // war is expensive
   }
 
   stepWarEffects(world, state, edges);
@@ -404,8 +424,6 @@ function stepEvents(world, state) {
   for (const key of [...state.trades]) {
     const [a, b] = pairIds(key), na = nations[a], nb = nations[b];
     if (!na.tiles || !nb.tiles) { state.trades.delete(key); continue; }
-    const bonus = 4 + (na.tiles + nb.tiles) * 0.01;
-    na.gold += bonus; nb.gold += bonus;
     if (rnd() < 0.001) { state.trades.delete(key); logEvent(state, `Trade between ${na.name} and ${nb.name} collapses`); }
   }
 
@@ -428,19 +446,20 @@ function stepEvents(world, state) {
   for (const n of liveNow) if (!top || n.tiles > top.tiles) top = n;
   if (top && state.topId !== top.id) { state.topId = top.id; state.topSince = state.year; }
 
-  // Revolution: big nations that are broke or at war can split
+  // Revolution: the chance grows steeply with size (a small nation almost never splits, a huge one often does)
   for (const n of nations) {
-    if (n.tiles < 800 || liveNow.length >= MAX_NATIONS) continue;
+    if (n.tiles < 400 || liveNow.length >= MAX_NATIONS) continue;
+    const sizeF = Math.pow(n.tiles / 3000, 2); // 0.02 at 400 tiles, 1 at 3000, 4 at 6000
     const reign = n.id === state.topId ? state.year - state.topSince : 0;
     const dom = reign > 20 ? Math.min(0.03, (reign - 20) / 10 * 0.0005) : 0;
-    const big = Math.min(3, (n.tiles - 800) / 2000) * 0.0012; // the bigger, the harder to govern
-    const p = 0.0008 + big + (n.gold < 0 ? 0.01 : 0) + (atWar(state, n.id) ? 0.001 : 0) + dom;
-    if (rnd() < p) { revolt(world, state, n, dom > 0.0008 && dom > p / 2 ? 'the empire is too big to hold together' : big > p / 2 ? 'too large to govern' : n.gold < 0 ? 'bankruptcy' : ''); break; }
+    const strain = Math.min(1, sizeF * 2); // debt, war and long rule matter mostly for big nations
+    const p = Math.min(0.05, 0.00001 + 0.0003 * sizeF + strain * ((n.gold < 0 ? 0.003 : 0) + (atWar(state, n.id) ? 0.0004 : 0) + dom * 0.3));
+    if (rnd() < p) { revolt(world, state, n, dom * 0.3 * strain > p / 2 ? 'the empire is too big to hold together' : 0.0003 * sizeF > p / 2 ? 'too large to govern' : n.gold < 0 ? 'bankruptcy' : ''); break; }
   }
 
   // Plague
   for (const n of nations) {
-    if (n.tiles > 0 && rnd() < 0.0006) { n.pop *= 0.8; logEvent(state, `Plague strikes ${n.name}`); }
+    if (n.tiles > 0 && rnd() < 0.0006) { for (const c of state.byNation.get(n.id) || []) c.pop *= 0.8; logEvent(state, `Plague strikes ${n.name}`); }
   }
 
   // Colonies pay tribute to their overlord every year; they may break free, or be annexed after a long time
@@ -470,4 +489,12 @@ function stepEvents(world, state) {
 
   updateStats(world, state, false);
   if (state.year % 3 === 0 || !nations[0].spots) updateFlagSpots(state);
+  for (const n of nations) { // no city, no people: land without a city is abandoned after a while
+    if (n.tiles === 0) continue;
+    n.noCity = n.cities === 0 ? (n.noCity || 0) + 1 : 0;
+    if (n.noCity > 30) {
+      for (let i = 0; i < owner.length; i++) if (owner[i] === n.id) owner[i] = -1;
+      logEvent(state, `${n.name} collapses: no city is left to hold its land`);
+    }
+  }
 }
