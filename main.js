@@ -9,7 +9,7 @@ const infoEl = document.getElementById('info');
 const legendEl = document.getElementById('legend');
 
 let world = null, state = null, timer = null;
-let paused = false, selected = -1;
+let paused = false, selected = -1, selectedCity = null;
 const cam = { x: MAP_SIZE / 2, y: MAP_SIZE / 2, scale: 5 }; // x,y = tile at screen center, scale = pixels per tile
 
 // clamp() comes from map.js
@@ -54,15 +54,28 @@ function popTrend(n) {
 function updateInfo() {
   if (selected < 0) { infoEl.innerHTML = '<i>Click a nation on the map</i>'; return; }
   const n = state.nations[selected];
+  if (selectedCity && !state.cities.includes(selectedCity)) selectedCity = null;
   const top = n.res.map((c, k) => [k, c]).filter(([k, c]) => k && c)
     .sort((a, b) => b[1] * RES_VALUE[b[0]] - a[1] * RES_VALUE[a[0]]).slice(0, 4)
     .map(([k, c]) => `${RES_NAMES[k]} ${c}`).join(', ');
-  infoEl.innerHTML =
+  infoEl.innerHTML = cityBlock() +
     `<img class="flag big" src="${n.url}" alt=""><h3>${n.name}</h3>` +
-    `<div>Territory: ${n.tiles} tiles</div><div>Population: ${Math.round(n.pop * 100).toLocaleString()} ${popTrend(n)}</div>` +
-    `<div>Army: ${n.army.toLocaleString()}</div><div>Treasury: ${Math.round(n.gold).toLocaleString()} gold</div>` +
+    `<div>Territory: ${n.tiles} tiles</div><div>Population: ${Math.round(n.pop).toLocaleString()} ${popTrend(n)}</div>` +
+    `<div>Army: ${Math.round(n.army).toLocaleString()}</div><div>Treasury: ${Math.round(n.gold).toLocaleString()} gold (total wealth with the cities: ${Math.round(n.wealth || n.gold).toLocaleString()})</div>` +
     `<div>Main industry: ${n.industry}</div><div>Resources: ${top || 'none'}</div>` +
     vassalLine() + cityLine() + rel('Allies', mine(state.alliances.keys())) + rel('At war', mine(state.wars)) + rel('Trade', mine(state.trades));
+  function cityBlock() { // details of the clicked city: its people, army, money, goods
+    const c = selectedCity;
+    if (!c || state.owner[c.y * state.size + c.x] !== n.id) return '';
+    const goods = [];
+    for (let r = 1; r < 8; r++) if (c.stock[r] > 0.5) goods.push(`${RES_NAMES[r]} ${c.stock[r].toFixed(0)} (price ${cityPrice(c, r).toFixed(0)})`);
+    return `<div class="citybox"><h3>${c.name}${c.capital ? ' &#9813; capital' : ''}${c.merged ? ' (metropolis)' : ''}</h3>` +
+      `<div>Population: ${Math.round(c.pop).toLocaleString()} &middot; Army: ${Math.round(c.army).toLocaleString()}</div>` +
+      `<div>City treasury: ${Math.round(c.gold).toLocaleString()} gold &middot; Income: ${Math.round(c.income).toLocaleString()} / year</div>` +
+      `<div>Main industry: ${c.industry}${c.dock ? ', harbor' : ''}${c.rdock ? ', river port' : ''}</div>` +
+      `<div>Goods in stock: ${goods.length ? goods.join(', ') : 'none'}</div>` +
+      (c.damage > 0.05 ? `<div>War damage: ${Math.round(c.damage * 100)}%</div>` : '') + `</div>`;
+  }
   function vassalLine() {
     const v = state.vassals.get(n.id);
     const subjects = [...state.vassals].filter(([, o]) => o.lord === n.id).map(([vid]) => state.nations[vid].name);
@@ -73,7 +86,7 @@ function updateInfo() {
   }
   function cityLine() {
     const mineC = state.cities.filter(c => state.owner[c.y * state.size + c.x] === n.id);
-    const top = [...mineC].sort((a, b) => b.pop - a.pop).slice(0, 3).map(c => `${Math.round(c.pop).toLocaleString()} (${c.industry}, ${c.size} tiles)`).join('; ');
+    const top = [...mineC].sort((a, b) => b.pop - a.pop).slice(0, 3).map(c => `${c.name} ${Math.round(c.pop).toLocaleString()} (${c.industry})`).join('; ');
     return (top ? `<div>Top cities: ${top}</div>` : '') + `<div>Cities: ${mineC.length} (${mineC.filter(c => c.dock).length} ports), Ships: ${state.ships.filter(sh => sh.nation === n.id && sh.kind !== 'trade').length} war, ${state.ships.filter(sh => sh.nation === n.id && sh.kind === 'trade').length} merchant</div>`;
   }
   function rel(label, ids) { return `<div>${label}: ${ids.length ? ids.map(i => state.nations[i].name).join(', ') : 'none'}</div>`; }
@@ -157,7 +170,12 @@ function selectAt(cx, cy) {
   const r = canvas.getBoundingClientRect();
   const tx = Math.floor((cx - r.left - canvas.width / 2) / cam.scale + cam.x);
   const ty = Math.floor((cy - r.top - canvas.height / 2) / cam.scale + cam.y);
-  if (tx >= 0 && ty >= 0 && tx < MAP_SIZE && ty < MAP_SIZE) { selected = state.owner[ty * MAP_SIZE + tx]; updateInfo(); }
+  if (tx >= 0 && ty >= 0 && tx < MAP_SIZE && ty < MAP_SIZE) {
+    const t = ty * MAP_SIZE + tx;
+    selectedCity = state.cities.find(c => c.footprint.slice(0, c.size).includes(t)) || null; // clicking a city shows the city
+    selected = state.owner[t];
+    updateInfo();
+  }
 }
 
 // Touch (mobile): one finger drags, two fingers pinch-zoom, a short tap selects a nation
