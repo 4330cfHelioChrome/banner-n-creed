@@ -679,12 +679,12 @@ function castleRows(cs) { if (!cs.byY) cs.byY = cs.segs.slice().sort((a, b) => a
 
 // The flag of the nation that owns the castle (its real flag picture, waving); a plain patch if there is no picture
 let castleFlag = null;
-function drawBanner(x, y, w, h, col, now, phase, wave) {
+function drawBanner(x, y, w, h, col, pole) { // a flag on its own flagpole (the pole is pole x the flag's height long); the flag hangs still
+  const pw = Math.max(1, w * 0.06);
+  ctx.fillStyle = '#4b3320'; ctx.fillRect(x - pw, y - h * 0.15, pw, h * (pole || 2.2));
   const cv = castleFlag;
   if (!cv) { ctx.fillStyle = col; ctx.fillRect(x, y, w, h); return; }
-  if (!wave || w < 6) { ctx.drawImage(cv, x, y, w, h); return; }
-  const n = 4, sw = cv.width / n;
-  for (let k = 0; k < n; k++) ctx.drawImage(cv, k * sw, 0, sw, cv.height, x + k * w / n, y + Math.sin(now / 250 + phase + k * 0.9) * h * 0.07 * k, w / n + 0.6, h);
+  ctx.drawImage(cv, x, y, w, h);
   ctx.strokeStyle = 'rgba(0,0,0,0.55)'; ctx.lineWidth = Math.max(1, h * 0.05); ctx.strokeRect(x, y, w, h);
 }
 
@@ -760,7 +760,7 @@ function drawGateV(g, px, py, s, fine, h, hpF, col, besieged) { // a gate in a n
   ctx.fillStyle = STONE_LIGHT; ctx.fillRect(px + s * 0.2, py + s * 0.26, s * 0.6, s * 0.08); // lintel
   if (besieged) { ctx.fillStyle = '#6b4a2b'; ctx.fillRect(px + s * 0.28, py + s * 0.36, s * 0.44, s * 0.32); ctx.fillStyle = '#2b2b2b'; ctx.fillRect(px + s * 0.28, py + s * 0.46, s * 0.44, Math.max(1, s * 0.03)); ctx.fillRect(px + s * 0.28, py + s * 0.58, s * 0.44, Math.max(1, s * 0.03)); }
   else if (fine) { ctx.fillStyle = '#6a6458'; ctx.fillRect(px + s * 0.2, py + s * 0.68, s * 0.6, s * 0.04); } // the sill
-  drawBanner(px + s * 0.62, py + s * 0.02, s * 0.33, s * 0.22, col, 0, g.i, false); // the nation's flag
+  drawBanner(px + s * 0.66, py + s * 0.02, s * 0.3, s * 0.2, col, 1.8); // the nation's flag
 }
 
 function drawTowerSeg(g, px, py, s, fine, now, col, besieged, aim) {
@@ -771,8 +771,7 @@ function drawTowerSeg(g, px, py, s, fine, now, col, besieged, aim) {
   for (let k = 0; k < 4; k++) if (hpF > 0.5 || ((h >> k) & 1)) ctx.fillRect(px + s * (0.02 + k * 0.25), py - s * 0.66, s * 0.17, s * 0.17); // battlements
   ctx.fillStyle = '#1d1a17'; ctx.fillRect(px + s * 0.44, py + s * 0.05, s * 0.12, s * 0.28); // arrow slit
   if (fine) { ctx.fillStyle = 'rgba(0,0,0,0.16)'; ctx.fillRect(px + s * 0.08, py + s * 0.4, s * 0.84, Math.max(1, s * 0.02)); ctx.fillRect(px + s * 0.08, py + s * 0.7, s * 0.84, Math.max(1, s * 0.02)); }
-  ctx.fillStyle = '#4b3320'; ctx.fillRect(px + s * 0.5, py - s * 1.05, Math.max(1, s * 0.03), s * 0.45); // flagpole and flag
-  drawBanner(px + s * 0.52, py - s * 1.1, s * 0.42, s * 0.28, col, now, g.i, fine); // the nation's flag
+  drawBanner(px + s * 0.5, py - s * 1.1, s * 0.42, s * 0.28, col, 2.2); // the nation's flag on its pole
   if (hpF < 0.5) drawCrack(px, py - s * 0.2, s * 1.2, h);
   if (hpF < 0.25) { ctx.fillStyle = '#4a4540'; ctx.fillRect(px + s * 0.1, py - s * 0.35, s * 0.5, s * 0.4); }
   if (s >= 7 && hpF > 0.2) { // archers are always on watch on the tower; they shoot when the castle is besieged
@@ -793,7 +792,7 @@ function drawGateSeg(g, px, py, s, fine, now, col, besieged) {
     ctx.fillStyle = '#6b4a2b'; ctx.fillRect(px + s * 0.3, py + s * 0.58, s * 0.4, s * 0.42); ctx.beginPath(); ctx.arc(px + s * 0.5, py + s * 0.58, s * 0.2, Math.PI, 0); ctx.fill();
     ctx.fillStyle = '#2b2b2b'; ctx.fillRect(px + s * 0.3, py + s * 0.7, s * 0.4, Math.max(1, s * 0.03)); ctx.fillRect(px + s * 0.3, py + s * 0.85, s * 0.4, Math.max(1, s * 0.03)); ctx.fillRect(px + s * 0.49, py + s * 0.4, Math.max(1, s * 0.03), s * 0.6);
   } else if (fine) { ctx.strokeStyle = '#555'; ctx.lineWidth = Math.max(1, s * 0.02); for (let k = 0; k < 4; k++) { const x = px + s * (0.32 + k * 0.12); ctx.beginPath(); ctx.moveTo(x, py + s * 0.5); ctx.lineTo(x, py + s * 0.62); ctx.stroke(); } } // raised portcullis
-  drawBanner(px + s * 0.3, py - s * 0.2, s * 0.4, s * 0.26, col, now, g.i, fine); // the nation's flag above the gate
+  drawBanner(px + s * 0.38, py - s * 0.22, s * 0.36, s * 0.24, col, 2); // the nation's flag above the gate
 }
 
 function drawScaffold(px, py, s) {
