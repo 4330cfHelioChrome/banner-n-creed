@@ -45,6 +45,7 @@ allies, wars, trade partners, colony ties), the list of nations with their flags
   inside); north-south stretches use a side-view wall model and east-west stretches a front-view model. Siege engines are
   expensive, so a corps brings at most three. A castle city never grows outside its walls; when it is full the walls are rebuilt bigger.
   Crowded fleets at sea move like a fluid instead of bouncing off each other.
+- Castle towers and gates fly the nation's own flag, and archers are always on watch on the towers and battlements.
 - **Lakes:** a lake of at least 30 tiles can host a fishing harbor: its town sends out fishing boats (no warships or traders). Smaller ponds stay empty.
 - **Capitals:** every nation has exactly one capital. When an enemy army stands before it, it lies in ruins, or another city has far outgrown it, the capital moves.
 - Soldiers who fall in battle collapse and lie on the ground; troops who return home walk to the city gate behind their banner.

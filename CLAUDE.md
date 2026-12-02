@@ -128,7 +128,8 @@ LOD 3-4 take plain ground, nation tint and borders from the yearly cache (`ensur
 Do not use `>>` on `hash()` results for modulo or divisors (negative values): use `>>>`. A negative `lag` once made the escort
 sprites NaN, and a NaN `ctx.translate` is silently ignored, so sinking ships were drawn in the top-left corner.
 `fluidShips` (render-only, LOD 3+) replaces pairwise bouncing: every ship/escort sprite is an SPH particle (Navier-Stokes: pressure gradient from
-density + viscosity, `FLUID` constants), so crowded fleets flow round each other. `keepFleetsOnWater` (render-only, LOD 3+) pulls escort ships back toward the leader until `waterAt` says water, so fleets never draw over land.
+density + viscosity, `FLUID` constants), so crowded fleets flow round each other. `keepFleetsOnWater` (render-only, LOD 3+) pulls ships back toward the leader / their tile until `hullOnWater` is true (middle and both ends of the hull on water), so sprites never overlap the shore.
+Castle towers and gates fly the owner's real flag (`drawBanner` with `nation.canvas`); archers always stand on towers and every third wall piece (pacing in peace, shooting when besieged; LOD 3+).
 There are no zoom buttons or LOD indicator: zoom is wheel/pinch only.
 One flag per separate piece of a nation's land (`updateFlagSpots`), however small.
 
