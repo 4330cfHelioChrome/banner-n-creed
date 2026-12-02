@@ -1,0 +1,259 @@
+// corps.js: field armies ("corps"). In a land war the cities near the front send real armies to the border.
+// A corps marches (1.6 tiles a year), and when two enemy corps meet they fight a timed battle whose winner is fixed
+// when they meet (like naval battles). Border land only changes hands where a corps is present and no battle is going on
+// there: the winner of a battle presses on and takes land, the loser's land falls.
+// Troops are real: they leave the city's army, die in battle, and walk home (and rejoin the city) when the war ends.
+// A nation fighting on several fronts shares its troops between them by need (see stepCorps).
+const CORPS_SPEED = 1.6;      // tiles per year
+const CORPS_MIN = 25;         // smallest corps worth sending
+const SECTOR = 14;            // front sectors are 14x14 tile cells
+const CORPS_MEET = 2.2;       // enemy corps closer than this fight
+const CORPS_REACH = 70;       // cities farther than this from a front do not send troops there
+
+let corpsId = 1;
+
+const corpsWar = (state, c) => state.wars.has(pairKey(c.nation, c.enemy));
+
+// Soldiers of a nation that are out in the field
+function corpsTroops(state, id) {
+  let sum = 0;
+  for (const c of state.corps || []) if (c.nation === id) sum += c.troops;
+  return sum;
+}
+
+// Combined strength of the nation's corps near a point (only corps that are free to fight)
+function corpsNear(state, id, x, y, r) {
+  let sum = 0;
+  for (const c of state.corps) if (c.nation === id && c.mode !== 'home' && Math.abs(c.x - x) <= r && Math.abs(c.y - y) <= r && Math.hypot(c.x - x, c.y - y) <= r) sum += c.troops;
+  return sum;
+}
+
+// Garrisons: city armies near a point (own at 0.6, allies and colonies of the nation at 0.3), plus landed armies
+function garrisonNear(state, id, x, y, r) {
+  let sum = 0;
+  const add = (nid, w) => { for (const c of state.byNation.get(nid) || []) if (Math.hypot(c.x - x, c.y - y) <= r) sum += c.army * w; };
+  add(id, 0.6);
+  for (const a of alliesOf(state, id)) add(a, 0.3);
+  for (const [v, o] of state.vassals) if (o.lord === id) add(v, 0.3);
+  for (const L of state.landings) if (L.nation === id && Math.hypot(L.x - x, L.y - y) < 18) sum += L.troops * 1.5;
+  return sum;
+}
+
+// Front sectors of one nation: the cells of its border tiles that touch an enemy it is at war with
+function frontSectors(state, id, edges) {
+  const out = [], { size } = state;
+  for (const key of state.wars) {
+    const ids = pairIds(key);
+    if (!ids.includes(id)) continue;
+    const enemy = ids[0] === id ? ids[1] : ids[0], list = edges.get(key);
+    if (!list || !list.length) continue;
+    const cells = new Map();
+    for (const e of list) {
+      const t = id < enemy ? e[0] : e[1], x = t % size, y = (t / size) | 0, k = ((y / SECTOR) | 0) * 64 + ((x / SECTOR) | 0);
+      let c = cells.get(k);
+      if (!c) { c = { enemy, sx: 0, sy: 0, w: 0, key }; cells.set(k, c); }
+      c.sx += x; c.sy += y; c.w++;
+    }
+    for (const c of cells.values()) out.push({ enemy, x: c.sx / c.w + 0.5, y: c.sy / c.w + 0.5, w: c.w });
+  }
+  return out;
+}
+
+// One step of a corps toward a point over land. It slides around water and never leaves a coast it cannot cross.
+function marchCorps(world, c, tx, ty) {
+  const dx = tx - c.x, dy = ty - c.y, d = Math.hypot(dx, dy), size = world.size;
+  if (d < 0.05) return;
+  const step = Math.min(CORPS_SPEED, d), base = Math.atan2(dy, dx);
+  for (const turn of [0, 0.5, -0.5, 1, -1, 1.5, -1.5]) {
+    const a = base + turn, nx = c.x + Math.cos(a) * step, ny = c.y + Math.sin(a) * step, ix = Math.floor(nx), iy = Math.floor(ny);
+    if (ix < 0 || iy < 0 || ix >= size || iy >= size || isWater(world, ix, iy)) continue;
+    if (Math.hypot(tx - nx, ty - ny) > d + 0.3) continue; // no detours that lead away
+    c.x = nx; c.y = ny; return;
+  }
+}
+
+function sendCorps(state, city, enemy, sector, troops) {
+  const id = state.owner[city.y * state.size + city.x];
+  city.army -= troops; city.sentYear = state.year;
+  const c = { id: corpsId++, nation: id, ref: state.nations[id], enemy, x: city.x + 0.5, y: city.y + 0.5, troops, tx: sector.x, ty: sector.y, home: city, mode: 'march', fight: null, fx: sector.x - city.x, fy: sector.y - city.y, born: state.year };
+  state.corps.push(c);
+  return c;
+}
+
+function stepCorps(world, state, edges) {
+  const { nations, owner, size } = state, rnd = Math.random;
+  if (!state.corps) { state.corps = []; state.fights = []; }
+  const corps = state.corps;
+
+  // 1. Remove corps of fallen nations (slots are reused, so compare the nation object itself)
+  for (const c of corps) if (nations[c.nation] !== c.ref || c.ref.tiles === 0) c.dead = true;
+  state.corps = state.corps.filter(c => !c.dead);
+
+  // 2. Share the troops of every nation at war between its fronts
+  const sectorsOf = new Map();
+  for (const n of nations) {
+    if (!n.tiles || !atWar(state, n.id)) continue;
+    const sectors = frontSectors(state, n.id, edges);
+    if (!sectors.length) continue;
+    sectorsOf.set(n.id, sectors);
+    const mine = state.corps.filter(c => c.nation === n.id && c.mode !== 'home');
+    const cities = state.byNation.get(n.id) || [];
+    let total = mine.reduce((a, c) => a + c.troops, 0);
+    for (const c of cities) total += c.army;
+    const commit = total * 0.6, minCorps = Math.max(CORPS_MIN, total * 0.05), maxCorps = clamp(sectors.length, 5, 12);
+    // weight of a sector: how long its front is, and how threatened it is (enemy near it compared with ours)
+    let sumW = 0;
+    for (const s of sectors) {
+      const enemyNear = corpsNear(state, s.enemy, s.x, s.y, 18) + garrisonNear(state, s.enemy, s.x, s.y, 12) * 0.5;
+      const ownNear = corpsNear(state, n.id, s.x, s.y, 10) + garrisonNear(state, n.id, s.x, s.y, 8) * 0.5;
+      s.weight = Math.sqrt(s.w) * clamp((enemyNear + 30) / (ownNear + 30), 0.5, 3);
+      sumW += s.weight;
+    }
+    for (const s of sectors) { s.want = commit * s.weight / sumW; s.have = 0; }
+    const nearest = (x, y, enemy) => { let best = null, bd = Infinity; for (const s of sectors) { if (s.enemy !== enemy) continue; const d = Math.hypot(s.x - x, s.y - y); if (d < bd) { bd = d; best = s; } } return best ? [best, bd] : [null, Infinity]; };
+    // corps already on the way count toward the sector they head for; a corps whose front is gone picks a new one
+    for (const c of mine) {
+      let [s, d] = nearest(c.tx, c.ty, c.enemy);
+      if (!s || d > SECTOR * 1.8) { // its front moved away or the war with that enemy is over: take the sector that needs most
+        let best = null, bv = -Infinity;
+        for (const q of sectors) { const v = (q.want - q.have) / (1 + Math.hypot(q.x - c.x, q.y - c.y) / 25); if (v > bv) { bv = v; best = q; } }
+        if (best) { c.enemy = best.enemy; c.tx = best.x; c.ty = best.y; s = best; }
+      }
+      if (s) s.have += c.troops;
+    }
+    // too many troops in one sector and too few in another: the free corps there marches over
+    for (const c of mine) {
+      if (c.fight) continue;
+      const [s] = nearest(c.tx, c.ty, c.enemy);
+      if (!s || s.have <= s.want * 1.4 + CORPS_MIN) continue;
+      let best = null, bv = CORPS_MIN;
+      for (const q of sectors) { const v = q.want - q.have; if (q !== s && v > bv) { bv = v; best = q; } }
+      if (best) { s.have -= c.troops; best.have += c.troops; c.enemy = best.enemy; c.tx = best.x; c.ty = best.y; }
+    }
+    // cities send new corps where the deficit is largest (near sectors first)
+    let count = mine.length;
+    for (const city of cities) {
+      if (count >= maxCorps || state.year - (city.sentYear ?? -9) < 3) continue;
+      let nearFront = Infinity;
+      for (const s of sectors) nearFront = Math.min(nearFront, Math.hypot(city.x - s.x, city.y - s.y));
+      const avail = city.army * (nearFront < 10 ? 0.5 : 0.7) - city.army * 0.15; // a threatened city keeps more at home
+      if (avail < minCorps) continue;
+      let best = null, bv = minCorps * 0.8;
+      for (const s of sectors) {
+        const d = Math.hypot(city.x - s.x, city.y - s.y);
+        if (d > CORPS_REACH) continue;
+        const v = (s.want - s.have) / (1 + d / 25);
+        if (v > bv) { bv = v; best = s; }
+      }
+      if (!best) continue;
+      const amount = Math.min(avail, Math.max(minCorps, best.want - best.have));
+      sendCorps(state, city, best.enemy, best, amount);
+      best.have += amount; count++;
+    }
+  }
+
+  // 3. March; corps whose war is over (or whose enemy has no front left) walk home and rejoin their city
+  for (const c of state.corps) {
+    if (c.fight) continue;
+    if (c.mode !== 'home' && !corpsWar(state, c)) {
+      // another war may still need it: retarget to a sector of its nation, else go home
+      const sectors = sectorsOf.get(c.nation);
+      if (sectors && sectors.length) { const s = sectors[Math.floor(rnd() * sectors.length)]; c.enemy = s.enemy; c.tx = s.x; c.ty = s.y; }
+      else c.mode = 'home';
+    }
+    if (c.mode === 'home') {
+      const list = state.byNation.get(c.nation) || [];
+      let best = null, bd = Infinity;
+      for (const city of list) { const d = Math.hypot(city.x - c.x, city.y - c.y); if (d < bd) { bd = d; best = city; } }
+      if (!best) { c.dead = true; continue; }
+      c.tx = best.x + 0.5; c.ty = best.y + 0.5; c.home = best;
+      if (bd < 1.5) { best.army += c.troops; c.dead = true; continue; }
+    }
+    c.fx = c.tx - c.x; c.fy = c.ty - c.y;
+    marchCorps(world, c, c.tx, c.ty);
+  }
+
+  // 4. Enemy corps that meet start a battle; the winner is fixed now and the damage builds up until the end
+  for (const f of state.fights) {
+    const { a, b } = f;
+    if (a.dead || b.dead || !corpsWar(state, a)) { a.fight = null; b.fight = null; f.over = true; continue; }
+    const p = Math.min(1, (state.year - f.start) / f.dur);
+    a.troops = f.a0 + (f.aEnd - f.a0) * p; b.troops = f.b0 + (f.bEnd - f.b0) * p;
+    if (p < 1) continue;
+    const w = f.winner, l = f.loser;
+    l.dead = true; w.fight = null; l.fight = null; f.over = true;
+    w.troops = Math.max(1, w.troops);
+    if (f.a0 + f.b0 >= 200) logEvent(state, `Battle near ${nearestCityName(state, f.x, f.y)}: ${nations[w.nation].name} defeats ${nations[l.nation].name} (${Math.round(f.a0 + f.b0 - w.troops)} soldiers fall)`);
+    pushEffect(state, f.x, f.y, 'fallen'); pushEffect(state, f.x, f.y, 'boom');
+    scorch(world, state, (Math.floor(f.y) * size + Math.floor(f.x)), 2, 120, 0.15);
+  }
+  state.fights = state.fights.filter(f => !f.over);
+  state.corps = state.corps.filter(c => !c.dead);
+  const live = state.corps;
+  for (let i = 0; i < live.length; i++) {
+    const a = live[i];
+    if (a.fight || a.dead || a.mode === 'home') continue;
+    for (let j = i + 1; j < live.length; j++) {
+      const b = live[j];
+      if (b.fight || b.dead || b.mode === 'home' || a.nation === b.nation || !state.wars.has(pairKey(a.nation, b.nation))) continue;
+      if (Math.hypot(a.x - b.x, a.y - b.y) > CORPS_MEET) continue;
+      const home = (c) => owner[Math.floor(c.y) * size + Math.floor(c.x)] === c.nation ? 1.15 : 1; // a bit stronger on its own land
+      const sa = Math.pow(a.troops * home(a), 1.5), sb = Math.pow(b.troops * home(b), 1.5), aWins = rnd() < sa / (sa + sb);
+      const W = aWins ? a : b, L = aWins ? b : a, wEnd = Math.max(W.troops * 0.2, W.troops - L.troops * 0.7);
+      const f = { a, b, start: state.year, dur: 3 + Math.floor(rnd() * 4), winner: W, loser: L, a0: a.troops, b0: b.troops, aEnd: aWins ? wEnd : 0, bEnd: aWins ? 0 : wEnd, x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+      a.fight = f; b.fight = f; a.fx = b.x - a.x; a.fy = b.y - a.y; b.fx = -a.fx; b.fy = -a.fy;
+      state.fights.push(f);
+      pushEffect(state, f.x, f.y, 'boom');
+      break;
+    }
+  }
+  // two friendly corps with the same goal that stand together become one
+  for (let i = 0; i < live.length; i++) {
+    const a = live[i];
+    if (a.dead || a.fight) continue;
+    for (let j = i + 1; j < live.length; j++) {
+      const b = live[j];
+      if (b.dead || b.fight || a.nation !== b.nation || a.mode !== b.mode || a.enemy !== b.enemy || Math.hypot(a.x - b.x, a.y - b.y) > 3) continue;
+      if (Math.hypot(a.tx - b.tx, a.ty - b.ty) > SECTOR) continue;
+      if (b.troops > a.troops) { a.x = b.x; a.y = b.y; } // the merged corps stands where the bigger one stood (always on land)
+      a.troops += b.troops; b.dead = true;
+    }
+  }
+  state.corps = state.corps.filter(c => !c.dead);
+  state.armies = state.corps; // the renderer draws the corps themselves
+}
+
+function nearestCityName(state, x, y) {
+  let best = null, bd = Infinity;
+  for (const c of state.cities) { const d = Math.hypot(c.x - x, c.y - y); if (d < bd) { bd = d; best = c; } }
+  return best ? best.name : 'the border';
+}
+
+// Border fighting: land changes hands only where a corps stands and no battle is going on. Cities defend with their garrison.
+function fightFront(world, state, a, b, list) {
+  const { owner, size } = state, rnd = Math.random;
+  const held = (t) => (state.holdUntil.get(t) || 0) > state.year; // freshly landed troops cannot be thrown back at once
+  for (const [ia, ib] of list) {
+    if (rnd() > 0.1) continue;
+    const fx = ia % size, fy = (ia / size) | 0, gx = ib % size, gy = (ib / size) | 0;
+    if (state.fights.some(f => Math.hypot(f.x - fx, f.y - fy) < 9)) continue; // the battle there decides first
+    const ca = corpsNear(state, a, fx, fy, 7), cb = corpsNear(state, b, gx, gy, 7);
+    if (ca < CORPS_MIN && cb < CORPS_MIN) continue; // nobody is pushing here
+    const pa = ca + garrisonNear(state, a, fx, fy, 6), pb = cb + garrisonNear(state, b, gx, gy, 6);
+    if (rnd() < pa / (pa + pb)) {
+      if (ca < CORPS_MIN || held(ib)) continue;
+      owner[ib] = a; warFlash(world, state, ib); frontLoss(state, a, b, fx, fy, gx, gy);
+    } else {
+      if (cb < CORPS_MIN || held(ia)) continue;
+      owner[ia] = b; warFlash(world, state, ia); frontLoss(state, b, a, gx, gy, fx, fy);
+    }
+  }
+}
+
+// Taking land costs the attackers a little and wears down the nearest garrison of the defenders
+function frontLoss(state, att, def, ax, ay, dx, dy) {
+  for (const c of state.corps) if (c.nation === att && c.mode !== 'home' && Math.hypot(c.x - ax, c.y - ay) <= 7) c.troops *= 0.995;
+  let best = null, bd = 8;
+  for (const c of state.byNation.get(def) || []) { const d = Math.hypot(c.x - dx, c.y - dy); if (d < bd) { bd = d; best = c; } }
+  if (best) best.army *= 0.99;
+}
