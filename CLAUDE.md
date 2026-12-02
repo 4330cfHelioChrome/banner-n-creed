@@ -78,8 +78,7 @@ with an error in the console (this already happened once with `clamp`). Grep bef
   they stand on after 4-6 years). When a war is over a corps walks home along that field (never across third countries)
   and rejoins the nearest city. `state.fades` is render-only: it lets troops walk into the city gate and fade instead of popping.
 - **Castles** (`castle.js`, `city.castle`): a big (pop >= 70000, size >= 24), rich (city gold >= 2x cost, nation gold >= cost) inland city
-  builds a closed wall loop that follows the city's shape and the terrain (`castleShape`: city footprint dilated, closed, mountains/snow
-  removed, holes filled; `planCastle` gives each piece an orientation `h`/`v`/`c` and `arms`; `drawWallPiece` draws h = front model, v = side model
+  builds a closed wall loop that follows the city's shape and the terrain (`castleShape`: city footprint dilated and closed, every house re-added after the opening step so none is left outside, holes filled; walls may stand on mountains; `planCastle` gives each piece an orientation `h`/`v`/`c` and `arms`; `drawWallPiece` draws h = front model, v = side model
   `drawWallV`, c = both). Fails (30-year cooldown `noCastle`) if the shape is too small/large or near water. **Never near water**: no water within R+2 tiles, no
   `dock`/`rdock`, and a castle city never builds a harbor (`updateCities`). Pieces are `wall` (100 hp), `tower` (180, corners and
   every 6th), `gate` (70, where roads already cross, else 2-4 on opposite sides); they rise 4 per year. Hit points are damaged by
@@ -96,6 +95,7 @@ with an error in the console (this already happened once with `clamp`). Grep bef
   the ground inside the walls changes owner, the garrison is replaced, the city loses people and gold.
   A castle city never builds outside its walls: `castleHolds(c, k)` stops growth at the walls (`cs.full`), and in peace the walls are
   replanned bigger (`planCastle(..., extra)`, `planSize`, 15+ years apart, half price, `noGrow` cooldown if there is no room). Castle cities do not merge.
+- Mines: `pickKind` only places a `mine` building within 3 tiles of a mountain/snow tile (`nearMountain`); desert gold ore in `makeResources` likewise.
 - Troop transfers (`stepTransfers`, every 3rd year, nations not at war): cities with spare soldiers send a corps with `mode: 'transfer'` (`dest`, `tfld`, a
   `homeField` that leads only to the destination) to cities that are short, border cities (foreign soil within 9 tiles) wanting more. It walks over its own land
   only and its soldiers join the destination's `army`. Transfer corps are not front troops, do not fight and are not merged. Troops that walk home or arrive
@@ -134,7 +134,7 @@ sprites NaN, and a NaN `ctx.translate` is silently ignored, so sinking ships wer
 Fishing boats (`drawFishingBoats`, `fishRoutes`) sail along a breadth-first water route up to 9 tiles (lakes 8) from their dock and back; render-only.
 `fluidShips` (render-only, LOD 3+) replaces pairwise bouncing: every ship/escort sprite is an SPH particle (Navier-Stokes: pressure gradient from
 density + viscosity, `FLUID` constants), so crowded fleets flow round each other. `keepFleetsOnWater` (render-only, LOD 3+) pulls ships back toward the leader / their tile until `hullOnWater` is true (middle and both ends of the hull on water), so sprites never overlap the shore.
-Castle towers and gates fly the owner's real flag (`drawBanner` with `nation.canvas`); archers always stand on towers and every third wall piece (pacing in peace, shooting when besieged; LOD 3+).
+Castle towers and gates fly the owner's real flag (`drawBanner` with `nation.canvas`, on a flagpole, not waving); archers always stand on towers and every third wall piece (pacing in peace, shooting when besieged; LOD 3+).
 There are no zoom buttons or LOD indicator: zoom is wheel/pinch only.
 One flag per separate piece of a nation's land (`updateFlagSpots`), however small.
 
