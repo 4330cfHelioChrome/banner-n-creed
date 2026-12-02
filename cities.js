@@ -135,6 +135,69 @@ function nearMountain(world, x, y, r) {
   return false;
 }
 
+// Street plans. Every city gets one overall plan and, inside it, districts of different kinds, like real towns:
+//   G = grid (planned blocks: streets every second tile, the tiles between are plots), O = organic (winding lanes with loops),
+//   R = radial (ring roads round the middle, spokes outward), B = branch (lanes that follow the way the town grew).
+// city.styles[k] is the district of footprint tile k; city.streets is a flat list [a, b, kind, ...] of street pieces between
+// footprint tiles a < b (kind 1 = paved main street, 0 = lane). The whole street graph is connected.
+const PLANS = ['mixed', 'mixed', 'mixed', 'organic', 'organic', 'grid', 'radial', 'linear'];
+function buildStreets(world, city) {
+  const size = world.size, fp = city.footprint, n = fp.length, cx = city.x, cy = city.y, idx = new Map(fp.map((t, k) => [t, k]));
+  if (!city.plan) city.plan = PLANS[hash(city.x * 73856 + city.y * 19349) % PLANS.length];
+  const style = new Array(n), dist = new Array(n);
+  for (let k = 0; k < n; k++) {
+    const x = fp[k] % size, y = (fp[k] / size) | 0, d = Math.hypot(x - cx, y - cy), cell = hash((x >> 2) * 131 + (y >> 2) * 71 + cx * 7 + cy);
+    dist[k] = d;
+    let st = 'B';
+    if (city.plan === 'grid') st = d <= 15 ? 'G' : 'B';
+    else if (city.plan === 'organic') st = d < 2.2 ? 'R' : 'O';
+    else if (city.plan === 'radial') st = d <= 11 ? 'R' : d <= 14 ? 'O' : 'B';
+    else if (city.plan === 'mixed') st = d < 2.5 ? 'R' : d <= 10 ? (cell % 3 === 0 ? 'G' : 'O') : (cell % 2 ? 'O' : 'B');
+    style[k] = st;
+  }
+  const edges = new Map();
+  const add = (a, b, kind) => { if (a === b) return; if (a > b) { const t = a; a = b; b = t; } const key = a * 1024 + b; if (!edges.has(key) || kind > edges.get(key)) edges.set(key, kind); };
+  for (let k = 0; k < n; k++) {
+    const x = fp[k] % size, y = (fp[k] / size) | 0, rx = x - cx, ry = y - cy;
+    if (style[k] === 'G') {
+      const r = idx.get(fp[k] + 1), d = idx.get(fp[k] + size);
+      if (r !== undefined && x + 1 < size && style[r] === 'G' && (ry & 1) === 0) add(k, r, 1);   // east-west streets on every second row
+      if (d !== undefined && style[d] === 'G' && (rx & 1) === 0) add(k, d, 1);                    // north-south streets on every second column
+      if ((rx & 1) && (ry & 1)) { // a plot inside a block: a path to a street
+        for (const j of [fp[k] + 1, fp[k] - 1, fp[k] + size, fp[k] - size]) { const q = idx.get(j); if (q !== undefined) { add(k, q, 0); break; } }
+      }
+    }
+    if (style[k] === 'O') { // winding lanes: extra links between neighbours make loops
+      for (const [dx, dy] of DIRS8) {
+        const q = idx.get(fp[k] + dy * size + dx);
+        if (q === undefined || q < k || style[q] !== 'O') continue;
+        if ((hash(fp[k] * 31 + q * 7) % 100) < (dx && dy ? 14 : 26)) add(k, q, 0);
+      }
+    }
+    if (style[k] === 'R' && k > 0) { // ring roads every three tiles from the middle, joined to the next tile on the same ring
+      const ring = Math.round(dist[k] / 3);
+      if (ring >= 1) for (const [dx, dy] of DIRS8) {
+        const q = idx.get(fp[k] + dy * size + dx);
+        if (q !== undefined && q > k && style[q] === 'R' && Math.round(dist[q] / 3) === ring) add(k, q, 1);
+      }
+    }
+  }
+  // the way each tile grew: lanes (not between two grid tiles, the grid already links them)
+  const par = (k) => { const p = city.parents[k]; return p >= 0 ? idx.get(p) : undefined; };
+  for (let k = 1; k < n; k++) {
+    const p = par(k);
+    if (p === undefined || (style[k] === 'G' && style[p] === 'G')) continue;
+    add(k, p, style[k] === 'R' || k < 8 ? 1 : 0);
+  }
+  // make sure everything is connected
+  const uf = Array.from({ length: n }, (_, i) => i), find = (a) => { while (uf[a] !== a) { uf[a] = uf[uf[a]]; a = uf[a]; } return a; };
+  for (const key of edges.keys()) uf[find((key / 1024) | 0)] = find(key % 1024);
+  for (let k = 1; k < n; k++) { const p = par(k); if (p !== undefined && find(k) !== find(p)) { add(k, p, 0); uf[find(k)] = find(p); } }
+  const flat = [];
+  for (const [key, kind] of edges) flat.push((key / 1024) | 0, key % 1024, kind);
+  city.styles = style; city.streets = flat;
+}
+
 const IND_KIND = { Timber: 'sawmill', Fish: 'fishery', Cattle: 'ranch', Iron: 'mine', Gold: 'mine', Spice: 'plantation', Grain: 'farm', Trade: 'warehouse', Crafts: 'smithy' };
 
 // What kind of building stands on footprint tile k
@@ -144,14 +207,21 @@ function pickKind(world, city, k) {
   if (world.river[t]) return 'bridge';
   if (k === 1) return 'market';
   if (k === 2 && n >= 12) return 'church';
+  if (k === 3 && n >= 20) return 'guildhall';
+  if (k === 4 && n >= 14) return 'well';
   if (k === 5 && n >= 25) return 'tower';
+  if (k === 6 && n >= 30) return 'chapel';
   const ik = IND_KIND[city.industry]; // the main industry shows in the city: sawmills, mines, ranches...
   if (ik && k > 3 && k > n * 0.3 && ((h >> 3) & 3) === 0 && (ik !== 'fishery' || touchesWater(world, x, y)) && (ik !== 'mine' || nearMountain(world, x, y, 3))) return ik;
   if ((city.dock || city.lakeDock) && touchesWater(world, x, y)) return (h & 1) ? 'warehouse' : 'house';
-  if (k > n * 0.78 && n >= 16) return 'farm';
+  const st = (city.styles && city.styles[k]) || 'B', d = Math.hypot(x - city.x, y - city.y), r = (h >>> 5) & 15;
+  if (k > n * 0.78 && n >= 16) return ['farm', 'farm', 'barn', 'granary', 'orchard', 'stable'][r % 6]; // the edge of town: farms and outbuildings
   if ((h & 15) === 3 && n >= 20) return 'longhouse';
   if ((h & 31) === 7 && n >= 30) return 'windmill';
-  return 'house';
+  if (d < 4.5) return r < 6 ? 'townhouse' : r < 8 ? 'tavern' : r < 10 ? 'bakery' : 'house';           // around the market: tall town houses and shops
+  if (st === 'G') return r < 7 ? 'townhouse' : r < 9 ? 'bakery' : r < 10 ? 'tavern' : 'house';       // planned blocks: rows of town houses
+  if (st === 'O') return r < 2 ? 'tavern' : r < 4 ? 'bakery' : r < 5 ? 'stable' : r < 7 ? 'townhouse' : 'house'; // the old, winding quarters
+  return r < 2 ? 'stable' : r < 3 ? 'granary' : r < 4 ? 'orchard' : r < 5 ? 'barn' : 'house';
 }
 
 // Water tiles near the dock where ships can be moored
@@ -203,6 +273,7 @@ function addCity(world, state, x, y, level) {
   };
   city.army = city.pop * 0.02;
   city.resCount = countResources(world, x, y);
+  buildStreets(world, city); // the street plan comes first: it decides which buildings stand where
   city.lakeDock = city.dock ? null : findLakeDock(world, x, y); // a lake harbor: fishing boats only
   city.lakeBerths = findBerths(world, city.lakeDock);
   city.industry = industryOf(city.resCount, !!city.dock, !!city.lakeDock);
@@ -321,6 +392,7 @@ function mergeCityPair(world, state, a, b) {
   keep.industry = industryOf(keep.resCount, !!keep.dock, !!keep.lakeDock);
   for (const [t, y] of gone.ruins) keep.ruins.set(t, y);
   keep.damage = Math.max(keep.damage || 0, gone.damage || 0);
+  buildStreets(world, keep);
   keep.kinds = keep.footprint.map((t, k) => pickKind(world, keep, k));
   state.cities.splice(state.cities.indexOf(gone), 1);
   for (const sh of state.ships) if (sh.city === gone) sh.city = keep;
