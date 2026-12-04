@@ -74,17 +74,17 @@ LOD 1 and 2 use one cached picture of the whole map that is rebuilt once per sim
 | file | what it holds |
 |---|---|
 | `index.html` | page, controls, styles, footer, script tags (their order matters) |
-| `map.js` | seeded noise, map generation, rivers, resources, helpers |
-| `nations.js` | nation creation, flags, stats, land expansion |
-| `events.js` | diplomacy and war year, revolts, mergers, price level |
-| `cities.js` | city creation, growth, buildings, harbors, merging |
-| `economy.js` | goods, prices, roads, caravans, river trade |
-| `ships.js` | ships, naval battles, colonies, invasions, the yearly city and ship step |
-| `war.js` | war visuals, frontier damage, forest fires and regrowth |
-| `corps.js` | field armies: troops sent from cities, marching, battles, border changes |
-| `castle.js` | castles: walls, towers, gates, wall damage and repair, sieges |
-| `render.js` | all drawing (4 levels of detail), terrain cache, sprites, labels |
-| `main.js` | setup, input (mouse and touch), event loop, side panels |
+| `js/map.js` | seeded noise, map generation, rivers, resources, helpers |
+| `js/nations.js` | nation creation, flags, stats, land expansion |
+| `js/events.js` | diplomacy and war year, revolts, mergers, price level |
+| `js/cities.js` | city creation, growth, buildings, harbors, merging |
+| `js/economy.js` | goods, prices, roads, caravans, river trade |
+| `js/ships.js` | ships, naval battles, colonies, invasions, the yearly city and ship step |
+| `js/war.js` | war visuals, frontier damage, forest fires and regrowth |
+| `js/corps.js` | field armies: troops sent from cities, marching, battles, border changes |
+| `js/castle.js` | castles: walls, towers, gates, wall damage and repair, sieges |
+| `js/render.js` | all drawing (4 levels of detail), terrain cache, sprites, labels |
+| `js/main.js` | setup, input (mouse and touch), event loop, side panels |
 | `images/` | favicon, Apple touch icon and logo |
 | `CLAUDE.md` | notes for working on the code: data model, rules, tuning knobs, how to test |
 
@@ -96,7 +96,7 @@ The simulation files never touch the page, so they run in Node:
 ```js
 const fs = require('fs');
 const src = ['map.js','nations.js','events.js','cities.js','economy.js','ships.js','war.js','corps.js','castle.js']
-  .map(f => fs.readFileSync(f, 'utf8')).join('\n');
+  .map(f => fs.readFileSync('js/' + f, 'utf8')).join('\n');
 eval(src + `
   const w = generateMap(256, 12345), s = createNations(w); updateFlagSpots(s);
   for (let i = 0; i < 1500; i++) { stepNations(w, s); stepEvents(w, s); stepCities(w, s); }
