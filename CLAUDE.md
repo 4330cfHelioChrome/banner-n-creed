@@ -75,7 +75,7 @@ with an error in the console (this already happened once with `clamp`). Grep bef
 - **Battle lines** (`formLine`, `pressLine` in `corps.js`): the corps sent to one front sector spread out in a row along the border (`LINE_GAP` 3-5 tiles apart,
   sorted along the border so they never cross), facing the enemy, instead of crowding on one point. `frontSectors` gives each sector a border direction (`nx, ny`) and a
   length (`span`); `s.lg` = log2 of own/enemy strength near the sector (-1..1) sets how far behind the border the row stands (stronger side forward, even over the border;
-  weaker side back). Rows are in contact (`CORPS_MEET` 3.4), pairs fight timed battles, and when a battle ends the winner takes 2-10 border tiles within 6 tiles of it
+  weaker side back). Every sector gets a row (a winding border falls back to the first edge's direction). Any two free enemy corps within `CORPS_MEET` (7 tiles) fight a timed battle, nearest pairs first; they close up to `FIGHT_GAP` (2.6) and their soldiers wear down steadily over the 4-8 years of the battle, and when a battle ends the winner takes 2-10 border tiles within 6 tiles of it
   (`pressLine`), so the front is pushed back and forth. Peacetime transfer corps (`mode: 'transfer'`) never form a line.
 - Corps and the land: `groundAt` gives march speed and yearly death rate by terrain (plain 1.0/0%, forest 0.7/0.4-1.6%, desert
   0.65/3%, mountain 0.4/2.5%, snow 0.3/6%, rivers x0.8). Supply/stranded hunger losses count only `PLAIN_HUNGER` (20%) on plains and beaches, so armies crossing open flat land hardly die. `homeField` (a BFS from a nation's cities over its own, free, allied
@@ -155,7 +155,7 @@ One flag per separate piece of a nation's land (`updateFlagSpots`), however smal
 ## Tuning knobs (search for these)
 - `events.js`: `MAX_NATIONS`, `BASE_GOLD`, revolt formula (`sizeF`, `0.0003`), war cost (`warCost`), land-deal chance `0.0012`.
 - `economy.js`: `TAX` (0.35), demand/price formulas, caravan speed.
-- `ships.js`: `BUILD_COST`, `MAX_SHIPS` (160, whole world), `warShipLimit` (war ships per nation, 1-8, from ports, land and people on a square-root curve; +50% in war; a fleet far over its limit is slowly decommissioned), `TROOPS`, speeds, battle length.
+- `ships.js`: `BUILD_COST`, `MAX_SHIPS` (320, whole world), `warShipLimit` (war ships per nation: 1 + ports/2 + tiles/350 + people/1.5M, at most 60, so a 10000-tile nation keeps about 30-40; +50% in war; builds faster the further under its limit; a fleet far over its limit is decommissioned), `TROOPS`, speeds, battle length.
 - `cities.js`: city spacing (12/20 tiles), growth `K = room * 2500`, `room = 4 + suit * 0.8`.
 - `castle.js`: `CASTLE_COST`, `CASTLE_MIN_POP`, `CASTLE_MIN_SIZE`, `SEG_HP`, `CASTLE_BUILD_STEP`, siege damage in `stepSiege`.
 - `corps.js`: `MARCH_SPEED`, `GROUND_DEATH`, `FOREIGN_STEPS`, `CORPS_MIN`, `SECTOR`, `CORPS_REACH`, commit share `0.6`, flip chance `0.1`, battle length and `^1.5` strength.
