@@ -1303,17 +1303,27 @@ function drawArmies(lod, now) {
     if (lod === 2) {
       const d = Math.max(3, Math.min(s * 1.4, s * 0.5 + Math.sqrt(a.troops) * s * 0.012));
       if (fighting) { ctx.fillStyle = (now / 200) % 1 < 0.5 ? '#ff9a2a' : '#fff2b0'; ctx.fillRect(cx0 - d / 2 - 3, cy0 - d / 2 - 3, d + 6, d + 6); }
-      ctx.fillStyle = '#111'; ctx.fillRect(cx0 - d / 2 - 1, cy0 - d / 2 - 1, d + 2, d + 2);
-      ctx.fillStyle = col; ctx.fillRect(cx0 - d / 2, cy0 - d / 2, d, d);
+      const wide = a.front && a.mode === 'march' && !a.sortie && a.nx !== undefined ? Math.max(d, a.front * s) : d; // in a battle line: stretched along the border
+      if (wide > d) {
+        ctx.save(); ctx.translate(cx0, cy0); ctx.rotate(Math.atan2(a.nx, -a.ny));
+        ctx.fillStyle = '#111'; ctx.fillRect(-wide / 2 - 1, -d / 2 - 1, wide + 2, d + 2);
+        ctx.fillStyle = col; ctx.fillRect(-wide / 2, -d / 2, wide, d);
+        ctx.restore();
+      } else {
+        ctx.fillStyle = '#111'; ctx.fillRect(cx0 - d / 2 - 1, cy0 - d / 2 - 1, d + 2, d + 2);
+        ctx.fillStyle = col; ctx.fillRect(cx0 - d / 2, cy0 - d / 2, d, d);
+      }
       ctx.globalAlpha = 1;
       continue;
     }
     const len = Math.hypot(a.fx, a.fy) || 1, fx = a.fx / len, fy = a.fy / len, nx = -fy, ny = fx;
-    const fine = lod === 4, count = clamp(Math.round(3 + Math.sqrt(a.troops) * (fine ? 0.5 : 0.3)), 3, fine ? 28 : 16), cols = Math.ceil(Math.sqrt(count * 1.6));
+    const fine = lod === 4, count = clamp(Math.round(3 + Math.sqrt(a.troops) * (fine ? 0.5 : 0.3)), 3, fine ? 28 : 16);
+    const front = a.front && a.mode === 'march' && !a.sortie && a.nx !== undefined ? a.front : 0; // in a battle line the soldiers stand in one or two long rows along the border
+    const cols = front ? Math.ceil(count / (count > 10 ? 2 : 1)) : Math.ceil(Math.sqrt(count * 1.6));
     const h0 = hash(a.id * 977 + a.nation);
     for (let k2 = 0; k2 < count; k2++) {
       const hh = hash(h0 + k2), row = Math.floor(k2 / cols), col2 = k2 % cols, inRow = Math.min(cols, count - row * cols);
-      const lat = (col2 - (inRow - 1) / 2) * 0.2 + ((hh & 7) - 3.5) * 0.01, depth = -row * 0.2 + ((hh >> 3 & 7) - 3.5) * 0.01;
+      const lat = (col2 - (inRow - 1) / 2) * (front ? Math.max(0.2, front / Math.max(1, cols - 1)) : 0.2) + ((hh & 7) - 3.5) * 0.01, depth = -row * 0.2 + ((hh >> 3 & 7) - 3.5) * 0.01;
       const lunge = fighting ? Math.max(0, Math.sin(now / 170 + hh)) * 0.12 : 0, bob = fighting ? 0 : Math.abs(Math.sin(now / 220 + hh)) * 0.025;
       const x = cx0 + (nx * lat + fx * (depth + lunge + (fighting ? 0.25 : 0))) * s, y = cy0 + (ny * lat + fy * (depth + lunge + (fighting ? 0.25 : 0)) - bob) * s;
       drawSoldier(x, y, s, col, fx, fy, fine, k2 === 0, now, hh);
