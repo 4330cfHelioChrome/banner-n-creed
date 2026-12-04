@@ -204,6 +204,25 @@ function homeTrip(world, s) {
 // An enemy coast tile that this ship can reach by sea (not right next to the enemy capital)
 function findLandingSite(world, state, from, enemy, near) { // near: a beachhead to reinforce (the landing is sought within 9 tiles of it first)
   const { owner, size, nations } = state, rnd = Math.random, cap = nations[enemy].capital, comp0 = world.waterComp[from.y * size + from.x];
+  // First choice: a shore next to an enemy city (a city gives the army a safe base and supplies), the nearest cities first, never the capital
+  if (!near) {
+    const targets = state.cities.filter(c => owner[c.y * size + c.x] === enemy && !c.capital && Math.hypot(c.x - cap.x, c.y - cap.y) >= 8)
+      .map(c => ({ c, d: Math.hypot(c.x - from.x, c.y - from.y) * (0.6 + rnd() * 0.8) })).sort((p, q) => p.d - q.d).slice(0, 6);
+    for (const { c } of targets) {
+      let best = -1, bd = Infinity, wx = -1, wy = -1;
+      for (let dy = -4; dy <= 4; dy++) for (let dx = -4; dx <= 4; dx++) {
+        const x = c.x + dx, y = c.y + dy, i = y * size + x, d = dx * dx + dy * dy;
+        if (x < 0 || y < 0 || x >= size || y >= size || d >= bd || owner[i] !== enemy || world.river[i]) continue;
+        for (const [ax, ay] of DIRS) {
+          const nx = x + ax, ny = y + ay;
+          if (nx >= 0 && ny >= 0 && nx < size && ny < size && isWater(world, nx, ny) && world.waterComp[ny * size + nx] === comp0) { best = i; bd = d; wx = nx; wy = ny; break; }
+        }
+      }
+      if (best < 0) continue;
+      const path = seaPath(world, from, { x: wx, y: wy });
+      if (path && path.length < 220) return { path, target: best, city: c };
+    }
+  }
   for (let t = 0; t < 300; t++) {
     let i = Math.floor(rnd() * size * size);
     if (near && t < 200) { const nx = Math.round(near.x + (rnd() - 0.5) * 18), ny = Math.round(near.y + (rnd() - 0.5) * 18); if (nx < 0 || ny < 0 || nx >= size || ny >= size) continue; i = ny * size + nx; }
