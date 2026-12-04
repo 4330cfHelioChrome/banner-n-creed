@@ -1026,7 +1026,9 @@ function drawEngines(a, cx0, cy0, fx, fy, s, now, fine) {
 
 // ---------- ships ----------
 // type: cog / caravel / sloop (merchants), galleon / longship / sloop (war ships)
+const SHIP_SCALE = 0.85; // all ship sprites are drawn at this share of their tile-based size
 function shipSprite(type, cx, y, w, col, fine, now, seed, moving) {
+  w *= SHIP_SCALE;
   const hh = w * (type === 'longship' ? 0.2 : 0.3), hw = type === 'longship' ? w * 1.35 : w;
   y += fine ? Math.sin(now / 400 + seed) * w * 0.02 : 0;
   if (moving) { ctx.fillStyle = 'rgba(255,255,255,0.45)'; ctx.fillRect(cx - hw * 0.65, y + hh, hw * 1.3, Math.max(1, w * 0.05)); } // wake

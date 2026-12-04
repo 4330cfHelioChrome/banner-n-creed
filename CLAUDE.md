@@ -58,6 +58,7 @@ with an error in the console (this already happened once with `clamp`). Grep bef
 - **Decoration must never change outcomes.** Fleets of escorts, soldiers, explosions, people, fishing boats, trees, wrecks
   and so on are drawn from simulation results only. The only gameplay effects in `war.js` are frontier town damage.
   Render code may keep its own state (`sh.vx`, `sh.mates`), but must not feed it back into the simulation.
+- Ships are drawn at `SHIP_SCALE` (0.85) of their tile-based size (`shipSprite`). An invasion ship whose war ends on the way drops its `invasion` and sails home with its soldiers (`stepShips`).
 - Ships: never faster than one tile per year (speeds 0.8 war / 0.6 merchant / 0.5 river, via `acc`), never on a tile
   another ship holds (`occ` map in `stepShips`), never teleport; home-port changes follow a real `seaPath`.
   A war ship loads soldiers from its home city (`TROOPS`), they drown if it sinks. Naval battles are timed
