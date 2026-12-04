@@ -147,7 +147,7 @@ function mergeNations(state, a, b, forceBig) {
     if (c.nation === small.id) { c.nation = big.id; c.ref = big; if (c.enemy === big.id) c.enemy = -1; c.route = null; c.hroute = null; }
     else if (c.enemy === small.id) c.enemy = big.id; // (the slot of the fallen nation is reused later)
   }
-  for (const L of state.landings || []) if (L.nation === small.id) L.nation = big.id;
+  for (const L of state.landings || []) { if (L.nation === small.id) L.nation = big.id; if (L.enemy === small.id) L.enemy = big.id; if (L.nation === big.id) L.ref = big; if (L.enemy === L.nation) L.enemy = -1; }
   for (const c of state.cities) if (c.castle && c.castle.siege && c.castle.siege.att === small.id) c.castle.siege.att = big.id;
   small.tiles = 0; small.dead = true;
   dropRelations(state, small.id);
@@ -290,12 +290,6 @@ function stepEvents(world, state) {
   const { edges, any } = scanBorders(state);
   indexCities(state);
   assignCapitals(state);
-  state.landings = state.landings.filter(L => { // landed armies fade away when their beachhead is gone
-    L.troops *= 0.985;
-    if (state.year - L.born > 40 || L.troops < 5) return false;
-    for (let dy = -3; dy <= 3; dy++) for (let dx = -3; dx <= 3; dx++) { const x = L.x + dx, y = L.y + dy; if (x >= 0 && y >= 0 && x < size && y < size && owner[y * size + x] === L.nation) return true; }
-    return false;
-  });
 
   // Fallen nations (capitals move automatically when a capital city is lost)
   for (const n of nations) {

@@ -109,7 +109,7 @@ function reinforceBattle(world, state, ports, bt) {
   for (const n of [...sides]) for (const al of alliesOf(state, n)) sides.add(al);
   const moved = new Map();
   for (const s of state.ships) {
-    if (s.kind !== 'war' || s.battle || s.dead || s.path || s.mission || s.invasion || !sides.has(s.nation)) continue;
+    if (s.kind !== 'war' || s.battle || s.dead || s.path || s.mission || s.invasion || s.transfer || !sides.has(s.nation)) continue;
     if (world.waterComp[s.y * size + s.x] !== comp || rnd() > 0.35 || state.year - (s.movedYear ?? -99) < 25 || (moved.get(s.nation) || 0) >= 3) continue;
     const opts = (ports.get(s.nation) || []).filter(c => world.waterComp[c.dock.y * size + c.dock.x] === comp);
     let best = null, bd = Infinity;
@@ -253,6 +253,45 @@ function settle(world, state, s) {
 
 // The soldiers go ashore. Their number decides how much land the beachhead covers and how hard they fight
 // there (they stay on the map as a landed army); the ship is empty afterwards and sails home.
+// Peacetime sea transfers: a nation whose land is split in parts without a way over land moves soldiers by ship from a port with
+// spare soldiers to a port that is short (same rhythm as the land transfers). The ship carries what it loaded in port (up to its capacity).
+function stepSeaTransfers(world, state, ports) {
+  if (state.year % TRANSFER_EVERY !== 8) return;
+  const { nations, size } = state;
+  for (const n of nations) {
+    if (!n.tiles || atWar(state, n.id)) continue;
+    const list = state.byNation.get(n.id) || [], docks = (ports.get(n.id) || []).filter(c => !c.barracks);
+    if (docks.length < 2 || list.length < 2 || state.ships.filter(s => s.nation === n.id && s.transfer).length >= 3) continue;
+    const info = transferInfo(state, n, list).filter(i => i.c.dock && docks.includes(i.c));
+    const sources = info.filter(i => i.spare >= 60 && !castleBesieged(state, i.c)).sort((a, b) => b.spare - a.spare);
+    const sinks = info.filter(i => i.need >= 60).sort((a, b) => b.need - a.need);
+    let made = 0;
+    for (const src of sources) {
+      if (made >= 2) break;
+      const ship = state.ships.find(s => s.nation === n.id && s.kind === 'war' && s.city === src.c && !s.path && !s.mission && !s.invasion && !s.transfer && !s.battle && !s.retiring && !s.dead && (s.troops || 0) >= 40 && Math.hypot(s.x - src.c.x, s.y - src.c.y) <= 3);
+      if (!ship) continue;
+      const comp = world.waterComp[src.c.dock.y * size + src.c.dock.x];
+      for (const k of sinks) {
+        if (k.c === src.c || k.need < 60 || world.waterComp[k.c.dock.y * size + k.c.dock.x] !== comp) continue;
+        const fld = homeField(world, state, n.id, k.c), si = src.c.y * size + src.c.x;
+        if (fld.dist[si] >= 0 && fld.foreign[si] === 0) continue; // a way over land exists: the land transfers do it
+        const path = seaPath(world, { x: ship.x, y: ship.y }, k.c.dock);
+        if (!path || path.length < 2 || path.length > 220) continue;
+        ship.transfer = { city: k.c }; ship.path = path; ship.i = 0; ship.wait = 0; src.c.sentYear = state.year;
+        k.need -= ship.troops; made++;
+        break;
+      }
+    }
+  }
+}
+
+function arriveTransfer(world, state, s) {
+  const dest = s.transfer.city;
+  s.transfer = null;
+  if (dest && state.cities.includes(dest) && state.owner[dest.y * state.size + dest.x] === s.nation && !dest.barracks) { dest.army += s.troops || 0; s.troops = 0; }
+  homeTrip(world, s);
+}
+
 function landArmy(world, state, s) {
   const { owner, size, nations } = state, rnd = Math.random;
   const n = nations[s.nation], enemy = s.invasion.enemy;
@@ -295,8 +334,8 @@ function landArmy(world, state, s) {
     }
   }
   const beach = state.landings.find(L => L.nation === n.id && Math.hypot(L.x - sx, L.y - sy) < 9); // reinforcements join the army already ashore
-  if (beach) { beach.troops += troops; beach.born = state.year; beach.x = Math.round((beach.x + sx) / 2); beach.y = Math.round((beach.y + sy) / 2); }
-  else state.landings.push({ nation: n.id, x: sx, y: sy, troops, born: state.year });
+  if (beach) { beach.troops += troops; beach.born = state.year; beach.enemy = enemy; beach.x = Math.round((beach.x + sx) / 2); beach.y = Math.round((beach.y + sy) / 2); }
+  else state.landings.push(makeBarracks(state, n.id, sx, sy, enemy, troops));
   s.troops = 0;
   for (let k = 0; k < 3; k++) pushEffect(state, sx + 0.5 + (k - 1) * 0.7, sy + 0.5 + (k % 2) * 0.4, 'boom');
   logEvent(state, `${n.name} lands ${Math.round(troops)} soldiers on the shores of ${nations[enemy].name} (${count} tiles taken)`);
@@ -320,7 +359,7 @@ function relocateShips(world, state, ports) {
     if (!path) { s.dead = true; lost.set(s.nation, (lost.get(s.nation) || 0) + 1); continue; }
     if (s.kind === 'war') { load.set(best, (load.get(best) || 0) + 1); if (s.city) load.set(s.city, Math.max(0, (load.get(s.city) || 1) - 1)); }
     s.city = best; s.home = best.dock;
-    if (s.mission || s.invasion) continue; // an expedition finishes its job first, then returns to the new home
+    if (s.mission || s.invasion || s.transfer) continue; // an expedition finishes its job first, then returns to the new home
     if (s.kind === 'trade') {
       s.from = best;
       const route = seaPath(world, { x: s.x, y: s.y }, s.to.dock);
@@ -369,7 +408,7 @@ function stepShips(world, state) {
   }
   // Old war ships (the more battles they have seen, the sooner) head for their home port to be retired; expeditions finish first
   for (const s of ships) {
-    if (s.kind !== 'war' || s.retiring || s.dead || s.mission || s.invasion || s.battle || state.year - (s.born ?? state.year) < shipLife(s)) continue;
+    if (s.kind !== 'war' || s.retiring || s.dead || s.mission || s.invasion || s.transfer || s.battle || state.year - (s.born ?? state.year) < shipLife(s)) continue;
     startRetiring(world, s);
   }
   const occ = new Map(); // which ship is on which tile: ships never sail through each other
@@ -454,7 +493,7 @@ function stepShips(world, state) {
         const rate = sea ? 0.7 : beach ? 0.45 : 0.03;
         const mine = ships.filter(s => s.nation === x && s.kind === 'war' && !s.dead && !s.retiring);
         const onTrip = mine.filter(s => s.invasion).length, cap = Math.max(1, Math.floor(mine.length * 0.6));
-        const idle = mine.filter(s => !s.path && !s.mission && !s.invasion && !s.battle && s.troops >= 60);
+        const idle = mine.filter(s => !s.path && !s.mission && !s.invasion && !s.transfer && !s.battle && s.troops >= 60);
         const limit = sea || beach ? Math.min(cap, 8) : 1;
         let launched = 0;
         while (idle.length && onTrip + launched < limit && launched < 3 && rnd() < rate) {
@@ -467,6 +506,8 @@ function stepShips(world, state) {
       }
     }
   }
+
+  stepSeaTransfers(world, state, ports);
 
   // Movement. A ship collects its speed every year and moves one tile when it has enough, so speed is constant
   // and never above one tile a year. It waits if the next tile is taken (after a long wait a convoy squeezes past).
@@ -491,7 +532,7 @@ function stepShips(world, state) {
           // Never share a tile with another ship. After a very long jam a merchant gives up its trip and a plain
           // returning war ship stops where it is; everything else keeps waiting.
           if (s.wait >= 60 && s.kind === 'trade') s.dead = true;
-          else if (s.wait >= 60 && !s.mission && !s.invasion) { s.path = null; s.wait = 0; }
+          else if (s.wait >= 60 && !s.mission && !s.invasion && !s.transfer) { s.path = null; s.wait = 0; }
           continue;
         }
         occ.delete(s.y * size + s.x); occ.set(j, s);
@@ -501,6 +542,7 @@ function stepShips(world, state) {
         if (s.kind === 'trade') arrive(world, state, s);
         else if (s.mission) settle(world, state, s);
         else if (s.invasion) landArmy(world, state, s);
+        else if (s.transfer) arriveTransfer(world, state, s);
         else if (s.retiring) retireShip(state, s);
         else { s.path = null; reload(state, s); } // back in port (also after changing the home port)
       }

@@ -34,13 +34,13 @@ function groundAt(world, x, y) {
 // and land of its allies and lords/colonies. Foreign land is only entered for a few steps (up to 8), so an army never
 // "walks home" across another country. dist = -1 means no way home. foreign = steps spent on foreign land (0 = at home).
 const FOREIGN_STEPS = 8;
-function homeField(world, state, id, only) { // only: a field that leads to just this one city (for troop transfers)
+function homeField(world, state, id, only, noBarracks) { // only: a field that leads to just this one city (for troop transfers); noBarracks: real cities only
   const { size, owner } = state, N = size * size, dist = new Int16Array(N).fill(-1), foreign = new Uint8Array(N).fill(255);
   const friend = new Set([id, ...alliesOf(state, id)]);
   for (const [v, o] of state.vassals) { if (v === id) friend.add(o.lord); if (o.lord === id) friend.add(v); }
   const cityAt = new Map(), queue = new Int32Array(N), rim = [];
   let qh = 0, qt = 0;
-  for (const c of only ? [only] : state.byNation.get(id) || []) { const t = c.y * size + c.x; cityAt.set(t, c); dist[t] = 0; foreign[t] = 0; queue[qt++] = t; }
+  for (const c of only ? [only] : (state.byNation.get(id) || []).filter(q => !noBarracks || !q.barracks)) { const t = c.y * size + c.x; cityAt.set(t, c); dist[t] = 0; foreign[t] = 0; queue[qt++] = t; }
   const land = (x, y) => !isWater(world, x, y);
   while (qh < qt) { // own, free and friendly land first
     const i = queue[qh++], x = i % size, y = (i / size) | 0;
@@ -145,14 +145,13 @@ function corpsNear(state, id, x, y, r) {
   return sum;
 }
 
-// Garrisons: city armies near a point (own at 0.6, allies and colonies of the nation at 0.3), plus landed armies
+// Garrisons: city armies near a point (own at 0.6, allies and colonies of the nation at 0.3); beachhead camps count as small cities
 function garrisonNear(state, id, x, y, r) {
   let sum = 0;
   const add = (nid, w) => { for (const c of state.byNation.get(nid) || []) if (Math.hypot(c.x - x, c.y - y) <= r) sum += c.army * w * cityDefense(c); };
   add(id, 0.6);
   for (const a of alliesOf(state, id)) add(a, 0.3);
   for (const [v, o] of state.vassals) if (o.lord === id) add(v, 0.3);
-  for (const L of state.landings) if (L.nation === id && Math.hypot(L.x - x, L.y - y) < 18) sum += L.troops * 1.5;
   return sum;
 }
 
@@ -353,6 +352,87 @@ function stepCamps(world, state) {
   }
 }
 
+// How many soldiers each city of a nation has to spare or lacks (peacetime): a border city wants more than an inland one
+function transferInfo(state, n, list) {
+  const { owner, size } = state, friend = new Set([n.id, ...alliesOf(state, n.id)]);
+  return list.map(c => {
+    let exposed = false; // foreign soil within 9 tiles
+    for (let dy = -9; dy <= 9 && !exposed; dy += 3) for (let dx = -9; dx <= 9; dx += 3) {
+      const x = c.x + dx, y = c.y + dy;
+      if (x < 0 || y < 0 || x >= size || y >= size) continue;
+      const o = owner[y * size + x];
+      if (o >= 0 && !friend.has(o)) { exposed = true; break; }
+    }
+    const target = c.pop * 0.02 * (c.capital ? 1.5 : 1) * (1 - 0.7 * (c.damage || 0)), want = target * (exposed ? 1.4 : 0.85);
+    return { c, spare: c.army - want * 1.1, need: want * 0.85 - c.army };
+  });
+}
+
+// ----- Beachhead camps (barracks) -----
+// An army that lands from the sea builds a camp where it goes ashore (state.landings holds the camps). While its war goes on, the camp
+// works as a temporary city: it holds the landed soldiers (`army`), sends them out as real corps to the front sectors, takes them back
+// when they walk home, and is a goal for supply ships (more soldiers land at it). It stops being a city when the war with its enemy is over,
+// when the army is pushed off the land completely, or when its land meets the nation's other territory (a way over friendly land to
+// a real city): then its soldiers walk home as a corps, or just disband when there is no way home.
+function makeBarracks(state, nation, x, y, enemy, troops) {
+  const n = state.nations[nation];
+  return { barracks: true, nation, ref: n, enemy, x, y, troops, born: state.year, name: n.name + ' camp', damage: 0, capital: false, pop: 0,
+    get army() { return this.troops; }, set army(v) { this.troops = v; } };
+}
+
+function stepBarracks(world, state) {
+  const { owner, size, nations } = state, real = new Map();
+  state.landings = state.landings.filter(b => {
+    const n = nations[b.nation];
+    if (!b.barracks || n !== b.ref || !n.tiles) return false;
+    // the camp sits on its own land: if that tile was lost it moves to the nearest own tile, and with no own land near it the army is gone
+    if (owner[b.y * size + b.x] !== b.nation) {
+      let best = null, bd = Infinity;
+      for (let dy = -3; dy <= 3; dy++) for (let dx = -3; dx <= 3; dx++) {
+        const x = b.x + dx, y = b.y + dy;
+        if (x < 0 || y < 0 || x >= size || y >= size || owner[y * size + x] !== b.nation) continue;
+        const d = dx * dx + dy * dy;
+        if (d < bd) { bd = d; best = [x, y]; }
+      }
+      if (!best) { logEvent(state, `The beachhead of ${n.name} is overrun`); return false; }
+      b.x = best[0]; b.y = best[1];
+    }
+    if (!state.wars.has(pairKey(b.nation, b.enemy))) { // the war is over: the camp closes and the soldiers go home
+      closeBarracks(world, state, b, real, 'the war is over');
+      return false;
+    }
+    b.troops *= 0.995;
+    if (b.troops < 5) return false;
+    if (state.year % 3 === 0 && (b.checked ?? -9) !== state.year) { // its land has met the nation's other territory
+      b.checked = state.year;
+      if (barracksConnected(world, state, b, real)) { closeBarracks(world, state, b, real, 'its land joins the main territory'); return false; }
+    }
+    return true;
+  });
+}
+
+function realField(world, state, id, real) { let f = real.get(id); if (!f) { f = homeField(world, state, id, null, true); real.set(id, f); } return f; }
+function barracksConnected(world, state, b, real) {
+  const f = realField(world, state, b.nation, real), i = b.y * state.size + b.x;
+  return f.dist[i] >= 0 && f.foreign[i] === 0;
+}
+
+// The camp closes: its soldiers walk to the nearest real city when there is a way, else they disband on the spot
+function closeBarracks(world, state, b, real, why) {
+  const n = state.nations[b.nation];
+  if (b.troops >= 20 && barracksConnected(world, state, b, real)) {
+    let near = null, nd = Infinity;
+    for (const c of state.cities) if (state.owner[c.y * state.size + c.x] === b.nation) { const d = Math.hypot(c.x - b.x, c.y - b.y); if (d < nd) { nd = d; near = c; } }
+    if (near) {
+      const k = sendCorps(state, b, -1, { x: near.x + 0.5, y: near.y + 0.5 }, b.troops);
+      k.mode = 'home'; k.home = near;
+      return;
+    }
+  }
+  addFade(state, { x: b.x + 0.5, y: b.y + 0.5, nation: b.nation, troops: b.troops, id: -b.born }, b.x + 0.5, b.y + 0.5, 3000);
+  if (b.troops >= 60) logEvent(state, `The beachhead camp of ${n.name} closes (${why}) and its soldiers disband`);
+}
+
 // Peacetime troop movements: a nation not at war moves soldiers from cities that have more than they need (for instance
 // after a returning army) to cities that are short, and prefers its border cities. The corps walks over its own land
 // and its soldiers join the garrison of the city it reaches.
@@ -361,20 +441,9 @@ function stepTransfers(world, state) {
   const { owner, size, nations } = state;
   for (const n of nations) {
     if (!n.tiles || atWar(state, n.id)) continue;
-    const list = state.byNation.get(n.id) || [];
+    const list = (state.byNation.get(n.id) || []).filter(c => !c.barracks);
     if (list.length < 2 || state.corps.filter(k => k.nation === n.id && k.mode === 'transfer').length >= 4) continue;
-    const friend = new Set([n.id, ...alliesOf(state, n.id)]);
-    const info = list.map(c => {
-      let exposed = false; // foreign soil within 9 tiles
-      for (let dy = -9; dy <= 9 && !exposed; dy += 3) for (let dx = -9; dx <= 9; dx += 3) {
-        const x = c.x + dx, y = c.y + dy;
-        if (x < 0 || y < 0 || x >= size || y >= size) continue;
-        const o = owner[y * size + x];
-        if (o >= 0 && !friend.has(o)) { exposed = true; break; }
-      }
-      const target = c.pop * 0.02 * (c.capital ? 1.5 : 1) * (1 - 0.7 * (c.damage || 0)), want = target * (exposed ? 1.4 : 0.85);
-      return { c, spare: c.army - want * 1.1, need: want * 0.85 - c.army };
-    });
+    const info = transferInfo(state, n, list);
     const sources = info.filter(i => i.spare >= CORPS_MIN * 1.2 && state.year - (i.c.sentYear ?? -9) >= 3 && !castleBesieged(state, i.c)).sort((a, b) => b.spare - a.spare);
     const sinks = info.filter(i => i.need >= CORPS_MIN).sort((a, b) => b.need - a.need);
     let made = 0;
@@ -456,6 +525,10 @@ function stepCorps(world, state, edges) {
   // 1. Remove corps of fallen nations (slots are reused, so compare the nation object itself)
   for (const c of corps) if (nations[c.nation] !== c.ref || c.ref.tiles === 0) c.dead = true;
   state.corps = state.corps.filter(c => !c.dead);
+
+  // Beachhead camps work as temporary cities for the rest of this function (they are taken out of state.byNation again at its end)
+  stepBarracks(world, state);
+  for (const b of state.landings) { let l = state.byNation.get(b.nation); if (!l) { l = []; state.byNation.set(b.nation, l); } l.push(b); }
 
   const fields = new Map();
   const fieldOf = (id) => { let f = fields.get(id); if (!f) { f = homeField(world, state, id); fields.set(id, f); } return f; };
@@ -657,6 +730,7 @@ function stepCorps(world, state, edges) {
   }
   state.corps = state.corps.filter(c => !c.dead);
   state.armies = state.corps; // the renderer draws the corps themselves
+  for (const b of state.landings) { const l = state.byNation.get(b.nation), k = l ? l.indexOf(b) : -1; if (k >= 0) l.splice(k, 1); }
 }
 
 function nearestCityName(state, x, y) {
