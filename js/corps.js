@@ -322,7 +322,8 @@ function formLine(world, state, id, sectors, nearest) {
     list.forEach((c, k) => {
       const off = (k - (m - 1) / 2) * gap;
       let px = bx + tx * off, py = by + ty * off;
-      if (isWater(world, Math.floor(px), Math.floor(py))) { px = s.x; py = s.y; }
+      const qx = Math.floor(px), qy = Math.floor(py); // (a post can fall off the map near its edge)
+      if (qx < 0 || qy < 0 || qx >= world.size || qy >= world.size || isWater(world, qx, qy)) { px = clamp(s.x, 0.5, world.size - 0.5); py = clamp(s.y, 0.5, world.size - 0.5); }
       if (Math.hypot(px - c.tx, py - c.ty) > 1.2) { c.tx = px; c.ty = py; } // small changes are ignored, so the row does not fidget
       c.nx = s.nx; c.ny = s.ny; c.front = Math.min(6, gap * 0.85); // frontage: its soldiers are drawn stretched along the border over this width
     });
