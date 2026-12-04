@@ -260,7 +260,22 @@ function findRiverDock(world, c) {
   return null;
 }
 
+// A city's middle is never a river tile: the nearest dry land tile (not water, not river) within 3 tiles is used instead
+function dryCentre(world, x, y) {
+  const size = world.size;
+  if (!world.river[y * size + x]) return [x, y];
+  let best = null, bd = Infinity;
+  for (let dy = -3; dy <= 3; dy++) for (let dx = -3; dx <= 3; dx++) {
+    const nx = x + dx, ny = y + dy;
+    if (nx < 1 || ny < 1 || nx >= size - 1 || ny >= size - 1 || isWater(world, nx, ny) || world.river[ny * size + nx]) continue;
+    const d = dx * dx + dy * dy;
+    if (d < bd) { bd = d; best = [nx, ny]; }
+  }
+  return best || [x, y];
+}
+
 function addCity(world, state, x, y, level) {
+  [x, y] = dryCentre(world, x, y);
   // Never stack a second city on top of an existing one
   const dup = state.cities.find(c => Math.hypot(c.x - x, c.y - y) < 10);
   if (dup) { dup.level = Math.max(dup.level, level); return dup; }
@@ -282,6 +297,38 @@ function addCity(world, state, x, y, level) {
   city.rdock = findRiverDock(world, city);
   state.cities.push(city);
   return city;
+}
+
+// The middle of a city can move. A town founded on the coast (every colonial port is) keeps its middle on the shore even when it has
+// grown mostly inland, and a middle that sits on a river is wrong anyway: such a city moves its middle to the built tile nearest to the
+// centre of its houses (never for castle cities, which are planned around their middle, and never onto a river, water or foreign land).
+function recenterCities(world, state) {
+  const { owner, size, nations } = state;
+  for (const c of state.cities) {
+    if (c.castle || c.size < 8 || state.year - (c.recentred ?? c.born) < 30) continue;
+    const here = c.y * size + c.x, id = owner[here];
+    if (id < 0) continue;
+    const onRiver = !!world.river[here];
+    if (!onRiver && !(c.dock && touchesWater(world, c.x, c.y) && c.size >= 14)) continue;
+    let sx = 0, sy = 0, n = 0;
+    for (let k = 0; k < c.size && k < c.footprint.length; k++) { if (c.kinds[k] === 'bridge') continue; sx += c.footprint[k] % size; sy += ((c.footprint[k] / size) | 0); n++; }
+    if (!n) continue;
+    sx /= n; sy /= n;
+    const d0 = Math.hypot(c.x - sx, c.y - sy);
+    if (!onRiver && d0 < 1.2) continue;
+    let best = -1, bd = Infinity;
+    for (let k = 0; k < c.size && k < c.footprint.length; k++) {
+      const t = c.footprint[k];
+      if (c.kinds[k] === 'bridge' || world.river[t] || owner[t] !== id) continue;
+      const d = Math.hypot((t % size) - sx, ((t / size) | 0) - sy);
+      if (d < bd) { bd = d; best = t; }
+    }
+    if (best < 0 || (!onRiver && bd > d0 - 0.7)) continue;
+    if (state.cities.some(o => o !== c && Math.hypot(o.x - (best % size), o.y - ((best / size) | 0)) < 8)) continue; // never crowd another city
+    c.x = best % size; c.y = (best / size) | 0; c.recentred = state.year;
+    const n2 = nations[id];
+    if (n2 && n2.capitalCity === c) n2.capital = { x: c.x, y: c.y };
+  }
 }
 
 // Cities of each nation (a nation's people, army and wealth are the sums over its cities)

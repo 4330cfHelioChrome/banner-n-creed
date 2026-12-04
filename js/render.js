@@ -1304,14 +1304,15 @@ function drawArmies(lod, now) {
     if (stranded) ctx.globalAlpha = 0.55 + 0.25 * Math.sin(now / 400 + a.id); // starving: pale and flickering
     if (lod === 2) {
       const d = Math.max(3, Math.min(s * 1.4, s * 0.5 + Math.sqrt(a.vtr) * s * 0.012));
-      if (fighting) { ctx.fillStyle = (now / 200) % 1 < 0.5 ? '#ff9a2a' : '#fff2b0'; ctx.fillRect(cx0 - d / 2 - 3, cy0 - d / 2 - 3, d + 6, d + 6); }
-      const wide = a.front && a.mode === 'march' && !a.sortie && a.nx !== undefined ? Math.max(d, a.front * s) : d; // in a battle line: stretched along the border
+      const wide = a.front && a.mode === 'march' && !a.sortie && a.nx !== undefined ? Math.max(d, a.front * clamp(a.vtr / Math.max(a.vtr, a.peak || a.vtr), 0.15, 1) * s) : d; // in a battle line: stretched along the border
       if (wide > d) {
         ctx.save(); ctx.translate(cx0, cy0); ctx.rotate(Math.atan2(a.nx, -a.ny));
+        if (fighting) { ctx.fillStyle = (now / 200) % 1 < 0.5 ? '#ff9a2a' : '#fff2b0'; ctx.fillRect(-wide / 2 - 3, -d / 2 - 3, wide + 6, d + 6); } // the glow follows the shape of the line
         ctx.fillStyle = '#111'; ctx.fillRect(-wide / 2 - 1, -d / 2 - 1, wide + 2, d + 2);
         ctx.fillStyle = col; ctx.fillRect(-wide / 2, -d / 2, wide, d);
         ctx.restore();
       } else {
+        if (fighting) { ctx.fillStyle = (now / 200) % 1 < 0.5 ? '#ff9a2a' : '#fff2b0'; ctx.fillRect(cx0 - d / 2 - 3, cy0 - d / 2 - 3, d + 6, d + 6); }
         ctx.fillStyle = '#111'; ctx.fillRect(cx0 - d / 2 - 1, cy0 - d / 2 - 1, d + 2, d + 2);
         ctx.fillStyle = col; ctx.fillRect(cx0 - d / 2, cy0 - d / 2, d, d);
       }
