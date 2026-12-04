@@ -388,7 +388,7 @@ function stepShips(world, state) {
 
   if (state.year % 10 === 0 && rnd() < 0.5) seaTrade(world, state, ports);
 
-  const homeLoad = warLoad(state);
+  const homeLoad = warLoad(state), hunters = new Map();
   if (ships.length < MAX_SHIPS) {
     // Ports build war ships: expensive, and each is loaded with soldiers from its home city
     for (const n of nations) {
@@ -499,12 +499,18 @@ function stepShips(world, state) {
     // A war ship lying in its home port takes on soldiers again (also after it landed an army)
     if (s.kind === 'war' && s.city && (s.troops || 0) < TROOPS[s.type] * 0.7 && state.year % 2 === 0 && Math.hypot(s.x - s.city.x, s.y - s.city.y) <= 3) reload(state, s);
     // War ships on patrol: hunt the nearest enemy ship, otherwise cruise slowly near home
+    // Hunters are spread over the enemy ships: a target is chased by at most 3 war ships (2 for a merchant), the rest look for another one
     let tgt = null, best = 70 * 70;
-    for (const o of ships) {
-      if (o.nation === s.nation || !state.wars.has(pairKey(s.nation, o.nation))) continue;
+    const room = (o) => (hunters.get(o) || 0) < (o.kind === 'trade' ? 2 : 3);
+    const h0 = s.hunt;
+    if (h0 && !h0.dead && h0.nation !== s.nation && state.wars.has(pairKey(s.nation, h0.nation)) && (h0.x - s.x) ** 2 + (h0.y - s.y) ** 2 < best && room(h0)) tgt = h0; // keeps its target while it is still free
+    else for (const o of ships) {
+      if (o.nation === s.nation || !state.wars.has(pairKey(s.nation, o.nation)) || !room(o)) continue;
       const d = (o.x - s.x) ** 2 + (o.y - s.y) ** 2;
       if (d < best) { best = d; tgt = o; }
     }
+    s.hunt = tgt;
+    if (tgt) hunters.set(tgt, (hunters.get(tgt) || 0) + 1);
     s.acc = (s.acc || 0) + (tgt ? 0.8 : 0.4);
     if (s.acc < 1) continue;
     s.acc -= 1;
@@ -569,6 +575,7 @@ function stepShips(world, state) {
 function stepCities(world, state) {
   if (state.year % 5 === 0) growCities(world, state);
   if (state.year % 4 === 0) updateCities(world, state);
+  if (state.year % 6 === 0) recenterCities(world, state);
   if (state.year % 8 === 0) buildRoutes(world, state);
   if (state.year % 10 === 0 && Math.random() < 0.5) riverTrade(world, state);
   stepCaravans(world, state);
