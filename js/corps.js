@@ -71,23 +71,43 @@ function homeField(world, state, id, only) { // only: a field that leads to just
 }
 
 // Walk one year along the way home (downhill in the distance field). Returns the city reached, if any.
+// Rivers: the way home never steps into a river tile without a bridge. When the downhill step would, the corps takes an A* route
+// to its city over bridges instead (and wades only if there is no such route at all).
 function walkHome(world, state, c, fld, budget) {
   const { size } = state;
-  for (let guard = 0; guard < 8 && budget > 0.05; guard++) {
+  const cityTile = () => { // the city this corps is heading for: its home city if the field leads there, else the nearest one
+    let best = -1, bd = Infinity;
+    for (const [t, city] of fld.cityAt) { const d = Math.hypot(city.x - c.x, city.y - c.y); if (d < bd) { bd = d; best = t; } }
+    return best;
+  };
+  for (let guard = 0; guard < 10 && budget > 0.05; guard++) {
     const x = Math.floor(c.x), y = Math.floor(c.y), i = y * size + x, here = fld.dist[i];
     if (here < 0) return null;
     if (here === 0) return fld.cityAt.get(i) || null;
-    let bx = -1, by = -1, bd = here;
+    let bx = -1, by = -1, bd = here, riverStep = false;
     for (const [dx, dy] of DIRS8) {
       const nx = x + dx, ny = y + dy;
       if (nx < 0 || ny < 0 || nx >= size || ny >= size) continue;
       const d = fld.dist[ny * size + nx];
-      if (d >= 0 && d < bd) { bd = d; bx = nx; by = ny; }
+      if (d < 0 || d >= bd) continue;
+      if (riverBlocked(world, state, c, nx, ny) && !world.river[i]) { riverStep = true; continue; }
+      bd = d; bx = nx; by = ny;
     }
-    if (bx < 0) return null;
-    const tx = bx + 0.5, ty = by + 0.5, d = Math.hypot(tx - c.x, ty - c.y), mv = Math.min(budget, d);
+    let tx, ty;
+    if (bx >= 0 && !c.route) { tx = bx + 0.5; ty = by + 0.5; }
+    else if (bx >= 0 || riverStep || c.route) { // a river is in the way: follow (or find) a route over a bridge
+      const goal = c.route ? c.routeGoal : cityTile();
+      if (goal < 0) return null;
+      const [hx, hy] = headingTo(world, state, c, (goal % size) + 0.5, ((goal / size) | 0) + 0.5, fld);
+      if (!c.route && riverStep && bx < 0) c.ford = true; // no route at all: wade rather than starve
+      tx = c.route ? hx : bx >= 0 ? bx + 0.5 : (c.ford ? ((goal % size) + 0.5) : hx);
+      ty = c.route ? hy : bx >= 0 ? by + 0.5 : (c.ford ? (((goal / size) | 0) + 0.5) : hy);
+    } else return null;
+    const d = Math.hypot(tx - c.x, ty - c.y), mv = Math.min(budget, d);
+    if (d < 0.001) break;
     c.fx = tx - c.x; c.fy = ty - c.y;
     c.x += (tx - c.x) / d * mv; c.y += (ty - c.y) / d * mv; budget -= mv;
+    if (c.route && Math.hypot(((c.routeGoal % size) + 0.5) - c.x, (((c.routeGoal / size) | 0) + 0.5) - c.y) < 0.9) c.route = null;
     if (mv < d) break;
   }
   const i = Math.floor(c.y) * size + Math.floor(c.x);
@@ -193,6 +213,67 @@ function corpsBlocked(state, c, ix, iy) {
   return id !== c.nation && state.wars.has(pairKey(id, c.nation)) && castleHealth(city).wall > 0.25;
 }
 
+// Rivers: a corps crosses a river only on a bridge (a river tile of a city or under a road) and otherwise walks round, along a route
+// found by A* over land. state.bridgeTiles is rebuilt every year in stepCorps.
+function riverBlocked(world, state, c, ix, iy) {
+  const size = world.size, i = iy * size + ix;
+  if (!world.river[i] || c.ford || (state.bridgeTiles && state.bridgeTiles.has(i))) return false;
+  return true;
+}
+// Is the straight way from (x0, y0) to (x1, y1) free of water and of river tiles without a bridge?
+function lineClear(world, state, c, x0, y0, x1, y1) {
+  const d = Math.hypot(x1 - x0, y1 - y0), n = Math.ceil(d / 0.4), size = world.size;
+  let last = -1;
+  for (let k = 1; k <= n; k++) {
+    const ix = Math.floor(x0 + (x1 - x0) * k / n), iy = Math.floor(y0 + (y1 - y0) * k / n);
+    if (ix < 0 || iy < 0 || ix >= size || iy >= size) return false;
+    const i = iy * size + ix;
+    if (i === last) continue;
+    last = i;
+    if (isWater(world, ix, iy) || riverBlocked(world, state, c, ix, iy)) return false;
+  }
+  return true;
+}
+// A* over land from the corps to a goal tile: no water, no river without a bridge, no castle interiors; with a field `fld` only tiles
+// it can reach (so a corps going home never cuts across a third country). Returns tile numbers, or null.
+function corpsRoute(world, state, c, goal, fld) {
+  const size = world.size, N = size * size, start = Math.floor(c.y) * size + Math.floor(c.x), gx = goal % size, gy = (goal / size) | 0;
+  const heap = new MinHeap(), g = new Map([[start, 0]]), from = new Map(), done = new Set();
+  heap.push(0, start);
+  for (let n = 0; heap.size && n < 6000; n++) {
+    const i = heap.pop();
+    if (done.has(i)) continue;
+    done.add(i);
+    if (i === goal) { const path = [i]; for (let k = i; from.has(k); k = from.get(k)) path.push(from.get(k)); return path.reverse().slice(1); }
+    const x = i % size, y = (i / size) | 0;
+    for (const [dx, dy] of DIRS) {
+      const nx = x + dx, ny = y + dy;
+      if (nx < 0 || ny < 0 || nx >= size || ny >= size) continue;
+      const j = ny * size + nx;
+      if (done.has(j) || isWater(world, nx, ny) || (j !== goal && riverBlocked(world, state, c, nx, ny)) || corpsBlocked(state, c, nx, ny) || (fld && fld.dist[j] < 0)) continue;
+      const cost = g.get(i) + 1 / groundAt(world, nx + 0.5, ny + 0.5).speed;
+      if (!g.has(j) || cost < g.get(j)) { g.set(j, cost); from.set(j, i); heap.push(cost + Math.hypot(nx - gx, ny - gy), j); }
+    }
+  }
+  return null;
+}
+// Where a corps should head for to get to (tx, ty): straight on when the way is clear, else along its route round the river
+function headingTo(world, state, c, tx, ty, fld) {
+  const size = world.size;
+  if (c.ford || lineClear(world, state, c, c.x, c.y, tx, ty)) { c.route = null; return [tx, ty]; }
+  const goal = clamp(Math.floor(ty), 0, size - 1) * size + clamp(Math.floor(tx), 0, size - 1);
+  if (!c.route || c.routeGoal !== goal) {
+    if (c.noRoute === goal && state.year - c.noRouteYear < 6) return [tx, ty]; // no way found lately: do not search again every year
+    c.route = corpsRoute(world, state, c, goal, fld); c.routeGoal = goal; c.routeI = 0;
+    if (!c.route) { c.noRoute = goal; c.noRouteYear = state.year; return [tx, ty]; }
+  }
+  const r = c.route;
+  while (c.routeI < r.length - 1 && Math.hypot((r[c.routeI] % size) + 0.5 - c.x, ((r[c.routeI] / size) | 0) + 0.5 - c.y) < 0.9) c.routeI++;
+  let pick = c.routeI;
+  for (let k = c.routeI; k < Math.min(r.length, c.routeI + 12); k++) if (lineClear(world, state, c, c.x, c.y, (r[k] % size) + 0.5, ((r[k] / size) | 0) + 0.5)) pick = k;
+  return [(r[pick] % size) + 0.5, ((r[pick] / size) | 0) + 0.5];
+}
+
 function marchCorps(world, state, c, tx, ty) {
   const dx = tx - c.x, dy = ty - c.y, d = Math.hypot(dx, dy), size = world.size;
   if (d < 0.05) return;
@@ -200,6 +281,7 @@ function marchCorps(world, state, c, tx, ty) {
   for (const turn of [0, 0.5, -0.5, 1, -1, 1.5, -1.5]) {
     const a = base + turn, nx = c.x + Math.cos(a) * step, ny = c.y + Math.sin(a) * step, ix = Math.floor(nx), iy = Math.floor(ny);
     if (ix < 0 || iy < 0 || ix >= size || iy >= size || isWater(world, ix, iy) || corpsBlocked(state, c, ix, iy)) continue;
+    if (riverBlocked(world, state, c, ix, iy) && !world.river[Math.floor(c.y) * size + Math.floor(c.x)]) continue; // no wading across a river (a corps already in the river may leave it)
     if (Math.hypot(tx - nx, ty - ny) > d + 0.3) continue; // no detours that lead away
     c.x = nx; c.y = ny; return;
   }
@@ -356,6 +438,9 @@ function stepCorps(world, state, edges) {
   const { nations, owner, size } = state, rnd = Math.random;
   if (!state.corps) { state.corps = []; state.fights = []; }
   const corps = state.corps;
+  state.bridgeTiles = new Set(); // river tiles a corps can cross: city bridges and road bridges
+  for (const c of state.cities) for (let k = 0; k < c.size && k < c.footprint.length; k++) if (world.river[c.footprint[k]]) state.bridgeTiles.add(c.footprint[k]);
+  for (const i of state.roadTiles.keys()) if (world.river[i]) state.bridgeTiles.add(i);
 
   // 1. Remove corps of fallen nations (slots are reused, so compare the nation object itself)
   for (const c of corps) if (nations[c.nation] !== c.ref || c.ref.tiles === 0) c.dead = true;
@@ -501,7 +586,8 @@ function stepCorps(world, state, edges) {
     c.fx = c.tx - c.x; c.fy = c.ty - c.y;
     if (Math.hypot(c.fx, c.fy) < 0.8 && c.nx !== undefined) { c.fx = c.nx * 5; c.fy = c.ny * 5; } // in the line: face the enemy
     const mx = c.x, my = c.y;
-    marchCorps(world, state, c, c.tx, c.ty);
+    const [hx, hy] = headingTo(world, state, c, c.tx, c.ty, null);
+    marchCorps(world, state, c, hx, hy);
     // a corps that cannot get any closer (water, walls, no way) gives up after 3 years and walks home instead of standing at the shore
     if (Math.hypot(c.x - mx, c.y - my) < 0.05 && Math.hypot(c.tx - c.x, c.ty - c.y) > 2.5) { if (++c.stuck >= 3) { c.mode = 'home'; c.stuck = 0; } } else c.stuck = 0;
   }
