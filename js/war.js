@@ -1,7 +1,7 @@
 // war.js: war visuals and frontier damage.
 // Armies, explosions and fallen soldiers are pure decoration drawn from the simulation's results
 // (who is at war, how strong each side is, which tiles just changed hands). They never change an outcome.
-// The one gameplay-side effect is damage to frontier towns (they shrink and lose people while the front is near).
+// The one gameplay-side effect is damage to frontier towns (they shrink and lose people only while a battle of the two armies is fought near them).
 const EFFECT_LIFE = { boom: 1100, fallen: 20000, naval: 3600 };
 
 function pushEffect(state, x, y, kind, extra) {
@@ -75,12 +75,14 @@ function stepWarEffects(world, state, edges) {
     const stride = Math.max(1, Math.floor(list.length / 20)), front = [];
     for (let k = Math.floor(rnd() * stride); k < list.length; k += stride) front.push(list[k]);
     for (const [ia] of front) if (rnd() < 0.1) scorch(world, state, ia, 1, 90, 0.03); // armies trample and burn the woods
-    // towns near the front get damaged
+    // towns are damaged only while a real battle between the two nations' corps is fought near them
+    const fights = (state.fights || []).filter(f => !f.over && ((f.a.nation === a && f.b.nation === b) || (f.a.nation === b && f.b.nation === a)));
+    if (!fights.length) continue;
     for (const c of cities) {
       const id = owner[c.y * size + c.x];
       if (id !== a && id !== b) continue;
       let dmin = Infinity;
-      for (const [ia] of front) dmin = Math.min(dmin, Math.hypot(c.x - (ia % size), c.y - ((ia / size) | 0)));
+      for (const f of fights) dmin = Math.min(dmin, Math.hypot(c.x - f.x, c.y - f.y));
       if (dmin > 9) continue;
       const near = 1 - dmin / 10;
       c.damage = Math.min(1, (c.damage || 0) + 0.008 * near);
