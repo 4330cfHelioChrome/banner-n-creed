@@ -192,10 +192,11 @@ function homeTrip(world, s) {
 }
 
 // An enemy coast tile that this ship can reach by sea (not right next to the enemy capital)
-function findLandingSite(world, state, from, enemy) {
+function findLandingSite(world, state, from, enemy, near) { // near: a beachhead to reinforce (the landing is sought within 9 tiles of it first)
   const { owner, size, nations } = state, rnd = Math.random, cap = nations[enemy].capital, comp0 = world.waterComp[from.y * size + from.x];
   for (let t = 0; t < 300; t++) {
-    const i = Math.floor(rnd() * size * size);
+    let i = Math.floor(rnd() * size * size);
+    if (near && t < 200) { const nx = Math.round(near.x + (rnd() - 0.5) * 18), ny = Math.round(near.y + (rnd() - 0.5) * 18); if (nx < 0 || ny < 0 || nx >= size || ny >= size) continue; i = ny * size + nx; }
     if (owner[i] !== enemy || world.river[i]) continue;
     const x = i % size, y = (i / size) | 0;
     if (Math.hypot(x - cap.x, y - cap.y) < 5) continue;
@@ -293,7 +294,9 @@ function landArmy(world, state, s) {
       heap.push(Math.hypot(nx - sx, ny - sy) + rnd() * 2, j);
     }
   }
-  state.landings.push({ nation: n.id, x: sx, y: sy, troops, born: state.year });
+  const beach = state.landings.find(L => L.nation === n.id && Math.hypot(L.x - sx, L.y - sy) < 9); // reinforcements join the army already ashore
+  if (beach) { beach.troops += troops; beach.born = state.year; beach.x = Math.round((beach.x + sx) / 2); beach.y = Math.round((beach.y + sy) / 2); }
+  else state.landings.push({ nation: n.id, x: sx, y: sy, troops, born: state.year });
   s.troops = 0;
   for (let k = 0; k < 3; k++) pushEffect(state, sx + 0.5 + (k - 1) * 0.7, sy + 0.5 + (k % 2) * 0.4, 'boom');
   logEvent(state, `${n.name} lands ${Math.round(troops)} soldiers on the shores of ${nations[enemy].name} (${count} tiles taken)`);
@@ -332,6 +335,12 @@ function relocateShips(world, state, ports) {
 function warShipLimit(n, ports) {
   // a nation of 10000 tiles with ten ports may keep about 35 ships (30-40)
   return Math.max(1, Math.min(60, 1 + Math.floor(ports * 0.5 + n.tiles / 350 + n.pop / 1500000)));
+}
+
+// Is there land of `id` within r tiles of (x, y)?
+function ownedNear(owner, size, x, y, r, id) {
+  for (let dy = -r; dy <= r; dy += 2) for (let dx = -r; dx <= r; dx += 2) { const nx = x + dx, ny = y + dy; if (nx >= 0 && ny >= 0 && nx < size && ny < size && owner[ny * size + nx] === id) return true; }
+  return false;
 }
 
 function stepShips(world, state) {
@@ -433,20 +442,28 @@ function stepShips(world, state) {
       ships.push(sh); occ.set(sh.y * size + sh.x, sh);
       logEvent(state, site.port ? `${n.name} sends builders to found a new port city` : `${n.name} sends a fleet with settlers toward unclaimed land`);
     }
-    // Invasions: in a war an idle war ship that carries soldiers sails to the enemy coast and lands them
-    // (this is how island nations can be attacked, and attack). Sea wars launch quickly, land wars only now and then.
-    const invading = new Set(ships.filter(x => x.invasion).map(x => x.nation + '>' + x.invasion.enemy));
+    // Invasions and reinforcements: in a war idle war ships that carry soldiers sail to the enemy coast and land them (this is how island
+    // nations attack each other, and how a landed army is supplied over the sea where no road leads). A sea war (no land border) and a
+    // beachhead that wants reinforcements launch many ships at once, a land war only now and then. At most 60% of a nation's war ships
+    // are on such trips, so the rest stay free as a fleet to meet enemy ships; hunters (above) spread over the enemy ships.
     for (const key of state.wars) {
       const [a, b] = pairIds(key), sea = state.seaWars.has(key);
       for (const [x, y] of [[a, b], [b, a]]) {
-        if (nations[y].tiles === 0 || invading.has(x + '>' + y) || rnd() > (sea ? 0.05 : 0.01)) continue;
-        const idle = ships.filter(s => s.nation === x && s.kind === 'war' && !s.path && !s.mission && !s.invasion && !s.battle && !s.retiring && s.troops >= 60);
-        if (!idle.length) continue;
-        const sh = idle[Math.floor(rnd() * idle.length)], site = findLandingSite(world, state, { x: sh.x, y: sh.y }, y);
-        if (!site) continue;
-        sh.invasion = { target: site.target, enemy: y }; sh.path = site.path; sh.i = 0;
-        invading.add(x + '>' + y);
-        logEvent(state, `${nations[x].name} sends a warship with ${Math.round(sh.troops)} soldiers toward ${nations[y].name}`);
+        if (nations[y].tiles === 0 || nations[x].tiles === 0) continue;
+        const beach = state.landings.find(L => L.nation === x && ownedNear(owner, size, L.x, L.y, 8, y));
+        const rate = sea ? 0.7 : beach ? 0.45 : 0.03;
+        const mine = ships.filter(s => s.nation === x && s.kind === 'war' && !s.dead && !s.retiring);
+        const onTrip = mine.filter(s => s.invasion).length, cap = Math.max(1, Math.floor(mine.length * 0.6));
+        const idle = mine.filter(s => !s.path && !s.mission && !s.invasion && !s.battle && s.troops >= 60);
+        const limit = sea || beach ? Math.min(cap, 8) : 1;
+        let launched = 0;
+        while (idle.length && onTrip + launched < limit && launched < 3 && rnd() < rate) {
+          const sh = idle.splice(Math.floor(rnd() * idle.length), 1)[0], site = findLandingSite(world, state, { x: sh.x, y: sh.y }, y, beach);
+          if (!site) continue;
+          sh.invasion = { target: site.target, enemy: y }; sh.path = site.path; sh.i = 0; sh.wait = 0;
+          launched++;
+          if (launched === 1 && !onTrip) logEvent(state, `${nations[x].name} sends a warship with ${Math.round(sh.troops)} soldiers toward ${nations[y].name}`);
+        }
       }
     }
   }
@@ -497,7 +514,7 @@ function stepShips(world, state) {
       continue;
     }
     // A war ship lying in its home port takes on soldiers again (also after it landed an army)
-    if (s.kind === 'war' && s.city && (s.troops || 0) < TROOPS[s.type] * 0.7 && state.year % 2 === 0 && Math.hypot(s.x - s.city.x, s.y - s.city.y) <= 3) reload(state, s);
+    if (s.kind === 'war' && s.city && (s.troops || 0) < TROOPS[s.type] * 0.7 && (state.year % 2 === 0 || atWar(state, s.nation)) && Math.hypot(s.x - s.city.x, s.y - s.city.y) <= 3) reload(state, s);
     // War ships on patrol: hunt the nearest enemy ship, otherwise cruise slowly near home
     // Hunters are spread over the enemy ships: a target is chased by at most 3 war ships (2 for a merchant), the rest look for another one
     let tgt = null, best = 70 * 70;
