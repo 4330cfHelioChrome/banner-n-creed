@@ -76,7 +76,7 @@ with an error in the console (this already happened once with `clamp`). Grep bef
   sorted along the border so they never cross), facing the enemy, instead of crowding on one point. `frontSectors` gives each sector a border direction (`nx, ny`) and a
   length (`span`); `s.lg` = log2 of own/enemy strength near the sector (-1..1) sets how far behind the border the row stands (stronger side forward, even over the border;
   weaker side back). Every sector gets a row (a winding border falls back to the first edge's direction). Any two free enemy corps within `CORPS_MEET` (7 tiles) fight a timed battle, nearest pairs first; they close up to `FIGHT_GAP` (2.6) and their soldiers wear down steadily over the 4-8 years of the battle, and when a battle ends the winner takes 2-10 border tiles within 6 tiles of it
-  (`pressLine`), so the front is pushed back and forth. Peacetime transfer corps (`mode: 'transfer'`) never form a line.
+  (`pressLine`), so the front is pushed back and forth. The row only stretches (and draws long close rows of soldiers) while enemy corps are within 18 tiles of the sector (`facing`); otherwise the corps bunch up at the post and merge. Peacetime transfer corps (`mode: 'transfer'`) never form a line.
   Corps only take sectors they can reach over friendly land (`reachable`: homeField distance >= 0, at most 3 foreign steps), so they never march through a third country and starve; after a war a corps picks the nearest reachable sector of another war or walks home, and a corps that cannot get closer for 3 years (`c.stuck`) goes home.
 - Corps and the land: `groundAt` gives march speed and yearly death rate by terrain (plain 1.0/0%, forest 0.7/0.4-1.6%, desert
   0.65/3%, mountain 0.4/2.5%, snow 0.3/6%, rivers x0.8). Supply/stranded hunger losses count only `PLAIN_HUNGER` (20%) on plains and beaches, so armies crossing open flat land hardly die. `homeField` (a BFS from a nation's cities over its own, free, allied
@@ -94,6 +94,7 @@ with an error in the console (this already happened once with `clamp`). Grep bef
   would cross a wall are deleted when the castle is planned. Besieged cities shut their gates: their caravans stop.
   `state.castleZone` (ground inside the walls) is not touched by border fighting (`castleShields`) and cannot be entered by
   enemy corps (`corpsBlocked`) while walls are above 25%. The garrison counts `cityDefense` = 1 + 2.2 x wall health.
+  The assault starts at a breach, after 10 years, or when the walls are below 60%; the chance to take the city each year is 0.6 x (broken share of the walls)^1.2 x attacker/garrison strength (0.25-2) + 0.1 at a breach, so the more the walls fall, the likelier the city falls.
   Sieges: a nation only targets an enemy castle (a siege sector in `frontSectors`) when 60% of its soldiers reach 70% of the
   garrison's strength and it can pay for engines; corps sent there get engines (`giveEngines`: ram, catapult, ballista; costs `ENGINE_COST`, at most 3 per corps, at most 2 of each kind drawn).
   `stepSiege`: rams hit walls and gates, catapults walls and towers, ballistae kill defenders; defenders' archers kill attackers
@@ -156,7 +157,7 @@ One flag per separate piece of a nation's land (`updateFlagSpots`), however smal
 ## Tuning knobs (search for these)
 - `events.js`: `MAX_NATIONS`, `BASE_GOLD`, revolt formula (`sizeF`, `0.0003`), war cost (`warCost`), land-deal chance `0.0012`.
 - `economy.js`: `TAX` (0.35), demand/price formulas, caravan speed.
-- `ships.js`: `BUILD_COST`, `MAX_SHIPS` (320, whole world), `warShipLimit` (war ships per nation: 1 + ports/2 + tiles/350 + people/1.5M, at most 60, so a 10000-tile nation keeps about 30-40; +50% in war; builds faster the further under its limit; a fleet far over its limit is decommissioned), `TROOPS`, speeds, battle length.
+- `ships.js`: `BUILD_COST`, `MAX_SHIPS` (320, whole world), `warShipLimit` (war ships per nation: 1 + ports/2 + tiles/350 + people/1.5M, at most 60, so a 10000-tile nation keeps about 30-40; +50% in war; builds faster the further under its limit; a fleet far over its limit is decommissioned), `TROOPS`, speeds, battle length, `SHIP_LIFE` (70 years; every naval battle a war ship survived takes `BATTLE_AGING` 15 years off, at least `SHIP_LIFE_MIN` 20): an old war ship sails home (`retiring`) and is retired in port (`retireShip`, its soldiers return to the city).
 - `cities.js`: city spacing (12/20 tiles), growth `K = room * 2500`, `room = 4 + suit * 0.8`.
 - `castle.js`: `CASTLE_COST`, `CASTLE_MIN_POP`, `CASTLE_MIN_SIZE`, `SEG_HP`, `CASTLE_BUILD_STEP`, siege damage in `stepSiege`.
 - `corps.js`: `MARCH_SPEED`, `GROUND_DEATH`, `FOREIGN_STEPS`, `CORPS_MIN`, `SECTOR`, `CORPS_REACH`, commit share `0.6`, flip chance `0.1`, battle length and `^1.5` strength.
