@@ -62,7 +62,7 @@ with an error in the console (this already happened once with `clamp`). Grep bef
 - Ships: never faster than one tile per year (speeds 0.8 war / 0.6 merchant / 0.5 river, via `acc`), never on a tile
   another ship holds (`occ` map in `stepShips`), never teleport; home-port changes follow a real `seaPath`.
   A war ship loads soldiers from its home city (`TROOPS`), they drown if it sinks. Naval battles are timed
-  engagements (24–40 years, 8–13 vs merchants): the result is fixed when they meet, the loser sinks at the end.
+  engagements (24–40 years, 8–13 vs merchants): the result is fixed when they meet, the loser sinks at the end. Ships fight only when the straight line between them is all water (`waterBetween`), never across a thin strip of land.
 - Land wars are fought by **corps** (`corps.js`, `state.corps`, `state.fights`). `stepCorps` (called from `stepEvents`) shares a
   nation's troops between all its fronts: front sectors (14x14 cells of border) get a want = 60% of its soldiers weighted by
   sqrt(border length) x threat (enemy vs own troops nearby); cities send corps to the biggest deficit (at most 5-12 corps per
