@@ -124,12 +124,17 @@ function restartTimer() {
   timer = setInterval(() => tick(steps), speed < 1 ? TICK_MS / speed : TICK_MS);
 }
 
+let lastTickError = '';
 function tick(steps = 1) {
   if (paused) return;
   for (let k = 0; k < steps; k++) {
-    stepNations(world, state);
-    stepEvents(world, state);
-    stepCities(world, state);
+    try {
+      stepNations(world, state);
+      stepEvents(world, state);
+      stepCities(world, state);
+    } catch (e) { // a bug in one year must not freeze the whole world: report it once and go on with the next year
+      if (e.message !== lastTickError) { lastTickError = e.message; console.error('tick error in year ' + state.year, e); }
+    }
   }
   requestDraw();
   const now = performance.now(); // the side panels are rebuilt at most about 3 times a second, not on every tick
