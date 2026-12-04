@@ -82,7 +82,7 @@ with an error in the console (this already happened once with `clamp`). Grep bef
   `drawWallV`, c = both). Fails (30-year cooldown `noCastle`) if the shape is too small/large or near water. **Never near water**: no water within R+2 tiles, no
   `dock`/`rdock`, and a castle city never builds a harbor (`updateCities`). Pieces are `wall` (100 hp), `tower` (180, corners and
   every 6th), `gate` (70, where roads already cross, else 2-4 on opposite sides); they rise 4 per year. Hit points are damaged by
-  siege engines, repaired 5% a year in peace, destroyed pieces (hp 0, rubble, a breach) are rebuilt after 5 years.
+  siege engines, repaired 1.5% of max hp a year in peace, paid per hit point (`REPAIR_COST`), destroyed pieces (hp 0, rubble, a breach) wait 15 years (`REBUILD_WAIT`), come back at 10% hp (`REBUILD_COST` per hp) and then mend like the rest: a razed wall takes about 75 years, a cracked one about 15.
   `state.wallBlock` (intact non-gate pieces) is an obstacle for `landPath`, so roads and caravans go through gates; routes that
   would cross a wall are deleted when the castle is planned. Besieged cities shut their gates: their caravans stop.
   `state.castleZone` (ground inside the walls) is not touched by border fighting (`castleShields`) and cannot be entered by

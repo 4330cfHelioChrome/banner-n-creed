@@ -6,6 +6,8 @@
 const CASTLE_COST = 3000;        // base price (scaled by the price level)
 const CASTLE_MIN_POP = 70000, CASTLE_MIN_SIZE = 24;
 const SEG_HP = { wall: 100, tower: 180, gate: 70 };
+const REPAIR_RATE = 0.015, REBUILD_WAIT = 15, REBUILD_START = 0.1; // repair per year (share of max hp), years before a razed part is rebuilt, hp it comes back with
+const REPAIR_COST = 0.3, REBUILD_COST = 0.8; // gold per hit point (scaled by the price level)
 const CASTLE_BUILD_STEP = 4;     // wall segments finished per year
 const CASTLE_WATER_GAP = 2;      // no water within R + this many tiles of the city (no castles on the coast)
 
@@ -321,12 +323,21 @@ function stepCastles(world, state) {
     else {
       if (cs.siege && cs.siege.year < state.year - 2) cs.siege = null; // the siege is lifted
       let works = false;
-      for (const g of cs.segs) { // repair in peace; destroyed parts are rebuilt after a few years
+      // Repair is slow and costs gold per hit point restored: damaged parts mend REPAIR_RATE of their strength a year,
+      // destroyed parts wait REBUILD_WAIT years, are rebuilt as a weak frame (REBUILD_START) and then mend like the rest,
+      // so a wall that is only cracked is fixed far sooner than one that was razed.
+      const repairPrice = spend(state, REPAIR_COST, id), rebuildPrice = spend(state, REBUILD_COST, id);
+      for (const g of cs.segs) {
         if (!g.on) continue;
-        if (g.hp > 0 && g.hp < g.max) { g.hp = Math.min(g.max, g.hp + g.max * 0.05); works = true; }
-        else if (g.hp <= 0 && state.year - (g.fell ?? 0) >= 5) { g.hp = g.max * 0.25; works = true; }
+        if (g.hp > 0 && g.hp < g.max) {
+          const add = Math.min(g.max - g.hp, g.max * REPAIR_RATE), cost = add * repairPrice;
+          if (c.gold >= cost) { g.hp += add; c.gold -= cost; works = true; }
+        } else if (g.hp <= 0 && state.year - (g.fell ?? 0) >= REBUILD_WAIT) {
+          const add = g.max * REBUILD_START, cost = add * rebuildPrice;
+          if (c.gold >= cost) { g.hp = add; c.gold -= cost; works = true; }
+        }
       }
-      if (works) { c.gold -= Math.min(c.gold, 20); changed = true; }
+      if (works) changed = true;
       if (!cs.segs.some(g => g.on && g.hp <= 0)) cs.breached = false;
     }
   }
