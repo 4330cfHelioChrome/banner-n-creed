@@ -10,6 +10,8 @@ const SECTOR = 14;            // front sectors are 14x14 tile cells
 const ENGINE_COST = 450;       // one siege engine (scaled by the price level)
 const CORPS_MEET = 3.4;       // enemy corps closer than this fight (two battle lines face each other at about 2.4-3.2 tiles)
 const LINE_GAP = 3, LINE_GAP_MAX = 5; // corps of one battle line stand 3-5 tiles apart along the border
+const PLAIN_HUNGER = 0.2;      // on plains and beaches the hunger/supply losses are only this share (mountains, snow, desert, forest stay harsh)
+const TRANSFER_EVERY = 24;    // peacetime troop transfers are looked at every 24th year
 const CORPS_REACH = 70;       // cities farther than this from a front do not send troops there
 
 let corpsId = 1;
@@ -261,7 +263,7 @@ function stepCamps(world, state) {
 // after a returning army) to cities that are short, and prefers its border cities. The corps walks over its own land
 // and its soldiers join the garrison of the city it reaches.
 function stepTransfers(world, state) {
-  if (state.year % 8 !== 0) return; // a slow rhythm: peacetime reshuffling is not urgent
+  if (state.year % TRANSFER_EVERY !== 0) return; // a slow rhythm: peacetime reshuffling is not urgent
   const { owner, size, nations } = state;
   for (const n of nations) {
     if (!n.tiles || atWar(state, n.id)) continue;
@@ -436,9 +438,12 @@ function stepCorps(world, state, edges) {
     let rate = g.death;
     if (fld.dist[idx] < 0) { if (c.mode !== 'stranded') { c.mode = 'stranded'; c.since = state.year; } }
     else if (c.mode === 'stranded') c.mode = corpsWar(state, c) ? 'march' : 'home';
-    if (c.mode === 'stranded') rate += 0.12;
-    else if (fld.foreign[idx] > 3) rate += 0.04;       // deep in foreign land: no supplies
-    else if (fld.foreign[idx] > 0) rate += 0.006;
+    let extra = 0;
+    if (c.mode === 'stranded') extra = 0.12;
+    else if (fld.foreign[idx] > 3) extra = 0.04;       // deep in foreign land: no supplies
+    else if (fld.foreign[idx] > 0) extra = 0.006;
+    const tt = world.tiles[Math.floor(c.y)][Math.floor(c.x)];
+    rate += tt === T.PLAIN || tt === T.BEACH ? extra * PLAIN_HUNGER : extra; // open flat country: food is easy to find, far fewer die
     c.troops *= 1 - Math.min(0.5, rate);
     if (c.mode === 'stranded') {
       const there = owner[idx];
