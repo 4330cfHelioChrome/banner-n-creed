@@ -77,7 +77,7 @@ with an error in the console (this already happened once with `clamp`). Grep bef
   weaker side back). Rows are in contact (`CORPS_MEET` 3.4), pairs fight timed battles, and when a battle ends the winner takes 2-10 border tiles within 6 tiles of it
   (`pressLine`), so the front is pushed back and forth. Peacetime transfer corps (`mode: 'transfer'`) never form a line.
 - Corps and the land: `groundAt` gives march speed and yearly death rate by terrain (plain 1.0/0%, forest 0.7/0.4-1.6%, desert
-  0.65/3%, mountain 0.4/2.5%, snow 0.3/6%, rivers x0.8). `homeField` (a BFS from a nation's cities over its own, free, allied
+  0.65/3%, mountain 0.4/2.5%, snow 0.3/6%, rivers x0.8). Supply/stranded hunger losses count only `PLAIN_HUNGER` (20%) on plains and beaches, so armies crossing open flat land hardly die. `homeField` (a BFS from a nation's cities over its own, free, allied
   and colony land, plus at most 8 steps of foreign land) gives the way home: corps deep in foreign land (> 3 steps) lose 4% a
   year to hunger, corps with no way home are `stranded` (12% a year, then they starve or surrender to the nation whose land
   they stand on after 4-6 years). When a war is over a corps walks home along that field (never across third countries)
@@ -98,7 +98,7 @@ with an error in the console (this already happened once with `clamp`). Grep bef
   (more with towers alive), may destroy engines, sally out (`sortieFrom`, a corps with `sortie: true`, not counted in front
   allocation); after a breach (or 10 years of siege) the assault is fought round by round and the city can be stormed:
   the ground inside the walls changes owner, the garrison is replaced, the city loses people and gold.
-  A castle city never builds outside its walls: `castleHolds(c, k)` stops growth at the walls (`cs.full`), and in peace the walls are
+  A castle city never builds outside its walls: `castleHolds(c, k)` stops growth at the walls (`cs.full`; the wall ring tiles themselves are not building land, so no house stands on a wall), and in peace the walls are
   replanned bigger (`planCastle(..., extra)`, `planSize`, 15+ years apart, half price, `noGrow` cooldown if there is no room). Castle cities do not merge.
 - Mines: `pickKind` only places a `mine` building within 3 tiles of a mountain/snow tile (`nearMountain`); desert gold ore in `makeResources` likewise.
 - Inland trade: a road between two nations is only active while they have a trade deal and no war (`stepCaravans`), and not while its path crosses land of a nation at
@@ -107,7 +107,7 @@ with an error in the console (this already happened once with `clamp`). Grep bef
 - Front camps (`stepCamps`, `state.camps`, decoration only): a corps that has reached its sector in a war gets a camp (tents, barracks hut if >= 300 men, fire, flag) and
   one barricade a year on border tiles near it (max 90 barricades, 160 entries); they go 5 years after the corps leaves or the war ends. Drawn by `drawCamps` (LOD 3+).
 - Wall corners and junctions (`orient: 'c'`) have their own model `drawWallCorner` (post + only the arms that exist).
-- Troop transfers (`stepTransfers`, every 8th year, nations not at war): cities with spare soldiers send a corps with `mode: 'transfer'` (`dest`, `tfld`, a
+- Troop transfers (`stepTransfers`, every 24th year (`TRANSFER_EVERY`), nations not at war): cities with spare soldiers send a corps with `mode: 'transfer'` (`dest`, `tfld`, a
   `homeField` that leads only to the destination) to cities that are short, border cities (foreign soil within 9 tiles) wanting more. It walks over its own land
   only and its soldiers join the destination's `army`. Transfer corps are not front troops, do not fight and are not merged. Troops that walk home or arrive
   join the army of the city they reach; extra soldiers above a city's recruitment goal fade only slowly (factor 0.07 instead of 0.3 in `updateCities`).
@@ -154,7 +154,7 @@ One flag per separate piece of a nation's land (`updateFlagSpots`), however smal
 ## Tuning knobs (search for these)
 - `events.js`: `MAX_NATIONS`, `BASE_GOLD`, revolt formula (`sizeF`, `0.0003`), war cost (`warCost`), land-deal chance `0.0012`.
 - `economy.js`: `TAX` (0.35), demand/price formulas, caravan speed.
-- `ships.js`: `BUILD_COST`, `MAX_SHIPS` (160, whole world), `warShipLimit` (war ships per nation, 1-10, from ports, land and people; +50% in war), `TROOPS`, speeds, battle length.
+- `ships.js`: `BUILD_COST`, `MAX_SHIPS` (160, whole world), `warShipLimit` (war ships per nation, 1-8, from ports, land and people on a square-root curve; +50% in war; a fleet far over its limit is slowly decommissioned), `TROOPS`, speeds, battle length.
 - `cities.js`: city spacing (12/20 tiles), growth `K = room * 2500`, `room = 4 + suit * 0.8`.
 - `castle.js`: `CASTLE_COST`, `CASTLE_MIN_POP`, `CASTLE_MIN_SIZE`, `SEG_HP`, `CASTLE_BUILD_STEP`, siege damage in `stepSiege`.
 - `corps.js`: `MARCH_SPEED`, `GROUND_DEATH`, `FOREIGN_STEPS`, `CORPS_MIN`, `SECTOR`, `CORPS_REACH`, commit share `0.6`, flip chance `0.1`, battle length and `^1.5` strength.

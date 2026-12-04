@@ -57,7 +57,10 @@ function castleShape(world, state, c, extra = 0) {
   m = morph(morph(m, D, 2, true), D, 2, false);     // closing: no bays
   // (walls may stand on mountains too: houses on a mountain must be inside them)
   m = morph(morph(m, D, 1, false), D, 1, true);     // opening: no spikes
-  for (const i of core) m[i] = 1;                    // ...but a house is never left outside
+  for (const i of core) { // ...but a house is never left outside, and never ON the wall: its eight neighbours are inside too
+    const hx = i % D, hy = (i / D) | 0;
+    for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) { const xx = hx + dx, yy = hy + dy; if (xx >= 0 && yy >= 0 && xx < D && yy < D) m[yy * D + xx] = 1; }
+  }
   m = keepCenterAndFill(m, D, H);
   if (!m) return null;
   const region = [];
@@ -87,7 +90,7 @@ function castleShape(world, state, c, extra = 0) {
 function castleHolds(c, k) {
   const cs = c.castle, tile = c.footprint[k];
   if (!cs || k < (cs.planSize || 0) || c.kinds[k] === 'bridge') return true; // (the planned part is inside by design, bar steep ground)
-  if (!cs.rset || cs.rset.size !== cs.region.length) cs.rset = new Set(cs.region);
+  if (!cs.rset) { const wall = new Set(cs.segs.map(g => g.i)); cs.rset = new Set(cs.region.filter(t => !wall.has(t))); } // the wall ring itself is not building land
   return cs.rset.has(tile);
 }
 // Roads that cross a new wall anywhere but at a gate are removed (they get rebuilt through a gate later)
