@@ -500,8 +500,28 @@ function stepShips(world, state) {
         while (idle.length && onTrip + launched < limit && launched < 3 && rnd() < rate) {
           const sh = idle.splice(Math.floor(rnd() * idle.length), 1)[0], site = findLandingSite(world, state, { x: sh.x, y: sh.y }, y, beach);
           if (!site) continue;
-          sh.invasion = { target: site.target, enemy: y }; sh.path = site.path; sh.i = 0; sh.wait = 0;
+          sh.invasion = { target: site.target, enemy: y }; sh.escortOf = null; sh.path = site.path; sh.i = 0; sh.wait = 0;
           launched++;
+          // Strategies besides the lone transport: a massed wave (more transports of the same port leave together and arrive together) or an
+          // escorted landing (idle war ships without a mission sail beside the transport and fight the enemy ships met on the way)
+          const mode = rnd();
+          if (mode < 0.3) {
+            const mates = idle.filter(o => o.city === sh.city && Math.hypot(o.x - sh.x, o.y - sh.y) <= 6).slice(0, 5);
+            const end = site.path[site.path.length - 1], goal = { x: end % size, y: (end / size) | 0 };
+            let sent = 0;
+            for (const o of mates) {
+              if (onTrip + launched >= Math.min(cap, 10)) break;
+              const path = seaPath(world, { x: o.x, y: o.y }, goal);
+              if (!path || path.length < 2) continue;
+              idle.splice(idle.indexOf(o), 1);
+              o.invasion = { target: site.target, enemy: y }; o.escortOf = null; o.path = path; o.i = 0; o.wait = 0; launched++; sent++;
+            }
+            if (sent) logEvent(state, `${nations[x].name} sends a wave of ${sent + 1} transports against ${nations[y].name}`);
+          } else if (mode < 0.55) {
+            const guards = mine.filter(o => o !== sh && !o.escortOf && !o.path && !o.mission && !o.invasion && !o.transfer && !o.battle && !idle.includes(o) && Math.hypot(o.x - sh.x, o.y - sh.y) <= 8).slice(0, 3);
+            for (const o of guards) o.escortOf = sh;
+            if (guards.length) logEvent(state, `${nations[x].name} sends ${guards.length} escort${guards.length > 1 ? 's' : ''} with a transport toward ${nations[y].name}`);
+          }
           if (launched === 1 && !onTrip) logEvent(state, `${nations[x].name} sends a warship with ${Math.round(sh.troops)} soldiers toward ${nations[y].name}`);
         }
       }
@@ -569,17 +589,23 @@ function stepShips(world, state) {
       const d = (o.x - s.x) ** 2 + (o.y - s.y) ** 2;
       if (d < best) { best = d; tgt = o; }
     }
+    // An escort keeps beside its transport and only fights enemy ships near it (within 16 tiles); the escort ends when the transport has landed
+    let lead = s.escortOf && !s.escortOf.dead && s.escortOf.invasion ? s.escortOf : null;
+    if (s.escortOf && !lead) s.escortOf = null;
+    if (lead && tgt && Math.hypot(tgt.x - lead.x, tgt.y - lead.y) > 16) tgt = null;
     s.hunt = tgt;
     if (tgt) hunters.set(tgt, (hunters.get(tgt) || 0) + 1);
-    s.acc = (s.acc || 0) + (tgt ? 0.8 : 0.4);
+    s.acc = (s.acc || 0) + (tgt || lead ? 0.8 : 0.4);
     if (s.acc < 1) continue;
     s.acc -= 1;
+    if (lead && !tgt && Math.hypot(lead.x - s.x, lead.y - s.y) <= 2) continue; // close enough beside the transport
     let bx = s.x, by = s.y, bs = Infinity;
     for (const [dx, dy] of DIRS8) {
       const nx = s.x + dx, ny = s.y + dy;
       if (nx < 0 || ny < 0 || nx >= size || ny >= size || !isWater(world, nx, ny) || occ.has(ny * size + nx)) continue;
       let score;
       if (tgt) score = (tgt.x - nx) ** 2 + (tgt.y - ny) ** 2 + rnd() * 8;
+      else if (lead) score = (lead.x - nx) ** 2 + (lead.y - ny) ** 2 + rnd() * 4;
       else { const dh = Math.hypot(s.home.x - nx, s.home.y - ny); score = (dh > 25 ? dh * dh : 0) + rnd() * 30; }
       if (score < bs) { bs = score; bx = nx; by = ny; }
     }
