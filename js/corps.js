@@ -72,42 +72,44 @@ function homeField(world, state, id, only) { // only: a field that leads to just
 
 // Walk one year along the way home (downhill in the distance field). Returns the city reached, if any.
 // Rivers: the way home never steps into a river tile without a bridge. When the downhill step would, the corps takes an A* route
-// to its city over bridges instead (and wades only if there is no such route at all).
+// (c.hroute, kept apart from the march route) to the nearest city over bridges, and wades (c.ford) only if there is no such route.
 function walkHome(world, state, c, fld, budget) {
   const { size } = state;
-  const cityTile = () => { // the city this corps is heading for: its home city if the field leads there, else the nearest one
-    let best = -1, bd = Infinity;
-    for (const [t, city] of fld.cityAt) { const d = Math.hypot(city.x - c.x, city.y - c.y); if (d < bd) { bd = d; best = t; } }
-    return best;
-  };
-  for (let guard = 0; guard < 10 && budget > 0.05; guard++) {
+  c.route = null; // (a march route is of no use on the way home)
+  for (let guard = 0; guard < 12 && budget > 0.05; guard++) {
     const x = Math.floor(c.x), y = Math.floor(c.y), i = y * size + x, here = fld.dist[i];
     if (here < 0) return null;
     if (here === 0) return fld.cityAt.get(i) || null;
-    let bx = -1, by = -1, bd = here, riverStep = false;
-    for (const [dx, dy] of DIRS8) {
-      const nx = x + dx, ny = y + dy;
-      if (nx < 0 || ny < 0 || nx >= size || ny >= size) continue;
-      const d = fld.dist[ny * size + nx];
-      if (d < 0 || d >= bd) continue;
-      if (riverBlocked(world, state, c, nx, ny) && !world.river[i]) { riverStep = true; continue; }
-      bd = d; bx = nx; by = ny;
-    }
     let tx, ty;
-    if (bx >= 0 && !c.route) { tx = bx + 0.5; ty = by + 0.5; }
-    else if (bx >= 0 || riverStep || c.route) { // a river is in the way: follow (or find) a route over a bridge
-      const goal = c.route ? c.routeGoal : cityTile();
-      if (goal < 0) return null;
-      const [hx, hy] = headingTo(world, state, c, (goal % size) + 0.5, ((goal / size) | 0) + 0.5, fld);
-      if (!c.route && riverStep && bx < 0) c.ford = true; // no route at all: wade rather than starve
-      tx = c.route ? hx : bx >= 0 ? bx + 0.5 : (c.ford ? ((goal % size) + 0.5) : hx);
-      ty = c.route ? hy : bx >= 0 ? by + 0.5 : (c.ford ? (((goal / size) | 0) + 0.5) : hy);
-    } else return null;
+    if (c.hroute) { // following the detour to the city
+      const h = routeHead(world, state, c, c.hroute, c.hi);
+      c.hi = h[2]; tx = h[0]; ty = h[1];
+      const last = c.hroute[c.hroute.length - 1];
+      if (Math.hypot((last % size) + 0.5 - c.x, ((last / size) | 0) + 0.5 - c.y) < 0.9) { c.hroute = null; continue; }
+    } else {
+      let bx = -1, by = -1, bd = here, riverStep = false;
+      for (const [dx, dy] of DIRS8) {
+        const nx = x + dx, ny = y + dy;
+        if (nx < 0 || ny < 0 || nx >= size || ny >= size) continue;
+        const d = fld.dist[ny * size + nx];
+        if (d < 0 || d >= bd) continue;
+        if (riverBlocked(world, state, c, nx, ny) && !world.river[i]) { riverStep = true; continue; }
+        bd = d; bx = nx; by = ny;
+      }
+      if (bx >= 0) { tx = bx + 0.5; ty = by + 0.5; }
+      else if (riverStep) { // a river without a bridge is in the way: find a route to the nearest city over bridges
+        let goal = -1, gd = Infinity;
+        for (const [t, city] of fld.cityAt) { const d = Math.hypot(city.x - c.x, city.y - c.y); if (d < gd) { gd = d; goal = t; } }
+        const r = goal >= 0 && !(c.noRoute === goal && state.year - c.noRouteYear < 6) ? corpsRoute(world, state, c, goal, fld) : null;
+        if (r && r.length) { c.hroute = r; c.hi = 0; continue; }
+        if (goal >= 0) { c.noRoute = goal; c.noRouteYear = state.year; }
+        c.ford = true; continue; // no way round: wade rather than starve
+      } else return null;
+    }
     const d = Math.hypot(tx - c.x, ty - c.y), mv = Math.min(budget, d);
-    if (d < 0.001) break;
+    if (d < 0.02) { if (c.hroute) c.hi = Math.min(c.hroute.length - 1, (c.hi || 0) + 1); else break; continue; }
     c.fx = tx - c.x; c.fy = ty - c.y;
     c.x += (tx - c.x) / d * mv; c.y += (ty - c.y) / d * mv; budget -= mv;
-    if (c.route && Math.hypot(((c.routeGoal % size) + 0.5) - c.x, (((c.routeGoal / size) | 0) + 0.5) - c.y) < 0.9) c.route = null;
     if (mv < d) break;
   }
   const i = Math.floor(c.y) * size + Math.floor(c.x);
@@ -257,6 +259,16 @@ function corpsRoute(world, state, c, goal, fld) {
   }
   return null;
 }
+// The next point to walk to along a route: it skips the waypoints already reached and aims at the furthest one (of the next 12)
+// that is in a clear straight line. Returns [x, y, index of the first waypoint still ahead].
+function routeHead(world, state, c, r, i0) {
+  const size = world.size, wx = (k) => (r[k] % size) + 0.5, wy = (k) => ((r[k] / size) | 0) + 0.5;
+  let i = i0;
+  while (i < r.length - 1 && Math.hypot(wx(i) - c.x, wy(i) - c.y) < 0.9) i++;
+  let pick = i;
+  for (let k = i; k < Math.min(r.length, i + 12); k++) if (lineClear(world, state, c, c.x, c.y, wx(k), wy(k))) pick = k;
+  return [wx(pick), wy(pick), i];
+}
 // Where a corps should head for to get to (tx, ty): straight on when the way is clear, else along its route round the river
 function headingTo(world, state, c, tx, ty, fld) {
   const size = world.size;
@@ -267,11 +279,10 @@ function headingTo(world, state, c, tx, ty, fld) {
     c.route = corpsRoute(world, state, c, goal, fld); c.routeGoal = goal; c.routeI = 0;
     if (!c.route) { c.noRoute = goal; c.noRouteYear = state.year; return [tx, ty]; }
   }
-  const r = c.route;
-  while (c.routeI < r.length - 1 && Math.hypot((r[c.routeI] % size) + 0.5 - c.x, ((r[c.routeI] / size) | 0) + 0.5 - c.y) < 0.9) c.routeI++;
-  let pick = c.routeI;
-  for (let k = c.routeI; k < Math.min(r.length, c.routeI + 12); k++) if (lineClear(world, state, c, c.x, c.y, (r[k] % size) + 0.5, ((r[k] / size) | 0) + 0.5)) pick = k;
-  return [(r[pick] % size) + 0.5, ((r[pick] / size) | 0) + 0.5];
+  const h = routeHead(world, state, c, c.route, c.routeI);
+  c.routeI = h[2];
+  if (Math.hypot(h[0] - c.x, h[1] - c.y) < 0.05) { c.route = null; c.noRoute = goal; c.noRouteYear = state.year; return [tx, ty]; } // a route that leads nowhere is dropped
+  return [h[0], h[1]];
 }
 
 function marchCorps(world, state, c, tx, ty) {
@@ -589,7 +600,7 @@ function stepCorps(world, state, edges) {
     const [hx, hy] = headingTo(world, state, c, c.tx, c.ty, null);
     marchCorps(world, state, c, hx, hy);
     // a corps that cannot get any closer (water, walls, no way) gives up after 3 years and walks home instead of standing at the shore
-    if (Math.hypot(c.x - mx, c.y - my) < 0.05 && Math.hypot(c.tx - c.x, c.ty - c.y) > 2.5) { if (++c.stuck >= 3) { c.mode = 'home'; c.stuck = 0; } } else c.stuck = 0;
+    if (Math.hypot(c.x - mx, c.y - my) < 0.05 && Math.hypot(c.tx - c.x, c.ty - c.y) > 2.5) { c.route = null; if (++c.stuck >= 3) { c.mode = 'home'; c.stuck = 0; } } else c.stuck = 0;
   }
 
   // 4. Enemy corps that meet start a battle; the winner is fixed now and the damage builds up until the end
