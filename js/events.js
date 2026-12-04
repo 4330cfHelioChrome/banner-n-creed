@@ -143,6 +143,12 @@ function mergeNations(state, a, b, forceBig) {
     if (sh.invasion && sh.invasion.enemy === sh.nation) sh.invasion = null;
   }
   state.ships = state.ships.filter(sh => !(sh.kind === 'trade' && sh.partner === sh.nation)); // no trading with yourself
+  for (const c of state.corps || []) { // the armies of the fallen nation join the winner (they would vanish with their nation otherwise)
+    if (c.nation === small.id) { c.nation = big.id; c.ref = big; if (c.enemy === big.id) c.enemy = -1; c.route = null; c.hroute = null; }
+    else if (c.enemy === small.id) c.enemy = big.id; // (the slot of the fallen nation is reused later)
+  }
+  for (const L of state.landings || []) if (L.nation === small.id) L.nation = big.id;
+  for (const c of state.cities) if (c.castle && c.castle.siege && c.castle.siege.att === small.id) c.castle.siege.att = big.id;
   small.tiles = 0; small.dead = true;
   dropRelations(state, small.id);
   freeNation(state, small.id);
