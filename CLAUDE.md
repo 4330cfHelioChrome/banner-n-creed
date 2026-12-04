@@ -11,20 +11,20 @@ no direct control. Plain HTML + JavaScript + Canvas. **No build step, no npm, no
 - The footer says "Made by 4330chHelioChrome" and links to `https://github.com/4330cfHelioChrome/banner-n-creed`.
   The name has `ch`, the URL has `cf`. This is exactly what the owner wrote; ask before "fixing" either one.
 
-## Files and load order (order matters: classic `<script>` tags, everything is global)
+## Files and load order (all scripts live in `js/`; order matters: classic `<script>` tags, everything is global)
 | file | what it holds |
 |---|---|
-| `map.js` | seeded noise, `generateMap` (terrain, height, forest density, rivers, resources, water/river components), `MinHeap`, `hash`, `clamp`-style helpers |
-| `nations.js` | nation creation, flags, `createNations`, `updateStats` (sums over cities), `stepNations` (land expansion) |
-| `events.js` | the diplomacy/war year: wars, alliances, trade deals, land deals, colonies (vassals), revolts, mergers, `freeNation`, `newNation`, `updateFlagSpots`, price level |
-| `cities.js` | city creation (`addCity`), footprint shape, building kinds, capitals, `updateCities` (growth, harbor, merging, land absorption), `growCities` |
-| `economy.js` | city goods/prices/income, `exchangeGoods`, roads (`landPath`, `buildRoutes`), caravans, river paths and river trade |
-| `ships.js` | ships (war, merchant, river barge), movement rules, naval battles, colonies/invasions, `relocateShips`, `stepCities` (the yearly city+ship step) |
-| `war.js` | war visuals and frontier damage: effects, forest scorch/fires/regrowth |
-| `corps.js` | field armies (corps): cities send troops to the front, they march, fight battles, win or lose border land, and walk home |
-| `castle.js` | castles: wall rings with towers and gates, wall hit points, repair, sieges (engines, archers, sorties, storming) |
-| `render.js` | everything that draws (4 levels of detail), ship/army/effect sprites, labels |
-| `main.js` | state setup, UI, input (mouse + touch), event loop, info panels |
+| `js/map.js` | seeded noise, `generateMap` (terrain, height, forest density, rivers, resources, water/river components), `MinHeap`, `hash`, `clamp`-style helpers |
+| `js/nations.js` | nation creation, flags, `createNations`, `updateStats` (sums over cities), `stepNations` (land expansion) |
+| `js/events.js` | the diplomacy/war year: wars, alliances, trade deals, land deals, colonies (vassals), revolts, mergers, `freeNation`, `newNation`, `updateFlagSpots`, price level |
+| `js/cities.js` | city creation (`addCity`), footprint shape, building kinds, capitals, `updateCities` (growth, harbor, merging, land absorption), `growCities` |
+| `js/economy.js` | city goods/prices/income, `exchangeGoods`, roads (`landPath`, `buildRoutes`), caravans, river paths and river trade |
+| `js/ships.js` | ships (war, merchant, river barge), movement rules, naval battles, colonies/invasions, `relocateShips`, `stepCities` (the yearly city+ship step) |
+| `js/war.js` | war visuals and frontier damage: effects, forest scorch/fires/regrowth |
+| `js/corps.js` | field armies (corps): cities send troops to the front, they march, fight battles, win or lose border land, and walk home |
+| `js/castle.js` | castles: wall rings with towers and gates, wall hit points, repair, sieges (engines, archers, sorties, storming) |
+| `js/render.js` | everything that draws (4 levels of detail), ship/army/effect sprites, labels |
+| `js/main.js` | state setup, UI, input (mouse + touch), event loop, info panels |
 | `index.html` | page, controls, styles, footer, script tags |
 | `images/` (`favicon.svg`, `favicon-32.png`, `apple-touch-icon.png`, `logo-512.png`) | logo |
 
@@ -160,7 +160,7 @@ Simulation files do not touch the DOM (`makeCanvas` returns null without `docume
 ```js
 const fs = require('fs');
 const src = ['map.js','nations.js','events.js','cities.js','economy.js','ships.js','war.js','corps.js','castle.js']
-  .map(f => fs.readFileSync(f, 'utf8')).join('\n');
+  .map(f => fs.readFileSync('js/' + f, 'utf8')).join('\n');
 eval(src + `
   const w = generateMap(256, 12345), s = createNations(w); updateFlagSpots(s);
   for (let i = 0; i < 1500; i++) { stepNations(w, s); stepEvents(w, s); stepCities(w, s); }
