@@ -1,5 +1,5 @@
 // Diplomacy and history: war, alliances, trade, land deals, colonies, revolutions, mergers
-const WAR_MIN_YEARS = 60; // a war cannot end by chance before this many years (invasion fleets need time to arrive)
+const WAR_MIN_YEARS = 75; // a war cannot end by chance before this many years (invasion fleets need time to arrive)
 const MAX_NATIONS = 24;
 const DIRS = [[1, 0], [-1, 0], [0, 1], [0, -1]];
 const pairKey = (a, b) => (a < b ? a + '-' + b : b + '-' + a);
