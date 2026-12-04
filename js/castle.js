@@ -259,12 +259,14 @@ function stepSiege(world, state, c, foes) {
   if (age >= 2 && c.army >= 100 && rnd() < 0.3) sortieFrom(state, c, foe0);
   // the assault: only through a breach, or after a long siege when the defenders are starved
   const breach = cs.segs.some(g => g.on && g.hp <= 0);
-  if ((breach || age >= 10) && A >= 40) {
+  if ((breach || age >= 10 || h.wall < 0.6) && A >= 40) {
     const dT = Math.max(1, c.army * (1 + 1.4 * h.wall * (breach ? 0.35 : 1))), aT = A;
     const lossA = 0.14 * dT / (aT + dT), lossD = 0.2 * aT / (aT + dT) * (breach ? 1.3 : 0.7);
     for (const k of foes) k.troops = Math.max(1, k.troops * (1 - lossA));
     c.army *= 1 - lossD;
-    if (c.army < 12 || (breach && aT > dT * 1.6 && rnd() < 0.5)) captureCastle(world, state, c, att, id, aT);
+    // the more the walls are broken, the likelier the city falls (and the stronger the attackers are against the garrison, the likelier too)
+    const ruin = 1 - h.wall, chance = clamp(0.6 * Math.pow(ruin, 1.2) * clamp(aT / dT, 0.25, 2) + (breach ? 0.1 : 0), 0, 0.9);
+    if (c.army < 12 || rnd() < chance) captureCastle(world, state, c, att, id, aT);
   }
 }
 

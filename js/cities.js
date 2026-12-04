@@ -4,7 +4,7 @@ const WAR_TYPES = ['galleon', 'longship', 'sloop'], TRADE_TYPES = ['cog', 'carav
 function makeShip(state, props) {
   state.shipId = (state.shipId || 0) + 1;
   const id = state.shipId;
-  return Object.assign({ id, acc: 0, type: props.river ? 'barge' : (props.kind === 'trade' ? TRADE_TYPES : WAR_TYPES)[id % 3] }, props);
+  return Object.assign({ id, acc: 0, born: state.year, battles: 0, type: props.river ? 'barge' : (props.kind === 'trade' ? TRADE_TYPES : WAR_TYPES)[id % 3] }, props);
 }
 const MIN_SEA = 250; // water bodies smaller than this are lakes: no ports, no ships
 const MIN_LAKE = 30; // a lake at least this big can hold a fishing harbor (fishing boats only); smaller ponds are just water

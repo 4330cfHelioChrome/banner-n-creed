@@ -317,7 +317,9 @@ function formLine(world, state, id, sectors, nearest) {
   for (const [s, list] of bySector) {
     const tx = -s.ny, ty = s.nx;
     list.sort((a, b) => ((a.x - s.x) * tx + (a.y - s.y) * ty) - ((b.x - s.x) * tx + (b.y - s.y) * ty)); // keep the order, so nobody crosses the row
-    const m = list.length, gap = clamp(s.span / m, LINE_GAP, LINE_GAP_MAX), depth = 1.2 - 1.6 * (s.lg || 0);
+    // The row only stretches out when armies really face each other (enemy corps near the sector); otherwise the corps bunch up at the post
+    const facing = corpsNear(state, s.enemy, s.x, s.y, 18) > 0;
+    const m = list.length, gap = facing ? clamp(s.span / m, LINE_GAP, LINE_GAP_MAX) : 0.8, depth = 1.2 - 1.6 * (s.lg || 0);
     const bx = s.x + s.nx * (0.5 - depth), by = s.y + s.ny * (0.5 - depth);
     list.forEach((c, k) => {
       const off = (k - (m - 1) / 2) * gap;
@@ -325,7 +327,7 @@ function formLine(world, state, id, sectors, nearest) {
       const qx = Math.floor(px), qy = Math.floor(py); // (a post can fall off the map near its edge)
       if (qx < 0 || qy < 0 || qx >= world.size || qy >= world.size || isWater(world, qx, qy)) { px = clamp(s.x, 0.5, world.size - 0.5); py = clamp(s.y, 0.5, world.size - 0.5); }
       if (Math.hypot(px - c.tx, py - c.ty) > 1.2) { c.tx = px; c.ty = py; } // small changes are ignored, so the row does not fidget
-      c.nx = s.nx; c.ny = s.ny; c.front = Math.min(6, gap * 0.85); // frontage: its soldiers are drawn stretched along the border over this width
+      c.nx = s.nx; c.ny = s.ny; c.front = facing ? Math.min(6, gap * 0.85) : undefined; // frontage: its soldiers are drawn stretched along the border over this width
     });
   }
 }

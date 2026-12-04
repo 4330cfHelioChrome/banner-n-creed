@@ -160,6 +160,15 @@ function arrive(world, state, s) {
 }
 
 // A war ship that is back in port takes on soldiers again from its home city
+// War ships wear out: after SHIP_LIFE years, shortened by every naval battle the ship has been through, a ship sails home and is retired
+const SHIP_LIFE = 70, BATTLE_AGING = 15, SHIP_LIFE_MIN = 20;
+const shipLife = (s) => Math.max(SHIP_LIFE_MIN, SHIP_LIFE - BATTLE_AGING * (s.battles || 0));
+function retireShip(state, s) { // taken out of service in its home port: the soldiers go back to the city
+  const { owner, size } = state;
+  if (s.troops && s.city && state.cities.includes(s.city) && owner[s.city.y * size + s.city.x] === s.nation) s.city.army += s.troops;
+  s.troops = 0; s.dead = true;
+}
+
 function reload(state, s) {
   if (s.kind !== 'war' || !s.city) return;
   const cap = TROOPS[s.type], take = Math.min(cap - (s.troops || 0), Math.max(0, s.city.army - cap * 0.3));
@@ -340,6 +349,13 @@ function stepShips(world, state) {
     s.path = back && back.length > 1 ? back : null; s.i = 0; s.wait = 0;
     logEvent(state, `${nations[s.nation].name}'s warship turns back with its soldiers: the war with ${nations[enemy].name} is over`);
   }
+  // Old war ships (the more battles they have seen, the sooner) head for their home port to be retired; expeditions finish first
+  for (const s of ships) {
+    if (s.kind !== 'war' || s.retiring || s.dead || s.mission || s.invasion || s.battle || state.year - (s.born ?? state.year) < shipLife(s)) continue;
+    s.retiring = true;
+    const back = seaPath(world, { x: s.x, y: s.y }, s.home);
+    s.path = back && back.length > 1 ? back : null; s.i = 0; s.wait = 0;
+  }
   const occ = new Map(); // which ship is on which tile: ships never sail through each other
   for (const s of ships) {
     occ.set(s.y * size + s.x, s);
@@ -413,7 +429,7 @@ function stepShips(world, state) {
       const [a, b] = pairIds(key), sea = state.seaWars.has(key);
       for (const [x, y] of [[a, b], [b, a]]) {
         if (nations[y].tiles === 0 || invading.has(x + '>' + y) || rnd() > (sea ? 0.05 : 0.01)) continue;
-        const idle = ships.filter(s => s.nation === x && s.kind === 'war' && !s.path && !s.mission && !s.invasion && !s.battle && s.troops >= 60);
+        const idle = ships.filter(s => s.nation === x && s.kind === 'war' && !s.path && !s.mission && !s.invasion && !s.battle && !s.retiring && s.troops >= 60);
         if (!idle.length) continue;
         const sh = idle[Math.floor(rnd() * idle.length)], site = findLandingSite(world, state, { x: sh.x, y: sh.y }, y);
         if (!site) continue;
@@ -457,11 +473,18 @@ function stepShips(world, state) {
         if (s.kind === 'trade') arrive(world, state, s);
         else if (s.mission) settle(world, state, s);
         else if (s.invasion) landArmy(world, state, s);
+        else if (s.retiring) retireShip(state, s);
         else { s.path = null; reload(state, s); } // back in port (also after changing the home port)
       }
       continue;
     }
     if (s.kind === 'trade') { s.dead = true; continue; } // a merchant without a route has nothing to do
+    if (s.retiring) { // an old ship lies up in its home port
+      if (Math.hypot(s.x - s.home.x, s.y - s.home.y) <= 1.5) { retireShip(state, s); continue; }
+      homeTrip(world, s);
+      if (!s.path && !s.dead) retireShip(state, s);
+      continue;
+    }
     // War ships on patrol: hunt the nearest enemy ship, otherwise cruise slowly near home
     let tgt = null, best = 70 * 70;
     for (const o of ships) {
@@ -498,7 +521,7 @@ function stepShips(world, state) {
     }
     if (state.year - bt.start < bt.dur) continue;
     const w = bt.winner, l = bt.loser;
-    l.dead = true; w.battle = null; l.battle = null; bt.over = true;
+    l.dead = true; w.battle = null; l.battle = null; bt.over = true; w.battles = (w.battles || 0) + 1; // the winner is a veteran: it wears out sooner
     nations[w.nation].gold += (l.kind === 'trade' ? 80 : 150);
     state.wrecks.push({ ship: l, t0: performance.now(), dir: (l.id || 0) % 2 ? 1 : -1 }); // sinks on screen
     logEvent(state, `Naval battle: ${nations[w.nation].name} sinks a ${nations[l.nation].name} ${l.kind === 'trade' ? 'merchant' : 'war'} ship${l.mission ? ' carrying settlers' : l.invasion ? ' carrying an army' : ''}${l.troops > 0 ? `; ${Math.round(l.troops)} soldiers drown` : ''}`);
