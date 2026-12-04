@@ -312,7 +312,8 @@ function relocateShips(world, state, ports) {
 
 // How many war ships a nation may keep in peace: grows with its land, its people and its number of ports (1 to 10)
 function warShipLimit(n, ports) {
-  return Math.max(1, Math.min(10, 1 + Math.floor(ports / 2) + Math.floor(n.tiles / 1500) + Math.floor(n.pop / 1500000)));
+  const size = ports * 0.5 + n.tiles / 1500 + n.pop / 1500000; // big nations get more, but the fleet grows only with the square root of that
+  return Math.max(1, Math.min(8, 1 + Math.floor(Math.sqrt(size))));
 }
 
 function stepShips(world, state) {
@@ -336,6 +337,18 @@ function stepShips(world, state) {
     const m = s.kind === 'trade' ? merchCount : warCount;
     const k = s.kind === 'trade' ? s.nation + '>' + s.partner : s.nation;
     m.set(k, (m.get(k) || 0) + 1);
+  }
+
+  // A fleet that is far over its limit (for instance after a merger gave one nation the ships of another) is slowly decommissioned:
+  // an idle war ship lying in its home port is taken out of service and its soldiers return to the city.
+  for (const n of nations) {
+    if (!n.tiles || rnd() > 0.15) continue;
+    const have = warCount.get(n.id) || 0, lim = warShipLimit(n, (ports.get(n.id) || []).length);
+    if (have <= lim + Math.ceil(lim / 2) + 1) continue;
+    const sh = ships.find(x => x.kind === 'war' && x.nation === n.id && !x.mission && !x.invasion && !x.battle && x.city && Math.hypot(x.x - x.city.x, x.y - x.city.y) <= 3);
+    if (!sh) continue;
+    if (sh.troops && state.cities.includes(sh.city) && owner[sh.city.y * size + sh.city.x] === n.id) sh.city.army += sh.troops;
+    ships = state.ships = ships.filter(x => x !== sh); occ.delete(sh.y * size + sh.x); warCount.set(n.id, have - 1);
   }
 
   if (state.year % 10 === 0 && rnd() < 0.5) seaTrade(world, state, ports);
