@@ -7,6 +7,16 @@ const TROOPS = { galleon: 300, longship: 200, sloop: 80 }; // soldiers a war shi
 const BUILD_COST = 1500, MERCHANT_COST = 400, SETTLER_COST = 900, MAX_SHIPS = 320; // all ships of the world together
 
 // Shortest water route between two docks (list of tile indexes, start included)
+// True when the straight line between two ships runs over water only (a river ship may also use river tiles)
+function waterBetween(world, a, b) {
+  const n = Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y));
+  for (let k = 1; k < n; k++) {
+    const x = Math.round(a.x + (b.x - a.x) * k / n), y = Math.round(a.y + (b.y - a.y) * k / n);
+    if (!isWater(world, x, y) && !world.river[y * world.size + x]) return false;
+  }
+  return true;
+}
+
 function seaPath(world, from, to) {
   const size = world.size, N = size * size, start = from.y * size + from.x, goal = to.y * size + to.x;
   const prev = new Int32Array(N).fill(-1), queue = new Int32Array(N);
@@ -640,6 +650,7 @@ function stepShips(world, state) {
       if (b.dead || b.battle || a.nation === b.nation || !state.wars.has(pairKey(a.nation, b.nation))) continue;
       if (a.kind === 'trade' && b.kind === 'trade') continue;
       if (Math.abs(a.x - b.x) > 2 || Math.abs(a.y - b.y) > 2) continue;
+      if (!waterBetween(world, a, b)) continue; // no fight across a thin strip of land
       let aWins = rnd() < 0.5;
       if (a.kind === 'trade') aWins = rnd() < 0.15;
       else if (b.kind === 'trade') aWins = rnd() < 0.85;
