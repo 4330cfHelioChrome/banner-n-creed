@@ -1,4 +1,5 @@
 // Diplomacy and history: war, alliances, trade, land deals, colonies, revolutions, mergers
+const WAR_MIN_YEARS = 60; // a war cannot end by chance before this many years (invasion fleets need time to arrive)
 const MAX_NATIONS = 24;
 const DIRS = [[1, 0], [-1, 0], [0, 1], [0, -1]];
 const pairKey = (a, b) => (a < b ? a + '-' + b : b + '-' + a);
@@ -339,8 +340,12 @@ function stepEvents(world, state) {
   for (const key of [...state.wars]) {
     const [a, b] = pairIds(key), na = nations[a], nb = nations[b];
     const list = edges.get(key);
-    if (!list && state.seaWars.has(key) && na.tiles && nb.tiles && rnd() >= 0.006) { na.gold -= spend(state, warCost(na), a) * 0.5; nb.gold -= spend(state, warCost(nb), b) * 0.5; continue; } // sea war: waiting for a fleet to land (still costs money)
-    if (!list || na.tiles === 0 || nb.tiles === 0 || rnd() < 0.008 + (na.gold < 0 || nb.gold < 0 ? 0.02 : 0)) { // a broke nation wants peace
+    if (!list && !state.seaWars.has(key) && na.tiles && nb.tiles && state.year - (state.warStart.get(key) ?? state.year) < WAR_MIN_YEARS) state.seaWars.set(key, state.warStart.get(key) ?? state.year); // the border is gone early: it goes on as a sea war
+    if (!list && state.seaWars.has(key) && na.tiles && nb.tiles && (rnd() >= 0.006 || state.year - (state.seaWars.get(key) ?? 0) < WAR_MIN_YEARS)) { na.gold -= spend(state, warCost(na), a) * 0.5; nb.gold -= spend(state, warCost(nb), b) * 0.5; continue; } // sea war: waiting for a fleet to land (still costs money)
+    // A war lasts at least WAR_MIN_YEARS and never ends by chance while an invasion ship of either side is still under way
+    const began = state.seaWars.get(key) ?? state.warStart.get(key) ?? state.year;
+    const wantsPeace = state.year - began >= WAR_MIN_YEARS && !state.ships.some(sh => sh.invasion && (sh.nation === a ? sh.invasion.enemy === b : sh.nation === b && sh.invasion.enemy === a)) && rnd() < 0.008 + (na.gold < 0 || nb.gold < 0 ? 0.02 : 0);
+    if (!list || na.tiles === 0 || nb.tiles === 0 || wantsPeace) { // a broke nation wants peace
       state.wars.delete(key); state.seaWars.delete(key); state.warStart.delete(key);
       if (na.tiles && nb.tiles) logEvent(state, `${na.name} and ${nb.name} make peace`);
       continue;
