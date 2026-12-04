@@ -163,6 +163,14 @@ function arrive(world, state, s) {
 // War ships wear out: after SHIP_LIFE years, shortened by every naval battle the ship has been through, a ship sails home and is retired
 const SHIP_LIFE = 70, BATTLE_AGING = 15, SHIP_LIFE_MIN = 20;
 const shipLife = (s) => Math.max(SHIP_LIFE_MIN, SHIP_LIFE - BATTLE_AGING * (s.battles || 0));
+// How many war ships a harbor can hold: its dock and berths, at least two
+const portCap = (c) => clamp(2 + Math.floor(c.size / 5), 2, 1 + (c.berths || []).length); // a small harbor holds only a few
+function warLoad(state) { const m = new Map(); for (const s of state.ships) if (s.kind === 'war' && !s.dead && s.city) m.set(s.city, (m.get(s.city) || 0) + 1); return m; }
+function startRetiring(world, s) { // the ship sails home to be taken out of service
+  s.retiring = true;
+  const back = seaPath(world, { x: s.x, y: s.y }, s.home);
+  s.path = back && back.length > 1 ? back : null; s.i = 0; s.wait = 0;
+}
 function retireShip(state, s) { // taken out of service in its home port: the soldiers go back to the city
   const { owner, size } = state;
   if (s.troops && s.city && state.cities.includes(s.city) && owner[s.city.y * size + s.city.x] === s.nation) s.city.army += s.troops;
@@ -294,7 +302,7 @@ function landArmy(world, state, s) {
 // A ship's home port can fall to another nation. The ship then sails (along a real water route, at its normal
 // speed) to another port of its own nation on the same sea. Without one, it is lost. River boats are lost too.
 function relocateShips(world, state, ports) {
-  const { owner, size, nations } = state, lost = new Map();
+  const { owner, size, nations } = state, lost = new Map(), load = warLoad(state);
   for (const s of state.ships) {
     if (s.battle || s.dead) continue;
     const homeTile = s.river ? s.from : s.city;
@@ -302,11 +310,12 @@ function relocateShips(world, state, ports) {
     if (s.river) { if (s.from && owner[s.from.y * size + s.from.x] !== s.nation && owner[s.to.y * size + s.to.x] !== s.nation) s.dead = true; continue; }
     if (home && owner[home.y * size + home.x] === s.nation) continue;
     const comp = world.waterComp[s.y * size + s.x];
-    const options = (ports.get(s.nation) || []).filter(c => c !== home && world.waterComp[c.dock.y * size + c.dock.x] === comp);
+    const options = (ports.get(s.nation) || []).filter(c => c !== home && world.waterComp[c.dock.y * size + c.dock.x] === comp && (s.kind !== 'war' || (load.get(c) || 0) < portCap(c))); // a full harbor takes no more ships
     let best = null, bd = Infinity;
     for (const c of options) { const d = Math.hypot(c.x - s.x, c.y - s.y); if (d < bd) { bd = d; best = c; } }
     const path = best ? seaPath(world, { x: s.x, y: s.y }, best.dock) : null;
     if (!path) { s.dead = true; lost.set(s.nation, (lost.get(s.nation) || 0) + 1); continue; }
+    if (s.kind === 'war') { load.set(best, (load.get(best) || 0) + 1); if (s.city) load.set(s.city, Math.max(0, (load.get(s.city) || 1) - 1)); }
     s.city = best; s.home = best.dock;
     if (s.mission || s.invasion) continue; // an expedition finishes its job first, then returns to the new home
     if (s.kind === 'trade') {
@@ -352,9 +361,7 @@ function stepShips(world, state) {
   // Old war ships (the more battles they have seen, the sooner) head for their home port to be retired; expeditions finish first
   for (const s of ships) {
     if (s.kind !== 'war' || s.retiring || s.dead || s.mission || s.invasion || s.battle || state.year - (s.born ?? state.year) < shipLife(s)) continue;
-    s.retiring = true;
-    const back = seaPath(world, { x: s.x, y: s.y }, s.home);
-    s.path = back && back.length > 1 ? back : null; s.i = 0; s.wait = 0;
+    startRetiring(world, s);
   }
   const occ = new Map(); // which ship is on which tile: ships never sail through each other
   for (const s of ships) {
@@ -365,21 +372,23 @@ function stepShips(world, state) {
     m.set(k, (m.get(k) || 0) + 1);
   }
 
-  // A fleet that is far over its limit (for instance after a merger gave one nation the ships of another) is slowly decommissioned:
-  // an idle war ship lying in its home port is taken out of service and its soldiers return to the city.
+  // Upkeep: a nation whose fleet is much bigger than it can afford (for instance after it annexed a nation with many ships and the
+  // land it holds is small for them) retires the oldest and most battered idle ships: they sail home and are taken out of service.
   for (const n of nations) {
-    if (!n.tiles) continue;
-    const have = warCount.get(n.id) || 0, lim = warShipLimit(n, (ports.get(n.id) || []).length);
-    if (rnd() > (have > 2 * lim ? 0.6 : 0.15)) continue;
-    if (have <= lim + Math.ceil(lim / 2) + 1) continue;
-    const sh = ships.find(x => x.kind === 'war' && x.nation === n.id && !x.mission && !x.invasion && !x.battle && x.city && Math.hypot(x.x - x.city.x, x.y - x.city.y) <= 3);
-    if (!sh) continue;
-    if (sh.troops && state.cities.includes(sh.city) && owner[sh.city.y * size + sh.city.x] === n.id) sh.city.army += sh.troops;
-    ships = state.ships = ships.filter(x => x !== sh); occ.delete(sh.y * size + sh.x); warCount.set(n.id, have - 1);
+    if (!n.tiles || rnd() > 0.6) continue;
+    const mine = ships.filter(x => x.kind === 'war' && x.nation === n.id && !x.retiring && !x.dead);
+    const lim = warShipLimit(n, (ports.get(n.id) || []).length), over = mine.length - (lim + Math.ceil(lim * 0.25));
+    if (over <= 0) continue;
+    const worn = (x) => (state.year - (x.born ?? state.year)) + BATTLE_AGING * (x.battles || 0);
+    const idle = mine.filter(x => !x.mission && !x.invasion && !x.battle).sort((a, b) => worn(b) - worn(a));
+    const cut = Math.min(idle.length, Math.ceil(over * 0.25));
+    for (let k = 0; k < cut; k++) startRetiring(world, idle[k]);
+    if (cut && over >= 3 && state.year - (n.fleetCut ?? -99) >= 15) { n.fleetCut = state.year; logEvent(state, `${n.name} cannot afford its large fleet and retires old ships`); }
   }
 
   if (state.year % 10 === 0 && rnd() < 0.5) seaTrade(world, state, ports);
 
+  const homeLoad = warLoad(state);
   if (ships.length < MAX_SHIPS) {
     // Ports build war ships: expensive, and each is loaded with soldiers from its home city
     for (const n of nations) {
@@ -387,13 +396,15 @@ function stepShips(world, state) {
       if (!p || n.tiles === 0) continue;
       const want = warShipLimit(n, p.length) + (atWar(state, n.id) ? Math.ceil(warShipLimit(n, p.length) / 2) : 0), cost = spend(state, BUILD_COST, n.id);
       if ((warCount.get(n.id) || 0) >= want || n.gold < cost * 4 || rnd() > 0.02 + 0.01 * Math.min(15, want - (warCount.get(n.id) || 0))) continue; // the further under its limit, the faster it builds
-      const c = p[Math.floor(rnd() * p.length)], spot = freeSpot(c, occ, size);
+      const open = p.filter(q => (homeLoad.get(q) || 0) < portCap(q)); // only harbors with room
+      if (!open.length) continue;
+      const c = open[Math.floor(rnd() * open.length)], spot = freeSpot(c, occ, size);
       if (!spot) continue;
       const sh = makeShip(state, { kind: 'war', nation: n.id, x: spot.x, y: spot.y, home: c.dock, city: c });
       const cap = TROOPS[sh.type];
       if (c.army < cap * 1.3) continue; // not enough soldiers in the city to man it
       n.gold -= cost; c.army -= cap; sh.troops = cap;
-      ships.push(sh); occ.set(sh.y * size + sh.x, sh);
+      ships.push(sh); occ.set(sh.y * size + sh.x, sh); homeLoad.set(c, (homeLoad.get(c) || 0) + 1);
       warCount.set(n.id, (warCount.get(n.id) || 0) + 1);
     }
     // Merchant ships (sea or river) between cities of trading nations: they trade the cities' real goods
@@ -485,6 +496,8 @@ function stepShips(world, state) {
       if (!s.path && !s.dead) retireShip(state, s);
       continue;
     }
+    // A war ship lying in its home port takes on soldiers again (also after it landed an army)
+    if (s.kind === 'war' && s.city && (s.troops || 0) < TROOPS[s.type] * 0.7 && state.year % 2 === 0 && Math.hypot(s.x - s.city.x, s.y - s.city.y) <= 3) reload(state, s);
     // War ships on patrol: hunt the nearest enemy ship, otherwise cruise slowly near home
     let tgt = null, best = 70 * 70;
     for (const o of ships) {

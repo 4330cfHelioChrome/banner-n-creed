@@ -1296,12 +1296,14 @@ function drawArmies(lod, now) {
     if (a.vx === undefined) { a.vx = a.x; a.vy = a.y; a.vt = now; }
     const k = 1 - Math.exp(-Math.min(250, now - a.vt) / 400); a.vt = now;
     a.vx += (a.x - a.vx) * k; a.vy += (a.y - a.vy) * k;
+    if (a.vtr === undefined) a.vtr = a.troops;
+    a.vtr += (a.troops - a.vtr) * k; // the soldiers drawn follow the real number smoothly: a fighting line gets shorter as men fall
     const cx0 = (a.vx - cam.x) * s + W / 2, cy0 = (a.vy - cam.y) * s + H / 2;
     if (cx0 < -s * 3 || cy0 < -s * 3 || cx0 > W + s * 3 || cy0 > H + s * 3) continue;
     const col = state.nations[a.nation].color, fighting = !!a.fight, stranded = a.mode === 'stranded';
     if (stranded) ctx.globalAlpha = 0.55 + 0.25 * Math.sin(now / 400 + a.id); // starving: pale and flickering
     if (lod === 2) {
-      const d = Math.max(3, Math.min(s * 1.4, s * 0.5 + Math.sqrt(a.troops) * s * 0.012));
+      const d = Math.max(3, Math.min(s * 1.4, s * 0.5 + Math.sqrt(a.vtr) * s * 0.012));
       if (fighting) { ctx.fillStyle = (now / 200) % 1 < 0.5 ? '#ff9a2a' : '#fff2b0'; ctx.fillRect(cx0 - d / 2 - 3, cy0 - d / 2 - 3, d + 6, d + 6); }
       const wide = a.front && a.mode === 'march' && !a.sortie && a.nx !== undefined ? Math.max(d, a.front * s) : d; // in a battle line: stretched along the border
       if (wide > d) {
@@ -1318,12 +1320,13 @@ function drawArmies(lod, now) {
     }
     const len = Math.hypot(a.fx, a.fy) || 1, fx = a.fx / len, fy = a.fy / len, nx = -fy, ny = fx;
     const fine = lod === 4, front = a.front && a.mode === 'march' && !a.sortie && a.nx !== undefined ? a.front : 0; // in a battle line the soldiers stand in long, close rows along the border
-    const count = front ? clamp(Math.round(6 + front * 5 + Math.sqrt(a.troops) * 0.2), 8, fine ? 44 : 30) : clamp(Math.round(3 + Math.sqrt(a.troops) * (fine ? 0.5 : 0.3)), 3, fine ? 28 : 16);
+    const shrink = clamp(a.vtr / Math.max(a.vtr, a.peak || a.vtr), 0.15, 1), fw = front * shrink; // a line that lost men is shorter
+    const count = front ? clamp(Math.round((6 + front * 5 + Math.sqrt(a.vtr) * 0.2) * shrink), 3, fine ? 44 : 30) : clamp(Math.round(3 + Math.sqrt(a.vtr) * (fine ? 0.5 : 0.3)), 3, fine ? 28 : 16);
     const cols = front ? Math.ceil(count / (count > 14 ? (count > 26 ? 3 : 2) : 1)) : Math.ceil(Math.sqrt(count * 1.6));
     const h0 = hash(a.id * 977 + a.nation);
     for (let k2 = 0; k2 < count; k2++) {
       const hh = hash(h0 + k2), row = Math.floor(k2 / cols), col2 = k2 % cols, inRow = Math.min(cols, count - row * cols);
-      const lat = (col2 - (inRow - 1) / 2) * (front ? clamp(front / Math.max(1, cols - 1), 0.16, 0.3) : 0.2) + ((hh & 7) - 3.5) * 0.01, depth = -row * 0.2 + ((hh >> 3 & 7) - 3.5) * 0.01;
+      const lat = (col2 - (inRow - 1) / 2) * (front ? clamp(fw / Math.max(1, cols - 1), 0.16, 0.3) : 0.2) + ((hh & 7) - 3.5) * 0.01, depth = -row * 0.2 + ((hh >> 3 & 7) - 3.5) * 0.01;
       const lunge = fighting ? Math.max(0, Math.sin(now / 170 + hh)) * 0.12 : 0, bob = fighting ? 0 : Math.abs(Math.sin(now / 220 + hh)) * 0.025;
       const x = cx0 + (nx * lat + fx * (depth + lunge + (fighting ? 0.25 : 0))) * s, y = cy0 + (ny * lat + fy * (depth + lunge + (fighting ? 0.25 : 0)) - bob) * s;
       drawSoldier(x, y, s, col, fx, fy, fine, k2 === 0, now, hh);
@@ -1336,7 +1339,7 @@ function drawArmies(lod, now) {
     if (fighting && (now / 260 + a.id) % 1 < 0.35) { ctx.fillStyle = '#fff2b0'; disc(cx0 + fx * s * 0.55, cy0 + fy * s * 0.55 - s * 0.1, Math.max(2, s * 0.1)); } // clash
     if (s >= 7) { // troop count
       ctx.font = 'bold ' + clamp(s * 0.28, 9, 14) + 'px sans-serif'; ctx.textAlign = 'center'; ctx.lineWidth = 3; ctx.strokeStyle = '#000'; ctx.fillStyle = '#fff';
-      const label = Math.round(a.troops).toString(), ly = cy0 - s * (0.35 + Math.ceil(count / cols) * 0.1) - 4;
+      const label = Math.round(a.vtr).toString(), ly = cy0 - s * (0.35 + Math.ceil(count / cols) * 0.1) - 4;
       ctx.strokeText(label, cx0, ly); ctx.fillText(label, cx0, ly);
     }
     ctx.globalAlpha = 1;
