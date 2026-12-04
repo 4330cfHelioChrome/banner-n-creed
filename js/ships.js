@@ -336,7 +336,7 @@ function landArmy(world, state, s) {
   const beach = state.landings.find(L => L.nation === n.id && Math.hypot(L.x - sx, L.y - sy) < SUPPLY_RANGE); // reinforcements join the army already ashore
   if (beach) { beach.troops += troops; beach.born = state.year; beach.enemy = enemy; beach.x = Math.round((beach.x + sx) / 2); beach.y = Math.round((beach.y + sy) / 2); }
   else state.landings.push(makeBarracks(state, n.id, sx, sy, enemy, troops));
-  for (const L of state.landings) if (L.nation === n.id && Math.hypot(L.x - sx, L.y - sy) < SUPPLY_RANGE) L.supply = 1; // supplies come with the ship
+  for (const L of state.landings) if (L.nation === n.id && Math.hypot(L.x - sx, L.y - sy) < SUPPLY_RANGE) L.supply = SUPPLY_MAX; // supplies come with the ship
   s.troops = 0;
   for (let k = 0; k < 3; k++) pushEffect(state, sx + 0.5 + (k - 1) * 0.7, sy + 0.5 + (k % 2) * 0.4, 'boom');
   logEvent(state, `${n.name} lands ${Math.round(troops)} soldiers on the shores of ${nations[enemy].name} (${count} tiles taken)`);

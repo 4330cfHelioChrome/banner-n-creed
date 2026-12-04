@@ -13,6 +13,7 @@ const FIGHT_GAP = 2.6;
 const LINE_GAP = 3, LINE_GAP_MAX = 7; // corps of one battle line stand 3-7 tiles apart along the border
 const PLAIN_HUNGER = 0.2;      // on plains and beaches the hunger/supply losses are only this share (mountains, snow, desert, forest stay harsh)
 const SUPPLY_DECAY = 0.012;   // a beachhead camp's supply (1 = full) drops this much a year: a full camp lasts about 80 years
+const SUPPLY_MAX = 2.5;        // supply cap: a full camp lasts about 200 years
 const SUPPLY_RANGE = 14;      // a landing ship refills the supply of every own camp within this many tiles of where it lands
 const TRANSFER_EVERY = 24;    // peacetime troop transfers are looked at every 24th year
 const CORPS_REACH = 70;       // cities farther than this from a front do not send troops there
@@ -378,7 +379,7 @@ function transferInfo(state, n, list) {
 // a real city): then its soldiers walk home as a corps, or just disband when there is no way home.
 function makeBarracks(state, nation, x, y, enemy, troops) {
   const n = state.nations[nation];
-  return { barracks: true, nation, ref: n, enemy, x, y, troops, born: state.year, supply: 1, name: n.name + ' camp', damage: 0, capital: false, pop: 0,
+  return { barracks: true, nation, ref: n, enemy, x, y, troops, born: state.year, supply: SUPPLY_MAX, name: n.name + ' camp', damage: 0, capital: false, pop: 0,
     get army() { return this.troops; }, set army(v) { this.troops = v; } };
 }
 
@@ -403,7 +404,7 @@ function stepBarracks(world, state) {
       closeBarracks(world, state, b, real, 'the war is over');
       return false;
     }
-    b.supply = Math.max(0, (b.supply ?? 1) - SUPPLY_DECAY); // supply runs out slowly; a landing ship near the camp refills it (landArmy)
+    b.supply = Math.max(0, (b.supply ?? SUPPLY_MAX) - SUPPLY_DECAY); // supply runs out slowly; a landing ship near the camp refills it (landArmy)
     b.troops *= b.supply > 0 ? 0.995 : 0.96; // without supply the soldiers starve and the camp sends out no more corps
     if (b.troops < 5) return false;
     if (state.year % 3 === 0 && (b.checked ?? -9) !== state.year) { // its land has met the nation's other territory
