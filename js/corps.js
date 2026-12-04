@@ -10,7 +10,7 @@ const SECTOR = 14;            // front sectors are 14x14 tile cells
 const ENGINE_COST = 450;       // one siege engine (scaled by the price level)
 const CORPS_MEET = 7;         // free enemy corps closer than this fight (nearest pairs first); they close up to FIGHT_GAP while the battle runs
 const FIGHT_GAP = 2.6;
-const LINE_GAP = 3, LINE_GAP_MAX = 5; // corps of one battle line stand 3-5 tiles apart along the border
+const LINE_GAP = 3, LINE_GAP_MAX = 7; // corps of one battle line stand 3-7 tiles apart along the border
 const PLAIN_HUNGER = 0.2;      // on plains and beaches the hunger/supply losses are only this share (mountains, snow, desert, forest stay harsh)
 const TRANSFER_EVERY = 24;    // peacetime troop transfers are looked at every 24th year
 const CORPS_REACH = 70;       // cities farther than this from a front do not send troops there
@@ -220,7 +220,7 @@ function giveEngines(state, c) {
 function sendCorps(state, city, enemy, sector, troops) {
   const id = state.owner[city.y * state.size + city.x];
   city.army -= troops; city.sentYear = state.year;
-  const c = { id: corpsId++, nation: id, ref: state.nations[id], enemy, x: city.x + 0.5, y: city.y + 0.5, troops, tx: sector.x, ty: sector.y, home: city, mode: 'march', fight: null, fx: sector.x - city.x, fy: sector.y - city.y, born: state.year };
+  const c = { stuck: 0, id: corpsId++, nation: id, ref: state.nations[id], enemy, x: city.x + 0.5, y: city.y + 0.5, troops, tx: sector.x, ty: sector.y, home: city, mode: 'march', fight: null, fx: sector.x - city.x, fy: sector.y - city.y, born: state.year };
   state.corps.push(c);
   return c;
 }
@@ -324,7 +324,7 @@ function formLine(world, state, id, sectors, nearest) {
       let px = bx + tx * off, py = by + ty * off;
       if (isWater(world, Math.floor(px), Math.floor(py))) { px = s.x; py = s.y; }
       if (Math.hypot(px - c.tx, py - c.ty) > 1.2) { c.tx = px; c.ty = py; } // small changes are ignored, so the row does not fidget
-      c.nx = s.nx; c.ny = s.ny;
+      c.nx = s.nx; c.ny = s.ny; c.front = Math.min(6, gap * 0.85); // frontage: its soldiers are drawn stretched along the border over this width
     });
   }
 }
@@ -358,6 +358,12 @@ function stepCorps(world, state, edges) {
   for (const c of corps) if (nations[c.nation] !== c.ref || c.ref.tiles === 0) c.dead = true;
   state.corps = state.corps.filter(c => !c.dead);
 
+  const fields = new Map();
+  const fieldOf = (id) => { let f = fields.get(id); if (!f) { f = homeField(world, state, id); fields.set(id, f); } return f; };
+  // a sector is only a goal for a nation's corps when they can get there over friendly land (at most 3 steps over foreign soil):
+  // otherwise they would march through a third country, run out of supplies and starve far from home
+  const reachable = (id, q) => { const f = fieldOf(id), qi = clamp(Math.floor(q.y), 0, size - 1) * size + clamp(Math.floor(q.x), 0, size - 1); return f.dist[qi] >= 0 && f.foreign[qi] <= 3; };
+
   // 2. Share the troops of every nation at war between its fronts
   const sectorsOf = new Map();
   for (const n of nations) {
@@ -386,7 +392,7 @@ function stepCorps(world, state, edges) {
       let [s, d] = nearest(c.tx, c.ty, c.enemy);
       if (!s || d > SECTOR * 1.8) { // its front moved away or the war with that enemy is over: take the sector that needs most
         let best = null, bv = -Infinity;
-        for (const q of sectors) { const v = (q.want - q.have) / (1 + Math.hypot(q.x - c.x, q.y - c.y) / 25); if (v > bv) { bv = v; best = q; } }
+        for (const q of sectors) { const v = (q.want - q.have) / (1 + Math.hypot(q.x - c.x, q.y - c.y) / 25); if (v > bv && reachable(n.id, q)) { bv = v; best = q; } }
         if (best) { c.enemy = best.enemy; c.tx = best.x; c.ty = best.y; s = best; }
       }
       if (s) s.have += c.troops;
@@ -397,7 +403,7 @@ function stepCorps(world, state, edges) {
       const [s] = nearest(c.tx, c.ty, c.enemy);
       if (!s || s.have <= s.want * 1.4 + CORPS_MIN) continue;
       let best = null, bv = CORPS_MIN;
-      for (const q of sectors) { const v = q.want - q.have; if (q !== s && v > bv) { bv = v; best = q; } }
+      for (const q of sectors) { const v = q.want - q.have; if (q !== s && v > bv && reachable(n.id, q)) { bv = v; best = q; } }
       if (best) { s.have -= c.troops; best.have += c.troops; c.enemy = best.enemy; c.tx = best.x; c.ty = best.y; }
     }
     // cities send new corps where the deficit is largest (near sectors first)
@@ -411,7 +417,7 @@ function stepCorps(world, state, edges) {
       let best = null, bv = minCorps * 0.8;
       for (const s of sectors) {
         const d = Math.hypot(city.x - s.x, city.y - s.y);
-        if (d > CORPS_REACH) continue;
+        if (d > CORPS_REACH || !reachable(n.id, s)) continue;
         const v = (s.want - s.have) / (1 + d / 25);
         if (v > bv) { bv = v; best = s; }
       }
@@ -430,8 +436,6 @@ function stepCorps(world, state, edges) {
   // 3. Ground, supply and march. Harsh ground kills soldiers and slows the march; an army far from friendly land
   // starves; an army that cannot reach friendly land at all is stranded and starves or surrenders. When a war is over
   // (or its front is gone) corps walk home over friendly land and rejoin their city.
-  const fields = new Map();
-  const fieldOf = (id) => { let f = fields.get(id); if (!f) { f = homeField(world, state, id); fields.set(id, f); } return f; };
   for (const c of state.corps) {
     if (c.fight) { // the two lines close up to fighting distance (the soldiers wear down as the battle goes on, see the fights above)
       const o = c.fight.a === c ? c.fight.b : c.fight.a, d = Math.hypot(c.x - o.x, c.y - o.y);
@@ -476,8 +480,14 @@ function stepCorps(world, state, edges) {
       if (tgt && corpsWar(state, c)) { c.tx = tgt.x; c.ty = tgt.y; c.mode = 'march'; } else c.mode = 'home';
     } else if (c.mode !== 'home' && !corpsWar(state, c)) {
       // another war may still need it: retarget to a sector of its nation, else go home
+      // (only a sector it can really reach over friendly land and not too far away: it never marches across a country to a coast)
       const sectors = sectorsOf.get(c.nation);
-      if (sectors && sectors.length) { const sec = sectors[Math.floor(rnd() * sectors.length)]; c.enemy = sec.enemy; c.tx = sec.x; c.ty = sec.y; }
+      let sec = null, bd = 80;
+      for (const q of sectors || []) {
+        const qi = Math.floor(q.y) * size + Math.floor(q.x), d = Math.hypot(q.x - c.x, q.y - c.y);
+        if (d < bd && fld.dist[qi] >= 0 && fld.foreign[qi] <= 3) { bd = d; sec = q; }
+      }
+      if (sec) { c.enemy = sec.enemy; c.tx = sec.x; c.ty = sec.y; c.front = undefined; }
       else c.mode = 'home';
     }
     if (c.mode === 'home') {
@@ -487,7 +497,10 @@ function stepCorps(world, state, edges) {
     }
     c.fx = c.tx - c.x; c.fy = c.ty - c.y;
     if (Math.hypot(c.fx, c.fy) < 0.8 && c.nx !== undefined) { c.fx = c.nx * 5; c.fy = c.ny * 5; } // in the line: face the enemy
+    const mx = c.x, my = c.y;
     marchCorps(world, state, c, c.tx, c.ty);
+    // a corps that cannot get any closer (water, walls, no way) gives up after 3 years and walks home instead of standing at the shore
+    if (Math.hypot(c.x - mx, c.y - my) < 0.05 && Math.hypot(c.tx - c.x, c.ty - c.y) > 2.5) { if (++c.stuck >= 3) { c.mode = 'home'; c.stuck = 0; } } else c.stuck = 0;
   }
 
   // 4. Enemy corps that meet start a battle; the winner is fixed now and the damage builds up until the end
