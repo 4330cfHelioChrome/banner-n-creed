@@ -199,7 +199,10 @@ function drawCaravans(lod, now) {
     const tx = (a % size) + ((b % size) - (a % size)) * f, ty = ((a / size) | 0) + (((b / size) | 0) - ((a / size) | 0)) * f;
     const x = (tx - cam.x) * s + W / 2 + s / 2, y = (ty - cam.y) * s + H / 2 + s / 2;
     if (x < -s || y < -s || x > W + s || y > H + s) continue;
-    if (lod === 2) { ctx.fillStyle = '#000'; ctx.fillRect(x - 2, y - 2, 4, 4); ctx.fillStyle = '#e8c070'; ctx.fillRect(x - 1, y - 1, 2, 2); continue; }
+    if (lod === 2) { // zoomed out: a dot in the colour of the nation the caravan left from
+      const from = car.dir > 0 ? car.route.a : car.route.b, no = state.owner[from.y * size + from.x];
+      ctx.fillStyle = '#000'; ctx.fillRect(x - 2, y - 2, 4, 4); ctx.fillStyle = no >= 0 && state.nations[no] ? state.nations[no].color : '#e8c070'; ctx.fillRect(x - 1, y - 1, 2, 2); continue;
+    }
     const face = ((b % size) - (a % size)) >= 0 ? 1 : -1;
     ctx.fillStyle = '#7a5230'; ctx.fillRect(x - s * 0.2, y - s * 0.16, s * 0.34, s * 0.14);
     ctx.fillStyle = '#efe6d0'; ctx.beginPath(); ctx.arc(x - s * 0.03, y - s * 0.17, s * 0.15, Math.PI, 0); ctx.fill();
