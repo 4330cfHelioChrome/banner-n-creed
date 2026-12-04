@@ -4,7 +4,7 @@
 // soldiers taken from their home city; if the ship goes down, they drown. A war makes a loaded war ship an
 // invasion ship: it sails to the enemy coast and lands its soldiers.
 const TROOPS = { galleon: 300, longship: 200, sloop: 80 }; // soldiers a war ship can carry
-const BUILD_COST = 1500, MERCHANT_COST = 400, SETTLER_COST = 900, MAX_SHIPS = 160; // all ships of the world together
+const BUILD_COST = 1500, MERCHANT_COST = 400, SETTLER_COST = 900, MAX_SHIPS = 320; // all ships of the world together
 
 // Shortest water route between two docks (list of tile indexes, start included)
 function seaPath(world, from, to) {
@@ -312,8 +312,8 @@ function relocateShips(world, state, ports) {
 
 // How many war ships a nation may keep in peace: grows with its land, its people and its number of ports (1 to 10)
 function warShipLimit(n, ports) {
-  const size = ports * 0.5 + n.tiles / 1500 + n.pop / 1500000; // big nations get more, but the fleet grows only with the square root of that
-  return Math.max(1, Math.min(8, 1 + Math.floor(Math.sqrt(size))));
+  // a nation of 10000 tiles with ten ports may keep about 35 ships (30-40)
+  return Math.max(1, Math.min(60, 1 + Math.floor(ports * 0.5 + n.tiles / 350 + n.pop / 1500000)));
 }
 
 function stepShips(world, state) {
@@ -352,8 +352,9 @@ function stepShips(world, state) {
   // A fleet that is far over its limit (for instance after a merger gave one nation the ships of another) is slowly decommissioned:
   // an idle war ship lying in its home port is taken out of service and its soldiers return to the city.
   for (const n of nations) {
-    if (!n.tiles || rnd() > 0.15) continue;
+    if (!n.tiles) continue;
     const have = warCount.get(n.id) || 0, lim = warShipLimit(n, (ports.get(n.id) || []).length);
+    if (rnd() > (have > 2 * lim ? 0.6 : 0.15)) continue;
     if (have <= lim + Math.ceil(lim / 2) + 1) continue;
     const sh = ships.find(x => x.kind === 'war' && x.nation === n.id && !x.mission && !x.invasion && !x.battle && x.city && Math.hypot(x.x - x.city.x, x.y - x.city.y) <= 3);
     if (!sh) continue;
@@ -369,7 +370,7 @@ function stepShips(world, state) {
       const p = ports.get(n.id);
       if (!p || n.tiles === 0) continue;
       const want = warShipLimit(n, p.length) + (atWar(state, n.id) ? Math.ceil(warShipLimit(n, p.length) / 2) : 0), cost = spend(state, BUILD_COST, n.id);
-      if ((warCount.get(n.id) || 0) >= want || n.gold < cost * 4 || rnd() > 0.02) continue;
+      if ((warCount.get(n.id) || 0) >= want || n.gold < cost * 4 || rnd() > 0.02 + 0.01 * Math.min(15, want - (warCount.get(n.id) || 0))) continue; // the further under its limit, the faster it builds
       const c = p[Math.floor(rnd() * p.length)], spot = freeSpot(c, occ, size);
       if (!spot) continue;
       const sh = makeShip(state, { kind: 'war', nation: n.id, x: spot.x, y: spot.y, home: c.dock, city: c });

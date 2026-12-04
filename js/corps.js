@@ -8,7 +8,8 @@ const CORPS_SPEED = 1.6;      // tiles per year
 const CORPS_MIN = 25;         // smallest corps worth sending
 const SECTOR = 14;            // front sectors are 14x14 tile cells
 const ENGINE_COST = 450;       // one siege engine (scaled by the price level)
-const CORPS_MEET = 3.4;       // enemy corps closer than this fight (two battle lines face each other at about 2.4-3.2 tiles)
+const CORPS_MEET = 7;         // free enemy corps closer than this fight (nearest pairs first); they close up to FIGHT_GAP while the battle runs
+const FIGHT_GAP = 2.6;
 const LINE_GAP = 3, LINE_GAP_MAX = 5; // corps of one battle line stand 3-5 tiles apart along the border
 const PLAIN_HUNGER = 0.2;      // on plains and beaches the hunger/supply losses are only this share (mountains, snow, desert, forest stay harsh)
 const TRANSFER_EVERY = 24;    // peacetime troop transfers are looked at every 24th year
@@ -145,21 +146,21 @@ function frontSectors(state, id, edges) {
     for (const e of list) {
       const t = id < enemy ? e[0] : e[1], x = t % size, y = (t / size) | 0, k = ((y / SECTOR) | 0) * 64 + ((x / SECTOR) | 0);
       let c = cells.get(k);
-      if (!c) { c = { enemy, sx: 0, sy: 0, w: 0, key, nx: 0, ny: 0, pts: [] }; cells.set(k, c); }
+      if (!c) { c = { enemy, sx: 0, sy: 0, w: 0, key, nx: 0, ny: 0, pts: [], ex: 0, ey: 0 }; cells.set(k, c); }
       const o = id < enemy ? e[1] : e[0];
       c.sx += x; c.sy += y; c.w++; c.nx += (o % size) - x; c.ny += ((o / size) | 0) - y; c.pts.push(x, y);
+      if (!c.ex && !c.ey) { c.ex = (o % size) - x; c.ey = ((o / size) | 0) - y; } // (the first edge's direction, a last resort)
     }
     for (const c of cells.values()) {
       const sec = { enemy, x: c.sx / c.w + 0.5, y: c.sy / c.w + 0.5, w: c.w };
       // the direction of the border here (towards the enemy) and how long the line is, for the battle line formation
-      const nl = Math.hypot(c.nx, c.ny);
-      if (nl >= 0.4 * c.w) {
-        sec.nx = c.nx / nl; sec.ny = c.ny / nl;
-        const mx = c.sx / c.w, my = c.sy / c.w;
-        let lo = 0, hi = 0;
-        for (let q = 0; q < c.pts.length; q += 2) { const d = (c.pts[q] - mx) * -sec.ny + (c.pts[q + 1] - my) * sec.nx; lo = Math.min(lo, d); hi = Math.max(hi, d); }
-        sec.span = hi - lo + 1;
-      }
+      // (a winding border has a weak average direction; it still gets a line, so every corps can form up)
+      const nl = Math.hypot(c.nx, c.ny), fl = Math.hypot(c.ex, c.ey) || 1;
+      if (nl >= 0.1) { sec.nx = c.nx / nl; sec.ny = c.ny / nl; } else { sec.nx = c.ex / fl; sec.ny = c.ey / fl; }
+      const mx = c.sx / c.w, my = c.sy / c.w;
+      let lo = 0, hi = 0;
+      for (let q = 0; q < c.pts.length; q += 2) { const d = (c.pts[q] - mx) * -sec.ny + (c.pts[q + 1] - my) * sec.nx; lo = Math.min(lo, d); hi = Math.max(hi, d); }
+      sec.span = hi - lo + 1;
       out.push(sec);
     }
   }
@@ -432,7 +433,11 @@ function stepCorps(world, state, edges) {
   const fields = new Map();
   const fieldOf = (id) => { let f = fields.get(id); if (!f) { f = homeField(world, state, id); fields.set(id, f); } return f; };
   for (const c of state.corps) {
-    if (c.fight) continue;
+    if (c.fight) { // the two lines close up to fighting distance (the soldiers wear down as the battle goes on, see the fights above)
+      const o = c.fight.a === c ? c.fight.b : c.fight.a, d = Math.hypot(c.x - o.x, c.y - o.y);
+      if (!o.dead && d > FIGHT_GAP + 0.1) marchCorps(world, state, c, o.x + (c.x - o.x) / d * FIGHT_GAP, o.y + (c.y - o.y) / d * FIGHT_GAP);
+      continue;
+    }
     c.peak = Math.max(c.peak || 0, c.troops);
     const fld = fieldOf(c.nation), idx = Math.floor(c.y) * size + Math.floor(c.x), g = groundAt(world, c.x, c.y);
     let rate = g.death;
@@ -502,23 +507,27 @@ function stepCorps(world, state, edges) {
   }
   state.fights = state.fights.filter(f => !f.over);
   state.corps = state.corps.filter(c => !c.dead);
-  const live = state.corps;
+  const live = state.corps, pairs = [];
   for (let i = 0; i < live.length; i++) {
     const a = live[i];
     if (a.fight || a.dead || a.mode === 'home' || a.mode === 'transfer') continue;
     for (let j = i + 1; j < live.length; j++) {
       const b = live[j];
       if (b.fight || b.dead || b.mode === 'home' || b.mode === 'transfer' || a.nation === b.nation || !state.wars.has(pairKey(a.nation, b.nation))) continue;
-      if (Math.hypot(a.x - b.x, a.y - b.y) > CORPS_MEET) continue;
-      const home = (c) => owner[Math.floor(c.y) * size + Math.floor(c.x)] === c.nation ? 1.15 : 1; // a bit stronger on its own land
-      const sa = Math.pow(a.troops * home(a), 1.5), sb = Math.pow(b.troops * home(b), 1.5), aWins = rnd() < sa / (sa + sb);
-      const W = aWins ? a : b, L = aWins ? b : a, wEnd = Math.max(W.troops * 0.2, W.troops - L.troops * 0.7);
-      const f = { a, b, start: state.year, dur: 3 + Math.floor(rnd() * 4), winner: W, loser: L, a0: a.troops, b0: b.troops, aEnd: aWins ? wEnd : 0, bEnd: aWins ? 0 : wEnd, x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
-      a.fight = f; b.fight = f; a.fx = b.x - a.x; a.fy = b.y - a.y; b.fx = -a.fx; b.fy = -a.fy;
-      state.fights.push(f);
-      pushEffect(state, f.x, f.y, 'boom');
-      break;
+      const d = Math.hypot(a.x - b.x, a.y - b.y);
+      if (d <= CORPS_MEET) pairs.push([d, a, b]);
     }
+  }
+  pairs.sort((p, q) => p[0] - q[0]); // every corps that meets an enemy corps fights the nearest free one
+  for (const [, a, b] of pairs) {
+    if (a.fight || b.fight) continue;
+    const home = (c) => owner[Math.floor(c.y) * size + Math.floor(c.x)] === c.nation ? 1.15 : 1; // a bit stronger on its own land
+    const sa = Math.pow(a.troops * home(a), 1.5), sb = Math.pow(b.troops * home(b), 1.5), aWins = rnd() < sa / (sa + sb);
+    const W = aWins ? a : b, L = aWins ? b : a, wEnd = Math.max(W.troops * 0.2, W.troops - L.troops * 0.7);
+    const f = { a, b, start: state.year, dur: 4 + Math.floor(rnd() * 5), winner: W, loser: L, a0: a.troops, b0: b.troops, aEnd: aWins ? wEnd : 0, bEnd: aWins ? 0 : wEnd, x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+    a.fight = f; b.fight = f; a.fx = b.x - a.x; a.fy = b.y - a.y; b.fx = -a.fx; b.fy = -a.fy;
+    state.fights.push(f);
+    pushEffect(state, f.x, f.y, 'boom');
   }
   // two friendly corps with the same goal that stand together become one
   for (let i = 0; i < live.length; i++) {
