@@ -57,7 +57,7 @@ allies, wars, trade partners, colony ties), the list of nations with their flags
 - Soldiers who fall in battle collapse and lie on the ground; troops who return home walk to the city gate behind their banner.
 - **Ships:** war ships, merchants and river barges. War ships carry soldiers from their home city, fight timed naval
   battles, and can land armies or carry settlers to found colonies. The number of war ships a nation keeps depends on its
-  ports, land and people (1 to 10 in peace, more in war); the whole world holds at most 160 ships.
+  ports, land and people (1 to 8 in peace, growing with the square root, more in war); the whole world holds at most 160 ships.
 
 ## Four levels of detail
 | LOD | zoom (pixels per tile) | what you see |
