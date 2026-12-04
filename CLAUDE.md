@@ -184,3 +184,6 @@ For visuals, drive the page with Playwright (Chromium) and call the globals from
 - Verify changes by running the simulation or the page, not just by reading the code.
 - Git: when the owner says "commit and push" (or similar), commit and push directly to `main`, not to a new branch and
   not through a pull request. Never force-push unless the owner says so explicitly.
+- Commits: the owner is the author (`4330cfHelioChrome <kimsean517@gmail.com>`, same as the owner's own commits) and Claude is
+  added with a `Co-Authored-By` trailer, so both names show on GitHub. Set it with `git config user.name/user.email` in the
+  repo if a new environment starts with a different identity.
