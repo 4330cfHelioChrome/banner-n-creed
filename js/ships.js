@@ -59,19 +59,24 @@ function seaTrade(world, state, ports) {
 
 // A free, buildable spot on the coast of a real sea, far from every nation, that a port of ours can reach
 function findColonySite(world, state, ports) {
-  const { owner, size } = state, rnd = Math.random;
-  for (let t = 0; t < 300; t++) {
+  const { owner, size } = state, rnd = Math.random, cands = [];
+  for (let t = 0; t < 300 && cands.length < 8; t++) {
     const i = Math.floor(rnd() * size * size);
     if (owner[i] !== -1 || world.river[i]) continue;
     const x = i % size, y = (i / size) | 0, terr = world.tiles[y][x];
     if (!(terr === T.PLAIN || terr === T.BEACH || terr === T.FOREST || terr === T.DESERT)) continue;
-    let crowded = false;
+    let crowded = false, room = 0; // room: free land tiles around the spot (how big the new land is)
     for (let dy = -6; dy <= 6 && !crowded; dy++)
       for (let dx = -6; dx <= 6; dx++) {
         const nx = x + dx, ny = y + dy;
         if (nx >= 0 && ny >= 0 && nx < size && ny < size && owner[ny * size + nx] >= 0) { crowded = true; break; }
       }
     if (crowded) continue;
+    for (let dy = -10; dy <= 10; dy++)
+      for (let dx = -10; dx <= 10; dx++) {
+        const nx = x + dx, ny = y + dy;
+        if (nx >= 0 && ny >= 0 && nx < size && ny < size && owner[ny * size + nx] === -1 && !isWater(world, nx, ny)) room++;
+      }
     let wx = -1, wy = -1;
     for (const [dx, dy] of DIRS) {
       const nx = x + dx, ny = y + dy;
@@ -82,11 +87,16 @@ function findColonySite(world, state, ports) {
     const comp = world.waterComp[wy * size + wx];
     const cand = ports.filter(c => world.waterComp[c.dock.y * size + c.dock.x] === comp);
     if (!cand.length) continue;
-    const from = cand[Math.floor(rnd() * cand.length)].dock;
+    // the port nearest to the spot sends the fleet; the bigger the land and the shorter the trip, the likelier the spot is chosen
+    let from = cand[0].dock, bd = Infinity;
+    for (const c of cand) { const d = Math.hypot(c.dock.x - wx, c.dock.y - wy); if (d < bd) { bd = d; from = c.dock; } }
     const path = seaPath(world, from, { x: wx, y: wy });
-    if (path && path.length < 160) return { from, path, target: i };
+    if (path && path.length < 160) cands.push({ from, path, target: i, w: room / (path.length + 20) });
   }
-  return null;
+  if (!cands.length) return null;
+  let r = rnd() * cands.reduce((q, c) => q + c.w, 0);
+  for (const c of cands) { r -= c.w; if (r <= 0) return c; }
+  return cands[cands.length - 1];
 }
 
 // A coast tile on our own land (or our colony's) where a new port city fits, reachable from one of our ports
