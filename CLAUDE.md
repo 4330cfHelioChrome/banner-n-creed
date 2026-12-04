@@ -182,3 +182,5 @@ For visuals, drive the page with Playwright (Chromium) and call the globals from
 - The owner copies files to GitHub by hand today and is moving to Claude Code. Prefer small, reviewable changes and
   keep the "no build step" property.
 - Verify changes by running the simulation or the page, not just by reading the code.
+- Git: when the owner says "commit and push" (or similar), commit and push directly to `main`, not to a new branch and
+  not through a pull request. Never force-push unless the owner says so explicitly.
