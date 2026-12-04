@@ -71,6 +71,11 @@ with an error in the console (this already happened once with `clamp`). Grep bef
   `fightFront`: where a corps stands (7 tiles), no battle runs within 9 tiles, weighed against garrisons (city armies).
   A corps' soldiers are taken from its home city and count for recruitment (`away` in `updateCities`), so the army is not
   created twice. National strength (`support`) counts soldiers in the field and is only used for the surrender check.
+- **Battle lines** (`formLine`, `pressLine` in `corps.js`): the corps sent to one front sector spread out in a row along the border (`LINE_GAP` 3-5 tiles apart,
+  sorted along the border so they never cross), facing the enemy, instead of crowding on one point. `frontSectors` gives each sector a border direction (`nx, ny`) and a
+  length (`span`); `s.lg` = log2 of own/enemy strength near the sector (-1..1) sets how far behind the border the row stands (stronger side forward, even over the border;
+  weaker side back). Rows are in contact (`CORPS_MEET` 3.4), pairs fight timed battles, and when a battle ends the winner takes 2-10 border tiles within 6 tiles of it
+  (`pressLine`), so the front is pushed back and forth. Peacetime transfer corps (`mode: 'transfer'`) never form a line.
 - Corps and the land: `groundAt` gives march speed and yearly death rate by terrain (plain 1.0/0%, forest 0.7/0.4-1.6%, desert
   0.65/3%, mountain 0.4/2.5%, snow 0.3/6%, rivers x0.8). `homeField` (a BFS from a nation's cities over its own, free, allied
   and colony land, plus at most 8 steps of foreign land) gives the way home: corps deep in foreign land (> 3 steps) lose 4% a

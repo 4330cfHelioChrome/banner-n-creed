@@ -8,7 +8,8 @@ const CORPS_SPEED = 1.6;      // tiles per year
 const CORPS_MIN = 25;         // smallest corps worth sending
 const SECTOR = 14;            // front sectors are 14x14 tile cells
 const ENGINE_COST = 450;       // one siege engine (scaled by the price level)
-const CORPS_MEET = 2.2;       // enemy corps closer than this fight
+const CORPS_MEET = 3.4;       // enemy corps closer than this fight (two battle lines face each other at about 2.4-3.2 tiles)
+const LINE_GAP = 3, LINE_GAP_MAX = 5; // corps of one battle line stand 3-5 tiles apart along the border
 const CORPS_REACH = 70;       // cities farther than this from a front do not send troops there
 
 let corpsId = 1;
@@ -142,10 +143,23 @@ function frontSectors(state, id, edges) {
     for (const e of list) {
       const t = id < enemy ? e[0] : e[1], x = t % size, y = (t / size) | 0, k = ((y / SECTOR) | 0) * 64 + ((x / SECTOR) | 0);
       let c = cells.get(k);
-      if (!c) { c = { enemy, sx: 0, sy: 0, w: 0, key }; cells.set(k, c); }
-      c.sx += x; c.sy += y; c.w++;
+      if (!c) { c = { enemy, sx: 0, sy: 0, w: 0, key, nx: 0, ny: 0, pts: [] }; cells.set(k, c); }
+      const o = id < enemy ? e[1] : e[0];
+      c.sx += x; c.sy += y; c.w++; c.nx += (o % size) - x; c.ny += ((o / size) | 0) - y; c.pts.push(x, y);
     }
-    for (const c of cells.values()) out.push({ enemy, x: c.sx / c.w + 0.5, y: c.sy / c.w + 0.5, w: c.w });
+    for (const c of cells.values()) {
+      const sec = { enemy, x: c.sx / c.w + 0.5, y: c.sy / c.w + 0.5, w: c.w };
+      // the direction of the border here (towards the enemy) and how long the line is, for the battle line formation
+      const nl = Math.hypot(c.nx, c.ny);
+      if (nl >= 0.4 * c.w) {
+        sec.nx = c.nx / nl; sec.ny = c.ny / nl;
+        const mx = c.sx / c.w, my = c.sy / c.w;
+        let lo = 0, hi = 0;
+        for (let q = 0; q < c.pts.length; q += 2) { const d = (c.pts[q] - mx) * -sec.ny + (c.pts[q + 1] - my) * sec.nx; lo = Math.min(lo, d); hi = Math.max(hi, d); }
+        sec.span = hi - lo + 1;
+      }
+      out.push(sec);
+    }
   }
   // castles of the enemies: a siege target just outside the walls, on the side facing our nearest city
   for (const key of state.wars) {
@@ -284,6 +298,54 @@ function stepTransfers(world, state) {
   }
 }
 
+// Battle lines. The corps of a nation that were sent to one front sector do not all crowd on one point: they spread out
+// along the border in a row, a few tiles behind it, each at its own post, facing the enemy. How far behind the border the row
+// stands depends on the numbers near it: a stronger side stands forward (even a little over the border), a weaker side holds
+// back. Corps that are on the move between two cities in peace (mode 'transfer') never form a line.
+function formLine(world, state, id, sectors, nearest) {
+  const group = state.corps.filter(c => c.nation === id && c.mode === 'march' && !c.sortie && !c.fight);
+  const bySector = new Map();
+  for (const c of group) {
+    const [s] = nearest(c.tx, c.ty, c.enemy);
+    if (!s || s.siege || s.nx === undefined) continue;
+    if (!bySector.has(s)) bySector.set(s, []);
+    bySector.get(s).push(c);
+  }
+  for (const [s, list] of bySector) {
+    const tx = -s.ny, ty = s.nx;
+    list.sort((a, b) => ((a.x - s.x) * tx + (a.y - s.y) * ty) - ((b.x - s.x) * tx + (b.y - s.y) * ty)); // keep the order, so nobody crosses the row
+    const m = list.length, gap = clamp(s.span / m, LINE_GAP, LINE_GAP_MAX), depth = 1.2 - 1.6 * (s.lg || 0);
+    const bx = s.x + s.nx * (0.5 - depth), by = s.y + s.ny * (0.5 - depth);
+    list.forEach((c, k) => {
+      const off = (k - (m - 1) / 2) * gap;
+      let px = bx + tx * off, py = by + ty * off;
+      if (isWater(world, Math.floor(px), Math.floor(py))) { px = s.x; py = s.y; }
+      if (Math.hypot(px - c.tx, py - c.ty) > 1.2) { c.tx = px; c.ty = py; } // small changes are ignored, so the row does not fidget
+      c.nx = s.nx; c.ny = s.ny;
+    });
+  }
+}
+
+// When a battle ends the winner presses forward: some border tiles near the fight change hands (more for a bigger army).
+function pressLine(world, state, f, edges) {
+  const w = f.winner, l = f.loser, { owner, size } = state, list = edges.get(pairKey(w.nation, l.nation));
+  if (!list || !list.length) return;
+  let k = 2 + Math.floor(Math.min(8, w.troops / 150));
+  const near = [];
+  for (const e of list) {
+    const lt = w.nation < l.nation ? e[1] : e[0], wt = w.nation < l.nation ? e[0] : e[1];
+    if (owner[lt] !== l.nation || owner[wt] !== w.nation) continue; // changed already this year
+    const d = Math.hypot((lt % size) - f.x, ((lt / size) | 0) - f.y);
+    if (d <= 6) near.push([d, lt, wt]);
+  }
+  near.sort((a, b) => a[0] - b[0]);
+  for (const [, lt, wt] of near) {
+    if (k <= 0) break;
+    if (castleShields(state, lt) || castleShields(state, wt) || (state.holdUntil.get(lt) || 0) > state.year) continue;
+    owner[lt] = w.nation; warFlash(world, state, lt); k--;
+  }
+}
+
 function stepCorps(world, state, edges) {
   const { nations, owner, size } = state, rnd = Math.random;
   if (!state.corps) { state.corps = []; state.fights = []; }
@@ -311,6 +373,7 @@ function stepCorps(world, state, edges) {
       const enemyNear = corpsNear(state, s.enemy, s.x, s.y, 18) + garrisonNear(state, s.enemy, s.x, s.y, 12) * 0.5;
       const ownNear = corpsNear(state, n.id, s.x, s.y, 10) + garrisonNear(state, n.id, s.x, s.y, 8) * 0.5;
       s.weight = Math.sqrt(s.w) * clamp((enemyNear + 30) / (ownNear + 30), 0.5, 3);
+      s.lg = clamp(Math.log2((ownNear + 30) / (enemyNear + 30)), -1, 1); // > 0: we are stronger here, our line stands forward
       sumW += s.weight;
     }
     for (const s of sectors) { s.want = commit * s.weight / sumW; s.have = 0; if (s.siege) s.want = Math.max(s.want, Math.min(commit * 0.8, s.def * 1.3)); } // a siege needs an army that can beat the garrison
@@ -355,6 +418,7 @@ function stepCorps(world, state, edges) {
       if (best.siege) giveEngines(state, sent);
       best.have += amount; count++;
     }
+    formLine(world, state, n.id, sectors, nearest);
   }
 
   stepTransfers(world, state);
@@ -412,6 +476,7 @@ function stepCorps(world, state, edges) {
       continue;
     }
     c.fx = c.tx - c.x; c.fy = c.ty - c.y;
+    if (Math.hypot(c.fx, c.fy) < 0.8 && c.nx !== undefined) { c.fx = c.nx * 5; c.fy = c.ny * 5; } // in the line: face the enemy
     marchCorps(world, state, c, c.tx, c.ty);
   }
 
@@ -428,6 +493,7 @@ function stepCorps(world, state, edges) {
     if (f.a0 + f.b0 >= 200) logEvent(state, `Battle near ${nearestCityName(state, f.x, f.y)}: ${nations[w.nation].name} defeats ${nations[l.nation].name} (${Math.round(f.a0 + f.b0 - w.troops)} soldiers fall)`);
     pushEffect(state, f.x, f.y, 'fallen'); pushEffect(state, f.x, f.y, 'boom');
     scorch(world, state, (Math.floor(f.y) * size + Math.floor(f.x)), 2, 120, 0.15);
+    pressLine(world, state, f, edges);
   }
   state.fights = state.fights.filter(f => !f.over);
   state.corps = state.corps.filter(c => !c.dead);
@@ -455,7 +521,7 @@ function stepCorps(world, state, edges) {
     if (a.dead || a.fight) continue;
     for (let j = i + 1; j < live.length; j++) {
       const b = live[j];
-      if (b.dead || b.fight || a.sortie || b.sortie || a.mode === 'transfer' || a.nation !== b.nation || a.mode !== b.mode || a.enemy !== b.enemy || Math.hypot(a.x - b.x, a.y - b.y) > 3) continue;
+      if (b.dead || b.fight || a.sortie || b.sortie || a.mode === 'transfer' || a.nation !== b.nation || a.mode !== b.mode || a.enemy !== b.enemy || Math.hypot(a.x - b.x, a.y - b.y) > 2) continue;
       if (Math.hypot(a.tx - b.tx, a.ty - b.ty) > SECTOR) continue;
       if (b.troops > a.troops) { a.x = b.x; a.y = b.y; } // the merged corps stands where the bigger one stood (always on land)
       a.troops += b.troops; b.dead = true; addFade(state, b, a.x, a.y, 1400);
