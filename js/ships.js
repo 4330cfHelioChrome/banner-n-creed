@@ -330,6 +330,16 @@ function stepShips(world, state) {
   }
   relocateShips(world, state, ports);
   ships = state.ships;
+  // An invasion ship whose war ended while it was under way becomes an ordinary war ship again and sails home with its soldiers
+  for (const s of ships) {
+    if (!s.invasion) continue;
+    const enemy = s.invasion.enemy;
+    if (nations[enemy].tiles > 0 && state.wars.has(pairKey(s.nation, enemy))) continue;
+    s.invasion = null;
+    const back = seaPath(world, { x: s.x, y: s.y }, s.home);
+    s.path = back && back.length > 1 ? back : null; s.i = 0; s.wait = 0;
+    logEvent(state, `${nations[s.nation].name}'s warship turns back with its soldiers: the war with ${nations[enemy].name} is over`);
+  }
   const occ = new Map(); // which ship is on which tile: ships never sail through each other
   for (const s of ships) {
     occ.set(s.y * size + s.x, s);
