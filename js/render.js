@@ -473,14 +473,17 @@ function drawRoutes(lod, now) {
     ctx.fillStyle = colr;
     for (const r of state.routes) {
       const pts = routeCurve(r);
-      let last = null;
-      for (let k = 0; k < pts.length - 1; k++) {
-        const q = pts[k];
-        if (q[0] < X0 || q[0] > X1 || q[1] < Y0 || q[1] > Y1) { last = null; continue; }
-        for (let j = 0; j <= 4; j++) {
-          const pt = routePoint(pts, k + j / 4), ax = Math.round(pt[0] * ART), ay = Math.round(pt[1] * ART);
-          if (last && (last[0] !== ax || last[1] !== ay)) pixSeg(last[0], last[1], ax, ay, wd, s);
-          last = [ax, ay];
+      for (const [u0, u1] of roadSpans(r)) {
+        let last = null;
+        for (let u = u0; ; u = Math.min(u1, u + 0.25)) {
+          const pt = routePoint(pts, u);
+          if (pt[0] < X0 || pt[0] > X1 || pt[1] < Y0 || pt[1] > Y1) last = null;
+          else {
+            const ax = Math.round(pt[0] * ART), ay = Math.round(pt[1] * ART);
+            if (last && (last[0] !== ax || last[1] !== ay)) pixSeg(last[0], last[1], ax, ay, wd, s);
+            last = [ax, ay];
+          }
+          if (u >= u1) break;
         }
       }
     }
@@ -488,13 +491,16 @@ function drawRoutes(lod, now) {
   ctx.lineCap = 'round'; ctx.lineJoin = 'round';
   ctx.strokeStyle = lod === 2 ? 'rgba(176,152,104,0.9)' : '#b79f6e'; ctx.lineWidth = lod === 2 ? 1 : Math.min(8, Math.max(1.5 * PX, s * 0.14));
   if (lod < 4) for (const r of state.routes) {
-    const pts = routeCurve(r), steps = lod === 2 ? 1 : 3;
-    ctx.beginPath();
-    for (let k = 0; k < pts.length - 1; k++) for (let j = k ? 1 : 0; j <= steps; j++) {
-      const pt = routePoint(pts, k + j / steps), x = (pt[0] - cam.x) * s + W / 2, y = (pt[1] - cam.y) * s + H / 2;
-      if (k || j) ctx.lineTo(x, y); else ctx.moveTo(x, y);
+    const pts = routeCurve(r), st = lod === 2 ? 1 : 1 / 3;
+    for (const [u0, u1] of roadSpans(r)) {
+      ctx.beginPath();
+      for (let u = u0, first = true; ; u = Math.min(u1, u + st), first = false) {
+        const pt = routePoint(pts, u), x = (pt[0] - cam.x) * s + W / 2, y = (pt[1] - cam.y) * s + H / 2;
+        if (first) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+        if (u >= u1) break;
+      }
+      ctx.stroke();
     }
-    ctx.stroke();
   }
 }
 
@@ -515,9 +521,11 @@ function drawBridgeSprite(px, py, s, tile) {
 function drawRoadBridges(lod, now) {
   if (lod < 3) return;
   const W = canvas.width, H = canvas.height, s = cam.scale, size = world.size;
+  drawRoadWorks(lod, now);
   for (const r of state.routes) {
     if (!r.bridgeTiles) r.bridgeTiles = r.path.filter(t => world.river[t]);
     for (const t of r.bridgeTiles) {
+      if (!roadDone(r) && !roadTileLaid(r, r.path.indexOf(t))) continue; // not built yet
       const bx = ((t % size) - cam.x) * s + W / 2, by = (((t / size) | 0) - cam.y) * s + H / 2;
       if (bx < -s * 2 || by < -s * 2 || bx > W + s * 2 || by > H + s * 2) continue;
       drawBridgeSprite(bx, by, s, t);
@@ -539,6 +547,38 @@ function caravanCargo(car) {
   const kind = CARAVAN_CARGO[best]; // same order as RES_NAMES (0 = nothing in particular)
   caravanLoads.set(car, { dir: car.dir, ret: !!car.returning, kind });
   return kind;
+}
+// The drawn parts of a road (path positions): all of it once finished, else the stretch laid from each end (roadTileLaid)
+function roadSpans(r) {
+  const n = r.path.length;
+  if (roadDone(r)) return [[0, n - 1]];
+  const l = Math.floor(r.laid), A = Math.ceil(l / 2), B = Math.floor(l / 2), out = [];
+  if (A > 0) out.push([0, Math.min(n - 1, A - 0.5)]);
+  if (B > 0) out.push([Math.max(0, n - B - 0.5), n - 1]);
+  return out;
+}
+// Road builders at work (LOD 3-4): at each unfinished end of a road a pile of stones and a worker swinging a pick
+function drawRoadWorks(lod, now) {
+  const W = canvas.width, H = canvas.height, s = cam.scale;
+  for (const r of state.routes) {
+    if (roadDone(r)) continue;
+    const n = r.path.length, l = Math.floor(r.laid), pts = routeCurve(r);
+    for (const [u, dir] of [[Math.ceil(l / 2) - 0.3, 1], [n - 1 - Math.floor(l / 2) + 0.3, -1]]) {
+      if (u < 0 || u > n - 1) continue;
+      const pt = routePoint(pts, u), x = (pt[0] - cam.x) * s + W / 2, y = (pt[1] - cam.y) * s + H / 2;
+      if (x < -s || y < -s || x > W + s || y > H + s) continue;
+      const nx = routePoint(pts, Math.max(0, Math.min(n - 1, u + dir * 0.5))), face = nx[0] >= pt[0] ? 1 : -1, sw = Math.sin(now / 260 + u) > 0;
+      ctx.fillStyle = '#8f8a80'; ctx.fillRect(x - face * s * 0.3 - s * 0.1, y + s * 0.02, s * 0.2, s * 0.1); // stones
+      ctx.fillStyle = '#6d6a63'; ctx.fillRect(x - face * s * 0.3 - s * 0.05, y - s * 0.04, s * 0.1, s * 0.07);
+      ctx.fillStyle = '#6b4a2b'; ctx.fillRect(x - s * 0.04, y - s * 0.2, s * 0.08, s * 0.16); // the worker
+      ctx.fillStyle = '#f0d2a8'; ctx.fillRect(x - s * 0.035, y - s * 0.28, s * 0.07, s * 0.07);
+      ctx.fillStyle = '#3a2a1a'; ctx.fillRect(x - s * 0.035, y - s * 0.04, Math.max(PX, s * 0.03), s * 0.06); ctx.fillRect(x + s * 0.01, y - s * 0.04, Math.max(PX, s * 0.03), s * 0.06);
+      ctx.fillStyle = '#5a3d22'; // the pick: up, then down
+      if (sw) ctx.fillRect(x + face * s * 0.04, y - s * 0.34, Math.max(PX, s * 0.03), s * 0.16);
+      else ctx.fillRect(x + (face > 0 ? s * 0.04 : -s * 0.2), y - s * 0.12, s * 0.16, Math.max(PX, s * 0.03));
+      ctx.fillStyle = '#b8bec6'; ctx.fillRect(sw ? x + face * s * 0.02 - s * 0.03 : x + face * s * 0.19 - s * 0.015, sw ? y - s * 0.36 : y - s * 0.14, sw ? s * 0.09 : Math.max(PX, s * 0.03), sw ? Math.max(PX, s * 0.03) : s * 0.08);
+    }
+  }
 }
 // Caravans: carts with an ox walking the roads at a constant pace
 function drawCaravans(lod, now) {

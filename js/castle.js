@@ -98,7 +98,7 @@ function dropRoadsThroughWall(state, c) {
   const keep = new Set(c.castle.segs.filter(g => g.type === 'gate').map(g => g.i)), wallTiles = new Set(c.castle.segs.filter(g => g.type !== 'gate').map(g => g.i));
   state.routes = state.routes.filter(r => {
     const bad = r.path.some(t => wallTiles.has(t) && !keep.has(t));
-    if (bad) { for (const t of r.path) { const v = (state.roadTiles.get(t) || 1) - 1; if (v <= 0) state.roadTiles.delete(t); else state.roadTiles.set(t, v); } if (r.caravan) r.caravan.dead = true; }
+    if (bad) { for (let k = 0; k < r.path.length; k++) { if (!roadTileLaid(r, k)) continue; const t = r.path[k], v = (state.roadTiles.get(t) || 1) - 1; if (v <= 0) state.roadTiles.delete(t); else state.roadTiles.set(t, v); } if (r.caravan) r.caravan.dead = true; }
     return !bad;
   });
 }

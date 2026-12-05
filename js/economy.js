@@ -100,10 +100,34 @@ function buildRoutes(world, state) {
     if (na < 0 || nb < 0 || (na !== nb && (!state.trades.has(pairKey(na, nb)) || state.wars.has(pairKey(na, nb))))) continue;
     const path = landPath(world, state, a, b);
     if (!path || path.length > 140) continue;
-    state.routes.push({ a, b, path });
-    for (const i of path) state.roadTiles.set(i, (state.roadTiles.get(i) || 0) + 1);
-    if (na !== nb) logEvent(state, `A road now links ${a.name} (${state.nations[na].name}) and ${b.name} (${state.nations[nb].name})`);
+    state.routes.push({ a, b, path, laid: 0 }); // built over the years by layRoads
     return;
+  }
+}
+
+// A road is not there overnight: it is laid ROAD_PACE tiles a year, from both cities toward the middle (`r.laid` = tiles
+// laid so far, in the order start, end, start+1, end-1, ...). Only laid tiles are in `roadTiles` (cheap paths, bridges for
+// armies, no trees), and caravans use a road only once it is finished. `laid` missing (older saves) = finished.
+const ROAD_PACE = 2;
+const roadDone = (r) => r.laid === undefined || r.laid >= r.path.length;
+function roadTileLaid(r, k) {
+  if (roadDone(r)) return true;
+  const n = r.path.length, l = Math.floor(r.laid);
+  return k < Math.ceil(l / 2) || k >= n - Math.floor(l / 2);
+}
+function layRoads(state) {
+  const { owner, size } = state;
+  for (const r of state.routes) {
+    if (roadDone(r)) continue;
+    const n = r.path.length, before = Math.floor(r.laid);
+    r.laid = Math.min(n, r.laid + ROAD_PACE);
+    for (let j = before; j < Math.floor(r.laid); j++) {
+      const t = r.path[j % 2 === 0 ? j / 2 : n - 1 - (j - 1) / 2];
+      state.roadTiles.set(t, (state.roadTiles.get(t) || 0) + 1);
+    }
+    if (!roadDone(r)) continue;
+    const na = owner[r.a.y * size + r.a.x], nb = owner[r.b.y * size + r.b.x];
+    if (na >= 0 && nb >= 0 && na !== nb && state.nations[na] && state.nations[nb]) logEvent(state, `A road now links ${r.a.name} (${state.nations[na].name}) and ${r.b.name} (${state.nations[nb].name})`);
   }
 }
 
@@ -111,9 +135,10 @@ function buildRoutes(world, state) {
 function stepCaravans(world, state) {
   const { owner, size } = state, rnd = Math.random;
   state.routes = state.routes.filter(r => state.cities.includes(r.a) && state.cities.includes(r.b));
+  layRoads(state);
   for (const r of state.routes) {
     const na = owner[r.a.y * size + r.a.x], nb = owner[r.b.y * size + r.b.x];
-    r.active = na >= 0 && nb >= 0 && (na === nb || (state.trades.has(pairKey(na, nb)) && !state.wars.has(pairKey(na, nb))));
+    r.active = roadDone(r) && na >= 0 && nb >= 0 && (na === nb || (state.trades.has(pairKey(na, nb)) && !state.wars.has(pairKey(na, nb))));
     if (r.active && (castleBesieged(state, r.a) || castleBesieged(state, r.b))) r.active = false; // the gates are shut during a siege
     if (r.active) for (const t of r.path) { // the road may not run through the land of a nation that is at war with either end
       const o = owner[t];
