@@ -37,37 +37,49 @@ function groundAt(world, x, y) {
 // and land of its allies and lords/colonies. Foreign land is only entered for a few steps (up to 8), so an army never
 // "walks home" across another country. dist = -1 means no way home. foreign = steps spent on foreign land (0 = at home).
 const FOREIGN_STEPS = 8;
+const DX8 = DIRS8.map(d => d[0]), DY8 = DIRS8.map(d => d[1]);
+// 1 for every land tile of the map (the terrain never changes after generation, so it is made once per world)
+function landMask(world) {
+  if (!world.landMask) {
+    const size = world.size, m = new Uint8Array(size * size);
+    for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) m[y * size + x] = isWater(world, x, y) ? 0 : 1;
+    world.landMask = m;
+  }
+  return world.landMask;
+}
 function homeField(world, state, id, only, noBarracks) { // only: a field that leads to just this one city (for troop transfers); noBarracks: real cities only
+  // (the hottest loop of the simulation: plain typed arrays and unrolled neighbour offsets, same visiting order as DIRS8)
   const { size, owner } = state, N = size * size, dist = new Int16Array(N).fill(-1), foreign = new Uint8Array(N).fill(255);
-  const friend = new Set([id, ...alliesOf(state, id)]);
-  for (const [v, o] of state.vassals) { if (v === id) friend.add(o.lord); if (o.lord === id) friend.add(v); }
-  const cityAt = new Map(), queue = new Int32Array(N), rim = [];
+  const friend = new Uint8Array(128); friend[id] = 1;
+  for (const a of alliesOf(state, id)) friend[a] = 1;
+  for (const [v, o] of state.vassals) { if (v === id) friend[o.lord] = 1; if (o.lord === id) friend[v] = 1; }
+  const land = landMask(world), cityAt = new Map(), queue = new Int32Array(N), rim = [];
   let qh = 0, qt = 0;
   for (const c of only ? [only] : (state.byNation.get(id) || []).filter(q => !noBarracks || !q.barracks)) { const t = c.y * size + c.x; cityAt.set(t, c); dist[t] = 0; foreign[t] = 0; queue[qt++] = t; }
-  const land = (x, y) => !isWater(world, x, y);
   while (qh < qt) { // own, free and friendly land first
-    const i = queue[qh++], x = i % size, y = (i / size) | 0;
-    for (const [dx, dy] of DIRS8) {
-      const nx = x + dx, ny = y + dy;
-      if (nx < 0 || ny < 0 || nx >= size || ny >= size || !land(nx, ny)) continue;
+    const i = queue[qh++], x = i % size, y = (i - x) / size, di = dist[i] + 1, home = foreign[i] === 0;
+    for (let k = 0; k < 8; k++) {
+      const nx = x + DX8[k], ny = y + DY8[k];
+      if (nx < 0 || ny < 0 || nx >= size || ny >= size) continue;
       const j = ny * size + nx;
-      if (dist[j] >= 0) continue;
+      if (!land[j] || dist[j] >= 0) continue;
       const o = owner[j];
-      if (o < 0 || friend.has(o)) { dist[j] = dist[i] + 1; foreign[j] = 0; queue[qt++] = j; }
-      else if (foreign[i] === 0) { dist[j] = dist[i] + 1; foreign[j] = 1; rim.push(j); }
+      if (o < 0 || friend[o]) { dist[j] = di; foreign[j] = 0; queue[qt++] = j; }
+      else if (home) { dist[j] = di; foreign[j] = 1; rim.push(j); }
     }
   }
   qh = 0; qt = 0;
   for (const j of rim) queue[qt++] = j;
   while (qh < qt) { // then a few steps into foreign land
-    const i = queue[qh++], x = i % size, y = (i / size) | 0;
-    if (foreign[i] >= FOREIGN_STEPS) continue;
-    for (const [dx, dy] of DIRS8) {
-      const nx = x + dx, ny = y + dy;
-      if (nx < 0 || ny < 0 || nx >= size || ny >= size || !land(nx, ny)) continue;
+    const i = queue[qh++], f = foreign[i];
+    if (f >= FOREIGN_STEPS) continue;
+    const x = i % size, y = (i - x) / size, di = dist[i] + 1;
+    for (let k = 0; k < 8; k++) {
+      const nx = x + DX8[k], ny = y + DY8[k];
+      if (nx < 0 || ny < 0 || nx >= size || ny >= size) continue;
       const j = ny * size + nx;
-      if (dist[j] >= 0) continue;
-      dist[j] = dist[i] + 1; foreign[j] = foreign[i] + 1; queue[qt++] = j;
+      if (!land[j] || dist[j] >= 0) continue;
+      dist[j] = di; foreign[j] = f + 1; queue[qt++] = j;
     }
   }
   return { dist, foreign, cityAt };
