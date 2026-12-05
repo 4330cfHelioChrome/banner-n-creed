@@ -90,7 +90,7 @@ function newNation(state, rnd, capital, gold) {
   const color = pickNationColor(rnd, state.nations.filter((_, i) => i !== id)); // a colour no living nation has
   const flag = makeFlag(rnd, color);
   const n = { id, name: uniqueName(rnd, state.usedNames, SYL_A, SYL_B, ''), color, flag, capital, gold };
-  n.canvas = makeCanvas((c, w, h) => drawFlag(c, w, h, flag), 60, 40);
+  n.canvas = makeFlagCanvas(flag);
   n.url = n.canvas ? n.canvas.toDataURL() : '';
   state.nations[id] = n;
   return n;

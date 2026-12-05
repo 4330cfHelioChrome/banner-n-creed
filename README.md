@@ -128,7 +128,7 @@ banner-n-creed/
 | `js/settings.js` | player settings (language, zoom step, tree zoom, nation colour, labels, effects, tooltips, ...) kept in localStorage |
 | `js/i18n.js` | interface texts in 8 languages (buttons, panels, tooltips, settings) |
 | `js/i18n-log.js` | the event log in the same languages: each English log line is matched by a pattern and shown in the chosen language |
-| `js/sprites.js` | hand-made pixel-art sprites (ships, cottages, soldiers, townsfolk, trees), written as rows of letters |
+| `js/sprites.js` | hand-made pixel-art sprites (ships, every kind of building, soldiers, townsfolk, trees), written as rows of letters |
 | `js/render.js` | all drawing (4 levels of detail), terrain cache, the pixel-art layer (outlined pixel look), ship flow, labels |
 | `js/main.js` | setup, input (mouse and touch), tooltips, settings panel, event loop, side panels |
 

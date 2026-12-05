@@ -58,6 +58,11 @@ function drawFlag(c, w, h, f) {
   c.strokeStyle = '#000'; c.lineWidth = 1; c.strokeRect(0.5, 0.5, w - 1, h - 1);
 }
 
+// A nation's flag as pixel art: drawn at 60x40, then sampled down to 15x10 pixels (shown without smoothing everywhere)
+function makeFlagCanvas(flag) {
+  const big = makeCanvas((c, w, h) => drawFlag(c, w, h, flag), 60, 40);
+  return big && makeCanvas((c) => { c.imageSmoothingEnabled = false; c.drawImage(big, 0, 0, 15, 10); }, 15, 10);
+}
 function makeCanvas(fn, w, h) {
   if (typeof document === 'undefined') return null; // skip when testing without a browser
   const cv = document.createElement('canvas');
@@ -95,7 +100,7 @@ function createNations(world) {
         id, name: uniqueName(rng, usedNames, SYL_A, SYL_B, ''), color, flag,
         capital: s, gold: 100,
       };
-      n.canvas = makeCanvas((c, w, h) => drawFlag(c, w, h, flag), 60, 40);
+      n.canvas = makeFlagCanvas(flag);
       n.url = n.canvas ? n.canvas.toDataURL() : '';
       nations.push(n);
       owner[s.y * size + s.x] = id;

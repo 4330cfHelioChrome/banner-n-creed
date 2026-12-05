@@ -158,9 +158,18 @@ function drawDetail(t, px, py, s, i, lod) {
 function drawRoutes(lod, now) {
   if (lod < 2 || !state.routes.length) return;
   const W = canvas.width, H = canvas.height, s = cam.scale, size = world.size;
+  if (lod === 4) for (let pass = 0; pass < 2; pass++) { // close-up: pixel roads with a darker edge
+    ctx.fillStyle = pass ? '#b79f6e' : '#8f7a52';
+    for (const r of state.routes) for (let k = 1; k < r.path.length; k++) {
+      const a = r.path[k - 1], b = r.path[k], ax = a % size, ay = (a / size) | 0, bx = b % size, by = (b / size) | 0;
+      const sx = (ax - cam.x) * s + W / 2, sy = (ay - cam.y) * s + H / 2;
+      if (sx < -s * 2 || sy < -s * 2 || sx > W + s * 2 || sy > H + s * 2) continue;
+      pixSeg(ax * ART + 8, ay * ART + 8, bx * ART + 8, by * ART + 8, pass ? 3 : 5, s);
+    }
+  }
   ctx.lineCap = 'round'; ctx.lineJoin = 'round';
   ctx.strokeStyle = lod === 2 ? 'rgba(176,152,104,0.9)' : '#b79f6e'; ctx.lineWidth = lod === 2 ? 1 : Math.min(8, Math.max(1.5 * PX, s * 0.14));
-  for (const r of state.routes) {
+  if (lod < 4) for (const r of state.routes) {
     ctx.beginPath();
     for (let k = 0; k < r.path.length; k++) {
       const i = r.path[k], x = ((i % size) - cam.x) * s + W / 2 + s / 2, y = (((i / size) | 0) - cam.y) * s + H / 2 + s / 2;
@@ -365,11 +374,99 @@ let PX = 1, artOn = false, artK = 1, artTx = 0, artTy = 0;
 const artLayer = { cv: null, ctx: null, list: null, main: null, ox: 0, oy: 0, A: 16 };
 const BAYER = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5].map(v => (v + 0.5) * 16);
 const textJobs = []; // texts drawn by object code (army counts): written on the main canvas after the layer, so they stay sharp
+// Pixel rasterizer for the art layer: rectangles snap to whole art pixels, and paths (triangles, discs, arcs, lines) are
+// filled and stroked pixel by pixel in JavaScript, so everything drawn with the canvas API comes out as crisp pixel art
+// instead of a blurred shape cut into pixels. The context's transform is tracked here (save/restore/translate/rotate/scale/
+// setTransform) to know where the art pixels are; path calls are passed on as well, so clip() still works.
+function pixelizeContext(c) {
+  const P = CanvasRenderingContext2D.prototype, stack = [];
+  let m = [1, 0, 0, 1, 0, 0], subs = [], sub = null;
+  const tp = (x, y) => [m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]];
+  const scaleOf = () => Math.sqrt(Math.abs(m[0] * m[3] - m[1] * m[2]));
+  c.resetPixelState = () => { stack.length = 0; subs = []; sub = null; };
+  c.setTransform = function (a, b, cc, d, e, f) { m = [a, b, cc, d, e, f]; P.setTransform.call(c, a, b, cc, d, e, f); };
+  c.save = function () { stack.push(m); P.save.call(c); };
+  c.restore = function () { if (stack.length) m = stack.pop(); P.restore.call(c); };
+  c.translate = function (x, y) { m = [m[0], m[1], m[2], m[3], m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]]; P.translate.call(c, x, y); };
+  c.rotate = function (a) { const co = Math.cos(a), si = Math.sin(a); m = [m[0] * co + m[2] * si, m[1] * co + m[3] * si, m[2] * co - m[0] * si, m[3] * co - m[1] * si, m[4], m[5]]; P.rotate.call(c, a); };
+  c.scale = function (x, y) { m = [m[0] * x, m[1] * x, m[2] * y, m[3] * y, m[4], m[5]]; P.scale.call(c, x, y); };
+  c.fillRect = function (x, y, w, h) {
+    if (!w || !h) return;
+    if (m[1] !== 0 || m[2] !== 0) { P.fillRect.call(c, x, y, w, h); return; } // turned (a sinking ship): drawn as it is
+    let X0 = m[0] * x + m[4], X1 = m[0] * (x + w) + m[4], Y0 = m[3] * y + m[5], Y1 = m[3] * (y + h) + m[5];
+    if (X1 < X0) { const t = X0; X0 = X1; X1 = t; }
+    if (Y1 < Y0) { const t = Y0; Y0 = Y1; Y1 = t; }
+    X0 = Math.round(X0); Y0 = Math.round(Y0); X1 = Math.max(X0 + 1, Math.round(X1)); Y1 = Math.max(Y0 + 1, Math.round(Y1));
+    P.fillRect.call(c, (X0 - m[4]) / m[0], (Y0 - m[5]) / m[3], (X1 - X0) / m[0], (Y1 - Y0) / m[3]);
+  };
+  c.beginPath = function () { subs = []; sub = null; P.beginPath.call(c); };
+  c.moveTo = function (x, y) { sub = [tp(x, y)]; subs.push(sub); P.moveTo.call(c, x, y); };
+  c.lineTo = function (x, y) { if (!sub) { sub = []; subs.push(sub); } sub.push(tp(x, y)); P.lineTo.call(c, x, y); };
+  c.closePath = function () { if (sub) sub.closed = true; sub = null; P.closePath.call(c); };
+  c.rect = function (x, y, w, h) { P.rect.call(c, x, y, w, h); const r = [tp(x, y), tp(x + w, y), tp(x + w, y + h), tp(x, y + h)]; r.closed = true; subs.push(r); sub = null; };
+  c.arc = function (x, y, r, a0, a1, ccw) {
+    P.arc.call(c, x, y, r, a0, a1, ccw);
+    const T = Math.PI * 2;
+    let sw = a1 - a0;
+    if (!ccw) { if (sw < 0) sw = sw % T + T; if (sw > T) sw = T; } else { if (sw > 0) sw = sw % T - T; if (sw < -T) sw = -T; }
+    const n = Math.max(6, Math.ceil(Math.abs(sw) * r * scaleOf() / 1.5));
+    if (!sub) { sub = []; subs.push(sub); }
+    for (let k = 0; k <= n; k++) { const a = a0 + sw * k / n; sub.push(tp(x + Math.cos(a) * r, y + Math.sin(a) * r)); }
+  };
+  const device = (fn) => { P.save.call(c); P.setTransform.call(c, 1, 0, 0, 1, 0, 0); fn(); P.restore.call(c); };
+  c.fill = function () { // scanline fill (even-odd), pixel centres inside the shape; a shape too small for any pixel gets one
+    device(() => {
+      let y0 = Infinity, y1 = -Infinity, cx = 0, cy = 0, np = 0, drawn = 0;
+      for (const sp of subs) for (const p of sp) { if (p[1] < y0) y0 = p[1]; if (p[1] > y1) y1 = p[1]; cx += p[0]; cy += p[1]; np++; }
+      if (!np) return;
+      const xs = [];
+      for (let Y = Math.floor(y0); Y < Math.ceil(y1); Y++) {
+        const yc = Y + 0.5; xs.length = 0;
+        for (const sp of subs) {
+          const n = sp.length;
+          for (let k = 0; k < n; k++) {
+            const a = sp[k], b = sp[(k + 1) % n];
+            if ((a[1] <= yc) !== (b[1] <= yc)) xs.push(a[0] + (yc - a[1]) * (b[0] - a[0]) / (b[1] - a[1]));
+          }
+        }
+        xs.sort((p, q) => p - q);
+        for (let k = 0; k + 1 < xs.length; k += 2) { const XA = Math.round(xs[k]), XB = Math.round(xs[k + 1]); if (XB > XA) { P.fillRect.call(c, XA, Y, XB - XA, 1); drawn++; } }
+      }
+      if (!drawn) P.fillRect.call(c, Math.floor(cx / np), Math.floor(cy / np), 1, 1);
+    });
+  };
+  const strokeSubs = (list) => device(() => {
+    const lw = Math.max(1, Math.round(c.lineWidth * scaleOf())), o = lw >> 1;
+    c.fillStyle = c.strokeStyle;
+    const seg = (a, b) => {
+      let x = Math.floor(a[0]), y = Math.floor(a[1]);
+      const bx = Math.floor(b[0]), by = Math.floor(b[1]), dx = Math.abs(bx - x), dy = -Math.abs(by - y), sx = x < bx ? 1 : -1, sy = y < by ? 1 : -1;
+      let e = dx + dy;
+      for (let guard = 0; guard < 4000; guard++) {
+        P.fillRect.call(c, x - o, y - o, lw, lw);
+        if (x === bx && y === by) break;
+        const e2 = 2 * e;
+        if (e2 >= dy) { e += dy; x += sx; }
+        if (e2 <= dx) { e += dx; y += sy; }
+      }
+    };
+    for (const sp of list) {
+      const n = sp.length;
+      if (n === 1) seg(sp[0], sp[0]);
+      for (let k = 0; k + 1 < n; k++) seg(sp[k], sp[k + 1]);
+      if (sp.closed && n > 2) seg(sp[n - 1], sp[0]);
+    }
+  });
+  c.stroke = function () { strokeSubs(subs); };
+  c.strokeRect = function (x, y, w, h) { const r = [tp(x, y), tp(x + w, y), tp(x + w, y + h), tp(x, y + h)]; r.closed = true; strokeSubs([r]); };
+}
+
 function beginArt(s) {
   const W = canvas.width, H = canvas.height, A = Math.min(ART, s), k = A / s, L = artLayer;
   const ox = Math.floor((cam.x - W / 2 / s) * A) - 1, oy = Math.floor((cam.y - H / 2 / s) * A) - 1;
   const w = Math.ceil(W * k) + 3, h = Math.ceil(H * k) + 3;
-  if (!L.cv) { L.cv = document.createElement('canvas'); L.ctx = L.cv.getContext('2d', { willReadFrequently: true }); }
+  if (!L.cv) { L.cv = document.createElement('canvas'); L.ctx = L.cv.getContext('2d', { willReadFrequently: true }); pixelizeContext(L.ctx); }
+  L.ctx.resetPixelState();
   if (L.cv.width !== w || L.cv.height !== h) { L.cv.width = w; L.cv.height = h; L.list = new Int32Array(w * h); }
   else { L.ctx.setTransform(1, 0, 0, 1, 0, 0); L.ctx.clearRect(0, 0, w, h); }
   artK = k; artTx = cam.x * A - W / 2 * k - ox; artTy = cam.y * A - H / 2 * k - oy;
@@ -479,6 +576,16 @@ function houseSprite(x, y, w, wall, roof, fine, v) { // (x, y) = top-left of its
 
 function drawBuilding(kind, px, py, s, col, h, fine, now, tile, ind) {
   const wall = WALLS[h & 3], roof = ROOFS[(h >> 2) & 3];
+  if (fine && artOn) { // close-up: the hand-made pixel building (sprites.js), plus its moving parts
+    const name = kind === 'house' ? 'b_house' + ((h >>> 3) % 4) : 'b_' + kind;
+    if (SPRITES[name]) {
+      const rf = kind === 'church' || kind === 'chapel' ? '#7a5a4a' : kind === 'guildhall' || kind === 'windmill' ? '#7a4a3a' : roof;
+      const sp = spriteCanvas(name, kind === 'mine' ? (ind === 'Gold' ? '#f2c94c' : '#5a6068') : col, wall, rf);
+      drawSprite(sp, px + sp.x * PX, py + sp.y * PX, PX);
+      buildingLife(kind, sp, px, py, h, now);
+      return;
+    }
+  }
   if (kind === 'bridge') { // a wooden bridge across the river, laid across its direction
     const size = world.size, x = tile % size, alongX = (x + 1 < size && world.river[tile + 1]) || (x > 0 && world.river[tile - 1]);
     const bx = alongX ? px + s * 0.3 : px - s * 0.06, by = alongX ? py - s * 0.06 : py + s * 0.3, bw = alongX ? s * 0.4 : s * 1.12, bh = alongX ? s * 1.12 : s * 0.4;
@@ -637,6 +744,26 @@ function drawBuilding(kind, px, py, s, col, h, fine, now, tile, ind) {
   }
 }
 
+// The moving parts of a pixel building: windmill sails, chimney smoke, the forge fire (one art pixel = PX)
+function buildingLife(kind, sp, px, py, h, now) {
+  const q = PX, x0 = px + sp.x * q, y0 = py + sp.y * q;
+  const smoke = (cx, cy, rgb, a0, per) => { // a little square puff that rises and fades (the layer dithers it away)
+    const u = (now / per + (h & 7) / 8) % 1, r = Math.round(2 + u * 2) * q;
+    ctx.fillStyle = 'rgba(' + rgb + ',' + (a0 * (1 - u)) + ')'; ctx.fillRect(cx - r / 2 + Math.round(Math.sin(u * 5 + h)) * q, cy - u * 9 * q - r, r, r);
+  };
+  if (kind === 'windmill') {
+    const cx = x0 + 7.5 * q, cy = y0 + 2 * q, a = now / 900 + h;
+    ctx.strokeStyle = '#efe6d0'; ctx.lineWidth = q * 2;
+    for (let k = 0; k < 4; k++) { const ang = a + k * 1.5708; ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(cx + Math.cos(ang) * 7 * q, cy + Math.sin(ang) * 7 * q); ctx.stroke(); }
+    ctx.fillStyle = '#4f3420'; ctx.fillRect(cx - q, cy - q, 2 * q, 2 * q);
+  } else if (kind === 'bakery') smoke(x0 + 11 * q, y0, '235,235,235', 0.6, 1700);
+  else if (kind === 'smithy') {
+    smoke(x0 + 12 * q, y0, '70,70,70', 0.6, 1500);
+    if (Math.sin(now / 130 + h) > 0) { ctx.fillStyle = '#ffd24a'; ctx.fillRect(x0 + 4 * q, y0 + 8 * q, 2 * q, 2 * q); }
+  } else if (kind === 'tavern') smoke(x0 + 4 * q, y0, '90,90,90', 0.45, 2000);
+  else if (kind === 'house' && (h & 3) === 1) smoke(x0 + 10 * q, y0, '120,120,120', 0.35, 2300);
+}
+
 function drawRuin(px, py, s, age, h, now) {
   ctx.fillStyle = 'rgba(25,15,10,0.55)'; ctx.fillRect(px, py, s, s);
   ctx.fillStyle = '#6f6a62';
@@ -740,6 +867,22 @@ function drawLakePort(c, s, fine, now) {
   drawFishingBoats(c, d, Math.min(4, 2 + Math.floor(c.size / 20)), 8, s, fine, now); // across the whole lake
 }
 
+// A pixel street or road piece on the ground (main canvas, close-up): a line of wd x wd squares from art pixel (ax, ay) to
+// (bx, by) (world x 16), drawn with the current fill colour on the art grid
+function pixSeg(ax, ay, bx, by, wd, s) {
+  const q = s / ART, ox = canvas.width / 2 - cam.x * s, oy = canvas.height / 2 - cam.y * s, o = wd >> 1;
+  const dx = Math.abs(bx - ax), dy = -Math.abs(by - ay), sx = ax < bx ? 1 : -1, sy = ay < by ? 1 : -1;
+  let e = dx + dy, x = ax, y = ay;
+  for (let guard = 0; guard < 2000; guard++) {
+    const X = Math.round(ox + (x - o) * q), Y = Math.round(oy + (y - o) * q);
+    ctx.fillRect(X, Y, Math.round(ox + (x - o + wd) * q) - X, Math.round(oy + (y - o + wd) * q) - Y);
+    if (x === bx && y === by) break;
+    const e2 = 2 * e;
+    if (e2 >= dy) { e += dy; x += sx; }
+    if (e2 <= dx) { e += dx; y += sy; }
+  }
+}
+
 // Cities occupy a terrain-shaped footprint with roads and different kinds of buildings
 function drawCities(lod, now, pass) { // pass: 'ground' (built-up ground and streets), 'objects' (the rest) or 'all'
   const W = canvas.width, H = canvas.height, s = cam.scale, size = world.size;
@@ -772,7 +915,16 @@ function drawCities(lod, now, pass) { // pass: 'ground' (built-up ground and str
     const fine = lod === 4;
     // streets: the city's street plan (grid, ring, winding and branching streets); main streets are paved
     const sts = c.streets;
-    if (pass !== 'objects') {
+    if (pass !== 'objects' && fine) { // close-up: streets laid out pixel by pixel on the art grid, with a darker kerb
+      for (let pass2 = 0; pass2 < 2; pass2++)
+        for (let e = 0; e < sts.length; e += 3) {
+          if (sts[e + 1] >= c.size) continue;
+          const ta = c.footprint[sts[e]], tb = c.footprint[sts[e + 1]], paved = sts[e + 2] === 1, wd = paved ? 4 : 3;
+          ctx.fillStyle = pass2 ? (paved ? '#a8a39a' : '#b79f6e') : (paved ? '#7f7b73' : '#8f7a52');
+          pixSeg((ta % size) * ART + 8, ((ta / size) | 0) * ART + 8, (tb % size) * ART + 8, ((tb / size) | 0) * ART + 8, wd + (pass2 ? 0 : 2), s);
+        }
+      if (pass === 'ground') continue;
+    } else if (pass !== 'objects') {
       ctx.lineCap = 'round'; ctx.lineJoin = 'round';
       for (let e = 0; e < sts.length; e += 3) {
         if (sts[e + 1] >= c.size) continue;
@@ -787,7 +939,8 @@ function drawCities(lod, now, pass) { // pass: 'ground' (built-up ground and str
       if (c.ruins.has(h)) { drawRuin(bx, by, s, state.year - c.ruins.get(h), hh, now); continue; }
       drawBuilding(c.kinds[n], bx, by, s, col, hh, fine, now, h, c.industry);
     }
-    if (c.capital) { // the capital has a castle with a flag
+    if (fine && artOn) { const sp = spriteCanvas(c.capital ? 'b_keep' : 'b_hall', col, null, '#7a4a3a'); drawSprite(sp, px + sp.x * PX, py + sp.y * PX, PX); } // close-up: pixel keep or town hall
+    else if (c.capital) { // the capital has a castle with a flag
       ctx.fillStyle = '#b9b2a3'; ctx.fillRect(px + s * 0.1, py + s * 0.3, s * 0.8, s * 0.65);
       for (let b = 0; b < 3; b++) ctx.fillRect(px + s * (0.1 + b * 0.3), py + s * 0.18, s * 0.2, s * 0.15);
       ctx.fillStyle = '#4b3320'; ctx.fillRect(px + s * 0.47, py - s * 0.35, Math.max(PX, s * 0.06), s * 0.55);
@@ -829,6 +982,7 @@ function drawBanner(x, y, w, h, col, pole) { // a flag on its own flagpole (the 
   ctx.fillStyle = '#4b3320'; ctx.fillRect(x - pw, y - h * 0.15, pw, h * (pole || 2.2));
   const cv = castleFlag;
   if (!cv) { ctx.fillStyle = col; ctx.fillRect(x, y, w, h); return; }
+  if (artOn) { const fw = Math.max(3, Math.round(w / PX)), fh = Math.max(2, Math.round(h / PX)); drawSprite({ cv: flagPixels(cv, fw, fh), w: fw, h: fh }, x, y, PX); return; } // one flag pixel = one art pixel
   ctx.drawImage(cv, x, y, w, h);
   ctx.strokeStyle = 'rgba(0,0,0,0.55)'; ctx.lineWidth = Math.max(PX, h * 0.05); ctx.strokeRect(x, y, w, h);
 }
@@ -1001,7 +1155,8 @@ function drawCamps(lod, now) {
       ctx.fillStyle = '#4b3320'; ctx.fillRect(bx - s * 0.03, by - s * 0.07 * t, s * 0.48 * t, s * 0.09 * t);
     }
     ctx.fillStyle = '#4b3320'; ctx.fillRect(px + s * 0.08, py + s * 0.12, Math.max(PX, s * 0.03), s * 0.32 * t); // flagpole
-    if (nat.canvas) ctx.drawImage(nat.canvas, px + s * 0.1, py + s * 0.12, s * 0.2 * t, s * 0.13 * t); else { ctx.fillStyle = col; ctx.fillRect(px + s * 0.1, py + s * 0.12, s * 0.2 * t, s * 0.13 * t); }
+    if (nat.canvas && artOn) { const fw = Math.max(3, Math.round(s * 0.2 * t / PX)), fh = Math.max(2, Math.round(s * 0.13 * t / PX)); drawSprite({ cv: flagPixels(nat.canvas, fw, fh), w: fw, h: fh }, px + s * 0.1, py + s * 0.12, PX); }
+    else if (nat.canvas) ctx.drawImage(nat.canvas, px + s * 0.1, py + s * 0.12, s * 0.2 * t, s * 0.13 * t); else { ctx.fillStyle = col; ctx.fillRect(px + s * 0.1, py + s * 0.12, s * 0.2 * t, s * 0.13 * t); }
     if (fine) { // campfire and a spear rack
       const f = 0.7 + 0.3 * Math.sin(now / 90 + h);
       ctx.fillStyle = '#5a3a22'; ctx.fillRect(px + s * 0.4, py + s * 0.82, s * 0.12, s * 0.04);
@@ -1350,14 +1505,17 @@ function drawWrecks(lod, now) {
 // ---------- armies on the front ----------
 function drawSoldier(x, y, s, col, fx, fy, fine, leader, now, h) {
   const u = Math.max(3, s * 0.28);
-  if (fine && artOn) { // close-up: pixel soldier (sprites.js) with a spear, a shield toward the enemy and the leader's banner
-    drawSprite(spriteCanvas('soldier', col), x - 2 * PX, y - 6 * PX, PX);
-    ctx.fillStyle = '#7a5230'; ctx.fillRect(x + fx * 2 * PX - PX, y - 4 * PX + fy * PX, 2 * PX, 3 * PX);
-    ctx.strokeStyle = '#d9d9d9'; ctx.lineWidth = PX;
-    ctx.beginPath(); ctx.moveTo(x, y - 3.5 * PX); ctx.lineTo(x + fx * u * 1.3, y - 3.5 * PX + fy * u * 1.3); ctx.stroke();
-    if (leader) {
-      ctx.fillStyle = '#4b3320'; ctx.fillRect(x - u * 0.9, y - u * 1.9, PX, u * 1.6);
-      ctx.fillStyle = col; ctx.fillRect(x - u * 0.9 + PX, y - u * 1.9, 4 * PX, 3 * PX);
+  if (fine && artOn) { // close-up: pixel soldier (sprites.js) with a spear toward the enemy, a shield and the leader's banner
+    const q = PX, side = fx >= 0 ? 1 : -1;
+    if (fy < 0) { ctx.strokeStyle = '#8a6a3f'; ctx.lineWidth = q; ctx.beginPath(); ctx.moveTo(x, y - 4 * q); ctx.lineTo(x + fx * 7 * q, y - 4 * q + fy * 7 * q); ctx.stroke(); } // spear behind him
+    drawSprite(spriteCanvas('soldier', col), x - 2.5 * q, y - 8 * q, q);
+    if (fy >= 0) { ctx.strokeStyle = '#8a6a3f'; ctx.lineWidth = q; ctx.beginPath(); ctx.moveTo(x, y - 4 * q); ctx.lineTo(x + fx * 7 * q, y - 4 * q + fy * 7 * q); ctx.stroke(); }
+    ctx.fillStyle = '#d9dde2'; ctx.fillRect(x + fx * 7 * q - q / 2, y - 4.5 * q + fy * 7 * q, q, q); // spear point
+    ctx.fillStyle = '#7a5230'; ctx.fillRect(x + side * 2 * q - (side > 0 ? 0 : 2 * q), y - 5 * q, 2 * q, 3 * q); // shield
+    ctx.fillStyle = '#b8bec6'; ctx.fillRect(x + side * 2 * q - (side > 0 ? 0 : 2 * q) + (side > 0 ? q : 0), y - 4 * q, q, q);
+    if (leader) { // banner on a pole behind him
+      ctx.fillStyle = '#4b3320'; ctx.fillRect(x - side * 4 * q, y - 13 * q, q, 12 * q);
+      ctx.fillStyle = col; ctx.fillRect(x - side * 4 * q + (side > 0 ? q : -4 * q), y - 13 * q, 4 * q, 3 * q);
     }
     return;
   }
@@ -1374,6 +1532,9 @@ function drawSoldier(x, y, s, col, fx, fy, fine, leader, now, h) {
     ctx.fillStyle = col; ctx.fillRect(x - u * 0.8, y - u * 1.9 + Math.sin(now / 250 + h) * u * 0.05, u * 0.7, u * 0.45);
   }
 }
+// Distance (in tiles) between two pixel soldiers standing along the direction (dx, dy), so their 5 x 8 pixel figures
+// (plus outline) never overlap on screen: 6 art pixels apart across, or 9 up and down
+function pixGap(dx, dy) { return 1.05 / Math.max(Math.abs(dx) * ART / 6, Math.abs(dy) * ART / 9, 0.01); }
 // Corps (field armies from corps.js): they march in a column, and two enemy corps that meet stand face to face and fight.
 // More troops show more soldiers. Positions glide between ticks (render-only fields vx, vy).
 function drawArmies(lod, now) {
@@ -1416,12 +1577,14 @@ function drawArmies(lod, now) {
     const fx = a.vfx, fy = a.vfy, nx = -fy, ny = fx;
     const fine = lod === 4, front = a.front && a.mode === 'march' && !a.sortie && a.nx !== undefined ? a.front : 0; // in a battle line the soldiers stand in long, close rows along the border
     const shrink = clamp(a.vtr / Math.max(a.vtr, a.peak || a.vtr), 0.15, 1), fw = front * shrink; // a line that lost men is shorter
-    const count = front ? clamp(Math.round((6 + front * 5 + Math.sqrt(a.vtr) * 0.2) * shrink), 3, fine ? 44 : 30) : clamp(Math.round(3 + Math.sqrt(a.vtr) * (fine ? 0.5 : 0.3)), 3, fine ? 28 : 16);
+    const pix = fine && artOn, gapL = pix ? pixGap(nx, ny) : 0.2, gapD = pix ? pixGap(fx, fy) : 0.2; // pixel soldiers stand apart, one pixel figure each
+    let count = front ? clamp(Math.round((6 + front * 5 + Math.sqrt(a.vtr) * 0.2) * shrink), 3, fine ? 44 : 30) : clamp(Math.round(3 + Math.sqrt(a.vtr) * (fine ? 0.5 : 0.3)), 3, fine ? 28 : 16);
+    if (pix) count = Math.min(count, front ? Math.max(3, (Math.floor(fw / gapL) + 1) * 2) : 16);
     const cols = front ? Math.ceil(count / (count > 14 ? (count > 26 ? 3 : 2) : 1)) : Math.ceil(Math.sqrt(count * 1.6));
     const h0 = hash(a.id * 977 + a.nation);
     for (let k2 = 0; k2 < count; k2++) {
       const hh = hash(h0 + k2), row = Math.floor(k2 / cols), col2 = k2 % cols, inRow = Math.min(cols, count - row * cols);
-      const lat = (col2 - (inRow - 1) / 2) * (front ? clamp(fw / Math.max(1, cols - 1), 0.16, 0.3) : 0.2) + ((hh & 7) - 3.5) * 0.01, depth = -row * 0.2 + ((hh >> 3 & 7) - 3.5) * 0.01;
+      const lat = (col2 - (inRow - 1) / 2) * (front ? (pix ? Math.max(gapL, Math.min(gapL * 1.3, fw / Math.max(1, cols - 1))) : clamp(fw / Math.max(1, cols - 1), 0.16, 0.3)) : gapL) + ((hh & 7) - 3.5) * (pix ? 0.004 : 0.01), depth = -row * gapD + ((hh >> 3 & 7) - 3.5) * (pix ? 0.004 : 0.01);
       const lunge = fighting ? Math.max(0, Math.sin(now / 170 + hh)) * 0.12 : 0, bob = fighting ? 0 : Math.abs(Math.sin(now / 220 + hh)) * 0.025;
       const x = cx0 + (nx * lat + fx * (depth + lunge + (fighting ? 0.25 : 0))) * s, y = cy0 + (ny * lat + fy * (depth + lunge + (fighting ? 0.25 : 0)) - bob) * s;
       drawSoldier(x, y, s, col, fx, fy, fine, k2 === 0, now, hh);
@@ -1463,7 +1626,7 @@ function drawFades(lod, now) {
     const h0 = hash(f.id * 977 + f.nation);
     for (let k = 0; k < count; k++) {
       const hh = hash(h0 + k), row = Math.floor(k / cols), c2 = k % cols, inRow = Math.min(cols, count - row * cols);
-      const lat = (c2 - (inRow - 1) / 2) * 0.2, depth = -row * 0.2;
+      const pix = fine && artOn, lat = (c2 - (inRow - 1) / 2) * (pix ? pixGap(nx, ny) : 0.2), depth = -row * (pix ? pixGap(fx, fy) : 0.2);
       let a, ox, oy, fall = -1; // each soldier has its own moment to vanish: the front rows go first, the rest follow
       if (moving) {
         const delay = (k / count) * 0.45, u = clamp((t - delay * 0.5) / 0.55, 0, 1); // walk toward the gate
@@ -1558,8 +1721,10 @@ function drawLabels() {
     for (const sp of g.spots || []) {
       const px = (sp.x + 0.5 - cam.x) * s + W / 2, py = (sp.y + 0.5 - cam.y) * s + H / 2;
       if (px < -80 || py < -80 || px > W + 80 || py > H + 80) continue;
-      const fw = clamp(s * 3, 20, 44), fh = fw * 0.66;
-      ctx.drawImage(g.canvas, px - fw / 2, py - fh - 2, fw, fh);
+      const z = clamp(Math.round(s * 3 / 15), 2, 3), fw = g.canvas.width * z, fh = g.canvas.height * z; // the pixel flag at a whole-number scale, with a dark frame
+      const fx = Math.round(px - fw / 2), fy = Math.round(py - fh - 2);
+      ctx.fillStyle = '#16110c'; ctx.fillRect(fx - z, fy - z, fw + 2 * z, fh + 2 * z);
+      ctx.imageSmoothingEnabled = false; ctx.drawImage(g.canvas, fx, fy, fw, fh); ctx.imageSmoothingEnabled = true;
       ctx.lineWidth = 3; ctx.strokeStyle = '#000'; ctx.strokeText(g.name, px, py + fs);
       ctx.fillStyle = '#fff'; ctx.fillText(g.name, px, py + fs);
       const lord = state.vassals.get(g.id);

@@ -37,8 +37,8 @@
   .citybox { background: var(--panel2); padding: 8px 10px; margin: 0 0 10px; border-left: 3px solid #e0b43c; border-radius: 4px; font-size: 13px; line-height: 1.5; }
   .citybox h3 { margin: 0 0 4px; font-size: 15px; }
   .citybox > div { border: 0; padding: 1px 0; }
-  .flag { height: 14px; width: 21px; vertical-align: middle; border-radius: 2px; }
-  .flag.big { height: 36px; width: 54px; border-radius: 3px; box-shadow: 0 0 0 1px #000; }
+  .flag { height: 20px; width: 30px; vertical-align: middle; image-rendering: pixelated; box-shadow: 0 0 0 1px #16110c; }
+  .flag.big { height: 40px; width: 60px; box-shadow: 0 0 0 2px #16110c; }
   #legend { list-style: none; margin: 0; padding: 0; max-height: 220px; overflow: hidden auto; scrollbar-gutter: stable; } /* scrolls up and down only, never sideways */
   #legend li { display: flex; align-items: center; gap: 8px; padding: 3px 4px; border-radius: 4px; font-size: 13px; }
   #legend li { cursor: pointer; min-width: 0; max-width: 100%; }
