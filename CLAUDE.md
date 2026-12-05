@@ -8,8 +8,7 @@ no direct control. Plain HTML + JavaScript + Canvas. **No build step, no npm, no
 - Open `index.html` in a browser (double click works), or serve the folder with any static server.
 - Deploy target is Vercel (static). `index.html` loads Vercel Analytics and Speed Insights from `/_vercel/...`;
   those files only exist once deployed, so locally they 404 harmlessly.
-- The footer says "Made by 4330chHelioChrome" and links to `https://github.com/4330cfHelioChrome/banner-n-creed`.
-  The name has `ch`, the URL has `cf`. This is exactly what the owner wrote; ask before "fixing" either one.
+- The footer says "Made by 4330cfHelioChrome" and links to `https://github.com/4330cfHelioChrome/banner-n-creed` (the name and the URL now match).
 
 ## Files and load order (styles live in `css/style.css`; all scripts live in `js/`; order matters: classic `<script>` tags, everything is global)
 | file | what it holds |
