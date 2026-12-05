@@ -51,9 +51,31 @@
   .help { margin: 0 0 6px; color: var(--dim); }
   footer { margin-top: 14px; padding: 10px 0 4px; border-top: 1px solid var(--line); font-size: 12px; color: var(--dim); text-align: center; }
   footer a { color: #e8d9a8; }
+  * { scrollbar-width: thin; scrollbar-color: #3a444b transparent; }
   ::-webkit-scrollbar { width: 8px; height: 8px; }
   ::-webkit-scrollbar-thumb { background: #3a444b; border-radius: 4px; }
+  ::-webkit-scrollbar-thumb:hover { background: #55636d; }
   ::-webkit-scrollbar-track { background: transparent; }
+
+/* Desktop: the page fits the window (no page scroll); only the nation list, info card and log scroll inside their cards */
+@media (min-width: 801px) {
+  html, body { height: 100%; }
+  body { display: flex; flex-direction: column; overflow: hidden; }
+  .topbar, footer { flex: none; }
+  .layout { flex: 1; min-height: 0; align-items: stretch; }
+  #stage { height: 100%; position: relative; }
+  canvas { position: absolute; inset: 0; width: 100%; height: 100%; } /* out of the layout flow, so its pixel size never changes the stage size */
+  aside { position: static; max-height: none; height: 100%; overflow: hidden; padding-right: 0; }
+  .card { display: flex; flex-direction: column; min-height: 0; }
+  .card > h4 { flex: none; }
+  #legend { max-height: 26vh; flex: none; }
+  .card:nth-child(2) { flex: 1 1 auto; }
+  #info { flex: 1; min-height: 0; overflow-y: auto; padding-right: 4px; }
+  .card:nth-child(3) { flex: none; }
+  #log { height: 20vh; min-height: 90px; flex: none; }
+  footer { margin-top: 8px; padding: 6px 0 0; }
+  footer .help { margin: 0 0 2px; }
+}
 
 /* Phones and narrow windows */
 @media (max-width: 800px) {
