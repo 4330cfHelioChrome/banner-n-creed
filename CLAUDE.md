@@ -51,6 +51,7 @@ with an error in the console (this already happened once with `clamp`). Grep bef
   (building per tile), `pop, army, gold, stock[8], prod[8], income, industry, dock, rdock, berths, capital, ruins, damage`.
 - Ship: `kind` (`war`/`trade`), `type`, `nation`, `x,y`, `home` (dock), `city`, `path/i` (route), `acc` (speed
   accumulator), `troops`, `mission` (settlers), `invasion`, `battle`, `river`. Render-only fields: `vx, vy, mates`.
+- **Nation colours:** `NATION_COLORS` has 32 well separated colours; `pickNationColor` gives a colour no living nation has (used by `createNations` and `newNation`, also for revolts), so no two living nations look alike. Names come from `SYL_A` x `SYL_B` (48 x 30), city names from `CITY_A` x `CITY_B` (68 x 30); `uniqueName` / `cityName` avoid repeats.
 - **Nation ids are slots that get reused.** Dead nations free their id and name (`freeNation`), so any number of nations
   can come and go while at most `MAX_NATIONS` (24) live at once. Never keep a nation id across ticks without checking
   that the slot is still the same nation. `owner` is an Int8Array, so ids must stay below 128.
