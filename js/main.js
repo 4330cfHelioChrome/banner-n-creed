@@ -51,8 +51,8 @@ function updateLegend() {
     return `<li data-id="${n.id}"${n.id === selected ? ' class="sel"' : ''}><img class="flag" src="${n.url}" alt=""><span>${n.name}</span><b>${n.tiles}</b></li>`;
   }).join('');
   if (html !== lastLegend) { lastLegend = html; legendEl.innerHTML = html; } // only touch the page when something changed
-  document.getElementById('year').textContent = 'Year ' + state.year;
-  document.getElementById('prices').textContent = `Prices x${priceLevel(state).toFixed(2)}`;
+  document.getElementById('year').textContent = t('year', { n: state.year });
+  document.getElementById('prices').textContent = t('prices', { v: priceLevel(state).toFixed(2) });
 }
 
 // Population trend: average of the last 10 ticks compared with the 10 ticks before
@@ -61,12 +61,12 @@ function popTrend(n) {
   if (h.length < 12) return '–';
   const avg = a => a.reduce((x, y) => x + y, 0) / a.length;
   const change = (avg(h.slice(-10)) - avg(h.slice(-20, -10))) / avg(h.slice(-20, -10)) * 100;
-  if (Math.abs(change) < 0.1) return '– stable';
+  if (Math.abs(change) < 0.1) return '– ' + t('stable');
   return (change > 0 ? '▲ +' : '▼ ') + change.toFixed(1) + '%';
 }
 
 function updateInfo() {
-  if (selected < 0) { infoEl.innerHTML = '<i>Click a nation on the map</i>'; return; }
+  if (selected < 0) { infoEl.innerHTML = `<i>${t('clickNation')}</i>`; return; }
   if (selectedCity && !state.cities.includes(selectedCity)) selectedCity = null;
   if (selectedCity) { // a viewed city that changed hands: the panel follows it to its new nation
     const o = state.owner[selectedCity.y * state.size + selectedCity.x];
@@ -75,40 +75,40 @@ function updateInfo() {
   const n = state.nations[selected];
   const top = n.res.map((c, k) => [k, c]).filter(([k, c]) => k && c)
     .sort((a, b) => b[1] * RES_VALUE[b[0]] - a[1] * RES_VALUE[a[0]]).slice(0, 4)
-    .map(([k, c]) => `${RES_NAMES[k]} ${c}`).join(', ');
+    .map(([k, c]) => `${term(RES_NAMES[k])} ${c}`).join(', ');
   infoEl.innerHTML = cityBlock() +
     `<img class="flag big" src="${n.url}" alt=""><h3>${n.name}</h3>` +
-    `<div>Territory: ${n.tiles} tiles</div><div>Population: ${Math.round(n.pop).toLocaleString()} ${popTrend(n)}</div>` +
-    `<div>Army: ${Math.round(n.army).toLocaleString()}</div><div>Treasury: ${Math.round(n.gold).toLocaleString()} gold (total wealth with the cities: ${Math.round(n.wealth || n.gold).toLocaleString()})</div>` +
-    `<div>Main industry: ${n.industry}</div><div>Resources: ${top || 'none'}</div>` +
-    vassalLine() + cityLine() + rel('Allies', mine(state.alliances.keys())) + rel('At war', mine(state.wars)) + rel('Trade', mine(state.trades));
+    `<div>${t('territory', { n: n.tiles })}</div><div>${t('population')}: ${Math.round(n.pop).toLocaleString()} ${popTrend(n)}</div>` +
+    `<div>${t('army')}: ${Math.round(n.army).toLocaleString()}</div><div>${t('treasury', { g: Math.round(n.gold).toLocaleString(), w: Math.round(n.wealth || n.gold).toLocaleString() })}</div>` +
+    `<div>${t('mainIndustry')}: ${term(n.industry)}</div><div>${t('resources')}: ${top || t('none')}</div>` +
+    vassalLine() + cityLine() + rel(t('allies'), mine(state.alliances.keys())) + rel(t('atWar'), mine(state.wars)) + rel(t('trade'), mine(state.trades));
   function cityBlock() { // details of the clicked city: its people, army, money, goods
     const c = selectedCity;
     if (!c || state.owner[c.y * state.size + c.x] !== n.id) return '';
     const goods = [];
-    for (let r = 1; r < 8; r++) if (c.stock[r] > 0.5) goods.push(`${RES_NAMES[r]} ${c.stock[r].toFixed(0)} (price ${cityPrice(c, r).toFixed(0)})`);
-    return `<div class="citybox"><h3>${c.name}${c.capital ? ' &#9813; capital' : ''}${c.merged ? ' (metropolis)' : ''}</h3>` +
-      `<div>Population: ${Math.round(c.pop).toLocaleString()} &middot; Army: ${Math.round(c.army).toLocaleString()}</div>` +
-      `<div>City treasury: ${Math.round(c.gold).toLocaleString()} gold &middot; Income: ${Math.round(c.income).toLocaleString()} / year</div>` +
-      `<div>Main industry: ${c.industry}${c.dock ? ', harbor' : c.lakeDock ? ', fishing harbor' : ''}${c.rdock ? ', river port' : ''}</div>` +
-      `<div>Goods in stock: ${goods.length ? goods.join(', ') : 'none'}</div>` +
-      (c.damage > 0.05 ? `<div>War damage: ${Math.round(c.damage * 100)}%</div>` : '') +
-      (c.castle ? `<div>Castle: walls ${Math.round(castleHealth(c).wall * 100)}%, towers ${Math.round(castleHealth(c).towers * 100)}%, gates ${c.castle.segs.filter(g => g.type === 'gate').length}${castleBesieged(state, c) ? ' &mdash; <b>under siege</b>' : ''}${c.castle.progress < c.castle.segs.length ? ' (under construction)' : ''}</div>` : '') + `</div>`;
+    for (let r = 1; r < 8; r++) if (c.stock[r] > 0.5) goods.push(`${term(RES_NAMES[r])} ${c.stock[r].toFixed(0)} (${t('price', { p: cityPrice(c, r).toFixed(0) })})`);
+    return `<div class="citybox"><h3>${c.name}${c.capital ? ' &#9813; ' + t('capital') : ''}${c.merged ? ' (' + t('metropolis') + ')' : ''}</h3>` +
+      `<div>${t('population')}: ${Math.round(c.pop).toLocaleString()} &middot; ${t('army')}: ${Math.round(c.army).toLocaleString()}</div>` +
+      `<div>${t('cityTreasury', { g: Math.round(c.gold).toLocaleString(), i: Math.round(c.income).toLocaleString() })}</div>` +
+      `<div>${t('mainIndustry')}: ${term(c.industry)}${c.dock ? ', ' + t('harbor') : c.lakeDock ? ', ' + t('fishingHarbor') : ''}${c.rdock ? ', ' + t('riverPort') : ''}</div>` +
+      `<div>${t('goods')}: ${goods.length ? goods.join(', ') : t('none')}</div>` +
+      (c.damage > 0.05 ? `<div>${t('warDamage')}: ${Math.round(c.damage * 100)}%</div>` : '') +
+      (c.castle ? `<div>${t('castle', { w: Math.round(castleHealth(c).wall * 100), t: Math.round(castleHealth(c).towers * 100), g: c.castle.segs.filter(g => g.type === 'gate').length })}${castleBesieged(state, c) ? ' &mdash; <b>' + t('underSiege') + '</b>' : ''}${c.castle.progress < c.castle.segs.length ? ' (' + t('underConstruction') + ')' : ''}</div>` : '') + `</div>`;
   }
   function vassalLine() {
     const v = state.vassals.get(n.id);
     const subjects = [...state.vassals].filter(([, o]) => o.lord === n.id).map(([vid]) => state.nations[vid].name);
     let out = '';
-    if (v) out += `<div>Colony of ${state.nations[v.lord].name} since year ${v.since}, pays about ${Math.round(v.rate || 0).toLocaleString()} gold per year${n.industry && n.industry !== 'None' ? ' (+ ' + n.industry + ')' : ''}</div>`;
-    if (subjects.length) out += `<div>Colonies: ${subjects.join(', ')}</div>`;
+    if (v) out += `<div>${t('colonyOf', { lord: state.nations[v.lord].name, y: v.since, g: Math.round(v.rate || 0).toLocaleString() })}${n.industry && n.industry !== 'None' ? ' (+ ' + term(n.industry) + ')' : ''}</div>`;
+    if (subjects.length) out += `<div>${t('colonies')}: ${subjects.join(', ')}</div>`;
     return out;
   }
   function cityLine() {
     const mineC = state.cities.filter(c => state.owner[c.y * state.size + c.x] === n.id);
-    const top = [...mineC].sort((a, b) => b.pop - a.pop).slice(0, 3).map(c => `${c.name} ${Math.round(c.pop).toLocaleString()} (${c.industry})`).join('; ');
-    return (top ? `<div>Top cities: ${top}</div>` : '') + `<div>Cities: ${mineC.length} (${mineC.filter(c => c.dock).length} ports), Ships: ${state.ships.filter(sh => sh.nation === n.id && sh.kind !== 'trade').length} war, ${state.ships.filter(sh => sh.nation === n.id && sh.kind === 'trade').length} merchant</div>`;
+    const top = [...mineC].sort((a, b) => b.pop - a.pop).slice(0, 3).map(c => `${c.name} ${Math.round(c.pop).toLocaleString()} (${term(c.industry)})`).join('; ');
+    return (top ? `<div>${t('topCities')}: ${top}</div>` : '') + `<div>${t('citiesLine', { c: mineC.length, p: mineC.filter(c => c.dock).length, w: state.ships.filter(sh => sh.nation === n.id && sh.kind !== 'trade').length, m: state.ships.filter(sh => sh.nation === n.id && sh.kind === 'trade').length })}</div>`;
   }
-  function rel(label, ids) { return `<div>${label}: ${ids.length ? ids.map(i => state.nations[i].name).join(', ') : 'none'}</div>`; }
+  function rel(label, ids) { return `<div>${label}: ${ids.length ? ids.map(i => state.nations[i].name).join(', ') : t('none')}</div>`; }
   function mine(keys) { return [...keys].filter(k => pairIds(k).includes(n.id)).map(k => pairIds(k).find(i => i !== n.id)); }
 }
 
@@ -215,35 +215,35 @@ function refreshTip() { if (tipMouse) hoverAt(tipMouse); } // the ship/army may 
 function placeName(tile) { // a city's name, or "near <city>" for any other tile
   if (tile === undefined || tile === null) return '?';
   const x = tile % MAP_SIZE, y = (tile / MAP_SIZE) | 0, c = state.cities.find(c => c.x === x && c.y === y);
-  return c ? c.name : 'near ' + nearestCityName(state, x, y);
+  return c ? c.name : t('near', { c: nearestCityName(state, x, y) });
 }
 function tipRows(title, n, rows) {
   return `<b>${title}</b> <span class="k">·</span> ${n ? n.name : '?'}` + rows.filter(r => r[1] !== undefined && r[1] !== null && r[1] !== '').map(([k, v]) => `<div><span class="k">${k}:</span> ${v}</div>`).join('');
 }
 function shipTip(sh) {
   const n = state.nations[sh.nation], trade = sh.kind === 'trade';
-  const type = trade ? (sh.river ? 'River barge' : 'Trade ship') : sh.mission ? 'Settler ship' : sh.invasion ? 'Invasion ship' : sh.transfer ? 'Troop transport' : 'Warship';
+  const type = t(trade ? (sh.river ? 'riverBarge' : 'tradeShip') : sh.mission ? 'settlerShip' : sh.invasion ? 'invasionShip' : sh.transfer ? 'troopTransport' : 'warship');
   const from = trade ? sh.from && sh.from.name : sh.city && sh.city.name;
   let to;
-  if (sh.battle) to = 'in a sea battle';
+  if (sh.battle) to = t('inSeaBattle');
   else if (trade) to = sh.to && sh.to.name;
-  else if (sh.mission) to = 'new land ' + placeName(sh.mission.target);
+  else if (sh.mission) to = t('newLand', { p: placeName(sh.mission.target) });
   else if (sh.invasion) to = placeName(sh.invasion.target) + (state.nations[sh.invasion.enemy] ? ' (' + state.nations[sh.invasion.enemy].name + ')' : '');
   else if (sh.transfer) to = sh.transfer.city && sh.transfer.city.name;
   else if (sh.path && sh.path.length) to = placeName(sh.path[sh.path.length - 1]);
-  else to = 'on guard at ' + (from || 'its port');
-  return tipRows(type, n, [['Soldiers', trade ? null : Math.round(sh.troops || 0)], ['From', from], ['To', to], ['Built', sh.born !== undefined ? 'year ' + sh.born : null]]);
+  else to = t('onGuard', { p: from || t('itsPort') });
+  return tipRows(type, n, [[t('soldiers'), trade ? null : Math.round(sh.troops || 0)], [t('from'), from], [t('to'), to], [t('built'), sh.born !== undefined ? t('builtYear', { y: sh.born }) : null]]);
 }
 function corpsTip(a) {
   const n = state.nations[a.nation], enemy = state.nations[a.enemy];
   let to;
-  if (a.fight) to = 'in battle near ' + nearestCityName(state, a.x, a.y);
+  if (a.fight) to = t('inBattleNear', { c: nearestCityName(state, a.x, a.y) });
   else if (a.mode === 'transfer') to = a.dest ? a.dest.name : '?';
-  else if (a.mode === 'home') to = 'home (the nearest own city)';
-  else if (a.mode === 'stranded') to = 'cut off, no way home';
-  else if (a.sortie) to = 'sortie against the besiegers';
-  else to = 'front near ' + nearestCityName(state, a.tx, a.ty) + (enemy && a.enemy >= 0 ? ' (vs ' + enemy.name + ')' : '');
-  return tipRows(a.mode === 'transfer' ? 'Army on the move' : 'Army', n, [['Soldiers', Math.round(a.vtr ?? a.troops)], ['From', a.home && a.home.name], ['To', to]]);
+  else if (a.mode === 'home') to = t('homeNearest');
+  else if (a.mode === 'stranded') to = t('cutOff');
+  else if (a.sortie) to = t('sortie');
+  else to = t('frontNear', { c: nearestCityName(state, a.tx, a.ty) }) + (enemy && a.enemy >= 0 ? ' (' + t('vs', { n: enemy.name }) + ')' : '');
+  return tipRows(t(a.mode === 'transfer' ? 'armyMoving' : 'armyT'), n, [[t('soldiers'), Math.round(a.vtr ?? a.troops)], [t('from'), a.home && a.home.name], [t('to'), to]]);
 }
 function hoverAt(e) {
   if (!SETTINGS.tooltips) { hideTip(); return; }
@@ -357,14 +357,14 @@ async function loadFromFile(file) {
     if (SPEEDS.includes(extra.speed)) { speed = extra.speed; document.getElementById('speed').value = String(speed); }
     logEvent(state, `Game loaded (year ${state.year})`);
     draw(); updateLegend(); updateInfo(); updateLog(); restartTimer();
-  } catch (e) { alert('Could not load this file: ' + e.message); }
+  } catch (e) { alert(t('loadFail', { msg: e.message })); }
 }
 document.getElementById('save').addEventListener('click', saveToFile);
 document.getElementById('load').addEventListener('click', () => document.getElementById('loadFile').click());
 document.getElementById('loadFile').addEventListener('change', e => { const f = e.target.files[0]; e.target.value = ''; if (f) loadFromFile(f); });
 
 document.getElementById('speed').addEventListener('change', e => { speed = Number(e.target.value); restartTimer(); });
-function setPaused(p) { paused = p; document.getElementById('pause').textContent = paused ? 'Resume' : 'Pause'; }
+function setPaused(p) { paused = p; const b = document.getElementById('pause'); b.dataset.i18n = paused ? 'resume' : 'pause'; b.textContent = t(b.dataset.i18n); }
 document.getElementById('pause').addEventListener('click', () => setPaused(!paused));
 
 // Click a nation in the list: select it and move the camera to its capital
@@ -382,13 +382,15 @@ const settingsEl = document.getElementById('settings'), settingsForm = document.
 function buildSettingsForm() {
   settingsForm.innerHTML = SETTING_DEFS.map(d => {
     const v = SETTINGS[d.key], id = 'set-' + d.key;
-    if (d.type === 'check') return `<label class="set check" for="${id}"><input type="checkbox" id="${id}" data-key="${d.key}"${v ? ' checked' : ''}> ${d.label}</label>`;
+    const label = t('s_' + d.key);
+    if (d.type === 'check') return `<label class="set check" for="${id}"><input type="checkbox" id="${id}" data-key="${d.key}"${v ? ' checked' : ''}> ${label}</label>`;
     const out = `<output id="${id}-v">${d.fmt(v)}</output>`;
-    if (d.type === 'select') return `<label class="set sel" for="${id}"><span>${d.label}</span><select id="${id}" data-key="${d.key}">${d.options.map(o => `<option value="${o}"${o === v ? ' selected' : ''}>${d.fmt(o)}</option>`).join('')}</select></label>`;
-    return `<label class="set" for="${id}"><span>${d.label} ${out}</span><input type="range" id="${id}" data-key="${d.key}" min="${d.min}" max="${d.max}" step="${d.step}" value="${v}"></label>`;
-  }).join('');
+    if (d.type === 'select') return `<label class="set sel" for="${id}"><span>${label}</span><select id="${id}" data-key="${d.key}">${d.options.map(o => `<option value="${o}"${o === v ? ' selected' : ''}>${d.fmt(o)}</option>`).join('')}</select></label>`;
+    return `<label class="set" for="${id}"><span>${label} ${out}</span><input type="range" id="${id}" data-key="${d.key}" min="${d.min}" max="${d.max}" step="${d.step}" value="${v}"></label>`;
+  }).join('') + (SETTINGS.lang !== 'en' ? `<p class="note">${t('setLogNote')}</p>` : '');
 }
 function applySettings() { // everything that has to follow a changed setting at once
+  applyStaticText(); lastLegend = ''; updateLegend(); updateInfo();
   lastLine = null; updateLog();
   if (!SETTINGS.tooltips) hideTip();
   requestDraw();
@@ -398,14 +400,15 @@ function closeSettings() { settingsEl.hidden = true; }
 settingsForm.addEventListener('input', e => {
   const d = SETTING_DEFS.find(d => d.key === e.target.dataset.key);
   if (!d) return;
-  SETTINGS[d.key] = settingValue(d, d.type === 'check' ? e.target.checked : Number(e.target.value));
+  SETTINGS[d.key] = settingValue(d, d.type === 'check' ? e.target.checked : d.type === 'select' ? d.options.find(o => String(o) === e.target.value) : Number(e.target.value));
   const out = document.getElementById('set-' + d.key + '-v');
   if (out) out.textContent = d.fmt(SETTINGS[d.key]);
   saveSettings(); applySettings();
+  if (d.key === 'lang') { buildSettingsForm(); document.getElementById('set-lang').focus(); } // the panel itself changes language too
 });
 document.getElementById('settingsBtn').addEventListener('click', openSettings);
 document.getElementById('settingsClose').addEventListener('click', closeSettings);
-document.getElementById('settingsReset').addEventListener('click', () => { resetSettings(); buildSettingsForm(); applySettings(); });
+document.getElementById('settingsReset').addEventListener('click', () => { resetSettings(); applySettings(); buildSettingsForm(); });
 settingsEl.addEventListener('click', e => { if (e.target === settingsEl) closeSettings(); }); // a click outside the box closes it
 
 // Keyboard: Space pause, + / - speed, Esc clears the selection, N new random world (not while typing in the seed box)
@@ -422,6 +425,7 @@ window.addEventListener('keydown', e => {
   else if (e.key === 'n' || e.key === 'N') newWorld('');
 });
 
+applyStaticText();
 resize();
 newWorld((/^#seed=(.+)$/.exec(location.hash) || [])[1] ? decodeURIComponent(RegExp.$1) : '');
 window.addEventListener('load', () => { resize(); draw(); });

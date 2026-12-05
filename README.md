@@ -22,7 +22,7 @@ Plain HTML + JavaScript + Canvas. **No build step, no npm, no libraries.**
 | **Pause** / **Resume** | stop or continue time |
 | **Speed** | 0.25x to 8x. One tick is one year |
 | **Save** / **Load** | download the world as a file, or open a saved one |
-| **Settings** | wheel zoom step, zoom where single trees appear, nation colour strength, speed of a new world, event log length, and on/off for city names, nation labels, army numbers, effects and tooltips. Saved in the browser (localStorage); they never change what happens in the world |
+| Gear button (top right of the map) | settings: language (English, 한국어, Español, 日本語, Français, Deutsch, Português, 中文), wheel zoom step, zoom where single trees appear, nation colour strength, speed of a new world, event log length, and on/off for city names, nation labels, army numbers, effects and tooltips. Saved in the browser (localStorage); they never change what happens in the world |
 
 The side panel shows the selected nation (territory, people, army, treasury, main industry, resources, cities, ships,
 allies, wars, trade partners, colony ties), the list of nations with their flags, and the event log.
@@ -91,6 +91,7 @@ banner-n-creed/
 │   ├── castle.js
 │   ├── save.js
 │   ├── settings.js
+│   ├── i18n.js
 │   ├── render.js
 │   └── main.js
 ├── images/             favicon.svg, favicon-32.png, apple-touch-icon.png, logo-512.png
@@ -122,7 +123,8 @@ banner-n-creed/
 ### Drawing and page logic
 | file | what it holds |
 |---|---|
-| `js/settings.js` | player settings (zoom step, tree zoom, nation colour, labels, effects, tooltips, ...) kept in localStorage |
+| `js/settings.js` | player settings (language, zoom step, tree zoom, nation colour, labels, effects, tooltips, ...) kept in localStorage |
+| `js/i18n.js` | interface texts in 8 languages (buttons, panels, tooltips, settings); the event log stays in English |
 | `js/render.js` | all drawing (4 levels of detail), terrain cache, sprites, ship flow, labels |
 | `js/main.js` | setup, input (mouse and touch), tooltips, settings panel, event loop, side panels |
 

@@ -25,6 +25,7 @@ no direct control. Plain HTML + JavaScript + Canvas. **No build step, no npm, no
 | `js/castle.js` | castles: wall rings with towers and gates, wall hit points, repair, sieges (engines, archers, sorties, storming) |
 | `js/save.js` | save and load: object-graph encoder (`encodeGraph`/`decodeGraph`), `serializeGame`, `deserializeGame`, `finishLoadedState` |
 | `js/settings.js` | player settings: `SETTING_DEFS`, `SETTINGS` (loaded from localStorage key `banner-and-creed-settings`), `loadSettings`/`saveSettings`/`resetSettings`, `settingValue` (clamps stored values) |
+| `js/i18n.js` | interface languages: `I18N` (en, ko, es, ja, fr, de, pt, zh; one object of texts each), `t(key, params)` (`{name}` placeholders, falls back to English), `term(word)` (resource/industry names), `applyStaticText()` (fills elements marked `data-i18n`, `data-i18n-title`, `data-i18n-ph`) |
 | `js/render.js` | everything that draws (4 levels of detail), ship/army/effect sprites, labels |
 | `js/main.js` | state setup, UI, input (mouse + touch), event loop, info panels |
 | `index.html` | page structure, controls, footer, script tags (no styles) |
@@ -153,7 +154,8 @@ with an error in the console (this already happened once with `clamp`). Grep bef
 Save downloads `banner-and-creed-year-N.json.gz` (gzip via `CompressionStream`, plain `.json` where it is missing); Load reads either. Only the seed text and `state` are stored: `world` is generated again from the seed. `state` is written by a graph encoder that keeps shared references and cycles and handles Map, Set and typed arrays; canvases and functions are dropped. Render-only lists (`effects`, `wrecks`, `fades`) are emptied, the flag canvases are redrawn (`finishLoadedState`), the beachhead camps get their `army` alias again, and `corpsId` is raised above every loaded corps id. **When you add state, keep it plain data** (no closures, no DOM objects); anything that cannot be stored must be rebuilt in `finishLoadedState`. Test: `serializeGame` then `deserializeGame` in Node and run more years (see the test pattern above, add `save.js` to the file list).
 
 ## UI (main.js, css/style.css)
-The Settings button opens `#settings` (built by `buildSettingsForm` from `SETTING_DEFS`; every change is saved at once and applied by `applySettings`; Esc or a click outside closes it, keyboard shortcuts are off while it is open). Settings are render/UI only and must never change the simulation: wheel zoom step, `treeZoom` (replaces the fixed `TREE_ZOOM`, which is only the default), nation tint strength (`tint`, also part of the terrain cache key `tc.tintSet`), speed of a new world, event log lines, and switches for city names, nation labels, army numbers, effects and tooltips. To add one: a line in `SETTING_DEFS`, then read `SETTINGS.key` where it applies.
+The gear button at the top right of the map (`#settingsBtn`, inside `#stage`) opens `#settings` (built by `buildSettingsForm` from `SETTING_DEFS`; every change is saved at once and applied by `applySettings`; Esc or a click outside closes it, keyboard shortcuts are off while it is open). Settings are render/UI only and must never change the simulation: wheel zoom step, `treeZoom` (replaces the fixed `TREE_ZOOM`, which is only the default), nation tint strength (`tint`, also part of the terrain cache key `tc.tintSet`), speed of a new world, event log lines, and switches for city names, nation labels, army numbers, effects and tooltips. To add one: a line in `SETTING_DEFS`, a label `s_<key>` in every language of `I18N`, then read `SETTINGS.key` where it applies.
+**Languages:** the first setting is `lang` (default `en`). Every text the player sees in the page goes through `t()` (or a `data-i18n` attribute in `index.html`): when you add UI text, add the key to **all** languages in `i18n.js` (a missing key shows English). Not translated on purpose: the event log (`logEvent` lines are made in the simulation files and stored in saves), nation/city names, and texts drawn on the canvas.
 Clicking a nation in the list selects it and centres the camera on its capital. Keys: Space pause, + / - speed, N new random world, Esc clear selection (ignored while typing in the seed box). The address bar holds `#seed=...` (set in `newWorld`, read at start) so a world can be shared. The event log is built by `logHtml` (dimmed year, red for war-like lines, green for treaties/growth).
 
 ## Rendering (render.js)
@@ -209,7 +211,7 @@ For visuals, drive the page with Playwright (Chromium) and call the globals from
 `cam.x/y/scale`, then screenshot. Check the console for `pageerror`.
 
 ## Working with the owner
-- Chat in Korean, short and plain (no honorifics, no flowery language). Code, identifiers, comments and in-game text in English.
+- Chat in Korean, short and plain (no honorifics, no flowery language). Code, identifiers, comments and the event log in English; the interface texts are translated in `js/i18n.js` (English is the default and the source).
 - The owner is still learning web development: when you set something up or ask a choice, explain what each library,
   file or step is for, and ask about each step instead of assuming.
 - The owner copies files to GitHub by hand today and is moving to Claude Code. Prefer small, reviewable changes and
