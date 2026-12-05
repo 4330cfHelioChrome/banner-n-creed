@@ -22,11 +22,11 @@
   #stage { border: 1px solid var(--line); border-radius: 8px; overflow: hidden; background: #000; }
   canvas { display: block; width: 100%; cursor: grab; touch-action: none; }
   canvas:active { cursor: grabbing; }
-  aside { max-height: calc(100vh - 24px); overflow-y: auto; position: sticky; top: 8px; display: flex; flex-direction: column; gap: 10px; padding-right: 2px; }
+  aside { max-height: calc(100vh - 24px); overflow: hidden auto; position: sticky; top: 8px; display: flex; flex-direction: column; gap: 10px; padding-right: 2px; }
   @media (max-width: 800px) { aside { position: static; max-height: none; } }
-  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; }
+  .card { min-width: 0; overflow-x: hidden; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; }
   .card > h4 { margin: 0 0 6px; font-size: 11px; font-weight: 600; letter-spacing: 1.2px; text-transform: uppercase; color: var(--dim); }
-  #info { line-height: 1.55; min-height: 120px; font-size: 13px; }
+  #info { line-height: 1.55; min-height: 120px; font-size: 13px; overflow-x: hidden; overflow-wrap: anywhere; }
   #info h3 { margin: 4px 0 8px; font-size: 18px; color: #e8d9a8; }
   #info > div:not(.citybox) { padding: 2px 0; border-bottom: 1px solid #262e33; }
   #info > div:not(.citybox):last-child { border-bottom: 0; }
@@ -36,9 +36,9 @@
   .citybox > div { border: 0; padding: 1px 0; }
   .flag { height: 14px; width: 21px; vertical-align: middle; border-radius: 2px; }
   .flag.big { height: 36px; width: 54px; border-radius: 3px; box-shadow: 0 0 0 1px #000; }
-  #legend { list-style: none; margin: 0; padding: 0; max-height: 220px; overflow-y: auto; scrollbar-gutter: stable; }
+  #legend { list-style: none; margin: 0; padding: 0; max-height: 220px; overflow: hidden auto; scrollbar-gutter: stable; } /* scrolls up and down only, never sideways */
   #legend li { display: flex; align-items: center; gap: 8px; padding: 3px 4px; border-radius: 4px; font-size: 13px; }
-  #legend li { cursor: pointer; }
+  #legend li { cursor: pointer; min-width: 0; max-width: 100%; }
   #legend li:hover { background: var(--panel2); }
   #legend li.sel { background: #33404a; }
   #legend { overflow-x: hidden; }
@@ -46,7 +46,7 @@
   #legend li span { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   #legend li b { flex: none; margin-left: auto; color: var(--gold); font-variant-numeric: tabular-nums; }
   .note { font-size: 12px; color: var(--dim); margin: 0 0 6px; }
-  #log { line-height: 1.45; background: #0f1316; border-radius: 6px; margin: 0; padding: 8px; height: 220px; overflow: auto; font: 12px/1.45 ui-monospace, Consolas, monospace; white-space: normal; color: #b9c0c4; }
+  #log { line-height: 1.45; background: #0f1316; border-radius: 6px; margin: 0; padding: 8px; height: 220px; overflow: hidden auto; overflow-wrap: anywhere; font: 12px/1.45 ui-monospace, Consolas, monospace; white-space: normal; color: #b9c0c4; }
   .ln { padding: 1px 0 1px 4px; border-left: 2px solid transparent; }
   .ln.bad { border-left-color: #c0392b; }
   .ln.good { border-left-color: #5b9a5b; }
@@ -71,10 +71,10 @@
   aside { position: static; max-height: none; height: 100%; overflow: hidden; padding-right: 0; }
   .card { display: flex; flex-direction: column; min-height: 0; }
   .card > h4 { flex: none; }
-  .card:nth-child(1) { flex: 0 1 auto; min-height: 96px; } /* the nation list may get shorter, but then it scrolls inside its card */
+  .card:nth-child(1) { flex: 0 1 auto; min-height: 150px; } /* the nation list may get shorter, but then it scrolls inside its card */
   #legend { max-height: 26vh; flex: 1 1 auto; min-height: 0; }
   .card:nth-child(2) { flex: 1 1 auto; min-height: 120px; }
-  #info { flex: 1; min-height: 0; overflow-y: auto; padding-right: 4px; }
+  #info { flex: 1; min-height: 0; overflow: hidden auto; padding-right: 4px; }
   .card:nth-child(3) { flex: none; }
   #log { height: 20vh; min-height: 90px; flex: none; }
   footer { margin-top: 8px; padding: 6px 0 0; }
