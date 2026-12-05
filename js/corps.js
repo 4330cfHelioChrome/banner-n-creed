@@ -108,6 +108,7 @@ function walkHome(world, state, c, fld, budget) {
         if (nx < 0 || ny < 0 || nx >= size || ny >= size) continue;
         const d = fld.dist[ny * size + nx];
         if (d < 0 || d >= bd) continue;
+        if (dx && dy && (isWater(world, x + dx, y) || isWater(world, x, y + dy))) continue; // a diagonal step would cut a water corner
         if (riverBlocked(world, state, c, nx, ny) && !world.river[i]) { riverStep = true; continue; }
         bd = d; bx = nx; by = ny;
       }
@@ -508,7 +509,9 @@ function formLine(world, state, id, sectors, nearest) {
       const off = (k - (m - 1) / 2) * gap;
       let px = bx + tx * off, py = by + ty * off;
       const qx = Math.floor(px), qy = Math.floor(py); // (a post can fall off the map near its edge)
-      if (qx < 0 || qy < 0 || qx >= world.size || qy >= world.size || isWater(world, qx, qy)) { px = clamp(s.x, 0.5, world.size - 0.5); py = clamp(s.y, 0.5, world.size - 0.5); }
+      const qo = qx < 0 || qy < 0 || qx >= world.size || qy >= world.size ? -2 : state.owner[qy * world.size + qx];
+      // a post off the map, in the water, on a castle wall or in a third country's land (the corps would march through it): stand at the sector itself
+      if (qo === -2 || isWater(world, qx, qy) || (state.wallBlock && state.wallBlock.has(qy * world.size + qx)) || (qo >= 0 && qo !== id && qo !== s.enemy)) { px = clamp(s.x, 0.5, world.size - 0.5); py = clamp(s.y, 0.5, world.size - 0.5); }
       if (Math.hypot(px - c.tx, py - c.ty) > 1.2) { c.tx = px; c.ty = py; } // small changes are ignored, so the row does not fidget
       c.nx = s.nx; c.ny = s.ny; c.front = facing ? Math.min(6, gap * 0.85) : undefined; // frontage: its soldiers are drawn stretched along the border over this width
     });
