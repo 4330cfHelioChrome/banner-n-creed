@@ -153,6 +153,7 @@ function tick(steps = 1) {
     }
   }
   requestDraw();
+  refreshTip();
   const now = performance.now(); // the side panels are rebuilt at most about 3 times a second, not on every tick
   if (now - lastUi > 300) { lastUi = now; updateLegend(); updateInfo(); updateLog(); }
 }
@@ -208,7 +209,9 @@ window.addEventListener('mouseup', e => {
 
 // ---- hover: what a ship or an army is doing (type, soldiers, where from, where to, when built) ----
 const tipEl = document.getElementById('tip');
-function hideTip() { tipEl.style.display = 'none'; }
+let tipMouse = null; // last mouse position over the map while a tooltip is open, so each year can check it again
+function hideTip() { tipEl.style.display = 'none'; tipMouse = null; }
+function refreshTip() { if (tipMouse) hoverAt(tipMouse); } // the ship/army may be sunk, retired or gone home: then the tooltip closes
 function placeName(tile) { // a city's name, or "near <city>" for any other tile
   if (tile === undefined || tile === null) return '?';
   const x = tile % MAP_SIZE, y = (tile / MAP_SIZE) | 0, c = state.cities.find(c => c.x === x && c.y === y);
@@ -257,6 +260,7 @@ function hoverAt(e) {
     if (d < bd) { bd = d; best = a; html = 'corps'; }
   }
   if (!best) { hideTip(); return; }
+  tipMouse = { clientX: e.clientX, clientY: e.clientY };
   tipEl.innerHTML = html === 'corps' ? corpsTip(best) : shipTip(best);
   tipEl.style.display = 'block';
   const tw = tipEl.offsetWidth, th = tipEl.offsetHeight; // keep it inside the map
