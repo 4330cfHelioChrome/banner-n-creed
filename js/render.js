@@ -30,13 +30,20 @@ const MTN_SHADE = Array.from({ length: 16 }, (_, k) => k < 11
   ? mixColor('#4f4b46', '#9a968c', k / 10) : mixColor('#9a968c', '#f4f6f8', (k - 10) / 5));
 const mtnIdx = (i) => Math.max(0, Math.min(15, Math.floor((world.height[i] - mtnLo) / (mtnHi - mtnLo) * 15.99)));
 
+// How much of a forest tile's own tree cover is gone (0 = untouched, 1 = burnt bare). The scorched ground and the number of
+// trees both come from this one share, so the trees and the ground recover together.
+function burntShare(i) {
+  const l = state.loss.get(i);
+  return l ? Math.min(1, l / Math.max(25, world.dens[i])) : 0;
+}
+
 function tileColorAt(x, y) {
   const size = world.size;
   if (x < 0 || y < 0 || x >= size || y >= size) return null;
   const i = y * size + x, t = world.tiles[y][x];
   if (t === T.FOREST) {
-    const l = state.loss.get(i);
-    return l ? FOREST_BURN[Math.min(5, Math.ceil(l / 45))][world.dens[i] >> 5] : FOREST_SHADE[world.dens[i] >> 5];
+    const b = burntShare(i);
+    return b > 0 ? FOREST_BURN[Math.min(5, Math.ceil(b * 5))][world.dens[i] >> 5] : FOREST_SHADE[world.dens[i] >> 5];
   }
   return t === T.MOUNTAIN ? MTN_SHADE[mtnIdx(i)] : COLORS[t];
 }
@@ -139,9 +146,10 @@ function builtTiles() {
 
 function drawDetail(t, px, py, s, i, lod) {
   if (t === T.FOREST) { // trees at random spots; denser forest = more trees
-    const l = state.loss.get(i) || 0, d = Math.max(0, world.dens[i] - l), n = d < 25 ? 0 : 1 + (d >> 6); // only surviving trees
+    const b = burntShare(i), d = world.dens[i] * (1 - b), full = world.dens[i] < 25 ? 0 : 1 + (world.dens[i] >> 6);
+    const n = Math.round(full * (1 - b)); // only the surviving (or regrown) share of the trees, in step with the ground colour
     let h = (i * 2654435761) >>> 0;
-    if (l > 40) for (let k = 0; k < 2; k++) { // charred stumps
+    if (b > 0.3) for (let k = 0; k < 2; k++) { // charred stumps
       const hh = hash(i * 5 + k); ctx.fillStyle = '#2a1f18';
       ctx.fillRect(px + ((hh & 15) / 16) * s * 0.8, py + (((hh >> 4) & 15) / 16) * s * 0.8, Math.max(1.5, s * 0.07), Math.max(2, s * 0.12));
     }
