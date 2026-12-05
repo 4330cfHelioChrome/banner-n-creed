@@ -72,22 +72,62 @@ The extra detail is decoration drawn from simulation results. It never changes t
 LOD 1 and 2 use one cached picture of the whole map that is rebuilt once per simulated year, which keeps them fast.
 
 ## Project layout
+```
+banner-n-creed/
+├── index.html          page structure and script tags
+├── css/
+│   └── style.css       all styles
+├── js/                 game code, listed in load order
+│   ├── map.js
+│   ├── nations.js
+│   ├── events.js
+│   ├── cities.js
+│   ├── economy.js
+│   ├── ships.js
+│   ├── war.js
+│   ├── corps.js
+│   ├── castle.js
+│   ├── save.js
+│   ├── render.js
+│   └── main.js
+├── images/             favicon.svg, favicon-32.png, apple-touch-icon.png, logo-512.png
+├── CLAUDE.md
+├── README.md
+└── LICENSE
+```
+
+### Page and styles
 | file | what it holds |
 |---|---|
-| `index.html` | page, controls, styles, footer, script tags (their order matters) |
-| `js/map.js` | seeded noise, map generation, rivers, resources, helpers |
-| `js/nations.js` | nation creation, flags, stats, land expansion |
-| `js/events.js` | diplomacy and war year, revolts, mergers, price level |
-| `js/cities.js` | city creation, growth, buildings, harbors, merging |
-| `js/economy.js` | goods, prices, roads, caravans, river trade |
-| `js/ships.js` | ships, naval battles, colonies, invasions, the yearly city and ship step |
+| `index.html` | page structure, controls, map canvas, hover tooltip, footer, script tags (their order matters) |
+| `css/style.css` | all styles, including the phone layout |
+
+### Simulation (`js/`, no drawing, runs in Node too)
+| file | what it holds |
+|---|---|
+| `js/map.js` | seeded noise, map generation, rivers, lakes, resources, helpers |
+| `js/nations.js` | nation creation, colours, flags, stats, land expansion |
+| `js/events.js` | diplomacy and war year, revolts, mergers, capitals, price level |
+| `js/cities.js` | city creation, growth, street plans, buildings, harbors, lake docks, merging |
+| `js/economy.js` | goods, prices, roads, caravans, river trade, trade cut off by war |
+| `js/ships.js` | ships, naval battles, colonies, invasions, sea transfers, the yearly city and ship step |
 | `js/war.js` | war visuals, frontier damage, forest fires and regrowth |
-| `js/corps.js` | field armies: troops sent from cities, marching, battles, border changes |
-| `js/castle.js` | castles: walls, towers, gates, wall damage and repair, sieges |
-| `js/render.js` | all drawing (4 levels of detail), terrain cache, sprites, labels |
-| `js/main.js` | setup, input (mouse and touch), event loop, side panels |
+| `js/corps.js` | field armies: fronts, battle lines, battles, border changes, beachheads, front camps, troop transfers |
+| `js/castle.js` | castles: walls, towers, gates, wall damage and repair, wall growth, sieges |
+| `js/save.js` | save and load the world as a gzip file |
+
+### Drawing and page logic
+| file | what it holds |
+|---|---|
+| `js/render.js` | all drawing (4 levels of detail), terrain cache, sprites, ship flow, labels |
+| `js/main.js` | setup, input (mouse and touch), tooltips, event loop, side panels |
+
+### Other
+| file | what it holds |
+|---|---|
 | `images/` | favicon, Apple touch icon and logo |
 | `CLAUDE.md` | notes for working on the code: data model, rules, tuning knobs, how to test |
+| `LICENSE` | MIT license |
 
 All scripts are classic `<script>` tags and everything is global, so two files must never declare the same top-level
 name. See `CLAUDE.md` for the details.
