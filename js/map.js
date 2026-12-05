@@ -88,13 +88,13 @@ function generateMap(size, seed) {
     tiles.push(row);
   }
   const rand = mulberry32(seed + 3000);
-  const river = makeRivers(tiles, height, size, rand);
+  const { river, down: riverDown, acc: riverFlow } = makeRivers(tiles, height, size, rand);
   const riverList = [];
   for (let i = 0; i < size * size; i++) if (river[i]) riverList.push(i);
   const res = makeResources(tiles, size, rand);
   const water = labelWater(tiles, size);
   const rcomp = labelRivers(river, size);
-  return { size, seed, tiles, height, river, riverList, res, dens, waterComp: water.comp, waterSize: water.sizes, riverComp: rcomp.comp, riverSize: rcomp.sizes };
+  return { size, seed, tiles, height, river, riverList, res, dens, waterComp: water.comp, waterSize: water.sizes, riverComp: rcomp.comp, riverSize: rcomp.sizes, riverDown, riverFlow };
 }
 
 // Resources (local specialties)
@@ -167,7 +167,7 @@ function makeRivers(tiles, height, size, rand) {
   land.sort((a, b) => b - a);
   const thr = Math.max(30, land[Math.floor(land.length * 0.014)] || 30);
   for (let i = 0; i < N; i++) if (!wet(i) && acc[i] >= thr) river[i] = 1;
-  return river;
+  return { river, down, acc }; // down/acc: where each tile drains and how much water passes (the drawn river's course and width)
 }
 
 // Label each connected body of water (sea or lake) and count its tiles
