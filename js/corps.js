@@ -133,10 +133,15 @@ function walkHome(world, state, c, fld, budget) {
 
 // Render-only record of troops that disappear from the map (walk into their city, fall, starve, surrender), so the picture
 // fades them out instead of removing them in one frame. Never read by the simulation.
-function addFade(state, c, tx, ty, dur) {
+// fell = the troops died where they stood (battle, hunger, surrender): they collapse on the spot, even if they were marching
+// (the drawn position can lag behind the real one, which used to look like a march home).
+function addFade(state, c, tx, ty, dur, fell) {
   if (!state.fades) state.fades = [];
   if (state.fades.length > 80) state.fades.shift();
-  state.fades.push({ x: c.vx ?? c.x, y: c.vy ?? c.y, tx, ty, nation: c.nation, troops: c.troops, fx: c.fx || 1, fy: c.fy || 0, t0: performance.now(), dur: dur || 2400, id: c.id });
+  const x = c.vx ?? c.x, y = c.vy ?? c.y;
+  let fx = c.vfx ?? c.fx ?? 1, fy = c.vfy ?? c.fy ?? 0;
+  if (!fx && !fy) fx = 1;
+  state.fades.push({ x, y, tx: fell ? x : tx, ty: fell ? y : ty, fell: !!fell, nation: c.nation, troops: c.troops, fx, fy, t0: performance.now(), dur: dur || 2400, id: c.id });
 }
 
 // Soldiers of a nation that are out in the field
@@ -526,7 +531,7 @@ function pressLine(world, state, f, edges) {
   for (const [, lt, wt] of near) {
     if (k <= 0) break;
     if (castleShields(state, lt) || castleShields(state, wt) || (state.holdUntil.get(lt) || 0) > state.year) continue;
-    owner[lt] = w.nation; warFlash(world, state, lt); k--;
+    owner[lt] = w.nation; warFlash(world, state, lt, true); k--; // won in the battle that just ended
   }
 }
 
@@ -539,7 +544,7 @@ function stepCorps(world, state, edges) {
   for (const i of state.roadTiles.keys()) if (world.river[i]) state.bridgeTiles.add(i);
 
   // 1. Remove corps of fallen nations (slots are reused, so compare the nation object itself)
-  for (const c of corps) if (nations[c.nation] !== c.ref || c.ref.tiles === 0) c.dead = true;
+  for (const c of corps) if (nations[c.nation] !== c.ref || c.ref.tiles === 0) { addFade(state, c, c.x, c.y, 2600, true); c.dead = true; } // its nation is gone: the army breaks up where it stands
   state.corps = state.corps.filter(c => !c.dead);
 
   // Beachhead camps work as temporary cities for the rest of this function (they are taken out of state.byNation again at its end)
@@ -648,11 +653,11 @@ function stepCorps(world, state, edges) {
         if (c.peak >= 150) logEvent(state, there >= 0 && there !== c.nation
           ? `A stranded army of ${nations[c.nation].name} surrenders to ${nations[there].name}`
           : `A stranded army of ${nations[c.nation].name} starves in the wilderness`);
-        addFade(state, c, c.x, c.y, 3200); c.dead = true;
+        addFade(state, c, c.x, c.y, 3200, true); c.dead = true;
       }
       continue; // it cannot move
     }
-    if (c.troops < 8) { addFade(state, c, c.x, c.y, 2000); c.dead = true; continue; }
+    if (c.troops < 8) { addFade(state, c, c.x, c.y, 2400, true); c.dead = true; continue; } // wiped out on the march (hunger, cold, desert): they fall where they are
     if (c.mode === 'transfer') { // troops moving between two cities of their own nation: they join the garrison of the city they reach
       const dest = c.dest;
       if (!dest || !state.cities.includes(dest) || owner[dest.y * size + dest.x] !== c.nation || c.tfld.dist[idx] < 0) c.mode = 'home';
@@ -700,7 +705,7 @@ function stepCorps(world, state, edges) {
     a.troops = f.a0 + (f.aEnd - f.a0) * p; b.troops = f.b0 + (f.bEnd - f.b0) * p;
     if (p < 1) continue;
     const w = f.winner, l = f.loser;
-    l.dead = true; w.fight = null; l.fight = null; f.over = true; addFade(state, l, l.x, l.y, 3000);
+    l.dead = true; w.fight = null; l.fight = null; f.over = true; addFade(state, l, l.x, l.y, 3000, true);
     w.troops = Math.max(1, w.troops);
     if (f.a0 + f.b0 >= 200) logEvent(state, `Battle near ${nearestCityName(state, f.x, f.y)}: ${nations[w.nation].name} defeats ${nations[l.nation].name} (${Math.round(f.a0 + f.b0 - w.troops)} soldiers fall)`);
     pushEffect(state, f.x, f.y, 'fallen'); pushEffect(state, f.x, f.y, 'boom');
