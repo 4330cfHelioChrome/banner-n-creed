@@ -183,7 +183,7 @@ One flag per separate piece of a nation's land (`updateFlagSpots`), however smal
 - `cities.js`: city spacing (12/20 tiles), growth `K = room * 2500`, `room = 4 + suit * 0.8`.
 - `castle.js`: `CASTLE_COST`, `CASTLE_MIN_POP`, `CASTLE_MIN_SIZE`, `SEG_HP`, `CASTLE_BUILD_STEP`, siege damage in `stepSiege`.
 - `corps.js`: `MARCH_SPEED`, `GROUND_DEATH`, `FOREIGN_STEPS`, `CORPS_MIN`, `SECTOR`, `CORPS_REACH`, commit share `0.6`, flip chance `0.1`, battle length and `^1.5` strength.
-- `war.js`: fire spread `0.06`, regrowth `1.4` per year (about 180 years for a fully burnt forest).
+- `war.js`: fire spread `0.06`, regrowth `REGROW` = 0.6 per year (about 400 years for a fully burnt forest).
 
 ## How to test without a browser
 Simulation files do not touch the DOM (`makeCanvas` returns null without `document`), so they run in Node:
