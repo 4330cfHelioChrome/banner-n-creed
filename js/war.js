@@ -30,7 +30,7 @@ function scorch(world, state, i, r, power, pFire) {
       if (Math.random() < pFire) igniteTree(world, state, j);
     }
 }
-const REGROW = 0.6; // tree cover that grows back per year (0-255 scale): a fully burnt forest needs about 400 years
+const REGROW = 1.1; // tree cover that grows back per year (0-255 scale): a fully burnt forest needs about 230 years
 function stepFires(world, state) {
   const { fires, loss, size } = state, rnd = Math.random;
   if (rnd() < 0.03) igniteTree(world, state, Math.floor(rnd() * size * size)); // a rare lightning fire
@@ -42,7 +42,7 @@ function stepFires(world, state) {
       if (nx >= 0 && ny >= 0 && nx < size && ny < size && rnd() < 0.06) igniteTree(world, state, ny * size + nx);
     }
   }
-  for (const [i, l] of loss) { // regrowth: a fully burnt forest needs about 400 years (changing existing entries while looping is safe)
+  for (const [i, l] of loss) { // regrowth: a fully burnt forest needs about 230 years (changing existing entries while looping is safe)
     if (fires.has(i)) continue;
     if (l - REGROW <= 0) loss.delete(i); else loss.set(i, l - REGROW);
   }
