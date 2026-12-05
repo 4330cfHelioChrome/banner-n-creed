@@ -258,6 +258,9 @@ window.addEventListener('resize', () => { resize(); draw(); });
 if (window.ResizeObserver) new ResizeObserver(() => { if (state && (canvas.width !== stage.clientWidth || (window.matchMedia('(min-width: 801px)').matches && canvas.height !== stage.clientHeight))) { resize(); requestDraw(); } }).observe(stage); // the stage also changes size when the side panels reflow
 
 document.getElementById('generate').addEventListener('click', () => newWorld(document.getElementById('seed').value));
+document.getElementById('seed').addEventListener('keydown', e => { // Enter in the seed box builds that world
+  if (e.key === 'Enter') { e.preventDefault(); newWorld(e.target.value); e.target.blur(); }
+});
 document.getElementById('random').addEventListener('click', () => newWorld(''));
 // ---- save / load (js/save.js) ----
 let currentSeedText = '';
