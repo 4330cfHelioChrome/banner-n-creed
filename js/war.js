@@ -2,7 +2,7 @@
 // Armies, explosions and fallen soldiers are pure decoration drawn from the simulation's results
 // (who is at war, how strong each side is, which tiles just changed hands). They never change an outcome.
 // The one gameplay-side effect is damage to frontier towns (they shrink and lose people only while a battle of the two armies is fought near them).
-const EFFECT_LIFE = { boom: 1100, fallen: 20000, naval: 3600 };
+const EFFECT_LIFE = { boom: 1600, fallen: 20000, naval: 3600 };
 
 function pushEffect(state, x, y, kind, extra) {
   const list = state.effects;
