@@ -89,6 +89,37 @@ const SPRITES = {
   longship: { deck: 8, rows: ['.........bTT........', '.....TTXXbTTXX......', '.....TTXXbTTXX......', '.....TTXXbTTXX......', '.....ttxxbttxx......', '.........b..........', '.B.......b........B.', '.BB......b.......BB.', '..BBBBBBBBBBBBBBBB..', '..BMTMTMTMTMTMTMBB..', '...bbbbbbbbbbbbbb...', '.....bbbbbbbbbb.....'] },
   barge: { deck: 7, rows: ['.........bT...', '.........bX...', '........XbXX..', '.......XXbXXX.', '.......xxbxxx.', '.QQqQQ...b....', '.QqQQq.QQb....', 'BBBBBBBBBBBBBB', 'TTTTTTTTTTTTTT', '.bbbbbbbbbbbb.'] },
   boat: { deck: 4, rows: ['....b...', '....bX..', '...XbXX.', '...xbxx.', 'BBBBBBBB', '.bbbbbb.'] },
+  // The other views of every ship (the side views above face west, bow on the left). _f: bow toward the viewer (sailing south),
+  // _b: stern toward the viewer (north), _df: sailing south-west (bow lower left, deck seen from above), _db: sailing north-west
+  // (stern lower right). East, south-east and north-east are these mirrored (shipView in sprites.js).
+  cog_f: { deck: 11, rows: ['.....bTTT..', '.....bTT...', '.XXXXbXXXX.', '.XXXXbXXXx.', '.TTTTbTTTt.', '.XXXXbXXXx.', '.XXXXbXXXx.', '.xxxxbxxxx.', '.....b.....', '.....b.....', '..LLLLLLL..', '.BBBBBBBBB.', '.TTTTTTTTT.', '..BBBkBBB..', '...bbbbb...', '....bbb....'] },
+  cog_b: { deck: 11, rows: ['.....bTTT..', '.....bTT...', '.xxxxbxxxx.', '.xxxxbxxxx.', '.ttttbtttt.', '.xxxxbxxxx.', '.xxxxbxxxx.', '.xxxxbxxxx.', '.....b.....', '.LLLLLLLLL.', '.LGLLLLLGL.', 'BBBBBBBBBBB', 'TTTTTTTTTTT', '.BkBBBBBkB.', '..bbbbbbb..', '....bbb....'] },
+  cog_df: { deck: 12, rows: ['........bTTT..', '........bTT...', '....XXXXbXXX..', '....XXXXbXXx..', '....TTTTbTTt..', '....XXXXbXXx..', '....XXXXbXXx..', '....xxxxbxxx..', '........b.....', '........b.....', '..LL....b.LLL.', '.Bppppppppppp.', 'BBBBBBBBBBBBB.', 'TTTTTTTTTTTT..', '.BBkBBBkBBB...', '..bbbbbbbb....'] },
+  cog_db: { deck: 12, rows: ['.....bTTT.....', '.....bTT......', '..xxxbxxxx....', '..xxxbxxxx....', '..tttbtttt....', '..xxxbxxxx....', '..xxxbxxxx....', '..xxxbxxxx....', '.....b........', '.....b..LLLL..', '.LL..b..LGLL..', '.ppppppppppppB', '..BBBBBBBBBBBB', '...TTTTTTTTTTT', '....BBkBBBkBB.', '.....bbbbbbbb.'] },
+  caravel_f: { deck: 9, rows: ['.....bTT...', '....YbYY...', '...YYbYYY..', '..YYYbYYYy.', '..YYYbYYYy.', '.YYYYbYYYyy', '.yyyybyyyyy', '.....b.....', '..LLLLLLL..', '.BBBBBBBBB.', '.TTTTTTTTT.', '..BBBkBBB..', '...bbbbb...', '....bbb....'] },
+  caravel_b: { deck: 9, rows: ['.....bTT...', '....ybyy...', '...yybyyy..', '..yyybyyyy.', '..yyybyyyy.', '.yyyybyyyyy', '.yyyybyyyyy', '.....b.....', '.LLLLLLLLL.', 'BBBBBBBBBBB', 'TTTTTTTTTTT', '.BkBBBBBkB.', '..bbbbbbb..', '....bbb....'] },
+  caravel_df: { deck: 9, rows: ['....bTT.......', '....bYY....bT.', '....bYYY...bYY', '....bYYYY..bYy', '....bYYYYy.bYy', '....byyyyy.b..', '....b......b..', '.L..b......bL.', '.Bppppppppppp.', 'BBBBBBBBBBBBB.', 'TTTTTTTTTTTT..', '.BBkBBBkBBB...', '..bbbbbbbb....', '....bbbbb.....'] },
+  caravel_db: { deck: 9, rows: ['...bTT........', '...byy....bt..', '...byyy...byy.', '...byyyy..byy.', '...byyyyy.byy.', '...byyyyy.b...', '...b......b...', '.L.b......bLL.', '.ppppppppppppB', '..BBBBBBBBBBBB', '...TTTTTTTTTTT', '....BBkBBBkBB.', '.....bbbbbbbb.', '.......bbbbb..'] },
+  sloop_f: { deck: 9, rows: ['....bTT..', '....bX...', '...XbXX..', '...XbXX..', '..XXbXXx.', '..XXbXXx.', '.XXXbXXXx', '.xxxbxxxx', '....b....', '.BBBBBBB.', '.TTTTTTT.', '..bbbbb..', '...bbb...'] },
+  sloop_b: { deck: 9, rows: ['....bTT..', '....bx...', '...xbxx..', '...xbxx..', '..xxbxxx.', '..xxbxxx.', '.xxxbxxxx', '.xxxbxxxx', '....b....', 'BBBBBBBBB', 'TTTTTTTTT', '.BkbbbkB.', '...bbb...'] },
+  sloop_df: { deck: 9, rows: ['......bTT....', '......bX.....', '.....XbXX....', '.....XbXXX...', '....XXbXXXx..', '....XXbXXXXx.', '...XXXbXXXXx.', '...xxxbxxxxx.', '.Bppppppppp..', 'BBBBBBBBBBB..', 'TTTTTTTTTT...', '.bbbbbbbb....', '...bbbbb.....'] },
+  sloop_db: { deck: 9, rows: ['....bTT......', '....bx.......', '....bxx......', '....bxxx.....', '...xbxxxx....', '...xbxxxxx...', '..xxbxxxxxx..', '..xxbxxxxxx..', '..ppppppppppB', '..BBBBBBBBBBB', '...TTTTTTTTTT', '....bbbbbbbb.', '.....bbbbb...'] },
+  galleon_f: { deck: 10, rows: ['......bTT....', '...XXXbXXX...', '...XXXbXXX...', '...xxxbxxx...', '.XXXXXbXXXXX.', '.XXXXXbXXXXX.', '.TTTTTbTTTTT.', '.xxxxxbxxxxx.', '......b......', '..LLLLLLLLL..', '.bbbbbbbbbbb.', '.TTTTTTTTTTT.', '..bkbbbbbkb..', '...bbbbbbb...', '.....bbb.....'] },
+  galleon_b: { deck: 10, rows: ['......bTT....', '...xxxbxxx...', '...xxxbxxx...', '...xxxbxxx...', '.xxxxxbxxxxx.', '.xxxxxbxxxxx.', '.tttttbttttt.', '.xxxxxbxxxxx.', '.LLLLLLLLLLL.', '.LGLLGLGLLGL.', 'bbbbbbbbbbbbb', 'TTTTTTTTTTTTT', '.bkbbkbkbbkb.', '..bbbbbbbbb..', '....bbbbb....'] },
+  galleon_df: { deck: 11, rows: ['.....bTT...bTT.', '...XXbXX.XXbXX.', '...XXbXX.XXbXx.', '...xxbxx.xxbxx.', '..XXXbXXXXXbXXx', '..XXXbXXXXXbXXx', '..TTTbTTTTTbTTt', '..xxxbxxxxxbxxx', '.....b.....b.LL', '.L...b.....bLLL', '.bppppppppppppb', 'bbbbbbbbbbbbbb.', 'TTTTTTTTTTTTT..', '.bkbbkbbkbbkb..', '..bbbbbbbbbb...', '....bbbbbbb....'] },
+  galleon_db: { deck: 11, rows: ['..bTT...bTT....', '.xbxx.xxbxxx...', '.xbxx.xxbxxx...', '.xbxx.xxbxxx...', 'xxbxxxxxbxxxx..', 'xxbxxxxxbxxxx..', 'ttbtttttbtttt..', 'xxbxxxxxbxxxx..', '..b.....b.LLLL.', 'L.b.....bLLGLL.', 'bppppppppppppb.', '.bbbbbbbbbbbbbb', '..TTTTTTTTTTTTT', '...bkbbkbbkbbkb', '....bbbbbbbbbb.', '......bbbbbbb..'] },
+  longship_f: { deck: 8, rows: ['....bTT..', 'TTXXbTTXX', 'TTXXbTTXX', 'TTXXbTTXX', 'ttxxbttxx', '....b....', '...BBB...', '..BBBBB..', '.BMBMBMB.', '.BBBBBBB.', '..bbbbb..', '...bbb...'] },
+  longship_b: { deck: 8, rows: ['....bTT..', 'ttxxbttxx', 'ttxxbttxx', 'ttxxbttxx', 'ttxxbttxx', '....b....', '...BBB...', '..BBBBB..', '.BMBMBMB.', '.BBBBBBB.', '..bbbbb..', '...bbb...'] },
+  longship_df: { deck: 8, rows: ['.......bTT......', '....TTXbTTXX....', '....TTXbTTXX....', '....TTXbTTXX....', '....ttxbttxx....', '.......b........', 'B......b......B.', 'BB.....b.....BB.', '.BpppppppppppB..', 'BMTMTMTMTMTMB...', '.bbbbbbbbbbb....', '...bbbbbbb......'] },
+  longship_db: { deck: 8, rows: ['......bTT.......', '....ttxbttxx....', '....ttxbttxx....', '....ttxbttxx....', '....ttxbttxx....', '.......b........', '.B.....b......B.', '.BB....b.....BB.', '..BpppppppppppB.', '...BMTMTMTMTMTMB', '....bbbbbbbbbbb.', '......bbbbbbb...'] },
+  barge_f: { deck: 7, rows: ['....bT..', '....bX..', '...XbXX.', '..XXbXXX', '..xxbxxx', '.QQqbQQ.', '.QqQbqQ.', 'BBBBBBBB', 'TTTTTTTT', '.bbbbbb.'] },
+  barge_b: { deck: 7, rows: ['....bT..', '....bx..', '...xbxx.', '..xxbxxx', '..xxbxxx', '.QQqbQQ.', '.QqQbqQ.', 'BBBBBBBB', 'TTTTTTTT', '.bbbbbb.'] },
+  barge_df: { deck: 7, rows: ['........bT..', '........bX..', '.......XbXX.', '......XXbXXX', '......xxbxxx', '.QQqQQ..b...', 'QqQQqQQ.b...', 'BBBBBBBBBBB.', 'TTTTTTTTTT..', '.bbbbbbbb...'] },
+  barge_db: { deck: 7, rows: ['..bT........', '..bx........', '.xbxx.......', 'xxbxxx......', 'xxbxxx......', '..b...QQqQQ.', '..b.QqQQqQQQ', '.BBBBBBBBBBB', '..TTTTTTTTTT', '...bbbbbbbb.'] },
+  boat_f: { deck: 4, rows: ['..b..', '..bX.', '.XbXX', '.xbxx', 'BBBBB', '.bbb.'] },
+  boat_b: { deck: 4, rows: ['..b..', '..bx.', '.xbxx', '.xbxx', 'BBBBB', '.bbb.'] },
+  boat_df: { deck: 4, rows: ['....b..', '....bX.', '...XbXX', '...xbxx', '.BBBBBB', 'BBBBBB.', '.bbbb..'] },
+  boat_db: { deck: 4, rows: ['..b....', '..bx...', '.xbxx..', '.xbxx..', 'BBBBBB.', '.BBBBBB', '..bbbb.'] },
   // a soldier (feet on the bottom row; the shield and spear are added by drawSoldier) and a townsperson
   soldier: { rows: ['.mMm.', '.mMm.', '.PPP.', 'tTTTt', 'PTTTP', '.TtT.', '.b.b.', '.k.k.'] },
   person: { rows: ['.h.', '.P.', 'TTT', 'TtT', 'b.b'] },
@@ -127,8 +158,8 @@ const SPRITES = {
   b_well: { rows: ['cccccccccccccccc', 'cccccccccccccccc', 'cccccccrrccccccc', 'ccccccrRRrcccccc', 'cccccrRRRRrccccc', 'ccccrrrrrrrrcccc', 'ccccbccccccbcccc', 'ccccbccccccbcccc', 'ccccbccccccbcccc', 'cccSSSSSSSSSSccc', 'ccSSeeeeeeeeSScc', 'ccSeeeeIeeeeeScc', 'ccSSeeeeeeeeSScc', 'cccSSSSSSSSSSccc', 'cccccccccccccccc', 'cccccccccccccccc'] },
   b_windmill: { rows: ['......rRr.......', '.....rRRRr......', '.....LpppB......', '.....LpppB......', '....LpppppB.....', '....LpKpppB.....', '....LpppppB.....', '...ZSSSSSSSs....', '...ZSOSSSOSs....', '...ZSSDDSSSs....', '..ZSSSDDSSSSs...', '..sssssssssss...'] }, // timber cap over a stone base
   // what is left of a destroyed house: broken walls (the house's wall colour), a charred beam, stones and weeds
-  b_ruin0: { rows: ['..W.......b.....', '..Ww......b.....', '.WWw.W....b.....', '.WhW.Ww..bb..S..', '.WWWsWw..bB.SSa.', 'aSWWWWwaSqBSSsSa', 'SsSSaSSsSSSsSaSs', '.ssSSsssSssSSss.'] },
-  b_ruin1: { rows: ['.........W......', '..b......WW.....', '..bb.....WWw....', '...b..S..WhWw...', '.a.bB.SS.WWWw.a.', 'aSSqBSSsSWWWWSSa', 'SSsSSaSSsSSSsSSs', '.ssSSssSSsssSss.'] },
+  b_ruin0: { rows: ['..W.......k.....', '..Ww......b.....', '.WWw.W....b.....', '.WkW.Ww..bk..S..', '.WWWsWwk.bB.SSa.', 'hSWWWWwhSqBSSsSh', 'SsSSkSSsSSkSsSaS', 'hssSShhsSssSShsh', '.hhhhDhhhhDhhhh.'] },
+  b_ruin1: { rows: ['.........W......', '..k......WW.....', '..bb.....WWw....', '...b..S..WkWw...', '.a.bBkSS.WWWw.a.', 'hSSqBSSsSWWWWSSh', 'SSsSkhSSsSSkSsSS', 'hssSShsSSsshSshs', '.hhDhhhhhhDhhhh.'] },
   // camps on the front: a tent in the nation's colour (pegged, with a dark door) and a barracks hut
   tent: { rows: ['....b....', '...TIt...', '..TTItt..', '.TTTKttt.', 'TTTKKKttt', 'TTTKKKttt', 'b.......b'] },
   hut: { rows: ['.bbbbbbbbb.', 'bBBBBBBBBBb', 'bbbbbbbbbbb', '.pppKKpppp.', '.pppKKpppp.'] },
@@ -158,6 +189,13 @@ function spriteCanvas(name, col, wall, roof) {
   sp = { cv, w, h, deck: def.deck || 0, x: def.x ?? Math.floor((16 - w) / 2), y: def.y ?? 16 - h };
   spriteCache.set(key, sp);
   return sp;
+}
+// A ship seen from one of 8 directions (0 = east, 1 = south-east, 2 = south, ... 7 = north-east, clockwise as on the map):
+// which sprite to use and whether to mirror it. The side views face west, the _df/_db views face south-west/north-west.
+const SHIP_VIEWS = [['', 1], ['_df', 1], ['_f', 0], ['_df', 0], ['', 0], ['_db', 0], ['_b', 0], ['_db', 1]];
+function shipView(type, dir) {
+  const v = SHIP_VIEWS[((dir | 0) % 8 + 8) % 8], name = type + v[0];
+  return { name: SPRITES[name] ? name : type, flip: v[1] };
 }
 // Stamp a sprite with its top-left corner at (x, y) (screen coordinates); one sprite pixel = `px` screen pixels.
 // Inside the pixel-art layer the corner is snapped to the art pixel grid, so the sprite pixels match the layer's pixels.
