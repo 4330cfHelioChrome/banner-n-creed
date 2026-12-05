@@ -85,6 +85,8 @@
 }
 
 /* Settings panel */
+#stage .gear { position: absolute; top: 8px; right: 8px; z-index: 4; width: 36px; height: 36px; padding: 0; font-size: 20px; line-height: 1; background: rgba(29,35,39,.82); border-color: rgba(255,255,255,.14); }
+#stage .gear:hover { background: rgba(52,65,74,.92); }
 #settings { position: fixed; inset: 0; z-index: 20; background: rgba(0,0,0,.55); display: flex; align-items: center; justify-content: center; padding: 16px; }
 #settings[hidden] { display: none; }
 #settings .box { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 16px 18px; width: min(420px, 100%); max-height: 90vh; overflow: hidden auto; box-shadow: 0 6px 24px rgba(0,0,0,.6); }
