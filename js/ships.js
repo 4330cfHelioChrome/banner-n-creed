@@ -129,7 +129,7 @@ function reinforceBattle(world, state, ports, bt) {
   for (const n of [...sides]) for (const al of alliesOf(state, n)) sides.add(al);
   const moved = new Map();
   for (const s of state.ships) {
-    if (s.kind !== 'war' || s.battle || s.dead || s.path || s.mission || s.invasion || s.transfer || !sides.has(s.nation)) continue;
+    if (s.kind !== 'war' || s.battle || s.dead || s.adrift || s.path || s.mission || s.invasion || s.transfer || !sides.has(s.nation)) continue;
     if (world.waterComp[s.y * size + s.x] !== comp || rnd() > 0.35 || state.year - (s.movedYear ?? -99) < 25 || (moved.get(s.nation) || 0) >= 3) continue;
     const opts = (ports.get(s.nation) || []).filter(c => world.waterComp[c.dock.y * size + c.dock.x] === comp);
     let best = null, bd = Infinity;
@@ -381,12 +381,30 @@ function landArmy(world, state, s) {
   logEvent(state, `${n.name} lands ${Math.round(troops)} soldiers on the shores of ${nations[enemy].name} (${count} tiles taken)`);
 }
 
+// A war ship whose home port now belongs to another (living) nation goes over to that nation together with the port:
+// its soldiers are taken prisoner, it drops whatever it was doing and sails into its old (now foreign) harbor.
+// Returns false when there is no one to go over to (the city is gone or has no owner).
+function captureShip(state, s) {
+  const { owner, size, nations } = state, c = s.city && state.cities.includes(s.city) && s.city.dock ? s.city : null;
+  const o = c ? owner[c.y * size + c.x] : -1;
+  if (s.kind !== 'war' || s.battle || o < 0 || o === s.nation || !nations[o] || nations[o].tiles === 0) return false;
+  s.nation = o; s.troops = 0; s.home = c.dock; s.city = c;
+  s.hunt = null; s.escortOf = null; s.invasion = null; s.mission = null; s.transfer = null; s.adrift = false;
+  return true;
+}
+// A ship with no harbor left on its sea drifts and is scuttled: one ship now and then, never a whole fleet at once
+const SCUTTLE_RATE = 0.2;
+function scuttle(state, s) { s.dead = true; state.wrecks.push({ ship: s, t0: performance.now(), dir: (s.id || 0) % 2 ? 1 : -1 }); }
+
 // A ship's home port can fall to another nation. The ship then sails (along a real water route, at its normal
-// speed) to another port of its own nation on the same sea. Without one, it is lost. River boats are lost too.
+// speed) to another port of its own nation on the same sea. Without one, a war ship goes over to the nation that took its
+// port (captureShip); if nobody holds it, the ship drifts (`adrift`) and is scuttled one ship at a time. A merchant
+// finishes its trip and is laid up there (arrive). River boats are lost.
 function relocateShips(world, state, ports) {
-  const { owner, size, nations } = state, lost = new Map(), load = warLoad(state);
+  const { owner, size, nations } = state, lost = new Map(), taken = new Map(), load = warLoad(state);
   for (const s of state.ships) {
-    if (s.battle || s.dead) continue;
+    if (s.battle || s.dead || s.orphan) continue;
+    if (s.adrift) { if (Math.random() < SCUTTLE_RATE) scuttle(state, s); continue; }
     const homeTile = s.river ? s.from : s.city;
     const home = s.kind === 'trade' && !s.river ? s.from : s.city || (s.city = state.cities.find(c => c.dock && c.dock.x === s.home.x && c.dock.y === s.home.y));
     if (s.river) { if (s.from && owner[s.from.y * size + s.from.x] !== s.nation && owner[s.to.y * size + s.to.x] !== s.nation) s.dead = true; continue; }
@@ -396,7 +414,13 @@ function relocateShips(world, state, ports) {
     let best = null, bd = Infinity;
     for (const c of options) { const d = Math.hypot(c.x - s.x, c.y - s.y); if (d < bd) { bd = d; best = c; } }
     const path = best ? seaPath(world, { x: s.x, y: s.y }, best.dock) : null;
-    if (!path) { s.dead = true; lost.set(s.nation, (lost.get(s.nation) || 0) + 1); continue; }
+    if (!path) {
+      if (s.kind === 'trade') { s.orphan = true; continue; } // sails on to where it was going and is laid up there
+      const from = s.nation;
+      if (captureShip(state, s)) { const k = from + '-' + s.nation; taken.set(k, (taken.get(k) || 0) + 1); s.path = null; homeTrip(world, s); s.dead = false; continue; } // (without a way in it stays where it is)
+      s.adrift = true; s.city = null; s.hunt = null; s.escortOf = null; s.invasion = null; s.mission = null; s.transfer = null; s.retiring = false; s.path = null;
+      lost.set(s.nation, (lost.get(s.nation) || 0) + 1); continue;
+    }
     if (s.kind === 'war') { load.set(best, (load.get(best) || 0) + 1); if (s.city) load.set(s.city, Math.max(0, (load.get(s.city) || 1) - 1)); }
     s.city = best; s.home = best.dock;
     if (s.mission || s.invasion || s.transfer) continue; // an expedition finishes its job first, then returns to the new home
@@ -407,6 +431,7 @@ function relocateShips(world, state, ports) {
     } else { s.path = path; s.i = 0; }
   }
   for (const [id, n] of lost) logEvent(state, `${nations[id].name} loses ${n} ship${n > 1 ? 's' : ''} with its last harbor on that sea`);
+  for (const [k, n] of taken) { const [a, b] = k.split('-').map(Number); logEvent(state, `${nations[a].name} loses ${n} war ship${n > 1 ? 's' : ''} to ${nations[b].name} with their harbor`); }
   state.ships = state.ships.filter(s => !s.dead);
 }
 
@@ -424,6 +449,7 @@ function ownedNear(owner, size, x, y, r, id) {
 
 function stepShips(world, state) {
   const { nations, owner, cities, size } = state, rnd = Math.random;
+  for (const s of state.ships) if (nations[s.nation].tiles === 0) captureShip(state, s);
   state.ships = state.ships.filter(s => nations[s.nation].tiles > 0);
   let ships = state.ships;
   const ports = new Map(), warCount = new Map(), merchCount = new Map(), colonizing = new Set();
@@ -464,7 +490,7 @@ function stepShips(world, state) {
   // land it holds is small for them) retires the oldest and most battered idle ships: they sail home and are taken out of service.
   for (const n of nations) {
     if (!n.tiles || rnd() > 0.6) continue;
-    const mine = ships.filter(x => x.kind === 'war' && x.nation === n.id && !x.retiring && !x.dead);
+    const mine = ships.filter(x => x.kind === 'war' && x.nation === n.id && !x.retiring && !x.dead && !x.adrift);
     const lim = warShipLimit(n, (ports.get(n.id) || []).length), over = mine.length - (lim + Math.ceil(lim * 0.25));
     if (over <= 0) continue;
     const worn = (x) => (state.year - (x.born ?? state.year)) + BATTLE_AGING * (x.battles || 0);
@@ -531,7 +557,7 @@ function stepShips(world, state) {
         if (nations[y].tiles === 0 || nations[x].tiles === 0) continue;
         const beach = state.landings.find(L => L.nation === x && ownedNear(owner, size, L.x, L.y, 8, y));
         const rate = sea ? 0.7 : beach ? 0.45 : 0.03;
-        const mine = ships.filter(s => s.nation === x && s.kind === 'war' && !s.dead && !s.retiring);
+        const mine = ships.filter(s => s.nation === x && s.kind === 'war' && !s.dead && !s.retiring && !s.adrift);
         const onTrip = mine.filter(s => s.invasion).length, cap = Math.max(1, Math.floor(mine.length * 0.6));
         const idle = mine.filter(s => !s.path && !s.mission && !s.invasion && !s.transfer && !s.battle && s.troops >= 60);
         const limit = sea || beach ? Math.min(cap, 8) : 1;
