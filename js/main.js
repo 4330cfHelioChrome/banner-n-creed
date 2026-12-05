@@ -40,7 +40,7 @@ let drawQueued = false;
 function requestDraw() {
   if (drawQueued) return;
   drawQueued = true;
-  requestAnimationFrame(() => { drawQueued = false; draw(); });
+  requestAnimationFrame(() => { drawQueued = false; draw(); refreshTip(); });
 }
 
 // ---- side panels ----
@@ -153,7 +153,6 @@ function tick(steps = 1) {
     }
   }
   requestDraw();
-  refreshTip();
   const now = performance.now(); // the side panels are rebuilt at most about 3 times a second, not on every tick
   if (now - lastUi > 300) { lastUi = now; updateLegend(); updateInfo(); updateLog(); }
 }
@@ -243,7 +242,7 @@ function corpsTip(a) {
   else if (a.mode === 'stranded') to = 'cut off, no way home';
   else if (a.sortie) to = 'sortie against the besiegers';
   else to = 'front near ' + nearestCityName(state, a.tx, a.ty) + (enemy && a.enemy >= 0 ? ' (vs ' + enemy.name + ')' : '');
-  return tipRows(a.mode === 'transfer' ? 'Army on the move' : 'Army', n, [['Soldiers', Math.round(a.troops)], ['From', a.home && a.home.name], ['To', to]]);
+  return tipRows(a.mode === 'transfer' ? 'Army on the move' : 'Army', n, [['Soldiers', Math.round(a.vtr ?? a.troops)], ['From', a.home && a.home.name], ['To', to]]);
 }
 function hoverAt(e) {
   const r = canvas.getBoundingClientRect(), mx = e.clientX - r.left, my = e.clientY - r.top, s = cam.scale;
@@ -398,6 +397,7 @@ let lastAnim = 0;
 function animLoop(now) {
   requestAnimationFrame(animLoop);
   if (!state || now - lastAnim < (cam.scale >= 16 ? 90 : 70)) return; // the close-up is heavier, so it animates a bit slower
+  refreshTip(); // an open tooltip follows the numbers as they change (the drawn army count eases between years)
   const lod = lodOf(cam.scale), t = performance.now();
   state.effects = state.effects.filter(e => t - e.t0 < EFFECT_LIFE[e.kind]);
   if (lod === 4 || (lod === 3 && (state.effects.length || state.armies.length || state.fades.length)) || (lod >= 2 && (state.effects.length || state.corps.length || state.fades.length || state.fires.size || state.wrecks.length || state.battles.length))) { lastAnim = now; draw(); }
