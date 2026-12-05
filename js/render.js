@@ -581,6 +581,7 @@ function drawRoadWorks(lod, now) {
   }
 }
 // Caravans: carts with an ox walking the roads at a constant pace
+const CARAVAN_VIEW = ['s', 'fd', 'f', 'fd', 's', 'bd', 'b', 'bd']; // sprite view per compass octant (see drawCaravans)
 function drawCaravans(lod, now) {
   if (lod < 2) return;
   const W = canvas.width, H = canvas.height, s = cam.scale, size = world.size;
@@ -593,12 +594,13 @@ function drawCaravans(lod, now) {
       const from = car.dir > 0 ? car.route.a : car.route.b, no = state.owner[from.y * size + from.x];
       ctx.fillStyle = '#000'; ctx.fillRect(x - 2, y - 2, 4, 4); ctx.fillStyle = no >= 0 && state.nations[no] ? state.nations[no].color : '#e8c070'; ctx.fillRect(x - 1, y - 1, 2, 2); continue;
     }
-    if (artOn) { // the pixel caravan: side, front or back view by the way it walks, its load by what it carries
+    if (artOn) { // the pixel caravan: one of eight views by the way it walks (west-facing ones mirrored), its load by what it carries
       const ah = routePoint(routeCurve(car.route), clamp(car.idx + car.dir * (f + 0.35), 0, n)), dx = ah[0] - cp[0], dy = ah[1] - cp[1];
-      const view = Math.abs(dx) >= Math.abs(dy) ? 's' : dy > 0 ? 'f' : 'b', fz = Math.min(1, s / ART);
+      const oct = (Math.round(Math.atan2(dy, dx) / (Math.PI / 4)) + 8) & 7; // 0 east, 1 south-east, 2 south ... 7 north-east
+      const view = CARAVAN_VIEW[oct], fz = Math.min(1, s / ART);
       let sp = spriteCanvas('car_' + caravanCargo(car) + '_' + view);
       if (fz < 0.97) sp = spriteScaled(sp, fz);
-      drawSprite(sp, x - sp.w * PX / 2, y - sp.h * PX + 2 * PX, PX, view === 's' && dx < 0);
+      drawSprite(sp, x - sp.w * PX / 2, y - sp.h * PX + 2 * PX, PX, oct >= 3 && oct <= 5);
       continue;
     }
     const face = ((b % size) - (a % size)) >= 0 ? 1 : -1;
@@ -635,10 +637,7 @@ function drawCityNames(lod) {
     if (lod === 2 && !(c.capital || c.size >= 22)) continue;
     const px = (c.x - cam.x) * s + W / 2 + s / 2, py = (c.y - cam.y) * s + H / 2 - s * (c.capital ? 0.75 : 0.35);
     if (px < -100 || py < -40 || px > W + 100 || py > H + 40) continue;
-    const fs = lod === 2 ? 10 : clamp(s * 0.8, 10, 15);
-    ctx.font = `${c.capital ? 'bold ' : ''}${fs}px sans-serif`;
-    ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(0,0,0,0.85)'; ctx.strokeText(c.name, px, py);
-    ctx.fillStyle = c.capital ? '#ffe08a' : '#f4efe0'; ctx.fillText(c.name, px, py);
+    pixText(c.name, px, py, lod === 2 ? 10 : clamp(s * 0.8, 10, 15), c.capital ? '#ffe08a' : '#f4efe0', c.capital);
   }
 }
 
@@ -802,6 +801,33 @@ let PX = 1, artOn = false, artK = 1, artTx = 0, artTy = 0;
 const artLayer = { cv: null, ctx: null, list: null, main: null, ox: 0, oy: 0, A: 16 };
 const SOFT = 0.86; // draw with this alpha for pixels that stay solid but get no dark outline (water foam, ripples)
 const BAYER = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5].map(v => (v + 0.5) * 16);
+// Map text in the page's pixel font (Galmuri, loaded by index.html; monospace until it arrives or offline) at the nearest of
+// its own pixel sizes, on whole pixels, with a square one-pixel black outline (two at 24px). Each label is drawn once into a
+// small canvas and stamped from then on; the cache is emptied when a web font finishes loading.
+const PIX_FONTS = [[10, 'Galmuri9'], [12, 'Galmuri11'], [15, 'Galmuri14'], [24, 'Galmuri11']];
+const pixTextCache = new Map();
+if (document.fonts) document.fonts.addEventListener('loadingdone', () => pixTextCache.clear());
+function pixText(txt, x, y, size, fill, bold) {
+  let f = PIX_FONTS[0];
+  for (const g of PIX_FONTS) if (Math.abs(g[0] - size) < Math.abs(f[0] - size)) f = g;
+  const key = f[0] + (bold ? 'b' : '') + fill + '|' + txt;
+  let c = pixTextCache.get(key);
+  if (!c) {
+    if (pixTextCache.size > 800) pixTextCache.clear();
+    const font = (bold && f[1] === 'Galmuri11' ? 'bold ' : '') + f[0] + 'px ' + f[1] + ', monospace', o = f[0] >= 24 ? 2 : 1;
+    ctx.font = font;
+    const w = Math.ceil(ctx.measureText(txt).width) + 2 * o + 2, h = Math.ceil(f[0] * 1.5) + 2 * o;
+    c = document.createElement('canvas'); c.width = w; c.height = h;
+    const g = c.getContext('2d'); g.font = font; g.textBaseline = 'alphabetic'; g.textAlign = 'left';
+    const bx = o + 1, by = o + Math.round(f[0] * 1.1);
+    g.fillStyle = '#000';
+    for (let dx = -o; dx <= o; dx += o) for (let dy = -o; dy <= o; dy += o) if (dx || dy) g.fillText(txt, bx + dx, by + dy);
+    g.fillStyle = fill; g.fillText(txt, bx, by);
+    c.by = by;
+    pixTextCache.set(key, c);
+  }
+  ctx.drawImage(c, Math.round(x - c.width / 2), Math.round(y - c.by));
+}
 const textJobs = []; // texts drawn by object code (army counts): written on the main canvas after the layer, so they stay sharp
 // Pixel rasterizer for the art layer: rectangles snap to whole art pixels, and paths (triangles, discs, arcs, lines) are
 // filled and stroked pixel by pixel in JavaScript, so everything drawn with the canvas API comes out as crisp pixel art
@@ -944,8 +970,7 @@ function endArt() {
 }
 function flushText() {
   for (const j of textJobs) {
-    ctx.font = j.font; ctx.textAlign = 'center'; ctx.lineWidth = 3; ctx.strokeStyle = '#000'; ctx.fillStyle = '#fff';
-    ctx.strokeText(j.text, j.x, j.y); ctx.fillText(j.text, j.x, j.y);
+    pixText(j.text, j.x, j.y, j.size, '#fff', true);
   }
   textJobs.length = 0;
 }
@@ -2244,7 +2269,7 @@ function drawArmies(lod, now) {
     if (fighting && (now / 260 + a.id) % 1 < 0.35) { ctx.fillStyle = '#fff2b0'; disc(cx0 + fx * s * 0.55, cy0 + fy * s * 0.55 - s * 0.1, Math.max(2, s * 0.1)); } // clash
     if (s >= 7 && SETTINGS.armyCounts) { // troop count
       const label = Math.round(a.vtr).toString(), ly = cy0 - s * (0.35 + Math.ceil(count / cols) * 0.1) - 4;
-      textJobs.push({ font: 'bold ' + clamp(s * 0.28, 9, 14) + 'px sans-serif', text: label, x: cx0, y: ly }); // drawn by flushText after the pixel-art layer
+      textJobs.push({ size: clamp(s * 0.28, 9, 14), text: label, x: cx0, y: ly }); // drawn by flushText after the pixel-art layer
     }
     ctx.globalAlpha = 1;
   }
@@ -2436,14 +2461,11 @@ function drawLabels() {
       const fx = Math.round(px - fw / 2), fy = Math.round(py - fh - 2);
       ctx.fillStyle = '#16110c'; ctx.fillRect(fx - z, fy - z, fw + 2 * z, fh + 2 * z);
       ctx.imageSmoothingEnabled = false; ctx.drawImage(g.canvas, fx, fy, fw, fh); ctx.imageSmoothingEnabled = true;
-      ctx.lineWidth = 3; ctx.strokeStyle = '#000'; ctx.strokeText(g.name, px, py + fs);
-      ctx.fillStyle = '#fff'; ctx.fillText(g.name, px, py + fs);
+      pixText(g.name, px, py + fs, fs, '#fff', true);
       const lord = state.vassals.get(g.id);
       if (lord && s >= 1.6) {
         const txt = 'colony of ' + state.nations[lord.lord].name;
-        ctx.font = '11px sans-serif'; ctx.lineWidth = 3; ctx.strokeStyle = '#000'; ctx.strokeText(txt, px, py + fs + 13);
-        ctx.fillStyle = '#ffd88a'; ctx.fillText(txt, px, py + fs + 13);
-        ctx.font = `bold ${fs}px sans-serif`;
+        pixText(txt, px, py + fs + 13, 10, '#ffd88a');
       }
     }
   }
