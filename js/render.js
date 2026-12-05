@@ -417,6 +417,7 @@ function drawTerrainCache() {
 const ART = 16;
 let PX = 1, artOn = false, artK = 1, artTx = 0, artTy = 0;
 const artLayer = { cv: null, ctx: null, list: null, main: null, ox: 0, oy: 0, A: 16 };
+const SOFT = 0.86; // draw with this alpha for pixels that stay solid but get no dark outline (water foam, ripples)
 const BAYER = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5].map(v => (v + 0.5) * 16);
 const textJobs = []; // texts drawn by object code (army counts): written on the main canvas after the layer, so they stay sharp
 // Pixel rasterizer for the art layer: rectangles snap to whole art pixels, and paths (triangles, discs, arcs, lines) are
@@ -428,7 +429,8 @@ function pixelizeContext(c) {
   let m = [1, 0, 0, 1, 0, 0], subs = [], sub = null;
   const tp = (x, y) => [m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]];
   const scaleOf = () => Math.sqrt(Math.abs(m[0] * m[3] - m[1] * m[2]));
-  c.resetPixelState = () => { stack.length = 0; subs = []; sub = null; };
+  c.resetPixelState = () => { while (stack.length) c.restore(); subs = []; sub = null; };
+  c.unwind = () => { while (stack.length) c.restore(); c.globalAlpha = 1; };
   c.setTransform = function (a, b, cc, d, e, f) { m = [a, b, cc, d, e, f]; P.setTransform.call(c, a, b, cc, d, e, f); };
   c.save = function () { stack.push(m); P.save.call(c); };
   c.restore = function () { if (stack.length) m = stack.pop(); P.restore.call(c); };
@@ -534,6 +536,7 @@ function endArt() {
       if (v === 0) continue;
       const a = v >>> 24;
       if (a < 250) {
+        if (a >= 205 && a <= 235) { d[i] = v | 0xff000000; continue; } // "soft" pixels (SOFT alpha, e.g. foam on the water): solid but no outline
         const edge = (y > 0 && d[i - w] >>> 24 >= 250) || (x > 0 && d[i - 1] >>> 24 >= 250) || (x < w - 1 && d[i + 1] >>> 24 >= 250) || (y < h - 1 && d[i + w] >>> 24 >= 250);
         if (!(edge ? a >= 128 : a >= BAYER[br + (x & 3)])) { d[i] = 0; continue; }
         d[i] = v | 0xff000000;
@@ -566,6 +569,7 @@ function flushText() {
 
 function draw() {
   const W = canvas.width, H = canvas.height, s = cam.scale, size = world.size, now = performance.now();
+  ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = 1; // start clean even if an earlier frame failed half-way
   ctx.fillStyle = '#0f1316'; ctx.fillRect(0, 0, W, H);
   const lod = lodOf(s), step = lod === 1 ? 4 : s < 3 ? 2 : 1, bs = step * s, half = step >> 1, bt = bs < 5 ? 1 : 2;
   const x0 = Math.max(0, Math.floor(cam.x - W / 2 / s)), x1 = Math.min(size, Math.ceil(cam.x + W / 2 / s));
@@ -600,9 +604,27 @@ function draw() {
   drawRivers(); drawRoutes(lod, now);
   const art = lod >= 3; // objects go through the pixel-art layer in the near views
   if (art) { drawCities(lod, now, 'ground'); beginArt(s); }
-  drawFires(lod, now); drawCities(lod, now, art ? 'objects' : 'all'); drawCastles(lod, now); drawCamps(lod, now); drawCaravans(lod, now); drawShips(lod, now); drawWrecks(lod, now); drawArmies(lod, now); drawFades(lod, now); drawLandings(lod, now); if (SETTINGS.effects) drawEffects(lod, now);
-  if (art) endArt();
-  flushText(); if (SETTINGS.cityNames) drawCityNames(lod); if (SETTINGS.nationLabels) drawLabels();
+  // Every object pass is guarded: a bug in one of them must never leave `ctx` pointing at the pixel-art layer (that froze
+  // the map for good, even after a new world, until the page was reloaded). The error is reported once and the rest is drawn.
+  try {
+    safeDraw(drawFires, lod, now); safeDraw(drawCities, lod, now, art ? 'objects' : 'all'); safeDraw(drawCastles, lod, now); safeDraw(drawCamps, lod, now);
+    safeDraw(drawCaravans, lod, now); safeDraw(drawShips, lod, now); safeDraw(drawWrecks, lod, now); safeDraw(drawArmies, lod, now);
+    safeDraw(drawFades, lod, now); safeDraw(drawLandings, lod, now); if (SETTINGS.effects) safeDraw(drawEffects, lod, now);
+  } finally {
+    if (artOn) endArt();
+    ctx.globalAlpha = 1;
+  }
+  flushText(); if (SETTINGS.cityNames) safeDraw(drawCityNames, lod); if (SETTINGS.nationLabels) safeDraw(drawLabels);
+}
+const drawErrors = new Set();
+function safeDraw(fn, ...args) {
+  try { fn(...args); }
+  catch (e) {
+    if (artOn) ctx.unwind(); // undo a save() (transform, clip) the failed pass left open in the layer
+    else { ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = 1; }
+    const key = fn.name + ': ' + e.message;
+    if (!drawErrors.has(key)) { drawErrors.add(key); console.error('draw error in ' + key, e); }
+  }
 }
 
 // ---------- buildings ----------
@@ -782,10 +804,10 @@ function drawBuilding(kind, px, py, s, col, h, fine, now, tile, ind) {
     if (fine) { ctx.fillStyle = '#5a3d22'; ctx.fillRect(px + s * 0.44, py + s * 0.68, s * 0.12, s * 0.2); ctx.fillStyle = '#7ec0e8'; ctx.fillRect(px + s * 0.34, py + s * 0.58, s * 0.08, s * 0.1); ctx.fillRect(px + s * 0.58, py + s * 0.58, s * 0.08, s * 0.1); }
   } else if (kind === 'windmill') {
     const cx = px + s * 0.5, cy = py + s * 0.35;
-    ctx.fillStyle = '#d8cfb8'; ctx.beginPath(); ctx.moveTo(cx - s * 0.14, py + s * 0.9); ctx.lineTo(cx + s * 0.14, py + s * 0.9); ctx.lineTo(cx + s * 0.07, cy); ctx.lineTo(cx - s * 0.07, cy); ctx.closePath(); ctx.fill();
+    ctx.fillStyle = '#9d907a'; ctx.beginPath(); ctx.moveTo(cx - s * 0.14, py + s * 0.9); ctx.lineTo(cx + s * 0.14, py + s * 0.9); ctx.lineTo(cx + s * 0.07, cy); ctx.lineTo(cx - s * 0.07, cy); ctx.closePath(); ctx.fill();
     ctx.fillStyle = '#7a4a3a'; tri(cx, cy - s * 0.14, s * 0.1, s * 0.14);
     const a = (fine ? now / 900 : 0.4) + h;
-    ctx.strokeStyle = '#efe6d0'; ctx.lineWidth = Math.max(PX, s * 0.035);
+    ctx.strokeStyle = '#b9a785'; ctx.lineWidth = Math.max(PX, s * 0.035);
     for (let k = 0; k < 4; k++) { const ang = a + k * 1.5708; ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(cx + Math.cos(ang) * s * 0.38, cy + Math.sin(ang) * s * 0.38); ctx.stroke(); }
   }
 }
@@ -799,8 +821,11 @@ function buildingLife(kind, sp, px, py, h, now) {
   };
   if (kind === 'windmill') {
     const cx = x0 + 7.5 * q, cy = y0 + 2 * q, a = now / 900 + h;
-    ctx.strokeStyle = '#efe6d0'; ctx.lineWidth = q * 2;
-    for (let k = 0; k < 4; k++) { const ang = a + k * 1.5708; ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(cx + Math.cos(ang) * 7 * q, cy + Math.sin(ang) * 7 * q); ctx.stroke(); }
+    for (let k = 0; k < 4; k++) { // each sail: weathered canvas on a dark wooden spar
+      const ang = a + k * 1.5708, ex = cx + Math.cos(ang) * 7 * q, ey = cy + Math.sin(ang) * 7 * q;
+      ctx.strokeStyle = '#b9a785'; ctx.lineWidth = q * 2; ctx.beginPath(); ctx.moveTo(cx + Math.cos(ang) * 2 * q, cy + Math.sin(ang) * 2 * q); ctx.lineTo(ex, ey); ctx.stroke();
+      ctx.strokeStyle = '#5a3d22'; ctx.lineWidth = q; ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(ex, ey); ctx.stroke();
+    }
     ctx.fillStyle = '#4f3420'; ctx.fillRect(cx - q, cy - q, 2 * q, 2 * q);
   } else if (kind === 'bakery') smoke(x0 + 11 * q, y0, '235,235,235', 0.6, 1700);
   else if (kind === 'smithy') {
@@ -810,11 +835,17 @@ function buildingLife(kind, sp, px, py, h, now) {
   else if (kind === 'house' && (h & 3) === 1) smoke(x0 + 10 * q, y0, '120,120,120', 0.35, 2300);
 }
 
+// A destroyed house: broken walls in the house's own colour, a few stones and weeds on slightly trodden ground (not a dark
+// patch); it smoulders for the first years
 function drawRuin(px, py, s, age, h, now) {
-  ctx.fillStyle = 'rgba(25,15,10,0.55)'; ctx.fillRect(px, py, s, s);
-  ctx.fillStyle = '#6f6a62';
-  for (let k = 0; k < 3; k++) { const hh = hash(h + k); ctx.fillRect(px + s * (0.1 + (hh & 7) * 0.09), py + s * (0.35 + ((hh >> 3) & 3) * 0.14), s * 0.14, s * 0.1); }
-  ctx.fillStyle = '#3b2a1a'; ctx.fillRect(px + s * 0.3, py + s * 0.5, s * 0.05, s * 0.3);
+  if (artOn && s >= 16) { const sp = spriteCanvas('b_ruin' + (h & 1), null, WALLS[(h >>> 2) & 3]); drawSprite(sp, px + sp.x * PX, py + sp.y * PX, PX, (h >>> 4) & 1); }
+  else {
+    ctx.fillStyle = 'rgba(120,100,70,0.22)'; ctx.fillRect(px + s * 0.08, py + s * 0.45, s * 0.84, s * 0.5);
+    ctx.fillStyle = WALLS[(h >>> 2) & 3]; ctx.fillRect(px + s * 0.18, py + s * 0.4, s * 0.1, s * 0.4); ctx.fillRect(px + s * 0.18, py + s * 0.72, s * 0.3, s * 0.08); // a broken wall
+    ctx.fillStyle = '#8f8a80';
+    for (let k = 0; k < 3; k++) { const hh = hash(h + k); ctx.fillRect(px + s * (0.1 + (hh & 7) * 0.09), py + s * (0.55 + ((hh >> 3) & 3) * 0.1), s * 0.12, s * 0.08); }
+    ctx.fillStyle = '#5a4632'; ctx.fillRect(px + s * 0.55, py + s * 0.5, s * 0.05, s * 0.3); // a leaning beam
+  }
   if (age < 6) { // still burning
     for (let k = 0; k < 3; k++) {
       const fl = 0.6 + 0.4 * Math.sin(now / 90 + h + k * 2), fx = px + s * (0.25 + k * 0.25), fh = s * 0.32 * fl;
@@ -1352,11 +1383,16 @@ function shipSprite(type, cx, y, w, col, fine, now, seed, moving) {
   w *= SHIP_SCALE;
   const hh = w * (type === 'longship' ? 0.2 : 0.3), hw = type === 'longship' ? w * 1.35 : w;
   y += fine ? Math.sin(now / 400 + seed) * w * 0.02 : 0;
-  if (moving) { ctx.fillStyle = 'rgba(255,255,255,0.45)'; ctx.fillRect(cx - hw * 0.65, y + hh, hw * 1.3, Math.max(PX, w * 0.05)); } // wake
   if (fine && artOn) { // close-up: the hand-made pixel ship (sprites.js), deck row on the hull top
     const sp = spriteCanvas(type === 'sloop' && w < cam.scale * 0.5 ? 'boat' : SPRITES[type] ? type : 'cog', col);
+    if (moving) pixWake(cx - sp.w * PX / 2, y + (sp.h - sp.deck - 1) * PX, sp.w, now, seed);
     drawSprite(sp, cx - sp.w * PX / 2, y - sp.deck * PX, PX);
     return;
+  }
+  if (moving) { // a short pale ripple on both sides of the hull
+    const t = (now / 1500 + seed * 0.37) % 1, d = hw * (0.05 + t * 0.12), len = hw * 0.16 * (1 - t * 0.6);
+    ctx.fillStyle = t < 0.5 ? '#d6ecf2' : '#a9d0dc';
+    ctx.fillRect(cx - hw * 0.45 - d - len, y + hh * 0.8, len, Math.max(PX, w * 0.04)); ctx.fillRect(cx + hw * 0.45 + d, y + hh * 0.8, len, Math.max(PX, w * 0.04));
   }
   ctx.fillStyle = type === 'longship' ? '#6b4a2b' : type === 'galleon' ? '#3b2a1a' : '#7a5230';
   ctx.beginPath(); ctx.moveTo(cx - hw / 2, y); ctx.lineTo(cx + hw / 2, y); ctx.lineTo(cx + hw * 0.38, y + hh); ctx.lineTo(cx - hw * 0.38, y + hh); ctx.closePath(); ctx.fill();
@@ -1395,6 +1431,19 @@ function shipSprite(type, cx, y, w, col, fine, now, seed, moving) {
   if (fine) { // a few crew members on deck
     for (let k = 0; k < 2; k++) { ctx.fillStyle = '#f0d2a8'; ctx.fillRect(cx - hw * 0.2 + k * hw * 0.25 + Math.sin(now / 700 + seed + k) * w * 0.04, y - w * 0.12, Math.max(PX, w * 0.05), Math.max(PX, w * 0.1)); }
   }
+}
+
+// The wake of a moving pixel ship: short strokes of foam and ripple at the waterline that run out from bow and stern and
+// fade from white foam to pale blue, staggered so the water seems to move (solid colours, so they are not dithered into dots)
+function pixWake(x0, wy, sw, now, seed) {
+  const q = PX;
+  for (let k = 0; k < 3; k++) {
+    const ph = (now / 1700 + k / 3 + (seed % 7) / 7) % 1, d = Math.floor(ph * 5), len = Math.max(1, 3 - Math.floor(ph * 3)), yy = wy - (k === 1 ? q : 0);
+    ctx.fillStyle = ph < 0.35 ? 'rgba(238,248,250,' + SOFT + ')' : ph < 0.7 ? 'rgba(196,227,236,' + SOFT + ')' : 'rgba(156,201,216,' + SOFT + ')';
+    ctx.fillRect(x0 - (d + len) * q, yy, len * q, q);
+    ctx.fillRect(x0 + (sw + d) * q, yy, len * q, q);
+  }
+  if (((now / 260 + seed) | 0) % 3) { ctx.fillStyle = 'rgba(214,236,242,' + SOFT + ')'; ctx.fillRect(x0 + 3 * q, wy + q, (sw - 6) * q, q); } // foam under the hull, flickering
 }
 
 // Each ship on the map is shown as a small fleet: the ship itself plus 0-3 escorts of mixed types. The escorts are
