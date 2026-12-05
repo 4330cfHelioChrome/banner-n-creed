@@ -36,7 +36,7 @@
   .citybox > div { border: 0; padding: 1px 0; }
   .flag { height: 14px; width: 21px; vertical-align: middle; border-radius: 2px; }
   .flag.big { height: 36px; width: 54px; border-radius: 3px; box-shadow: 0 0 0 1px #000; }
-  #legend { list-style: none; margin: 0; padding: 0; max-height: 220px; overflow-y: auto; }
+  #legend { list-style: none; margin: 0; padding: 0; max-height: 220px; overflow-y: auto; scrollbar-gutter: stable; }
   #legend li { display: flex; align-items: center; gap: 8px; padding: 3px 4px; border-radius: 4px; font-size: 13px; }
   #legend li { cursor: pointer; }
   #legend li:hover { background: var(--panel2); }
@@ -71,8 +71,9 @@
   aside { position: static; max-height: none; height: 100%; overflow: hidden; padding-right: 0; }
   .card { display: flex; flex-direction: column; min-height: 0; }
   .card > h4 { flex: none; }
-  #legend { max-height: 26vh; flex: none; }
-  .card:nth-child(2) { flex: 1 1 auto; }
+  .card:nth-child(1) { flex: 0 1 auto; min-height: 96px; } /* the nation list may get shorter, but then it scrolls inside its card */
+  #legend { max-height: 26vh; flex: 1 1 auto; min-height: 0; }
+  .card:nth-child(2) { flex: 1 1 auto; min-height: 120px; }
   #info { flex: 1; min-height: 0; overflow-y: auto; padding-right: 4px; }
   .card:nth-child(3) { flex: none; }
   #log { height: 20vh; min-height: 90px; flex: none; }
