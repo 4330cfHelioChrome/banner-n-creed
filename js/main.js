@@ -116,8 +116,8 @@ function updateInfo() {
 // One line per event: the year is dimmed, wars and disasters are red, treaties and growth are green
 const escapeHtml = (t) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 function logHtml(line) {
-  const m = /^\[Year (\d+)\] (.*)$/.exec(line), year = m ? m[1] : '', text = escapeHtml(m ? m[2] : line);
-  const cls = /war|battle|siege|sinks|storm|revolt|plague|famine|overrun|surrender|falls|razed|ERROR/i.test(text) ? 'bad' : /peace|alliance|trad|road|harbor|founded|colony|merge|castle|finished/i.test(text) ? 'good' : '';
+  const m = /^\[Year (\d+)\] (.*)$/.exec(line), year = m ? m[1] : '', raw = m ? m[2] : line, text = escapeHtml(translateLog(raw)); // stored in English, shown in the chosen language
+  const cls = /war|battle|siege|sinks|storm|revolt|plague|famine|overrun|surrender|falls|razed|ERROR/i.test(raw) ? 'bad' : /peace|alliance|trad|road|harbor|founded|colony|merge|castle|finished/i.test(raw) ? 'good' : '';
   return `<div class="ln ${cls}">${year ? `<span class="yr">${year}</span>` : ''}${text}</div>`;
 }
 
@@ -387,7 +387,7 @@ function buildSettingsForm() {
     const out = `<output id="${id}-v">${d.fmt(v)}</output>`;
     if (d.type === 'select') return `<label class="set sel" for="${id}"><span>${label}</span><select id="${id}" data-key="${d.key}">${d.options.map(o => `<option value="${o}"${o === v ? ' selected' : ''}>${d.fmt(o)}</option>`).join('')}</select></label>`;
     return `<label class="set" for="${id}"><span>${label} ${out}</span><input type="range" id="${id}" data-key="${d.key}" min="${d.min}" max="${d.max}" step="${d.step}" value="${v}"></label>`;
-  }).join('') + (SETTINGS.lang !== 'en' ? `<p class="note">${t('setLogNote')}</p>` : '');
+  }).join('');
 }
 function applySettings() { // everything that has to follow a changed setting at once
   applyStaticText(); lastLegend = ''; updateLegend(); updateInfo();
