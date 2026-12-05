@@ -1348,16 +1348,21 @@ function pixSeg(ax, ay, bx, by, wd, s) {
 // How much of street piece e (index into c.streets) is laid, 0..1 (layLanes in cities.js)
 const laneLaid = (c, e) => (c.laneLaid && c.laneLaid.length === c.streets.length / 3 ? c.laneLaid[e / 3] : 1);
 // How far a battle line can stretch to each side of (x, y) along (nx, ny), up to `half` tiles, before its soldiers would stand
-// in the sea, in a river without a bridge or on a castle wall: [to the left, to the right]. The line is drawn only over that ground.
-function lineRoom(x, y, nx, ny, half) {
-  const size = world.size, ix0 = Math.floor(x), iy0 = Math.floor(y), i0 = iy0 * size + ix0, onRiver = !!world.river[i0], out = [half, half];
+// in the sea, in a river without a bridge, on a castle wall, on mountains or in the land of a third country (neither the corps'
+// own nation nor the enemy it faces): [to the left, to the right]. The line is drawn only over that ground. Where the corps
+// itself stands on a river or a mountain, that kind of ground does not stop it.
+function lineRoom(x, y, nx, ny, half, nation = -1, enemy = -1) {
+  const size = world.size, ix0 = clamp(Math.floor(x), 0, size - 1), iy0 = clamp(Math.floor(y), 0, size - 1), i0 = iy0 * size + ix0, onRiver = !!world.river[i0], out = [half, half];
+  const high = (t) => t === T.MOUNTAIN || t === T.SNOW, onHigh = high(world.tiles[iy0][ix0]);
   for (let side = 0; side < 2; side++) {
     const sg = side ? 1 : -1;
     for (let d = 0.25; d <= half + 1e-6; d += 0.25) {
       const X = Math.floor(x + nx * d * sg), Y = Math.floor(y + ny * d * sg);
       if (X === ix0 && Y === iy0) continue;
       const i = Y * size + X;
-      if (X < 0 || Y < 0 || X >= size || Y >= size || isWater(world, X, Y) || (state.wallBlock && state.wallBlock.has(i)) || (world.river[i] && !onRiver && !(state.bridgeTiles && state.bridgeTiles.has(i)))) { out[side] = Math.max(0, d - 0.25); break; }
+      const o = X < 0 || Y < 0 || X >= size || Y >= size ? -2 : state.owner[i];
+      if (o === -2 || isWater(world, X, Y) || (state.wallBlock && state.wallBlock.has(i)) || (world.river[i] && !onRiver && !(state.bridgeTiles && state.bridgeTiles.has(i)))
+        || (!onHigh && high(world.tiles[Y][X])) || (nation >= 0 && o >= 0 && o !== nation && o !== enemy)) { out[side] = Math.max(0, d - 0.25); break; }
     }
   }
   return out;
@@ -2191,7 +2196,7 @@ function drawArmies(lod, now) {
       const d = Math.max(3, Math.min(s * 1.4, s * 0.5 + Math.sqrt(a.vtr) * s * 0.012));
       let wide = d, sh = 0;
       if (a.front && a.mode === 'march' && !a.sortie && a.nx !== undefined) { // in a battle line: stretched along the border, but only over land
-        const half = a.front * clamp(a.vtr / Math.max(a.vtr, a.peak || a.vtr), 0.15, 1) / 2, rm = lineRoom(a.vx, a.vy, -a.vfy, a.vfx, half);
+        const half = a.front * clamp(a.vtr / Math.max(a.vtr, a.peak || a.vtr), 0.15, 1) / 2, rm = lineRoom(a.vx, a.vy, -a.vfy, a.vfx, half, a.nation, a.enemy ?? -1);
         wide = Math.max(d, (rm[0] + rm[1]) * s); sh = (rm[1] - rm[0]) / 2 * s;
       }
       if (wide > d) {
@@ -2214,7 +2219,7 @@ function drawArmies(lod, now) {
     const shrink = clamp(a.vtr / Math.max(a.vtr, a.peak || a.vtr), 0.15, 1);
     let fw = front * shrink, shift = 0; // a line that lost men is shorter
     if (front) { // the line keeps to the land: no soldiers in the sea, in an unbridged river or on a castle wall
-      const rm = lineRoom(a.vx, a.vy, nx, ny, fw / 2);
+      const rm = lineRoom(a.vx, a.vy, nx, ny, fw / 2, a.nation, a.enemy ?? -1);
       fw = rm[0] + rm[1]; shift = (rm[1] - rm[0]) / 2;
       if (fw < 0.5) { front = 0; fw = 0; shift = 0; } // no room for a line here: the corps stands bunched up
       else front = fw / shrink;
