@@ -125,7 +125,10 @@ const SPRITES = {
   b_orchard: { rows: orchardRows },
   b_guildhall: { rows: ['.......rr.......', '.....rrRRrr.....', '...rrRRRRRRrr...', '.rrRRRRRRRRRRrr.', 'ssssssssssssssss', '.ZZZZZZZZZZZZZZ.', '.ZIZZIZTTZIZZIZ.', '.ZIZZIZTTZIZZIZ.', '.ZIZZIZttZIZZIZ.', '.ZIZZIZKKZIZZIZ.', '.ZIZZIZKKZIZZIZ.', '.ssssssssssssss.', '...ZZZZZZZZZZ...', '..ZZZZZZZZZZZZ..'] },
   b_well: { rows: ['cccccccccccccccc', 'cccccccccccccccc', 'cccccccrrccccccc', 'ccccccrRRrcccccc', 'cccccrRRRRrccccc', 'ccccrrrrrrrrcccc', 'ccccbccccccbcccc', 'ccccbccccccbcccc', 'ccccbccccccbcccc', 'cccSSSSSSSSSSccc', 'ccSSeeeeeeeeSScc', 'ccSeeeeIeeeeeScc', 'ccSSeeeeeeeeSScc', 'cccSSSSSSSSSSccc', 'cccccccccccccccc', 'cccccccccccccccc'] },
-  b_windmill: { rows: ['......rRr.......', '.....rRRRr......', '.....IIIIx......', '.....IIIIx......', '....IIIIIIx.....', '....IIKIIIx.....', '....IIIIIIx.....', '...IIIIIIIIx....', '...IIIIIIIIx....', '...IIIDDIIIx....', '..IIIIDDIIIIx...', '..xxxxxxxxxxx...'] },
+  b_windmill: { rows: ['......rRr.......', '.....rRRRr......', '.....LpppB......', '.....LpppB......', '....LpppppB.....', '....LpKpppB.....', '....LpppppB.....', '...ZSSSSSSSs....', '...ZSOSSSOSs....', '...ZSSDDSSSs....', '..ZSSSDDSSSSs...', '..sssssssssss...'] }, // timber cap over a stone base
+  // what is left of a destroyed house: broken walls (the house's wall colour), a charred beam, stones and weeds
+  b_ruin0: { rows: ['..W.......b.....', '..Ww......b.....', '.WWw.W....b.....', '.WhW.Ww..bb..S..', '.WWWsWw..bB.SSa.', 'aSWWWWwaSqBSSsSa', 'SsSSaSSsSSSsSaSs', '.ssSSsssSssSSss.'] },
+  b_ruin1: { rows: ['.........W......', '..b......WW.....', '..bb.....WWw....', '...b..S..WhWw...', '.a.bB.SS.WWWw.a.', 'aSSqBSSsSWWWWSSa', 'SSsSSaSSsSSSsSSs', '.ssSSssSSsssSss.'] },
   // camps on the front: a tent in the nation's colour (pegged, with a dark door) and a barracks hut
   tent: { rows: ['....b....', '...TIt...', '..TTItt..', '.TTTKttt.', 'TTTKKKttt', 'TTTKKKttt', 'b.......b'] },
   hut: { rows: ['.bbbbbbbbb.', 'bBBBBBBBBBb', 'bbbbbbbbbbb', '.pppKKpppp.', '.pppKKpppp.'] },
