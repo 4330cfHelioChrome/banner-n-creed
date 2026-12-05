@@ -187,7 +187,7 @@ function buildFineStatic() {
 // The course of every river, in tile units: chains of tile centres from each source down to the sea, a lake or the river
 // it joins, pulled smooth (two passes of a 1-2-1 average, ends kept) with a little meander, and a width per point from
 // how much water passes there. Cached per world (render-only).
-let riverCache = null, riverCacheWorld = null;
+let riverCache = null, riverCacheWorld = null, riverTan = null;
 function riverCourses() {
   if (riverCacheWorld === world) return riverCache;
   const N = world.size, down = world.riverDown, flow = world.riverFlow, rv = world.river, list = world.riverList, up = new Int32Array(N * N).fill(-1);
@@ -198,7 +198,7 @@ function riverCourses() {
     if (d >= 0 && rv[d] && (up[d] < 0 || flow[i] > flow[up[d]])) up[d] = i; // the main branch upstream
   }
   const width = (i) => Math.min(0.78, 0.3 + 0.11 * Math.log2(Math.max(1, flow[i] / fmin)));
-  const done = new Uint8Array(N * N), out = [];
+  const done = new Uint8Array(N * N), out = [], tan = new Float32Array(N * N * 2);
   for (const i0 of list) {
     if (done[i0] || (up[i0] >= 0)) continue; // start at sources and at the heads of side branches
     const chain = [];
@@ -216,9 +216,13 @@ function riverCourses() {
       return [q[0] - dy / l * wob, q[1] + dx / l * wob];
     });
     const wd = chain.map((j, k) => width(rv[j] ? j : chain[Math.max(0, k - 1)]));
+    for (let k = 0; k < chain.length - 1; k++) { // the way the river runs at each of its tiles (bridges lie across it)
+      const a = pts[Math.max(0, k - 1)], b = pts[k + 1];
+      tan[chain[k] * 2] = b[0] - a[0]; tan[chain[k] * 2 + 1] = b[1] - a[1];
+    }
     out.push({ pts, wd, tiles: chain });
   }
-  riverCache = out; riverCacheWorld = world;
+  riverCache = out; riverCacheWorld = world; riverTan = tan;
   return out;
 }
 // Is this spot (tile units) on a drawn river or its bank? Trees and grass tufts stay off the water.
@@ -285,19 +289,63 @@ function treeCover(x, y) { // 0..1: how many trees a tile carries (dense forest 
   const i = y * world.size + x, d = world.dens[i];
   return (d < 25 ? 0.18 : Math.min(1, (1 + (d >> 6)) / 3.2)) * (1 - burntShare(i)); // a thin wood still has a tree here and there
 }
+// Trees change only once a year (burning, regrowth, new houses), so they are painted into cached pictures of TREE_CHUNK x
+// TREE_CHUNK tiles (16 px per tile in the close-up, 8 at LOD 3, plus a tile of margin for crowns that reach over the edge)
+// and each frame only stamps the visible chunks. A chunk is painted again only when its signature (tree cover and built
+// tiles around it) changed; the least recently used ones are dropped. Painting thousands of trees every frame made the
+// near views lag.
+const TREE_CHUNK = 16, treeChunks = { world: null, map: new Map(), scratch: null };
+function forestChunkSig(cx, cy, built) {
+  const size = world.size, x0 = cx * TREE_CHUNK - 2, y0 = cy * TREE_CHUNK - 2;
+  let h = 0;
+  for (let y = Math.max(0, y0); y < Math.min(size, y0 + TREE_CHUNK + 4); y++)
+    for (let x = Math.max(0, x0); x < Math.min(size, x0 + TREE_CHUNK + 4); x++) {
+      const i = y * size + x, c = world.tiles[y][x] === T.FOREST ? (treeCover(x, y) * 64) | 0 : 0;
+      h = (Math.imul(h ^ (c | (built.has(i) ? 128 : 0)), 16777619) + i) | 0;
+    }
+  return h;
+}
 function drawForest(x0, x1, y0, y1, s, lod, built) {
-  const size = world.size, q = s / ART, ox = canvas.width / 2 - cam.x * s, oy = canvas.height / 2 - cam.y * s;
+  const tc = treeChunks, size = world.size, CH = TREE_CHUNK, R = lod === 4 ? ART : 8, dim = (CH + 2) * R, W = canvas.width, H = canvas.height;
+  if (tc.world !== world) { tc.map.clear(); tc.world = world; }
+  if (!tc.scratch || tc.scratch.width !== dim) { tc.scratch = document.createElement('canvas'); tc.scratch.width = tc.scratch.height = dim; tc.sctx = tc.scratch.getContext('2d', { willReadFrequently: true }); }
+  const last = Math.ceil(size / CH) - 1;
+  for (let cy = Math.max(0, Math.floor(y0 / CH)); cy <= Math.min(last, Math.floor((y1 + 1) / CH)); cy++)
+    for (let cx = Math.max(0, Math.floor((x0 - 1) / CH)); cx <= Math.min(last, Math.floor((x1 + 1) / CH)); cx++) {
+      const key = lod * 1000000 + cy * 1000 + cx;
+      let ch = tc.map.get(key);
+      if (!ch || ch.year !== state.year || ch.built !== built) {
+        const sig = forestChunkSig(cx, cy, built);
+        if (!ch || ch.sig !== sig) {
+          const sc = tc.sctx; sc.clearRect(0, 0, dim, dim);
+          const n = treesInto(sc, cx, cy, R, lod, built);
+          if (!ch) { const cv = document.createElement('canvas'); cv.width = cv.height = dim; ch = { cv, c: cv.getContext('2d') }; }
+          ch.c.clearRect(0, 0, dim, dim); if (n) ch.c.drawImage(tc.scratch, 0, 0); // copied once into a normal canvas, so stamping it is cheap
+          ch.sig = sig; ch.n = n;
+        }
+        ch.year = state.year; ch.built = built;
+      }
+      tc.map.delete(key); tc.map.set(key, ch); // most recently used last
+      if (ch.n) ctx.drawImage(ch.cv, (cx * CH - 1 - cam.x) * s + W / 2, (cy * CH - 1 - cam.y) * s + H / 2, dim * s / R, dim * s / R);
+    }
+  while (tc.map.size > 90) tc.map.delete(tc.map.keys().next().value);
+}
+// Paint the trees whose foot is in chunk (cx, cy) into c2 at R pixels per tile (one tile of margin); returns how many
+function treesInto(c2, cx, cy, R, lod, built) {
+  const size = world.size, s = R, q = R / ART, x0 = cx * TREE_CHUNK, y0 = cy * TREE_CHUNK, x1 = Math.min(size, x0 + TREE_CHUNK), y1 = Math.min(size, y0 + TREE_CHUNK);
+  const ox = (1 - x0) * R, oy = (1 - y0) * R;
   const bx0 = x0 - 2, by0 = y0 - 2, bw = x1 - x0 + 4, bh = y1 - y0 + 4, cover = new Float32Array(bw * bh);
   for (let y = 0; y < bh; y++) for (let x = 0; x < bw; x++) cover[y * bw + x] = treeCover(bx0 + x, by0 + y);
   const cov = (x, y) => (x < bx0 || y < by0 || x >= bx0 + bw || y >= by0 + bh ? 0 : cover[(y - by0) * bw + (x - bx0)]);
   const step = lod === 4 ? 5 : 7, jit = lod === 4 ? 4 : 6, perTile = (ART / step) * (ART / step);
-  const gx0 = Math.floor(x0 * ART / step) - 1, gx1 = Math.ceil(x1 * ART / step) + 1, gy0 = Math.floor(y0 * ART / step) - 1, gy1 = Math.ceil((y1 + 1) * ART / step) + 1;
+  const gx0 = Math.floor(x0 * ART / step) - 1, gx1 = Math.ceil(x1 * ART / step) + 1, gy0 = Math.floor(y0 * ART / step) - 1, gy1 = Math.ceil(y1 * ART / step) + 1;
+  let n = 0;
   for (let gy = gy0; gy < gy1; gy++)
     for (let gx = gx0; gx < gx1; gx++) {
       const hh = hash(gx * 7919 + gy * 1000003);
       const ax = gx * step + (hh & 7) % jit, ay = gy * step + ((hh >>> 3) & 7) % jit; // the foot of the tree, in art pixels
       const tx = Math.floor(ax / ART), ty = Math.floor(ay / ART);
-      if (tx < 0 || ty < 0 || tx >= size || ty >= size) continue;
+      if (tx < x0 || ty < y0 || tx >= x1 || ty >= y1) continue; // each tree belongs to the chunk its foot is in
       const t = world.tiles[ty][tx];
       if ((t !== T.FOREST && t !== T.PLAIN) || built.has(ty * size + tx)) continue;
       const fx = ax / ART - 0.5, fy = ay / ART - 0.5, ix = Math.floor(fx), iy = Math.floor(fy), u = fx - ix, v = fy - iy;
@@ -309,17 +357,19 @@ function drawForest(x0, x1, y0, y1, s, lod, built) {
         if (onRiver(fx2, fy2) || onRiver(fx2 - 0.22, fy2) || onRiver(fx2 + 0.22, fy2) || onRiver(fx2, fy2 - 0.25)) continue;
       }
       const dense = cov(tx, ty) > 0.8, sx = ox + ax * q, sy = oy + ay * q;
+      n++;
       if (lod === 4) {
         const sp = spriteCanvas(dense ? ((hh >>> 20) & 1 ? 'pineD' : 'treeD') : ((hh >>> 20) & 3) === 0 ? 'pine' : 'tree');
-        ctx.drawImage(sp.cv, Math.round(sx - 4 * q), Math.round(sy - 8 * q), Math.round(8 * q), Math.round(9 * q));
+        c2.drawImage(sp.cv, Math.round(sx - 4 * q), Math.round(sy - 8 * q), Math.round(8 * q), Math.round(9 * q));
       } else {
         const ts = Math.max(2, Math.round(s * 0.32)), x = Math.round(sx - ts / 2), y = Math.round(sy - ts * 1.3);
-        ctx.fillStyle = '#0f240f'; ctx.fillRect(x - 1, y - 1, ts + 2, ts + 2);
-        ctx.fillStyle = '#5a3d22'; ctx.fillRect(x + ts * 0.4, y + ts, Math.max(1, ts * 0.2), ts * 0.4);
-        ctx.fillStyle = dense ? '#1b4a1f' : '#2f6b2a'; ctx.fillRect(x, y, ts, ts);
-        ctx.fillStyle = '#3d8a35'; ctx.fillRect(x, y, ts, Math.max(1, ts * 0.3));
+        c2.fillStyle = '#0f240f'; c2.fillRect(x - 1, y - 1, ts + 2, ts + 2);
+        c2.fillStyle = '#5a3d22'; c2.fillRect(x + ts * 0.4, y + ts, Math.max(1, ts * 0.2), ts * 0.4);
+        c2.fillStyle = dense ? '#1b4a1f' : '#2f6b2a'; c2.fillRect(x, y, ts, ts);
+        c2.fillStyle = '#3d8a35'; c2.fillRect(x, y, ts, Math.max(1, ts * 0.3));
       }
     }
+  return n;
 }
 
 // Tiles under houses and inside castle walls (and the walls themselves): no trees grow there. Rebuilt once per simulated year.
@@ -429,17 +479,50 @@ function drawRoutes(lod, now) {
     }
     ctx.stroke();
   }
+}
+
+// A bridge as a pixel sprite, laid across the river where it crosses this tile: the river's own direction comes from its
+// drawn course (riverCourses), so a bridge over a river that runs diagonally lies diagonally too. A bridge looks the same
+// from both ends, so br_h, br_v and br_d (mirrored for the other diagonal) cover all 8 directions.
+function drawBridgeSprite(px, py, s, tile) {
+  const size = world.size;
+  riverCourses();
+  let tx = riverTan[tile * 2], ty = riverTan[tile * 2 + 1];
+  if (!tx && !ty) { const x = tile % size, alongX = (x + 1 < size && world.river[tile + 1]) || (x > 0 && world.river[tile - 1]); tx = alongX ? 1 : 0; ty = alongX ? 0 : 1; }
+  const d = dir8(-ty, tx) % 4, f = Math.min(1, s / ART);
+  let sp = spriteCanvas(d === 0 ? 'br_h' : d === 2 ? 'br_v' : 'br_d');
+  if (f < 0.97) sp = spriteScaled(sp, f);
+  drawSprite(sp, px + s / 2 - sp.w * PX / 2, py + s / 2 - sp.h * PX / 2, PX, d === 3);
+}
+// Bridges of the roads between cities (pixel-art layer)
+function drawRoadBridges(lod, now) {
   if (lod < 3) return;
+  const W = canvas.width, H = canvas.height, s = cam.scale, size = world.size;
   for (const r of state.routes) {
     if (!r.bridgeTiles) r.bridgeTiles = r.path.filter(t => world.river[t]);
     for (const t of r.bridgeTiles) {
       const bx = ((t % size) - cam.x) * s + W / 2, by = (((t / size) | 0) - cam.y) * s + H / 2;
       if (bx < -s * 2 || by < -s * 2 || bx > W + s * 2 || by > H + s * 2) continue;
-      drawBuilding('bridge', bx, by, s, '#fff', 0, lod === 4, now, t);
+      drawBridgeSprite(bx, by, s, t);
     }
   }
 }
-
+// What a caravan carries on this leg (render-only, kept per caravan until it turns round): the good the city it left has
+// most to spare and the other city is short of; a covered wagon when there is nothing in particular (or it goes home)
+const caravanLoads = new WeakMap();
+function caravanCargo(car) {
+  const m = caravanLoads.get(car);
+  if (m && m.dir === car.dir && m.ret === !!car.returning) return m.kind;
+  const from = car.dir > 0 ? car.route.a : car.route.b, to = car.dir > 0 ? car.route.b : car.route.a;
+  let best = 0, bs = 1;
+  if (!car.returning && from.stock && to.stock) for (let k = 1; k < 8; k++) {
+    const sc = (from.stock[k] - stockTarget(from, k)) - Math.max(0, to.stock[k] - stockTarget(to, k));
+    if (sc > bs) { bs = sc; best = k; }
+  }
+  const kind = CARAVAN_CARGO[best]; // same order as RES_NAMES (0 = nothing in particular)
+  caravanLoads.set(car, { dir: car.dir, ret: !!car.returning, kind });
+  return kind;
+}
 // Caravans: carts with an ox walking the roads at a constant pace
 function drawCaravans(lod, now) {
   if (lod < 2) return;
@@ -452,6 +535,14 @@ function drawCaravans(lod, now) {
     if (lod === 2) { // zoomed out: a dot in the colour of the nation the caravan left from
       const from = car.dir > 0 ? car.route.a : car.route.b, no = state.owner[from.y * size + from.x];
       ctx.fillStyle = '#000'; ctx.fillRect(x - 2, y - 2, 4, 4); ctx.fillStyle = no >= 0 && state.nations[no] ? state.nations[no].color : '#e8c070'; ctx.fillRect(x - 1, y - 1, 2, 2); continue;
+    }
+    if (artOn) { // the pixel caravan: side, front or back view by the way it walks, its load by what it carries
+      const ah = routePoint(routeCurve(car.route), clamp(car.idx + car.dir * (f + 0.35), 0, n)), dx = ah[0] - cp[0], dy = ah[1] - cp[1];
+      const view = Math.abs(dx) >= Math.abs(dy) ? 's' : dy > 0 ? 'f' : 'b', fz = Math.min(1, s / ART);
+      let sp = spriteCanvas('car_' + caravanCargo(car) + '_' + view);
+      if (fz < 0.97) sp = spriteScaled(sp, fz);
+      drawSprite(sp, x - sp.w * PX / 2, y - sp.h * PX + 2 * PX, PX, view === 's' && dx < 0);
+      continue;
     }
     const face = ((b % size) - (a % size)) >= 0 ? 1 : -1;
     ctx.fillStyle = '#7a5230'; ctx.fillRect(x - s * 0.2, y - s * 0.16, s * 0.34, s * 0.14);
@@ -838,6 +929,7 @@ function draw() {
   // Every object pass is guarded: a bug in one of them must never leave `ctx` pointing at the pixel-art layer (that froze
   // the map for good, even after a new world, until the page was reloaded). The error is reported once and the rest is drawn.
   try {
+    if (art) safeDraw(drawRoadBridges, lod, now);
     safeDraw(drawFires, lod, now); safeDraw(drawCities, lod, now, art ? 'objects' : 'all'); safeDraw(drawCastles, lod, now); safeDraw(drawCamps, lod, now);
     safeDraw(drawCaravans, lod, now); safeDraw(drawShips, lod, now); safeDraw(drawWrecks, lod, now); safeDraw(drawArmies, lod, now);
     safeDraw(drawFades, lod, now); safeDraw(drawLandings, lod, now); if (SETTINGS.effects) safeDraw(drawEffects, lod, now);
@@ -875,16 +967,19 @@ function houseSprite(x, y, w, wall, roof, fine, v) { // (x, y) = top-left of its
 
 function drawBuilding(kind, px, py, s, col, h, fine, now, tile, ind) {
   const wall = WALLS[h & 3], roof = ROOFS[(h >> 2) & 3];
-  if (fine && artOn) { // close-up: the hand-made pixel building (sprites.js), plus its moving parts
+  if (artOn && kind !== 'bridge') { // the hand-made pixel building (sprites.js): in the close-up with its moving parts; at LOD 3
+    // the same sprite shrunk by picking pixels (one stamp instead of dozens of drawn shapes, and the two levels look alike)
     const name = kind === 'house' ? 'b_house' + ((h >>> 3) % 4) : 'b_' + kind;
     if (SPRITES[name]) {
       const rf = kind === 'church' || kind === 'chapel' ? '#7a5a4a' : kind === 'guildhall' || kind === 'windmill' ? '#7a4a3a' : roof;
       const sp = spriteCanvas(name, kind === 'mine' ? (ind === 'Gold' ? '#f2c94c' : '#5a6068') : col, wall, rf);
-      drawSprite(sp, px + sp.x * PX, py + sp.y * PX, PX);
-      buildingLife(kind, sp, px, py, h, now);
+      if (fine) { drawSprite(sp, px + sp.x * PX, py + sp.y * PX, PX); buildingLife(kind, sp, px, py, h, now); return; }
+      const f = Math.min(1, s / PX / ART), sc = f < 0.97 ? spriteScaled(sp, f) : sp;
+      drawSprite(sc, px + Math.round(sp.x * f) * PX, py + Math.round(sp.y * f) * PX, PX);
       return;
     }
   }
+  if (kind === 'bridge' && artOn) { drawBridgeSprite(px, py, s, tile); return; }
   if (kind === 'bridge') { // a wooden bridge across the river, laid across its direction
     const size = world.size, x = tile % size, alongX = (x + 1 < size && world.river[tile + 1]) || (x > 0 && world.river[tile - 1]);
     const bx = alongX ? px + s * 0.3 : px - s * 0.06, by = alongX ? py - s * 0.06 : py + s * 0.3, bw = alongX ? s * 0.4 : s * 1.12, bh = alongX ? s * 1.12 : s * 0.4;
@@ -2112,8 +2207,31 @@ function drawFades(lod, now) {
 // and orange to dark red, a shock ring, burning debris thrown out in arcs that fall back, and smoke puffs that rise, grow and
 // thin out (see-through parts become a dither in the pixel-art layer). seed varies the shape.
 const BOOM_FIRE = ['#fff7d6', '#ffe08a', '#ffb340', '#f07a22', '#c9461a', '#7e2a14'];
+// In the pixel-art layer an explosion is not drawn shape by shape every frame (each disc became dozens of pixel rows, and a
+// battle with many shots made the near view lag): its look at BOOM_FRAMES moments is painted once into a small picture
+// per size and shape (6 shapes), cached (least recently used dropped) and stamped like a sprite.
+const BOOM_FRAMES = 24, boomCache = new Map();
+let boomBaking = false;
+function bakedBoom(x, y, t, r0, s, seed) {
+  const k = artK, ra = Math.max(2, Math.round(r0 * k)), sa = Math.max(1, Math.round(s * k)), fr = Math.min(BOOM_FRAMES - 1, Math.floor(t * BOOM_FRAMES)), sd = ((seed % 6) + 6) % 6;
+  const key = ra + '|' + sa + '|' + sd + '|' + fr;
+  let e = boomCache.get(key);
+  if (e) boomCache.delete(key);
+  else {
+    const R = Math.ceil(ra * 2.3) + 4, cv = document.createElement('canvas'); cv.width = cv.height = 2 * R;
+    const c2 = cv.getContext('2d', { willReadFrequently: true }); pixelizeContext(c2);
+    const keep = ctx, keepPX = PX; ctx = c2; PX = 1; boomBaking = true;
+    try { drawBoom(R, R, (fr + 0.5) / BOOM_FRAMES, ra, sa, sd * 7919 + 13); } finally { ctx = keep; PX = keepPX; boomBaking = false; }
+    e = { cv, R };
+    if (boomCache.size > 700) boomCache.delete(boomCache.keys().next().value);
+  }
+  boomCache.set(key, e);
+  const X = (Math.round((x - e.R / k) * k + artTx) - artTx) / k, Y = (Math.round((y - e.R / k) * k + artTy) - artTy) / k;
+  ctx.drawImage(e.cv, X, Y, e.cv.width / k, e.cv.height / k);
+}
 function drawBoom(x, y, t, r0, s, seed = 0) {
   if (t >= 1) return;
+  if (artOn && !boomBaking) { bakedBoom(x, y, t, r0, s, seed | 0); return; }
   const hs = (k) => hash((seed * 131 + k * 977) | 0) >>> 0, small = r0 < 6, q = Math.max(PX, s * 0.05);
   // smoke first, so the fire is drawn over it
   if (t > 0.12) {
