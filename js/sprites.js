@@ -231,8 +231,10 @@ function flagPixels(cv, w, h) {
   return m[k];
 }
 
-// Caravans: an ox pulling a cart, seen from the side (`car_<cargo>_s`, faces east; mirrored for west), from the front
-// (`_f`, walking south toward the viewer) and from the back (`_b`, walking north). The load on the cart shows what the
+// Caravans: an ox pulling a cart in eight directions: from the side (`car_<cargo>_s`, faces east; mirrored for west), from
+// the front (`_f`, walking south toward the viewer), from the back (`_b`, walking north), three-quarter front (`_fd`,
+// walking south-east, the ox low on the right; mirrored for south-west) and three-quarter back (`_bd`, walking north-east,
+// the ox high on the right; mirrored for north-west). The load on the cart shows what the
 // caravan carries (`CARAVAN_CARGO`, from the trade good: render.js `caravanCargo`).
 const CARAVAN_CARGO = ['cover', 'fish', 'timber', 'grain', 'cattle', 'iron', 'gold', 'spice'];
 (() => {
@@ -289,6 +291,16 @@ const CARAVAN_CARGO = ['cover', 'fish', 'timber', 'grain', 'cattle', 'iron', 'go
     SPRITES['car_' + kind + '_s'] = { rows: side, x: 0, y: 0 };
     SPRITES['car_' + kind + '_f'] = { rows: front, x: 0, y: 0 };
     SPRITES['car_' + kind + '_b'] = { rows: back, x: 0, y: 0 };
+    const fd = ['................', '................', '................', '................', '................',
+      '.LLLLLLLL.......', '.BBBBBBBBL......', '.bbbbbbbbB......', '..kBk..kBkk.....', '..kkk..kkk.hh...',
+      '..........hhhh..', '..........hhhhhI', '...........h.hKh', '...........h.hhp'];
+    put(fd, load(kind, 8, false), 0, 1);
+    const bd = ['............I.I.', '............hhhh', '...........hhhhh', '...........hhhh.', '..........hhhh..',
+      '..........h.h...', '.........k......', '.........k......', '.........k......', '.LLLLLLLLk......',
+      '.BBBBBBBBL......', '.bbbbbbbbB......', '..kBk..kBk......', '..kkk..kkk......'];
+    put(bd, load(kind, 8, false), 4, 1);
+    SPRITES['car_' + kind + '_fd'] = { rows: fd, x: 0, y: 0 };
+    SPRITES['car_' + kind + '_bd'] = { rows: bd, x: 0, y: 0 };
   }
   // Bridges: a plank deck between two rails, laid across the river. A bridge looks the same from both ends, so four
   // pieces cover all eight directions: br_h (east-west), br_v (north-south), br_d ('\', mirrored for '/').
