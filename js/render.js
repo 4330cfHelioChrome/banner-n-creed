@@ -392,7 +392,6 @@ function draw() {
         cliffFace(t, i, (x - cam.x) * s + W / 2, (y - cam.y) * s + H / 2, s, size);
       }
     }
-    tintLayer();
     const built = builtTiles();
     for (let y = y0; y < y1; y++) {
       for (let x = x0; x < x1; x++) {
@@ -400,6 +399,7 @@ function draw() {
         if (((t === T.FOREST && s >= TREE_ZOOM) || (lod === 4 && t === T.PLAIN)) && !built.has(y * size + x)) drawDetail(t, (x - cam.x) * s + W / 2, (y - cam.y) * s + H / 2, s, y * size + x, lod); // trees, grass
       }
     }
+    tintLayer(); // the nation's see-through colour goes over the ground and the trees alike
     drawBorderPieces(s, bt);
   }
   ctx.imageSmoothingEnabled = true;
