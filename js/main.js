@@ -112,7 +112,7 @@ function updateInfo() {
   function mine(keys) { return [...keys].filter(k => pairIds(k).includes(n.id)).map(k => pairIds(k).find(i => i !== n.id)); }
 }
 
-// ---- event log text box (mirrors console.log) ----
+// ---- event log text box ----
 // One line per event: the year is dimmed, wars and disasters are red, treaties and growth are green
 const escapeHtml = (t) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 function logHtml(line) {
@@ -318,7 +318,7 @@ canvas.addEventListener('wheel', e => {
   const r = canvas.getBoundingClientRect();
   zoomAt(e.clientX - r.left, e.clientY - r.top, e.deltaY < 0 ? SETTINGS.zoomStep : 1 / SETTINGS.zoomStep);
 }, { passive: false });
-window.addEventListener('error', e => { console.log('ERROR: ' + e.message); if (state) logEvent(state, 'ERROR: ' + e.message); });
+window.addEventListener('error', e => { if (state) logEvent(state, 'ERROR: ' + e.message); });
 window.addEventListener('resize', () => { resize(); draw(); });
 if (window.ResizeObserver) new ResizeObserver(() => { if (state && (canvas.width !== stage.clientWidth || (window.matchMedia('(min-width: 801px)').matches && canvas.height !== stage.clientHeight))) { resize(); requestDraw(); } }).observe(stage); // the stage also changes size when the side panels reflow
 

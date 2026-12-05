@@ -147,7 +147,7 @@ function spriteCanvas(name, col, wall, roof) {
   if (sp) return sp;
   const def = SPRITES[name], rows = def.rows, h = rows.length, w = rows[0].length;
   const cv = document.createElement('canvas'); cv.width = w; cv.height = h;
-  const c = cv.getContext('2d'), team = col || '#888888';
+  const c = cv.getContext('2d', { willReadFrequently: true }), team = col || '#888888';
   const pal = Object.assign({}, SPR_PAL, { T: team, t: mixColor(team, '#000000', 0.35), W: wall || '#e6d9b8', w: mixColor(wall || '#e6d9b8', '#5a4a30', 0.3), R: roof || '#a4472f', r: mixColor(roof || '#a4472f', '#000000', 0.35) });
   for (let y = 0; y < h; y++)
     for (let x = 0; x < w; x++) {
@@ -180,7 +180,7 @@ function flagPixels(cv, w, h) {
   const k = w + 'x' + h;
   if (!m[k]) {
     const o = document.createElement('canvas'); o.width = w; o.height = h;
-    const c = o.getContext('2d'); c.imageSmoothingEnabled = false; c.drawImage(cv, 0, 0, w, h);
+    const c = o.getContext('2d', { willReadFrequently: true }); c.imageSmoothingEnabled = false; c.drawImage(cv, 0, 0, w, h);
     m[k] = o;
   }
   return m[k];

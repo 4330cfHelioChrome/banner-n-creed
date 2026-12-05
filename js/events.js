@@ -8,8 +8,7 @@ const pairIds = (key) => key.split('-').map(Number);
 function logEvent(state, text) {
   const line = `[Year ${state.year}] ${text}`;
   state.log.push(line);
-  if (state.log.length > 300) state.log.shift();
-  console.log(line);
+  if (state.log.length > 300) state.log.shift(); // shown only in the event log box, not in the browser console
 }
 
 function alliesOf(state, id) {
@@ -163,25 +162,25 @@ function mergeNations(state, a, b, forceBig) {
 function updateFlagSpots(state) {
   const { size, owner, nations } = state, N = size * size;
   function label(grid, groups, minSize) {
-    const seen = new Uint8Array(N), spots = groups.map(() => []), stack = [];
+    const seen = new Uint8Array(N), spots = groups.map(() => []), stack = new Int32Array(N), tiles = new Int32Array(N); // typed arrays: this runs over the whole map every 3rd year
     for (let s0 = 0; s0 < N; s0++) {
       const g = grid[s0];
       if (g < 0 || seen[s0]) continue;
-      seen[s0] = 1; stack.length = 0; stack.push(s0);
-      const tiles = [];
-      let sx = 0, sy = 0;
-      while (stack.length) {
-        const i = stack.pop(), x = i % size, y = (i / size) | 0;
-        tiles.push(i); sx += x; sy += y;
-        if (x + 1 < size && !seen[i + 1] && grid[i + 1] === g) { seen[i + 1] = 1; stack.push(i + 1); }
-        if (x > 0 && !seen[i - 1] && grid[i - 1] === g) { seen[i - 1] = 1; stack.push(i - 1); }
-        if (y + 1 < size && !seen[i + size] && grid[i + size] === g) { seen[i + size] = 1; stack.push(i + size); }
-        if (y > 0 && !seen[i - size] && grid[i - size] === g) { seen[i - size] = 1; stack.push(i - size); }
+      seen[s0] = 1;
+      let sp = 0, nt = 0, sx = 0, sy = 0;
+      stack[sp++] = s0;
+      while (sp) {
+        const i = stack[--sp], x = i % size, y = (i - x) / size;
+        tiles[nt++] = i; sx += x; sy += y;
+        if (x + 1 < size && !seen[i + 1] && grid[i + 1] === g) { seen[i + 1] = 1; stack[sp++] = i + 1; }
+        if (x > 0 && !seen[i - 1] && grid[i - 1] === g) { seen[i - 1] = 1; stack[sp++] = i - 1; }
+        if (y + 1 < size && !seen[i + size] && grid[i + size] === g) { seen[i + size] = 1; stack[sp++] = i + size; }
+        if (y > 0 && !seen[i - size] && grid[i - size] === g) { seen[i - size] = 1; stack[sp++] = i - size; }
       }
-      const cx = sx / tiles.length, cy = sy / tiles.length;
+      const cx = sx / nt, cy = sy / nt;
       let best = tiles[0], bd = Infinity;
-      for (const i of tiles) { const d = Math.hypot((i % size) - cx, ((i / size) | 0) - cy); if (d < bd) { bd = d; best = i; } }
-      spots[g].push({ x: best % size, y: (best / size) | 0, size: tiles.length });
+      for (let k = 0; k < nt; k++) { const i = tiles[k], ex = (i % size) - cx, ey = ((i / size) | 0) - cy, d = ex * ex + ey * ey; if (d < bd) { bd = d; best = i; } }
+      spots[g].push({ x: best % size, y: (best / size) | 0, size: nt });
     }
     return spots.map(list => {
       list.sort((a, b) => b.size - a.size);

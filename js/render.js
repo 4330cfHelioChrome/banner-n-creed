@@ -1585,14 +1585,55 @@ function keepFleetsOnWater() {
   }
 }
 
+// Render-only: a new ship is built up at its dock (hull first, then masts and sails) and a ship that leaves service without
+// sinking (retired, laid up, broken up, gone with its nation) is taken down where it was (sails and masts first, then the hull),
+// instead of popping in or out; on the far map the marker fades. Sunk and scuttled
+// ships are left to drawWrecks. Nothing here is stored in `state` (WeakMap and a module list), so saves are not touched.
+const SHIP_FADE = 1500, shipFirst = new WeakMap(), shipGhosts = [];
+let shipPrev = null, shipPrevState = null, shipPrevYear = -1;
+function trackShips(now) {
+  if (shipPrevState !== state) { // a new or loaded world: the ships that are there now were always there
+    shipPrevState = state; shipPrevYear = state.year; shipGhosts.length = 0; shipPrev = new Set(state.ships);
+    for (const sh of state.ships) shipFirst.set(sh, -Infinity);
+    return;
+  }
+  if (state.year === shipPrevYear) return; // ships only come and go in a tick
+  shipPrevYear = state.year;
+  const cur = new Set(state.ships), sunk = new Set(state.wrecks.map(w => w.ship));
+  for (const sh of shipPrev) if (!cur.has(sh) && !sunk.has(sh) && sh.vx !== undefined) shipGhosts.push({ sh, t0: now, col: (state.nations[sh.nation] || {}).color || '#888888' });
+  for (const sh of cur) if (!shipFirst.has(sh)) shipFirst.set(sh, now);
+  if (shipGhosts.length > 80) shipGhosts.splice(0, shipGhosts.length - 80);
+  shipPrev = cur;
+}
+const easeFade = (u) => u <= 0 ? 0 : u >= 1 ? 1 : u * u * (3 - 2 * u);
+
 function drawShips(lod, now) {
   const W = canvas.width, H = canvas.height, s = cam.scale;
+  trackShips(now);
   for (const sh of state.ships) updateShipVisual(sh, now);
   if (lod >= 3) { fluidShips(now); keepFleetsOnWater(); }
   for (const sh of state.ships) {
     const px = (sh.vx - cam.x) * s + W / 2, py = (sh.vy - cam.y) * s + H / 2;
     if (px < -s * 4 || py < -s * 4 || px > W + s * 4 || py > H + s * 4) continue;
-    const col = state.nations[sh.nation].color, trade = sh.kind === 'trade', bt = sh.battle;
+    drawShipNow(sh, state.nations[sh.nation].color, lod, now, px, py, easeFade((now - (shipFirst.get(sh) ?? -Infinity)) / SHIP_FADE), false);
+  }
+  for (let g = shipGhosts.length - 1; g >= 0; g--) { // ships leaving service
+    const G = shipGhosts[g], u = (now - G.t0) / SHIP_FADE;
+    if (u >= 1) { shipGhosts.splice(g, 1); continue; }
+    const px = (G.sh.vx - cam.x) * s + W / 2, py = (G.sh.vy - cam.y) * s + H / 2;
+    if (px < -s * 4 || py < -s * 4 || px > W + s * 4 || py > H + s * 4) continue;
+    drawShipNow(G.sh, G.col, lod, now, px, py, 1 - easeFade(u), true);
+  }
+}
+// One ship with its escorts. a = how far it is there (0..1): below 1 it is fading in (new) or out (ghost: leaving service)
+function drawShipNow(sh, col, lod, now, px, py, a, ghost) {
+  if (a <= 0.02) return;
+  const s = cam.scale, W = canvas.width, H = canvas.height, trade = sh.kind === 'trade', bt = ghost ? null : sh.battle;
+  if (a < 1 && lod < 3) ctx.globalAlpha = a;
+  try { drawShipBody(sh, col, lod, now, px, py, a, ghost, s, W, H, trade, bt); } finally { ctx.globalAlpha = 1; }
+}
+function drawShipBody(sh, col, lod, now, px, py, a, ghost, s, W, H, trade, bt) {
+  {
     if (lod < 3) {
       if (bt) { ctx.fillStyle = (now / 260) % 1 < 0.5 ? '#ff9a2a' : '#fff2b0'; ctx.fillRect(px - 5, py - 5, 11, 11); } // fighting: flashing
       if (trade) { ctx.fillStyle = col; ctx.fillRect(px - 2, py - 2, 4, 4); ctx.fillStyle = '#fff'; ctx.fillRect(px - 1, py - 1, 2, 2); }
@@ -1600,20 +1641,30 @@ function drawShips(lod, now) {
         if (sh.mission || sh.invasion) { ctx.fillStyle = sh.invasion ? '#ff4a4a' : '#fff'; ctx.fillRect(px - 4, py - 4, 9, 9); } // carrying settlers (white) or an army (red)
         ctx.fillStyle = '#000'; ctx.fillRect(px - 2, py - 2, 5, 5); ctx.fillStyle = col; ctx.fillRect(px - 1, py - 1, 3, 3);
       }
-      continue;
+      return;
     }
     const fine = lod === 4, w = s * (sh.river ? 0.75 : trade ? 1.3 : 1.2), id = sh.id || 0;
     const members = [{ x: sh.vx, y: sh.vy, type: sh.type, sc: 1, k: 0 }];
-    sh.mates.forEach((m, k) => members.push({ x: m.px, y: m.py, type: m.type, sc: 0.8, k: k + 1 }));
+    (sh.mates || []).forEach((m, k) => members.push({ x: m.px, y: m.py, type: m.type, sc: 0.8, k: k + 1 }));
     members.sort((a, b) => a.y - b.y);
     let p = 0, dir = 1;
     if (bt) { p = Math.min(1, (state.year - bt.start) / bt.dur); dir = sh === bt.a ? 1 : -1; } // the enemy is on the other side
     const dmg = bt ? (sh === bt.loser ? p : p * 0.4) : 0;
     for (const m of members) {
-      const mx = (m.x - cam.x) * s + W / 2 + s / 2, my = (m.y - cam.y) * s + H / 2 + s * 0.65;
-      shipSprite(m.type, mx, my, w * m.sc, col, fine, now, id + m.k * 3, !bt);
-      if (bt) fightFx(mx, my, w * m.sc, dmg * (m.k ? 0.8 : 1), now, id * 5 + m.k, dir, s);
+      const mx = (m.x - cam.x) * s + W / 2 + s / 2, my = (m.y - cam.y) * s + H / 2 + s * 0.65, mw = w * m.sc;
+      if (a < 1) { // only the part below the build line is there: it climbs from the hull to the flag (new) or comes down (leaving)
+        const top = my + mw * 0.3 - a * mw * 1.5;
+        ctx.save(); ctx.beginPath(); ctx.rect(mx - mw * 1.5, top, mw * 3, mw * 2); ctx.clip();
+        shipSprite(m.type, mx, my, mw, col, fine, now, id + m.k * 3, false);
+        ctx.restore();
+        ctx.fillStyle = '#c9a36a'; // fresh timber / scaffold along the build line
+        ctx.fillRect(mx - mw * 0.4, top, mw * 0.8, Math.max(PX, s * 0.03));
+        continue;
+      }
+      shipSprite(m.type, mx, my, mw, col, fine, now, id + m.k * 3, !bt);
+      if (bt) fightFx(mx, my, mw, dmg * (m.k ? 0.8 : 1), now, id * 5 + m.k, dir, s);
     }
+    if (ghost || a < 1) return;
     const cx = px + s / 2, base = py + s * 0.65;
     if (sh.mission) { ctx.fillStyle = '#ffd9a0'; for (let k = 0; k < 3; k++) ctx.fillRect(cx - w * 0.3 + k * w * 0.25, base - Math.max(2, s * 0.2), Math.max(1.5 * PX, s * 0.12), Math.max(2, s * 0.2)); } // settlers on deck
     if ((sh.troops || 0) >= 60) { ctx.fillStyle = '#cfd4da'; for (let k = 0; k < Math.min(5, Math.ceil(sh.troops / 80)); k++) ctx.fillRect(cx - w * 0.3 + k * w * 0.15, base - Math.max(2, s * 0.22), Math.max(1.5 * PX, s * 0.1), Math.max(2, s * 0.22)); } // soldiers on deck (they drown if the ship sinks)
@@ -1632,13 +1683,13 @@ function drawWrecks(lod, now) {
     members.forEach((m, k) => {
       const mx = (m.x - cam.x) * s + W / 2 + s / 2, my = (m.y - cam.y) * s + H / 2 + s * 0.65;
       if (mx < -s * 4 || my < -s * 4 || mx > W + s * 4 || my > H + s * 4) return;
-      if (lod < 3) { drawBoom(mx, my, Math.min(1, t * 1.6), Math.max(4, s * 1.2), s); return; }
+      if (lod < 3) { drawBoom(mx, my, Math.min(1, t * 1.6), Math.max(4, s * 1.2), s, (sh.id || 0) + k); return; }
       ctx.save();
       ctx.translate(mx, my); ctx.rotate(t * 0.9 * w.dir * (k % 2 ? 0.8 : 1)); ctx.translate(0, t * s * 0.8);
       ctx.globalAlpha = Math.max(0, 1 - t * t * 0.9);
       shipSprite(m.type, 0, 0, s * 1.0 * m.sc, col, lod === 4, now, 7 + k, false);
       ctx.restore(); ctx.globalAlpha = 1;
-      if (t < 0.4) drawBoom(mx + (k - 1) * s * 0.1, my - s * 0.1, t / 0.4, s * 0.6, s);
+      if (t < 0.5) drawBoom(mx + (k - 1) * s * 0.1, my - s * 0.1, t / 0.5, s * 0.6, s, (sh.id || 0) * 7 + k);
       ctx.fillStyle = 'rgba(255,255,255,0.55)'; // bubbles
       for (let b = 0; b < 4; b++) disc(mx + Math.sin(now / 300 + b * 2 + k) * s * 0.3, my + s * 0.1 - ((t * 2 + b * 0.25) % 1) * s * 0.5, s * 0.05);
     });
@@ -1794,16 +1845,57 @@ function drawFades(lod, now) {
 }
 
 // ---------- explosions, fallen soldiers, naval battles ----------
-function drawBoom(x, y, t, r0, s) {
-  const r = r0 * (0.3 + 1.3 * Math.pow(t, 0.6));
-  ctx.globalAlpha = Math.max(0, 1 - t);
-  ctx.strokeStyle = '#ffd27a'; ctx.lineWidth = Math.max(PX, s * 0.06); ctx.beginPath(); ctx.arc(x, y, r * 1.2, 0, 6.2832); ctx.stroke();
-  ctx.fillStyle = '#e8541c'; disc(x, y, r * 0.9);
-  ctx.fillStyle = '#ffa63a'; disc(x, y, r * 0.65);
-  ctx.fillStyle = '#fff2b0'; disc(x, y, r * 0.35 * (1 - t));
-  ctx.fillStyle = '#ffd24a'; for (let k = 0; k < 8; k++) { const a = k * 0.785 + t, d = r * (1 + t * 0.9); ctx.fillRect(x + Math.cos(a) * d, y + Math.sin(a) * d, 2, 2); } // sparks
-  if (t > 0.3) { ctx.fillStyle = 'rgba(70,70,70,0.6)'; disc(x + Math.sin(t * 8) * r * 0.2, y - r * (0.6 + t * 1.2), r * 0.7); } // smoke
-  ctx.globalAlpha = 1;
+// An explosion, t = 0..1 of its life: a white flash, a lumpy fireball that swells and burns down from white through yellow
+// and orange to dark red, a shock ring, burning debris thrown out in arcs that fall back, and smoke puffs that rise, grow and
+// thin out (see-through parts become a dither in the pixel-art layer). seed varies the shape.
+const BOOM_FIRE = ['#fff7d6', '#ffe08a', '#ffb340', '#f07a22', '#c9461a', '#7e2a14'];
+function drawBoom(x, y, t, r0, s, seed = 0) {
+  if (t >= 1) return;
+  const hs = (k) => hash((seed * 131 + k * 977) | 0) >>> 0, small = r0 < 6, q = Math.max(PX, s * 0.05);
+  // smoke first, so the fire is drawn over it
+  if (t > 0.12) {
+    const n = small ? 2 : 7;
+    for (let k = 0; k < n; k++) { // each puff: a body and a lighter top, rising, drifting, growing and thinning out
+      const h = hs(k), u = (t - 0.12 - k * 0.035) / 0.88;
+      if (u <= 0) continue;
+      const sx = x + ((h & 15) - 7.5) / 7.5 * r0 * 0.45 + Math.sin(u * 3 + k) * r0 * 0.12 + u * r0 * 0.25, sy = y - r0 * (0.15 + u * (0.9 + (h >>> 4 & 7) * 0.07));
+      const g = Math.round(70 + u * 60), pr = r0 * (0.16 + u * 0.3 + (h >>> 8 & 3) * 0.03);
+      ctx.globalAlpha = Math.max(0, 0.7 * (1 - u) * Math.min(1, u * 6));
+      ctx.fillStyle = 'rgb(' + g + ',' + (g - 5) + ',' + (g - 10) + ')'; disc(sx, sy, pr);
+      ctx.fillStyle = 'rgb(' + (g + 28) + ',' + (g + 24) + ',' + (g + 18) + ')'; disc(sx - pr * 0.25, sy - pr * 0.3, pr * 0.6);
+    }
+    ctx.globalAlpha = 1;
+  }
+  // shock ring
+  if (t < 0.3 && !small) {
+    ctx.globalAlpha = 1 - t / 0.3; ctx.strokeStyle = '#ffe3a3'; ctx.lineWidth = Math.max(PX, s * 0.04);
+    ctx.beginPath(); ctx.arc(x, y, r0 * (0.5 + t * 4), 0, 6.2832); ctx.stroke(); ctx.globalAlpha = 1;
+  }
+  // fireball: a few overlapping blobs that swell fast, then shrink and cool down
+  if (t < 0.6) {
+    const u = t / 0.6, grow = 1 - Math.pow(1 - Math.min(1, t / 0.18), 3), size = r0 * (0.25 + 0.75 * grow) * (1 - u * u * 0.7);
+    const heat = Math.min(BOOM_FIRE.length - 1, Math.floor(u * 4)); // 0 = white hot ... cooler as it burns down
+    for (let layer = 0; layer < 3; layer++) { // outer fringe, body, hot core: each a cluster of blobs, the hotter ones higher up
+      ctx.fillStyle = BOOM_FIRE[Math.min(BOOM_FIRE.length - 1, heat + 2 - layer)];
+      const lr = size * (1 - layer * 0.3), up = layer * size * 0.12 + u * r0 * 0.3;
+      if (small) { disc(x, y - up, lr); continue; }
+      for (let k = 0; k < 6; k++) {
+        const h = hs(10 + k + layer * 7), a = (h & 255) / 255 * 6.283, d = k ? lr * (0.3 + (h >>> 8 & 7) * 0.04) : 0;
+        disc(x + Math.cos(a) * d, y + Math.sin(a) * d * 0.8 - up, lr * (k ? 0.5 + (h >>> 12 & 3) * 0.06 : 0.8));
+      }
+    }
+  }
+  if (t < 0.08) { ctx.fillStyle = '#ffffff'; disc(x, y, r0 * 0.45 * (1 - t / 0.08)); } // the first flash
+  // debris and embers: thrown out on arcs, they fall back and cool from yellow to dark
+  if (!small) {
+    for (let k = 0; k < 9; k++) {
+      const h = hs(30 + k), a = -0.3 - (h & 255) / 255 * 2.55, v = r0 * (1.1 + (h >>> 8 & 7) * 0.12), u = Math.min(1, t * 1.4);
+      const dx = Math.cos(a) * v * u, dy = Math.sin(a) * v * u + r0 * 1.6 * u * u; // gravity
+      if (u >= 1) continue;
+      ctx.fillStyle = k % 3 === 0 ? '#2a1d14' : u < 0.35 ? '#ffd24a' : u < 0.7 ? '#e8742a' : '#7e2a14';
+      ctx.fillRect(x + dx, y + dy, q, q);
+    }
+  }
 }
 
 function drawNavalBattle(e, x, y, lod, t, now) {
@@ -1838,7 +1930,7 @@ function drawEffects(lod, now) {
     const x = (e.x - cam.x) * s + W / 2, y = (e.y - cam.y) * s + H / 2;
     if (x < -s * 6 || y < -s * 6 || x > W + s * 6 || y > H + s * 6) continue;
     const t = age / life;
-    if (e.kind === 'boom') drawBoom(x, y, t, Math.max(3, s * 0.9), s);
+    if (e.kind === 'boom') drawBoom(x, y, t, Math.max(3, s * 0.9), s, Math.floor(e.seed * 1e6));
     else if (e.kind === 'fallen') {
       if (lod < 3) continue;
       ctx.globalAlpha = t > 0.8 ? (1 - t) * 5 : 1;
