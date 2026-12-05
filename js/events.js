@@ -81,6 +81,7 @@ function freeNation(state, id) {
   state.usedNames.delete(n.name);
   if (state.topId === id) state.topId = null;
   for (const sh of state.ships) if (sh.invasion && sh.invasion.enemy === id) sh.invasion = null;
+  for (const sh of state.ships) if (sh.nation === id) captureShip(state, sh); // war ships go over to whoever holds their port
   state.ships = state.ships.filter(sh => sh.nation !== id && sh.partner !== id);
 }
 
