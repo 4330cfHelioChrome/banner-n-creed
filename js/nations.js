@@ -1,12 +1,20 @@
 const NATION_COUNT = 8;
-const NATION_COLORS = ['#d94f4f', '#4f7fd9', '#e0b43c', '#9b59b6', '#2ecc9a', '#e67e22', '#e84f9c', '#a3c93a'];
+// 32 well separated colours (picked to be far apart in Lab space); no two living nations share one (see pickNationColor)
+const NATION_COLORS = ['#e23636', '#36e236', '#3636e2', '#36c0e2', '#f368c9', '#cfb16e', '#367be2', '#68f3bb', '#d1e236', '#cf6e81', '#ab5e2b', '#d136e2', '#2bab45', '#a8cf6e', '#2b78ab', '#2b38ab', '#a86ecf', '#e2367b', '#2bab9f', '#a0f368', '#68f3f3', '#852bab', '#8468f3', '#f37668', '#ab2b38', '#ab2b85', '#e28c36', '#cf8b6e', '#2bab78', '#68adf3', '#cf6ea8', '#68f392'];
 const FLAG_ALT = ['#f5f0e1', '#1d1d1d', '#f2c94c', '#2d6a4f'];
-const SYL_A = ['Al', 'Bren', 'Cael', 'Dun', 'Esk', 'Val', 'Gar', 'Hol', 'Mor', 'Ther', 'Ast', 'Kor', 'Lun', 'Ber', 'Fen', 'Ys'];
-const SYL_B = ['doria', 'mark', 'heim', 'haven', 'ara', 'toria', 'row', 'lin', 'gard', 'mere', 'land', 'vale', 'wick', 'ond'];
+const SYL_A = ['Al', 'Bren', 'Cael', 'Dun', 'Esk', 'Val', 'Gar', 'Hol', 'Mor', 'Ther', 'Ast', 'Kor', 'Lun', 'Ber', 'Fen', 'Ys', 'Aur', 'Bel', 'Cor', 'Dra', 'Eld', 'Fal', 'Gor', 'Hal', 'Ir', 'Jar', 'Kal', 'Lor', 'Mal', 'Nor', 'Ost', 'Pel', 'Quen', 'Rav', 'Sar', 'Tor', 'Ul', 'Vor', 'Wyn', 'Xan', 'Yor', 'Zar', 'Ath', 'Bor', 'Cym', 'Dor', 'Ev', 'Fro'];
+const SYL_B = ['doria', 'mark', 'heim', 'haven', 'ara', 'toria', 'row', 'lin', 'gard', 'mere', 'land', 'vale', 'wick', 'ond', 'ia', 'moor', 'shire', 'reach', 'stan', 'holm', 'wyn', 'garde', 'thia', 'dell', 'crest', 'fell', 'mont', 'nia', 'sund', 'ven'];
 
 const POP = { [T.DEEP]: 0, [T.SHALLOW]: 0, [T.BEACH]: 8, [T.PLAIN]: 12, [T.FOREST]: 6, [T.DESERT]: 3, [T.MOUNTAIN]: 2, [T.SNOW]: 1 };
 // Chance per tick to claim a neighboring free tile, by terrain
 const GROWTH = { [T.DEEP]: 0, [T.SHALLOW]: 0, [T.BEACH]: 0.08, [T.PLAIN]: 0.10, [T.FOREST]: 0.06, [T.DESERT]: 0.03, [T.MOUNTAIN]: 0.02, [T.SNOW]: 0.02 };
+
+// A colour that no living nation has: nations that were freed give theirs back
+function pickNationColor(rng, nations) {
+  const taken = new Set(nations.filter(n => n && !n.freed).map(n => n.color));
+  const free = NATION_COLORS.filter(c => !taken.has(c));
+  return pickFrom(rng, free.length ? free : NATION_COLORS);
+}
 
 const pickFrom = (rng, a) => a[Math.floor(rng() * a.length)];
 function uniqueName(rng, used, a, b, sep) {
@@ -57,9 +65,10 @@ function createNations(world) {
       if (!s) break;
       if (!nations.every(n => Math.hypot(n.capital.x - s.x, n.capital.y - s.y) >= minDist)) continue;
       const id = nations.length;
-      const flag = { c1: NATION_COLORS[id], c2: pickFrom(rng, FLAG_ALT), p: Math.floor(rng() * 4) };
+      const color = pickNationColor(rng, nations);
+      const flag = { c1: color, c2: pickFrom(rng, FLAG_ALT), p: Math.floor(rng() * 4) };
       const n = {
-        id, name: uniqueName(rng, usedNames, SYL_A, SYL_B, ''), color: NATION_COLORS[id], flag,
+        id, name: uniqueName(rng, usedNames, SYL_A, SYL_B, ''), color, flag,
         capital: s, gold: 100,
       };
       n.canvas = makeCanvas((c, w, h) => drawFlag(c, w, h, flag), 60, 40);

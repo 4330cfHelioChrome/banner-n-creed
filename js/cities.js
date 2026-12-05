@@ -236,8 +236,8 @@ function findBerths(world, dock) {
   return out.sort((a, b) => a.d - b.d).slice(0, 10);
 }
 
-const CITY_A = ['Oak', 'Stone', 'Wolf', 'River', 'High', 'North', 'Gold', 'Iron', 'Port', 'Fair', 'Green', 'Red', 'Swan', 'Mill', 'Ash', 'Bright', 'Raven', 'Lake', 'Crown', 'Silver', 'Elm', 'Hawk', 'Storm', 'Amber'];
-const CITY_B = ['ford', 'ton', 'burg', 'haven', 'wick', 'gate', 'field', 'mouth', 'bridge', 'minster', 'stead', 'keep', 'wall', 'bury'];
+const CITY_A = ['Oak', 'Stone', 'Wolf', 'River', 'High', 'North', 'Gold', 'Iron', 'Port', 'Fair', 'Green', 'Red', 'Swan', 'Mill', 'Ash', 'Bright', 'Raven', 'Lake', 'Crown', 'Silver', 'Elm', 'Hawk', 'Storm', 'Amber', 'Birch', 'Black', 'White', 'Blue', 'Brook', 'Cliff', 'Cold', 'Dawn', 'Deer', 'Dusk', 'East', 'West', 'South', 'Fox', 'Frost', 'Glen', 'Grey', 'Hart', 'Hill', 'Holly', 'King', 'Queen', 'Lark', 'Linden', 'Marsh', 'Moon', 'Sun', 'Moss', 'Pine', 'Rose', 'Salt', 'Sand', 'Shadow', 'Thorn', 'Willow', 'Winter', 'Summer', 'Wheat', 'Hollow', 'Eagle', 'Bear', 'Cedar', 'Copper', 'Dragon', 'Falcon'];
+const CITY_B = ['ford', 'ton', 'burg', 'haven', 'wick', 'gate', 'field', 'mouth', 'bridge', 'minster', 'stead', 'keep', 'wall', 'bury', 'dale', 'hold', 'port', 'worth', 'wood', 'ley', 'cross', 'fall', 'ham', 'mere', 'shore', 'rock', 'town', 'cester', 'by', 'thorpe'];
 function cityName(state) {
   state.cityNames = state.cityNames || new Set();
   for (let t = 0; t < 60; t++) {
