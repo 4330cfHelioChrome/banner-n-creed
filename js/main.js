@@ -17,10 +17,14 @@ const minScale = () => Math.min(canvas.width, canvas.height) / MAP_SIZE;
 
 function resize() {
   canvas.width = stage.clientWidth;
-  // fill the visible window below the controls so the bottom of the map frame is never cut off
-  const top = stage.getBoundingClientRect().top + window.scrollY;
-  canvas.height = Math.max(360, Math.min(1000, window.innerHeight - top - 20));
-  canvas.style.height = canvas.height + 'px';
+  if (window.matchMedia('(min-width: 801px)').matches) { // desktop: the stage fills the window (see css/style.css)
+    canvas.style.height = '100%';
+    canvas.height = Math.max(360, stage.clientHeight);
+  } else { // phones: fill the visible window below the controls so the bottom of the map frame is never cut off
+    const top = stage.getBoundingClientRect().top + window.scrollY;
+    canvas.height = Math.max(360, Math.min(1000, window.innerHeight - top - 20));
+    canvas.style.height = canvas.height + 'px';
+  }
   cam.scale = clamp(cam.scale, minScale(), MAX_SCALE);
 }
 
@@ -246,6 +250,7 @@ canvas.addEventListener('wheel', e => {
 }, { passive: false });
 window.addEventListener('error', e => { console.log('ERROR: ' + e.message); if (state) logEvent(state, 'ERROR: ' + e.message); });
 window.addEventListener('resize', () => { resize(); draw(); });
+if (window.ResizeObserver) new ResizeObserver(() => { if (state && (canvas.width !== stage.clientWidth || (window.matchMedia('(min-width: 801px)').matches && canvas.height !== stage.clientHeight))) { resize(); requestDraw(); } }).observe(stage); // the stage also changes size when the side panels reflow
 
 document.getElementById('generate').addEventListener('click', () => newWorld(document.getElementById('seed').value));
 document.getElementById('random').addEventListener('click', () => newWorld(''));
