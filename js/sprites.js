@@ -230,3 +230,78 @@ function flagPixels(cv, w, h) {
   }
   return m[k];
 }
+
+// Caravans: an ox pulling a cart, seen from the side (`car_<cargo>_s`, faces east; mirrored for west), from the front
+// (`_f`, walking south toward the viewer) and from the back (`_b`, walking north). The load on the cart shows what the
+// caravan carries (`CARAVAN_CARGO`, from the trade good: render.js `caravanCargo`).
+const CARAVAN_CARGO = ['cover', 'fish', 'timber', 'grain', 'cattle', 'iron', 'gold', 'spice'];
+(() => {
+  const load = (kind, w, end) => { // 5 rows of cargo, w wide; end = seen end-on (front or back)
+    const rows = [];
+    for (let r = 0; r < 5; r++) {
+      let row = '';
+      for (let c = 0; c < w; c++) {
+        let ch = '.';
+        if (kind === 'cover' || kind === 'spice') {
+          const a = kind === 'cover' ? 'X' : 'U', b = kind === 'cover' ? 'x' : 'u';
+          if (r === 0) ch = c >= 2 && c < w - 2 ? a : '.';
+          else if (r === 1) ch = c >= 1 && c < w - 1 ? a : '.';
+          else ch = c === w - 1 ? b : (kind === 'spice' && r === 2 ? 'E' : a);
+        } else if (kind === 'fish') {
+          if (r === 1) ch = c % 3 === 0 ? 'M' : '.';
+          else if (r >= 2) ch = c % 3 === 2 ? '.' : r === 3 ? 'k' : 'p';
+        } else if (kind === 'timber') {
+          if (end) ch = r >= 2 ? ((c + r) % 2 ? 'B' : 'L') : '.';
+          else if (r === 1) ch = c >= 1 && c < w - 1 ? 'L' : '.';
+          else if (r >= 2) ch = r % 2 ? (c === w - 1 ? 'B' : 'L') : 'B';
+        } else if (kind === 'grain') {
+          if (r === 1) ch = c % 3 === 1 ? 'q' : '.';
+          else if (r === 2) ch = c % 3 === 2 ? '.' : 'c';
+          else if (r >= 3) ch = r === 4 ? 'H' : 'c';
+        } else if (kind === 'cattle') {
+          if (r === 0) ch = (end ? c === (w >> 1) : c >= w - 2) ? 'I' : '.';
+          else if (r <= 3) ch = c === 0 && !end ? '.' : (c * 7 + r * 3) % 5 === 0 ? 'K' : 'I';
+          else ch = c % 3 === 1 ? 'K' : '.';
+        } else if (kind === 'iron') {
+          if (r === 2) ch = c % 3 === 1 ? 'M' : '.';
+          else if (r === 3) ch = c % 2 ? 'm' : 'M';
+          else if (r === 4) ch = 'm';
+        } else if (kind === 'gold') {
+          if (r === 1) ch = c === (w >> 1) ? 'A' : '.';
+          else if (r === 2) ch = c >= 1 && c < w - 1 ? 'Q' : '.';
+          else if (r === 3) ch = c === (w >> 1) ? 'A' : 'q';
+          else if (r === 4) ch = 'Q';
+        }
+        row += ch;
+      }
+      rows.push(row);
+    }
+    return rows;
+  };
+  const put = (base, rows, r0, c0) => { for (let r = 0; r < rows.length; r++) { const b = base[r0 + r]; let o = ''; for (let c = 0; c < b.length; c++) { const ch = rows[r][c - c0]; o += ch && ch !== '.' && c >= c0 ? ch : b[c]; } base[r0 + r] = o; } };
+  for (const kind of CARAVAN_CARGO) {
+    const side = ['.................', '.................', '.................', '.................', '...............I.', '.LLLLLLLLL..hhhhh', '.BBBBBBBBBkkhhhhK', '.bbkkkbbbb..hhhh.', '...kBk......h..h.', '...kkk......h..h.'];
+    put(side, load(kind, 9, false), 0, 1);
+    const front = ['.........', '.........', '.........', '.........', '.........', '.LLLLLLL.', 'kBBBBBBBk', 'kbbbbbbbk', 'k...k...k', '..I...I..', '..hhhhh..', '..hKhKh..', '...hhh...', '...hph...'];
+    put(front, load(kind, 7, true), 0, 1);
+    const back = ['..I...I..', '..hhhhh..', '..hhhhh..', '...hhh...', '...hkh...', '.........', '.........', '.........', '.........', '.........', '.LLLLLLL.', 'kBBBBBBBk', 'kbbbbbbbk', 'k.......k'];
+    put(back, load(kind, 7, true), 5, 1);
+    SPRITES['car_' + kind + '_s'] = { rows: side, x: 0, y: 0 };
+    SPRITES['car_' + kind + '_f'] = { rows: front, x: 0, y: 0 };
+    SPRITES['car_' + kind + '_b'] = { rows: back, x: 0, y: 0 };
+  }
+  // Bridges: a plank deck between two rails, laid across the river. A bridge looks the same from both ends, so four
+  // pieces cover all eight directions: br_h (east-west), br_v (north-south), br_d ('\', mirrored for '/').
+  const h = [], v = [], d = [];
+  for (let y = 0; y < 8; y++) { let row = ''; for (let x = 0; x < 20; x++) row += y === 0 || y === 7 ? (x % 4 === 1 ? 'b' : '.') : y === 1 || y === 6 ? 'B' : x % 3 === 2 ? 'p' : 'L'; h.push(row); }
+  for (let y = 0; y < 20; y++) { const post = y % 4 === 1 ? 'b' : '.'; v.push(post + 'B' + (y % 3 === 2 ? 'pppp' : 'LLLL') + 'B' + post); }
+  for (let y = 0; y < 20; y++) {
+    let row = '';
+    for (let x = 0; x < 20; x++) {
+      const a = Math.abs(x - y), l = x + y;
+      row += l < 6 || l > 32 ? '.' : a <= 3 ? (l % 4 === 0 ? 'p' : 'L') : a === 4 ? 'B' : a === 5 && l % 6 === 3 ? 'b' : '.';
+    }
+    d.push(row);
+  }
+  SPRITES.br_h = { rows: h, x: 0, y: 0 }; SPRITES.br_v = { rows: v, x: 0, y: 0 }; SPRITES.br_d = { rows: d, x: 0, y: 0 };
+})();
