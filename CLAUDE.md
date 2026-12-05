@@ -162,7 +162,7 @@ armies → landings → effects → city names → nation flags. Time-based anim
 LOD 1-2 do not draw tiles: `drawTerrainCache` paints terrain, tint and borders of the whole map into an offscreen picture
 (2x2 px per tile) once per `state.year` and scales it. `draw()` is cheap there, but the cache must be rebuilt when the owner map changes.
 In `main.js` use `requestDraw()` (one draw per screen frame) for pan/zoom/tick; the side panels refresh about 3 times a second.
-Trees are drawn only from `TREE_ZOOM` (10 px per tile, inside LOD 3); below that a forest is just its ground colour. Trees are stamped from a cached 6x7 sprite (`treeSprite`): do not go back to one `fillRect` per pixel, it made forests lag.
+Trees and grass are drawn before the nation tint layer (`tintLayer()`), so they take the see-through nation colour like the ground. Trees are drawn only from `TREE_ZOOM` (10 px per tile, inside LOD 3); below that a forest is just its ground colour. Trees are stamped from a cached 6x7 sprite (`treeSprite`): do not go back to one `fillRect` per pixel, it made forests lag.
 LOD 3-4 take plain ground, nation tint and borders from the yearly cache (`ensureTerrainCache`, `drawGroundCache`,
 `drawBorderPieces`); the tile loop only draws details. `drawTileFine` reads voxel patterns cached per tile (`fineTile`).
 Streets are drawn from `city.streets` (grid, ring and winding streets, not the growth tree); people walk along them. `pickKind` chooses buildings from the district style and the distance to the middle (townhouse, tavern, bakery, stable, granary, barn, orchard, guildhall, well, chapel, ...); `buildStreets` must run before `pickKind` (done in `addCity` and `mergeCityPair`).
