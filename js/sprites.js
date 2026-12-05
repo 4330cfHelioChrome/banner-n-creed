@@ -24,6 +24,62 @@ const orchardRows = (() => { // 3 x 3 fruit trees on grass
   rows.push('NNNNNNNNNNNNNNNN');
   return rows;
 })();
+// Castle pieces (one tile = 16 x 16). Brick walls are built from row patterns; gates are carved out of a wall.
+const castleArt = (() => {
+  const face = ['ZZZZZZZZZZZZZZZZ', 'SSSSSSSSSSSSSSSS', 'SSSOSSSSSSSOSSSS', 'OOOOOOOOOOOOOOOO', 'SSSSSSSOSSSSSSSO', 'SSSSSSSOSSSSSSSO', 'OOOOOOOOOOOOOOOO', 'SSSOSSSSSSSOSSSS', 'SSSOSSSSSSSOSSSS', 'OOOOOOOOOOOOOOOO', 'ssssssssssssssss'];
+  const set = (rows, r, c, ch) => { rows[r] = rows[r].slice(0, c) + ch + rows[r].slice(c + 1); };
+  const vrow = (k) => (k % 4 === 3 ? 'OOOOOOs' : 'ZZZZSSs');
+  const gate = (shut) => { // a front wall (merlons included) with an arched gateway; drawn 2 px below the tile top
+    const rows = ['.ZZZZ.ZZZZ.ZZZZ.', '.SSSs.SSSs.SSSs.', '.SSSs.SSSs.SSSs.'].concat(face);
+    for (let y = 6; y < 16; y++) {
+      const a = y === 6 ? 6 : y === 7 ? 5 : 4, b = 15 - a;
+      for (let x = a; x <= b; x++) {
+        let ch = 'K';
+        if (shut) ch = (y === 10 || y === 13) ? 'k' : (x === 7 && y >= 8) ? 'b' : 'B';
+        else if (y >= 7 && y <= 9 && (x === 5 || x === 7 || x === 9)) ch = 'm'; // the raised portcullis
+        set(rows, y - 2, x, ch);
+      }
+    }
+    return rows;
+  };
+  const gateV = (shut) => { // a gate in a north-south wall: the road passes through from side to side
+    const rows = [];
+    for (let y = 0; y < 16; y++) rows.push('....' + vrow(y) + '.....');
+    for (const y of [1, 2, 3, 12, 13, 14]) { set(rows, y, 3, y === 3 || y === 14 ? 'S' : 'Z'); set(rows, y, 4, y === 3 || y === 14 ? 's' : 'Z'); }
+    for (let x = 3; x <= 12; x++) {
+      set(rows, 4, x, 'Z');
+      for (let y = 5; y <= 11; y++) set(rows, y, x, 'K');
+      if (!shut) set(rows, 11, x, 'm');
+    }
+    if (shut) for (let y = 6; y <= 10; y++) for (let x = 4; x <= 11; x++) set(rows, y, x, y === 7 || y === 9 ? 'k' : 'B');
+    return rows;
+  };
+  const tower = []; // 16 x 26, drawn 10 px above the tile top (the merlons are separate, some are shot away)
+  tower.push('................', '................', 'ZZZZZZZZZZZZZZZZ', 'ZZZZZZZZZZZZZZZZ', 'ZZZZZZZZZZZZZZZZ', '.ssssssssssssss.');
+  for (let k = 0; k < 19; k++) tower.push(k % 4 === 3 ? '.OOOOOOOOOOOOOs.' : '.ZSSSSSSSSSSsss.');
+  tower.push('.ssssssssssssss.');
+  for (let y = 11; y <= 15; y++) { set(tower, y, 7, 'K'); set(tower, y, 8, 'K'); }
+  const post = ['............', '............', 'ZZZZZZZZZZZZ', 'ZZZZZZZZZZZZ'];
+  for (let k = 0; k < 11; k++) post.push(k % 4 === 2 ? '.OOOOOOOOOs.' : '.SSSSSSSSss.');
+  post.push('.ssssssssss.');
+  const v = []; for (let y = 0; y < 16; y++) v.push(vrow(y));
+  const scaffold = [];
+  for (let y = 0; y < 14; y++) {
+    let r = '.B............B.';
+    if (y === 3 || y === 9) r = '.BLLLLLLLLLLLLB.';
+    const dx = 13 - Math.round(y * 11 / 13);
+    if (dx > 1 && dx < 14 && r[dx] === '.') r = r.slice(0, dx) + 'b' + r.slice(dx + 1);
+    scaffold.push(r);
+  }
+  return {
+    w_h: { rows: face }, w_merlon: { rows: ['ZZZZ', 'SSSs', 'SSSs'] }, w_v: { rows: v }, w_mv: { rows: ['ZZ', 'ZZ', 'Ss'] },
+    w_post: { rows: post }, w_pm: { rows: ['ZZZ', 'SSs'] }, w_tower: { rows: tower }, w_tm: { rows: ['ZZZ', 'SSs', 'SSs'] },
+    w_gate: { rows: gate(false) }, w_gate_shut: { rows: gate(true) }, w_gatev: { rows: gateV(false) }, w_gatev_shut: { rows: gateV(true) },
+    w_crack: { rows: ['k..', '.k.', '.k.', '..k', '.k.', 'k..', '.k.', '.k.', '..k'] },
+    w_rubble: { rows: ['......SS........', '..SS.sSSs..ss...', '.sSSsSSSSs.sSs..', '.ssSSSOSSSSSSSs.', 'sSSSsSSSSsSSSSSs', 'sSSSSSSsSSSSsSSs', 'ssssssssssssssss'] },
+    w_scaffold: { rows: scaffold },
+  };
+})();
 const SPRITES = {
   // ships: 16 art px wide (the longship 20, the barge 14, the fishing boat 8); `deck` = the row drawn at the hull top
   cog: { deck: 11, rows: ['.......bTTT.....', '.......bTT......', '..XXXXXbXXXXX...', '..XXXXXbXXXXx...', '..TTTTTbTTTTt...', '..XXXXXbXXXXx...', '..XXXXXbXXXXx...', '...xxxxbxxxx....', '.......b........', '.......b........', '.LLL...b...LLLL.', '.BBBBBBBBBBBBBB.', '.TTTTTTTTTTTTTT.', '..BBkBBBkBBBkB..', '...bbbbbbbbbb...', '.....bbbbbb.....'] },
@@ -70,10 +126,15 @@ const SPRITES = {
   b_guildhall: { rows: ['.......rr.......', '.....rrRRrr.....', '...rrRRRRRRrr...', '.rrRRRRRRRRRRrr.', 'ssssssssssssssss', '.ZZZZZZZZZZZZZZ.', '.ZIZZIZTTZIZZIZ.', '.ZIZZIZTTZIZZIZ.', '.ZIZZIZttZIZZIZ.', '.ZIZZIZKKZIZZIZ.', '.ZIZZIZKKZIZZIZ.', '.ssssssssssssss.', '...ZZZZZZZZZZ...', '..ZZZZZZZZZZZZ..'] },
   b_well: { rows: ['cccccccccccccccc', 'cccccccccccccccc', 'cccccccrrccccccc', 'ccccccrRRrcccccc', 'cccccrRRRRrccccc', 'ccccrrrrrrrrcccc', 'ccccbccccccbcccc', 'ccccbccccccbcccc', 'ccccbccccccbcccc', 'cccSSSSSSSSSSccc', 'ccSSeeeeeeeeSScc', 'ccSeeeeIeeeeeScc', 'ccSSeeeeeeeeSScc', 'cccSSSSSSSSSSccc', 'cccccccccccccccc', 'cccccccccccccccc'] },
   b_windmill: { rows: ['......rRr.......', '.....rRRRr......', '.....IIIIx......', '.....IIIIx......', '....IIIIIIx.....', '....IIKIIIx.....', '....IIIIIIx.....', '...IIIIIIIIx....', '...IIIIIIIIx....', '...IIIDDIIIx....', '..IIIIDDIIIIx...', '..xxxxxxxxxxx...'] },
+  // camps on the front: a tent in the nation's colour (pegged, with a dark door) and a barracks hut
+  tent: { rows: ['....b....', '...TIt...', '..TTItt..', '.TTTKttt.', 'TTTKKKttt', 'TTTKKKttt', 'b.......b'] },
+  hut: { rows: ['.bbbbbbbbb.', 'bBBBBBBBBBb', 'bbbbbbbbbbb', '.pppKKpppp.', '.pppKKpppp.'] },
   // the middle of a city: the capital's keep (with the nation's flag) or a town hall
   b_keep: { rows: ['.......bTTT.....', '.......bTTt.....', '.......b........', '....Z.ZbZ.Z.....', '....ZZZZZZZ.....', '....SSSSSSs.....', '....SSKSKSs.....', '....SSSSSSs.....', 'Z.Z.SSSSSSsZ.Z.Z', 'ZZZZSSSSSSsZZZZZ', 'SSSSSSKKSSsSSSSs', 'SSSSSSKKSSsSSSSs', 'SSKSSSKKSSsSSKSs', 'SSSSSSKKSSsSSSSs', 'ssssssssssssssss'] },
   b_hall: { rows: ['.......rr.......', '......rRRr......', '.....rRRRRr.....', '....rRRRRRRr....', '...rRRRRRRRRr...', '..rrrrrrrrrrrr..', '...ZZZZZZZZZs...', '...ZVVZZZZVVs...', '...ZZZZTTZZZs...', '...ZZZZDDZZZs...', '...ZZZZDDZZZs...', '...ssssDDssss...'] },
 };
+
+Object.assign(SPRITES, castleArt);
 
 const spriteCache = new Map();
 // The sprite `name` painted with the given colours: { cv, w, h, deck, x, y }. `col` = team colour, `wall`/`roof` for houses.
@@ -101,6 +162,12 @@ function drawSprite(sp, x, y, px, flip) {
   if (artOn) { x = (Math.round(x * artK + artTx) - artTx) / artK; y = (Math.round(y * artK + artTy) - artTy) / artK; }
   if (!flip) { ctx.drawImage(sp.cv, x, y, sp.w * px, sp.h * px); return; }
   ctx.save(); ctx.translate(x + sp.w * px, y); ctx.scale(-1, 1); ctx.drawImage(sp.cv, 0, 0, sp.w * px, sp.h * px); ctx.restore();
+}
+// Stamp only the part of a sprite from column c0 to c1 and row r0 to r1 (exclusive); (x, y) is where the whole sprite's corner would be
+function drawSpritePart(sp, x, y, c0, r0, c1, r1, px) {
+  if (c1 <= c0 || r1 <= r0) return;
+  if (artOn) { x = (Math.round(x * artK + artTx) - artTx) / artK; y = (Math.round(y * artK + artTy) - artTy) / artK; }
+  ctx.drawImage(sp.cv, c0, r0, c1 - c0, r1 - r0, x + c0 * px, y + r0 * px, (c1 - c0) * px, (r1 - r0) * px);
 }
 // A flag picture sampled down to w x h pixels (cached per picture), for flags drawn in the pixel-art layer
 const smallFlags = new WeakMap();
