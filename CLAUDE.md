@@ -144,6 +144,9 @@ with an error in the console (this already happened once with `clamp`). Grep bef
   (`updateStats`) so prices settle around 2–4.
 - Religion was removed on purpose. Betting was removed on purpose. Do not bring them back unasked.
 
+## UI (main.js, css/style.css)
+Clicking a nation in the list selects it and centres the camera on its capital. Keys: Space pause, + / - speed, N new random world, Esc clear selection (ignored while typing in the seed box). The address bar holds `#seed=...` (set in `newWorld`, read at start) so a world can be shared. The event log is built by `logHtml` (dimmed year, red for war-like lines, green for treaties/growth).
+
 ## Rendering (render.js)
 Four levels of detail by zoom (`lodOf(s)`, s = pixels per tile): 1 far (<1.6, 4x4 blocks), 2 mid (<6), 3 near (<16: houses,
 trees, roads, ship fleets, soldiers), 4 close-up (≥16: each tile split into 4x4 voxels, detailed buildings, people,
