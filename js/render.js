@@ -111,6 +111,49 @@ function drawTileFine(x, y, i, px, py, s, base) {
 // Trees in the close-up are 8x9 pixel sprites (sprites.js: tree, pine and their dense-forest colours) stamped with one drawImage
 // each (one fillRect per pixel made forests lag). One sprite pixel = 1/16 tile, the same grid as the pixel-art layer.
 
+// Trees are not placed tile by tile (that made each forest tile a little clump): drawForest scatters them over a jittered
+// grid in world space (art pixels), and the chance of a tree at a spot comes from the tree cover of the four nearest tile
+// centres (bilinear), so woods thin out softly at their edges and spill a few trees onto the open land next to them.
+// A tree only stands on forest or grass that is not built on. Drawn row by row, so lower trees cover the ones behind.
+const TREES_BLEND = true;
+function treeCover(x, y) { // 0..1: how many trees a tile carries (dense forest = 1), less where it burnt
+  if (x < 0 || y < 0 || x >= world.size || y >= world.size || world.tiles[y][x] !== T.FOREST) return 0;
+  const i = y * world.size + x, d = world.dens[i];
+  return (d < 25 ? 0.18 : Math.min(1, (1 + (d >> 6)) / 3.2)) * (1 - burntShare(i)); // a thin wood still has a tree here and there
+}
+function drawForest(x0, x1, y0, y1, s, lod, built) {
+  const size = world.size, q = s / ART, ox = canvas.width / 2 - cam.x * s, oy = canvas.height / 2 - cam.y * s;
+  const bx0 = x0 - 2, by0 = y0 - 2, bw = x1 - x0 + 4, bh = y1 - y0 + 4, cover = new Float32Array(bw * bh);
+  for (let y = 0; y < bh; y++) for (let x = 0; x < bw; x++) cover[y * bw + x] = treeCover(bx0 + x, by0 + y);
+  const cov = (x, y) => (x < bx0 || y < by0 || x >= bx0 + bw || y >= by0 + bh ? 0 : cover[(y - by0) * bw + (x - bx0)]);
+  const step = lod === 4 ? 5 : 7, jit = lod === 4 ? 4 : 6, perTile = (ART / step) * (ART / step);
+  const gx0 = Math.floor(x0 * ART / step) - 1, gx1 = Math.ceil(x1 * ART / step) + 1, gy0 = Math.floor(y0 * ART / step) - 1, gy1 = Math.ceil((y1 + 1) * ART / step) + 1;
+  for (let gy = gy0; gy < gy1; gy++)
+    for (let gx = gx0; gx < gx1; gx++) {
+      const hh = hash(gx * 7919 + gy * 1000003);
+      const ax = gx * step + (hh & 7) % jit, ay = gy * step + ((hh >>> 3) & 7) % jit; // the foot of the tree, in art pixels
+      const tx = Math.floor(ax / ART), ty = Math.floor(ay / ART);
+      if (tx < 0 || ty < 0 || tx >= size || ty >= size) continue;
+      const t = world.tiles[ty][tx];
+      if ((t !== T.FOREST && t !== T.PLAIN) || built.has(ty * size + tx)) continue;
+      const fx = ax / ART - 0.5, fy = ay / ART - 0.5, ix = Math.floor(fx), iy = Math.floor(fy), u = fx - ix, v = fy - iy;
+      let c = (cov(ix, iy) * (1 - u) + cov(ix + 1, iy) * u) * (1 - v) + (cov(ix, iy + 1) * (1 - u) + cov(ix + 1, iy + 1) * u) * v;
+      if (t === T.PLAIN) c *= 0.45; // a few strays on the grass at the edge of a wood
+      if (c <= 0 || ((hh >>> 8) & 1023) / 1024 >= c * 4.2 / perTile) continue;
+      const dense = cov(tx, ty) > 0.8, sx = ox + ax * q, sy = oy + ay * q;
+      if (lod === 4) {
+        const sp = spriteCanvas(dense ? ((hh >>> 20) & 1 ? 'pineD' : 'treeD') : ((hh >>> 20) & 3) === 0 ? 'pine' : 'tree');
+        ctx.drawImage(sp.cv, Math.round(sx - 4 * q), Math.round(sy - 8 * q), Math.round(8 * q), Math.round(9 * q));
+      } else {
+        const ts = Math.max(2, Math.round(s * 0.32)), x = Math.round(sx - ts / 2), y = Math.round(sy - ts * 1.3);
+        ctx.fillStyle = '#0f240f'; ctx.fillRect(x - 1, y - 1, ts + 2, ts + 2);
+        ctx.fillStyle = '#5a3d22'; ctx.fillRect(x + ts * 0.4, y + ts, Math.max(1, ts * 0.2), ts * 0.4);
+        ctx.fillStyle = dense ? '#1b4a1f' : '#2f6b2a'; ctx.fillRect(x, y, ts, ts);
+        ctx.fillStyle = '#3d8a35'; ctx.fillRect(x, y, ts, Math.max(1, ts * 0.3));
+      }
+    }
+}
+
 // Tiles under houses and inside castle walls (and the walls themselves): no trees grow there. Rebuilt once per simulated year.
 let builtSet = null, builtState = null, builtYear = -1, builtCities = -1, builtRoads = -1;
 function builtTiles() {
@@ -133,6 +176,7 @@ function drawDetail(t, px, py, s, i, lod) {
       const hh = hash(i * 5 + k); ctx.fillStyle = '#2a1f18';
       ctx.fillRect(px + ((hh & 15) / 16) * s * 0.8, py + (((hh >> 4) & 15) / 16) * s * 0.8, Math.max(1.5 * PX, s * 0.07), Math.max(2, s * 0.12));
     }
+    if (TREES_BLEND) return; // the trees themselves are drawn by drawForest
     for (let k = 0; k < n; k++) {
       h = (Math.imul(h, 1103515245) + 12345) >>> 0;
       const fx = ((h >>> 8) & 255) / 255, fy = ((h >>> 16) & 255) / 255;
@@ -219,7 +263,8 @@ function drawLandings(lod, now) {
     if (x < -s * 2 || y < -s * 2 || x > W + s * 2 || y > H + s * 2) continue;
     const col = state.nations[L.nation].color;
     if (lod < 3) { ctx.fillStyle = '#000'; ctx.fillRect(x - 2, y - 2, 6, 6); ctx.fillStyle = col; ctx.fillRect(x - 1, y - 1, 4, 4); continue; }
-    ctx.fillStyle = '#d9d2c0'; for (let k = 0; k < 3; k++) tri(x + s * (0.2 + k * 0.28), y + s * (0.3 + (k % 2) * 0.25), s * 0.16, s * 0.2);
+    if (s >= 16 && artOn) for (let k = 0; k < 3; k++) drawSprite(spriteCanvas('tent', col), x + s * (0.2 + k * 0.28) - 4.5 * PX, y + s * (0.5 + (k % 2) * 0.25) - 6 * PX, PX); // pixel tents
+    else { ctx.fillStyle = '#d9d2c0'; for (let k = 0; k < 3; k++) tri(x + s * (0.2 + k * 0.28), y + s * (0.3 + (k % 2) * 0.25), s * 0.16, s * 0.2); }
     ctx.fillStyle = '#4b3320'; ctx.fillRect(x + s * 0.45, y - s * 0.1, Math.max(PX, s * 0.04), s * 0.4); ctx.fillStyle = col; ctx.fillRect(x + s * 0.5, y - s * 0.1, s * 0.25, s * 0.15);
   }
 }
@@ -547,6 +592,7 @@ function draw() {
         if (((t === T.FOREST && s >= SETTINGS.treeZoom) || (lod === 4 && t === T.PLAIN)) && !built.has(y * size + x)) drawDetail(t, (x - cam.x) * s + W / 2, (y - cam.y) * s + H / 2, s, y * size + x, lod); // trees, grass
       }
     }
+    if (s >= SETTINGS.treeZoom) drawForest(x0, x1, y0, y1, s, lod, built);
     tintLayer(); // the nation's see-through colour goes over the ground and the trees alike
     drawBorderPieces(s, bt);
   }
@@ -1007,8 +1053,9 @@ function drawCrack(px, py, s, h) {
 }
 
 function drawRubbleSeg(g, px, py, s, fine, now) {
-  ctx.fillStyle = STONE_DARK; ctx.fillRect(px + s * 0.06, py + s * 0.72, s * 0.88, s * 0.28);
-  for (let k = 0; k < 6; k++) { const h = hash(g.i * 7 + k); ctx.fillStyle = (h & 1) ? STONE : '#58544d'; ctx.fillRect(px + ((h >> 3) & 7) / 8 * s * 0.8 + s * 0.05, py + s * 0.55 + ((h >> 6) & 3) * s * 0.1, s * 0.16, s * 0.14); }
+  if (fine && artOn) drawSprite(spriteCanvas('w_rubble'), px, py + 9 * PX, PX, g.i & 1); // pixel heap of fallen stones
+  else ctx.fillStyle = STONE_DARK, ctx.fillRect(px + s * 0.06, py + s * 0.72, s * 0.88, s * 0.28);
+  if (!(fine && artOn)) for (let k = 0; k < 6; k++) { const h = hash(g.i * 7 + k); ctx.fillStyle = (h & 1) ? STONE : '#58544d'; ctx.fillRect(px + ((h >> 3) & 7) / 8 * s * 0.8 + s * 0.05, py + s * 0.55 + ((h >> 6) & 3) * s * 0.1, s * 0.16, s * 0.14); }
   if (fine && state.year - (g.fell ?? -99) < 3) { // freshly fallen: smoke and flames
     const u = (now / 1100 + (g.i % 7) / 7) % 1;
     ctx.fillStyle = 'rgba(70,70,70,' + (0.5 * (1 - u)) + ')'; disc(px + s * 0.5, py + s * 0.5 - u * s * 0.7, s * (0.15 + u * 0.2));
@@ -1016,7 +1063,28 @@ function drawRubbleSeg(g, px, py, s, fine, now) {
   }
 }
 
+// Pixel castle (close-up, sprites.js w_*): a front wall between columns c0 and c1 of the tile (merlons shot away as hit points drop)
+function pixWallH(px, py, h, hpF, c0, c1) {
+  const q = PX;
+  drawSpritePart(spriteCanvas('w_h'), px, py + 5 * q, c0, 0, c1, 11, q);
+  [1, 6, 11].forEach((mx, k) => { if (hpF > 0.6 || ((h >> k) & 1)) drawSpritePart(spriteCanvas('w_merlon'), px + mx * q, py + 2 * q, Math.max(0, c0 - mx), 0, Math.min(4, c1 - mx), 3, q); });
+  wallHurt(px, py, h, hpF, c0, c1, 5);
+}
+// a side wall (north-south) from row r0 to r1 of the tile
+function pixWallV(px, py, h, hpF, r0, r1) {
+  const q = PX;
+  drawSpritePart(spriteCanvas('w_v'), px + 4 * q, py, 0, r0, 7, r1, q);
+  [1, 6, 11].forEach((my, k) => { if (my >= r0 && my + 3 <= r1 && (hpF > 0.6 || ((h >> k) & 1))) drawSprite(spriteCanvas('w_mv'), px + 3 * q, py + my * q, q); });
+  wallHurt(px, py, h, hpF, 4, 11, Math.max(r0, 3));
+}
+function wallHurt(px, py, h, hpF, c0, c1, top) { // cracks below 60% hit points, a missing chunk below 30%
+  const q = PX;
+  if (hpF < 0.6) { const cx = c0 + 1 + (h & 3) * Math.max(1, Math.floor((c1 - c0 - 4) / 3)); if (cx + 3 <= c1) drawSpritePart(spriteCanvas('w_crack'), px + cx * q, py + top * q, 0, 0, 3, Math.min(9, 16 - top), q); }
+  if (hpF < 0.3) { ctx.fillStyle = '#4a4540'; const a = Math.max(c0, c1 - 6); ctx.fillRect(px + a * q, py + (top + 1) * q, (Math.min(c1, a + 5) - a) * q, 4 * q); }
+}
+
 function drawWallBody(g, px, py, s, fine, h, hpF) {
+  if (fine && artOn) { pixWallH(px, py, h, hpF, 0, 16); return; }
   ctx.fillStyle = STONE; ctx.fillRect(px, py + s * 0.3, s + 0.5, s * 0.7);
   ctx.fillStyle = STONE_LIGHT; ctx.fillRect(px, py + s * 0.3, s + 0.5, s * 0.1);
   for (let k = 0; k < 3; k++) if (hpF > 0.6 || ((h >> k) & 1)) { ctx.fillStyle = STONE_LIGHT; ctx.fillRect(px + s * (0.05 + k * 0.34), py + s * 0.15, s * 0.24, s * 0.17); } // battlements (some are shot away)
@@ -1031,6 +1099,7 @@ function drawWallBody(g, px, py, s, fine, h, hpF) {
 // A wall that runs north-south is seen from the side: a narrow stone band with its top face and battlements along its edge.
 // (An east-west wall is seen from the front: a tall face with battlements on top. The two are separate models.)
 function drawWallV(px, py, s, fine, h, hpF, y0, y1) {
+  if (fine && artOn) { pixWallV(px, py, h, hpF, Math.round(y0 * 16), Math.round(y1 * 16)); return; }
   const x = px + s * 0.28, w = s * 0.44, top = py + s * y0, len = s * (y1 - y0) + 0.5;
   ctx.fillStyle = STONE; ctx.fillRect(x, top, w, len);
   ctx.fillStyle = STONE_LIGHT; ctx.fillRect(x, top, w * 0.55, len);                       // the top face of the wall walk
@@ -1046,6 +1115,16 @@ function drawWallV(px, py, s, fine, h, hpF, y0, y1) {
 // (a front face towards west and/or east, a side wall towards north and/or south), so every corner looks different.
 function drawWallCorner(g, px, py, s, fine, h, hpF) {
   const a = g.arms || {};
+  if (fine && artOn) { // the arms that exist, then the square post with its two corner merlons
+    const q = PX;
+    if (a.l || a.r) pixWallH(px, py, h, hpF, a.l ? 0 : 4, a.r ? 16 : 12);
+    if (a.u || a.d) pixWallV(px, py, h, hpF, a.u ? 0 : 7, a.d ? 16 : 11);
+    drawSprite(spriteCanvas('w_post'), px + 2 * q, py, q);
+    if (hpF > 0.5 || (h & 1)) drawSprite(spriteCanvas('w_pm'), px + 2 * q, py, q);
+    if (hpF > 0.5 || (h & 2)) drawSprite(spriteCanvas('w_pm'), px + 11 * q, py, q);
+    wallHurt(px, py, h, hpF, 3, 13, 4);
+    return;
+  }
   if (a.l || a.r) { // the front faces end at the post (or run out through the tile)
     const x0 = a.l ? 0 : 0.28, x1 = a.r ? 1 : 0.72;
     ctx.save(); ctx.beginPath(); ctx.rect(px + s * x0, py, s * (x1 - x0) + 0.5, s); ctx.clip();
@@ -1073,6 +1152,7 @@ function drawWallPiece(g, px, py, s, fine, h, hpF) {
 }
 
 function drawGateV(g, px, py, s, fine, h, hpF, col, besieged) { // a gate in a north-south wall: the road runs through it from side to side
+  if (fine && artOn) { drawSprite(spriteCanvas(besieged ? 'w_gatev_shut' : 'w_gatev'), px, py, PX); if (hpF < 0.6) wallHurt(px, py, h, hpF, 4, 11, 0); drawBanner(px + s * 0.66, py + s * 0.02, s * 0.3, s * 0.2, col, 1.8); return; }
   drawWallV(px, py, s, fine, h, hpF, 0, 0.3);
   drawWallV(px, py, s, fine, h, hpF, 0.72, 1);
   ctx.fillStyle = '#1d1a17'; ctx.fillRect(px + s * 0.2, py + s * 0.3, s * 0.6, s * 0.42);   // the passage
@@ -1084,12 +1164,17 @@ function drawGateV(g, px, py, s, fine, h, hpF, col, besieged) { // a gate in a n
 
 function drawTowerSeg(g, px, py, s, fine, now, col, besieged, aim) {
   const h = hash(g.i), hpF = g.hp / g.max;
+  if (fine && artOn) { // pixel tower (sprites.js w_tower) with its merlons
+    drawSprite(spriteCanvas('w_tower'), px, py - 10 * PX, PX);
+    [0, 4, 9, 13].forEach((mx, k) => { if (hpF > 0.5 || ((h >> k) & 1)) drawSprite(spriteCanvas('w_tm'), px + mx * PX, py - 10 * PX, PX); });
+  } else {
   ctx.fillStyle = STONE; ctx.fillRect(px + s * 0.08, py - s * 0.35, s * 0.84, s * 1.35);
   ctx.fillStyle = 'rgba(0,0,0,0.13)'; ctx.fillRect(px + s * 0.66, py - s * 0.35, s * 0.26, s * 1.35);
   ctx.fillStyle = STONE_LIGHT; ctx.fillRect(px + s * 0.02, py - s * 0.5, s * 0.96, s * 0.18);
   for (let k = 0; k < 4; k++) if (hpF > 0.5 || ((h >> k) & 1)) ctx.fillRect(px + s * (0.02 + k * 0.25), py - s * 0.66, s * 0.17, s * 0.17); // battlements
   ctx.fillStyle = '#1d1a17'; ctx.fillRect(px + s * 0.44, py + s * 0.05, s * 0.12, s * 0.28); // arrow slit
-  if (fine) { ctx.fillStyle = 'rgba(0,0,0,0.16)'; ctx.fillRect(px + s * 0.08, py + s * 0.4, s * 0.84, Math.max(PX, s * 0.02)); ctx.fillRect(px + s * 0.08, py + s * 0.7, s * 0.84, Math.max(PX, s * 0.02)); }
+  }
+  if (fine && !artOn) { ctx.fillStyle = 'rgba(0,0,0,0.16)'; ctx.fillRect(px + s * 0.08, py + s * 0.4, s * 0.84, Math.max(PX, s * 0.02)); ctx.fillRect(px + s * 0.08, py + s * 0.7, s * 0.84, Math.max(PX, s * 0.02)); }
   drawBanner(px + s * 0.5, py - s * 1.1, s * 0.42, s * 0.28, col, 2.2); // the nation's flag on its pole
   if (hpF < 0.5) drawCrack(px, py - s * 0.2, s * 1.2, h);
   if (hpF < 0.25) { ctx.fillStyle = '#4a4540'; ctx.fillRect(px + s * 0.1, py - s * 0.35, s * 0.5, s * 0.4); }
@@ -1104,6 +1189,12 @@ function drawTowerSeg(g, px, py, s, fine, now, col, besieged, aim) {
 function drawGateSeg(g, px, py, s, fine, now, col, besieged) {
   const h = hash(g.i), hpF = g.hp / g.max;
   if (g.orient === 'v') { drawGateV(g, px, py, s, fine, h, hpF, col, besieged); return; }
+  if (fine && artOn) { // pixel gatehouse: open with the portcullis raised, or shut with barred doors when besieged
+    drawSprite(spriteCanvas(besieged ? 'w_gate_shut' : 'w_gate'), px, py + 2 * PX, PX);
+    if (hpF < 0.6) wallHurt(px, py, h, hpF, 0, 4, 5);
+    drawBanner(px + s * 0.38, py - s * 0.22, s * 0.36, s * 0.24, col, 2);
+    return;
+  }
   drawWallBody(g, px, py, s, fine, h, hpF);
   ctx.fillStyle = '#1d1a17'; ctx.fillRect(px + s * 0.26, py + s * 0.55, s * 0.48, s * 0.45); // the archway
   ctx.beginPath(); ctx.arc(px + s * 0.5, py + s * 0.55, s * 0.24, Math.PI, 0); ctx.fill();
@@ -1115,6 +1206,7 @@ function drawGateSeg(g, px, py, s, fine, now, col, besieged) {
 }
 
 function drawScaffold(px, py, s) {
+  if (artOn && s >= 16) { drawSprite(spriteCanvas('w_scaffold'), px, py + 2 * PX, PX); return; }
   ctx.strokeStyle = '#8a6a3f'; ctx.lineWidth = Math.max(PX, s * 0.05);
   ctx.beginPath(); ctx.moveTo(px + s * 0.1, py + s); ctx.lineTo(px + s * 0.1, py + s * 0.2); ctx.moveTo(px + s * 0.9, py + s); ctx.lineTo(px + s * 0.9, py + s * 0.2);
   ctx.moveTo(px + s * 0.1, py + s * 0.5); ctx.lineTo(px + s * 0.9, py + s * 0.5); ctx.moveTo(px + s * 0.1, py + s * 0.8); ctx.lineTo(px + s * 0.9, py + s * 0.2); ctx.stroke();
@@ -1144,12 +1236,14 @@ function drawCamps(lod, now) {
     }
     const col = nat.color;
     const tent = (cx, by, w, k) => { // a tent
+      if (fine && artOn) { drawSprite(spriteCanvas('tent', col), cx - 4.5 * PX, by - 6 * PX, PX); return; } // pixel tent
       ctx.fillStyle = col; ctx.beginPath(); ctx.moveTo(cx - w / 2, by); ctx.lineTo(cx, by - w * 0.8 * t); ctx.lineTo(cx + w / 2, by); ctx.closePath(); ctx.fill();
       ctx.fillStyle = 'rgba(255,255,255,0.35)'; ctx.beginPath(); ctx.moveTo(cx - w * 0.12, by); ctx.lineTo(cx, by - w * 0.8 * t); ctx.lineTo(cx + w * 0.12, by); ctx.closePath(); ctx.fill();
       ctx.fillStyle = '#1d1a17'; ctx.fillRect(cx - w * 0.07, by - w * 0.28 * t, w * 0.14, w * 0.28 * t);
     };
     tent(px + s * 0.22, py + s * 0.62, s * 0.34, 0); tent(px + s * 0.62, py + s * 0.7, s * 0.3, 1);
-    if (v.big) { // a barracks hut with a roof
+    if (v.big && fine && artOn) drawSprite(spriteCanvas('hut'), px + s * 0.5, py + s * 0.24, PX); // pixel barracks hut
+    else if (v.big) { // a barracks hut with a roof
       const bx = px + s * 0.5, by = py + s * 0.3;
       ctx.fillStyle = '#7a5a3a'; ctx.fillRect(bx, by, s * 0.42 * t, s * 0.22 * t);
       ctx.fillStyle = '#4b3320'; ctx.fillRect(bx - s * 0.03, by - s * 0.07 * t, s * 0.48 * t, s * 0.09 * t);
