@@ -44,7 +44,7 @@ let lastLegend = '', lastUi = 0;
 function updateLegend() {
   const sorted = state.nations.filter(n => n.tiles > 0).sort((a, b) => b.tiles - a.tiles);
   const html = sorted.map(n => {
-    return `<li><img class="flag" src="${n.url}" alt=""> ${n.name} <b>${n.tiles}</b></li>`;
+    return `<li><img class="flag" src="${n.url}" alt=""><span>${n.name}</span><b>${n.tiles}</b></li>`;
   }).join('');
   if (html !== lastLegend) { lastLegend = html; legendEl.innerHTML = html; } // only touch the page when something changed
   document.getElementById('year').textContent = 'Year ' + state.year;
