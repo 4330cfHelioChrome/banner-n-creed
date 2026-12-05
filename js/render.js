@@ -840,11 +840,11 @@ function buildingLife(kind, sp, px, py, h, now) {
 function drawRuin(px, py, s, age, h, now) {
   if (artOn && s >= 16) { const sp = spriteCanvas('b_ruin' + (h & 1), null, WALLS[(h >>> 2) & 3]); drawSprite(sp, px + sp.x * PX, py + sp.y * PX, PX, (h >>> 4) & 1); }
   else {
-    ctx.fillStyle = 'rgba(120,100,70,0.22)'; ctx.fillRect(px + s * 0.08, py + s * 0.45, s * 0.84, s * 0.5);
-    ctx.fillStyle = WALLS[(h >>> 2) & 3]; ctx.fillRect(px + s * 0.18, py + s * 0.4, s * 0.1, s * 0.4); ctx.fillRect(px + s * 0.18, py + s * 0.72, s * 0.3, s * 0.08); // a broken wall
-    ctx.fillStyle = '#8f8a80';
-    for (let k = 0; k < 3; k++) { const hh = hash(h + k); ctx.fillRect(px + s * (0.1 + (hh & 7) * 0.09), py + s * (0.55 + ((hh >> 3) & 3) * 0.1), s * 0.12, s * 0.08); }
-    ctx.fillStyle = '#5a4632'; ctx.fillRect(px + s * 0.55, py + s * 0.5, s * 0.05, s * 0.3); // a leaning beam
+    ctx.fillStyle = 'rgba(74,52,32,0.5)'; ctx.fillRect(px + s * 0.06, py + s * 0.5, s * 0.88, s * 0.45); // burnt, trodden ground
+    ctx.fillStyle = WALLS[(h >>> 2) & 3]; ctx.fillRect(px + s * 0.14, py + s * 0.3, s * 0.14, s * 0.5); ctx.fillRect(px + s * 0.14, py + s * 0.66, s * 0.38, s * 0.14); // a broken wall
+    ctx.fillStyle = '#9b958a';
+    for (let k = 0; k < 4; k++) { const hh = hash(h + k); ctx.fillRect(px + s * (0.08 + (hh & 7) * 0.1), py + s * (0.6 + ((hh >>> 3) & 3) * 0.08), s * 0.14, s * 0.1); } // rubble
+    ctx.fillStyle = '#2e2218'; ctx.fillRect(px + s * 0.6, py + s * 0.35, s * 0.07, s * 0.45); ctx.fillRect(px + s * 0.5, py + s * 0.72, s * 0.32, s * 0.07); // charred beams
   }
   if (age < 6) { // still burning
     for (let k = 0; k < 3; k++) {
@@ -901,7 +901,8 @@ function drawFishingBoats(c, dock, n, maxD, s, fine, now) {
     const i = Math.min(len - 1, Math.floor(f)), u = f - i, wx = route[i][0] + (route[i + 1][0] - route[i][0]) * u, wy = route[i][1] + (route[i + 1][1] - route[i][1]) * u;
     const bx = (wx - cam.x) * s + W / 2 + s / 2, by = (wy - cam.y) * s + H / 2 + s * 0.6 + Math.sin(now / 700 + h) * s * 0.02;
     if (bx < -s * 2 || by < -s * 2 || bx > W + s * 2 || by > H + s * 2) continue;
-    shipSprite('sloop', bx, by, s * 0.55, '#c9b78a', fine, now, h, true);
+    const back = ph >= 0.5, sx = route[i + 1][0] - route[i][0], sy = route[i + 1][1] - route[i][1]; // sailing out, or back home
+    shipSprite('sloop', bx, by, s * 0.55, '#c9b78a', fine, now, h, true, back ? dir8(-sx, -sy) : dir8(sx, sy));
     if (fine) { ctx.strokeStyle = 'rgba(235,235,235,0.55)'; ctx.lineWidth = Math.max(PX, s * 0.015); ctx.beginPath(); ctx.arc(bx - s * 0.3, by + s * 0.12, s * 0.22, 0.3, 2.6); ctx.stroke(); } // the net
   }
 }
@@ -930,7 +931,7 @@ function drawPort(c, s, fine, now) {
   const m = Math.min(c.berths.length, 1 + Math.floor(c.size / 10) + (c.industry === 'Trade' ? 2 : 0));
   for (let k = 0; k < m; k++) {
     const b = c.berths[k], h = hash(c.x * 131 + c.y * 17 + k), type = (h & 1) ? TRADE_TYPES[h % 3] : WAR_TYPES[h % 3];
-    shipSprite(type, (b.x - cam.x) * s + W / 2 + s / 2, (b.y - cam.y) * s + H / 2 + s * 0.6, s * 0.9, '#c9b78a', fine, now, h, false);
+    shipSprite(type, (b.x - cam.x) * s + W / 2 + s / 2, (b.y - cam.y) * s + H / 2 + s * 0.6, s * 0.9, '#c9b78a', fine, now, h, false, (h >>> 3) & 1 ? 0 : 4);
   }
   if (c.industry === 'Fish' && c.berths.length > 3) drawFishingBoats(c, c.dock, 3 + (c.size >= 25 ? 1 : 0), 9, s, fine, now); // fishing boats sail well out to sea
 }
@@ -1379,16 +1380,26 @@ function drawEngines(a, cx0, cy0, fx, fy, s, now, fine) {
 // ---------- ships ----------
 // type: cog / caravel / sloop (merchants), galleon / longship / sloop (war ships)
 const SHIP_SCALE = 0.85; // all ship sprites are drawn at this share of their tile-based size
-function shipSprite(type, cx, y, w, col, fine, now, seed, moving) {
+// Map direction (0 = east, 1 = south-east, 2 = south ... 7 = north-east) of a vector
+const dir8 = (dx, dy) => ((Math.round(Math.atan2(dy, dx) / (Math.PI / 4)) % 8) + 8) % 8;
+// dir = the way the ship sails (dir8); the hand-made sprites have a view for each of the 8 directions (shipView, sprites.js)
+function shipSprite(type, cx, y, w, col, fine, now, seed, moving, dir = 4) {
   w *= SHIP_SCALE;
   const hh = w * (type === 'longship' ? 0.2 : 0.3), hw = type === 'longship' ? w * 1.35 : w;
   y += fine ? Math.sin(now / 400 + seed) * w * 0.02 : 0;
   if (fine && artOn) { // close-up: the hand-made pixel ship (sprites.js), deck row on the hull top
-    const sp = spriteCanvas(type === 'sloop' && w < cam.scale * 0.5 ? 'boat' : SPRITES[type] ? type : 'cog', col);
+    const v = shipView(type === 'sloop' && w < cam.scale * 0.5 ? 'boat' : SPRITES[type] ? type : 'cog', dir), sp = spriteCanvas(v.name, col);
     if (moving) pixWake(cx - sp.w * PX / 2, y + (sp.h - sp.deck - 1) * PX, sp.w, now, seed);
-    drawSprite(sp, cx - sp.w * PX / 2, y - sp.deck * PX, PX);
+    drawSprite(sp, cx - sp.w * PX / 2, y - sp.deck * PX, PX, v.flip);
     return;
   }
+  // the simple drawn ship (mid zoom): mirrored when it sails east, narrower when seen from the bow or the stern
+  const d = ((dir | 0) % 8 + 8) % 8, flip = d === 0 || d === 1 || d === 7, narrow = d === 2 || d === 6 ? 0.6 : d % 2 ? 0.85 : 1;
+  if (!flip && narrow === 1) { shipShape(type, cx, y, w, col, fine, now, seed, moving, hh, hw); return; }
+  ctx.save(); ctx.translate(cx, 0); ctx.scale(flip ? -narrow : narrow, 1); ctx.translate(-cx, 0);
+  try { shipShape(type, cx, y, w, col, fine, now, seed, moving, hh, hw); } finally { ctx.restore(); }
+}
+function shipShape(type, cx, y, w, col, fine, now, seed, moving, hh, hw) {
   if (moving) { // a short pale ripple on both sides of the hull
     const t = (now / 1500 + seed * 0.37) % 1, d = hw * (0.05 + t * 0.12), len = hw * 0.16 * (1 - t * 0.6);
     ctx.fillStyle = t < 0.5 ? '#d6ecf2' : '#a9d0dc';
@@ -1466,6 +1477,20 @@ function updateShipVisual(sh, now) {
   let tx = sh.x, ty = sh.y;
   const bt = sh.battle;
   if (bt) { const side = sh === bt.a ? -1 : 1; tx = bt.cx + side * 0.7; ty = bt.cy + side * 0.1; } // closing in on the enemy
+  // the way the ship faces (render-only sh.vdir, 0-7 as dir8): a smoothed heading of its movement, so a zigzag route over
+  // the tiles does not make it flicker; in a battle it turns its broadside to the enemy; at rest it keeps its last heading
+  const mvx = tx - sh.vx, mvy = ty - sh.vy, mv = Math.hypot(mvx, mvy);
+  if (bt) sh.vdir = sh === bt.a ? 0 : 4;
+  else if (mv > 0.04) {
+    const kh = 1 - Math.exp(-dt / 600);
+    if (sh.hx === undefined) { sh.hx = mvx / mv; sh.hy = mvy / mv; }
+    sh.hx += (mvx / mv - sh.hx) * kh; sh.hy += (mvy / mv - sh.hy) * kh;
+    const ang = Math.atan2(sh.hy, sh.hx), cur = sh.vdir;
+    let off = cur === undefined ? 9 : Math.abs(ang - cur * Math.PI / 4) % (2 * Math.PI);
+    if (off > Math.PI) off = 2 * Math.PI - off;
+    if (off > Math.PI / 8 + 0.12) sh.vdir = dir8(sh.hx, sh.hy); // a little past the half-way angle, so it does not flip back and forth
+  }
+  if (sh.vdir === undefined) sh.vdir = (id % 2) ? 4 : 0;
   const k = 1 - Math.exp(-dt / 350); // ships glide instead of jumping tile to tile, and settle as they slow down to fight
   sh.vx += (tx - sh.vx) * k; sh.vy += (ty - sh.vy) * k;
   for (const m of sh.mates) {
@@ -1655,13 +1680,13 @@ function drawShipBody(sh, col, lod, now, px, py, a, ghost, s, W, H, trade, bt) {
       if (a < 1) { // only the part below the build line is there: it climbs from the hull to the flag (new) or comes down (leaving)
         const top = my + mw * 0.3 - a * mw * 1.5;
         ctx.save(); ctx.beginPath(); ctx.rect(mx - mw * 1.5, top, mw * 3, mw * 2); ctx.clip();
-        shipSprite(m.type, mx, my, mw, col, fine, now, id + m.k * 3, false);
+        shipSprite(m.type, mx, my, mw, col, fine, now, id + m.k * 3, false, sh.vdir);
         ctx.restore();
         ctx.fillStyle = '#c9a36a'; // fresh timber / scaffold along the build line
         ctx.fillRect(mx - mw * 0.4, top, mw * 0.8, Math.max(PX, s * 0.03));
         continue;
       }
-      shipSprite(m.type, mx, my, mw, col, fine, now, id + m.k * 3, !bt);
+      shipSprite(m.type, mx, my, mw, col, fine, now, id + m.k * 3, !bt, sh.vdir); // escorts sail the same way as their leader
       if (bt) fightFx(mx, my, mw, dmg * (m.k ? 0.8 : 1), now, id * 5 + m.k, dir, s);
     }
     if (ghost || a < 1) return;
@@ -1687,7 +1712,7 @@ function drawWrecks(lod, now) {
       ctx.save();
       ctx.translate(mx, my); ctx.rotate(t * 0.9 * w.dir * (k % 2 ? 0.8 : 1)); ctx.translate(0, t * s * 0.8);
       ctx.globalAlpha = Math.max(0, 1 - t * t * 0.9);
-      shipSprite(m.type, 0, 0, s * 1.0 * m.sc, col, lod === 4, now, 7 + k, false);
+      shipSprite(m.type, 0, 0, s * 1.0 * m.sc, col, lod === 4, now, 7 + k, false, sh.vdir);
       ctx.restore(); ctx.globalAlpha = 1;
       if (t < 0.5) drawBoom(mx + (k - 1) * s * 0.1, my - s * 0.1, t / 0.5, s * 0.6, s, (sh.id || 0) * 7 + k);
       ctx.fillStyle = 'rgba(255,255,255,0.55)'; // bubbles
@@ -1806,7 +1831,7 @@ function drawFades(lod, now) {
   state.fades = fades.filter(f => now - f.t0 < f.dur);
   for (const f of state.fades) {
     const t = (now - f.t0) / f.dur, col = state.nations[f.nation] ? state.nations[f.nation].color : '#888';
-    const moving = f.tx !== f.x || f.ty !== f.y;
+    const moving = !f.fell && (f.tx !== f.x || f.ty !== f.y);
     if (lod === 2) {
       const px = (f.x + (f.tx - f.x) * t - cam.x) * s + W / 2, py = (f.y + (f.ty - f.y) * t - cam.y) * s + H / 2, d = Math.max(3, s * 0.5);
       if (px < -s || py < -s || px > W + s || py > H + s) continue;
@@ -1909,7 +1934,7 @@ function drawNavalBattle(e, x, y, lod, t, now) {
       ctx.save();
       ctx.translate(x + gx, y + gy);
       if (flagship) { ctx.rotate(sink * 0.9 * -dir); ctx.translate(0, sink * s * 0.5); ctx.globalAlpha = 1 - sink * 0.8; }
-      shipSprite(type, 0, 0, w, col, fine, now, hh, false);
+      shipSprite(type, 0, 0, w, col, fine, now, hh, false, dir > 0 ? 4 : 0); // broadside to the other fleet (it lies on the other side)
       ctx.restore(); ctx.globalAlpha = 1;
       // cannon flashes and splashes between the fleets
       const ph = (now / 420 + hh / 255) % 1;

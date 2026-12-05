@@ -48,10 +48,17 @@ function stepFires(world, state) {
   }
 }
 
-// A border tile just changed hands: show a blast or some fallen soldiers there, and scorch the trees around it
-function warFlash(world, state, i) {
-  scorch(world, state, i, 2, 170, 0.2);
+// Woods only burn where armies really fight: within BURN_NEAR tiles of a running battle (state.fights)
+const BURN_NEAR = 8;
+function nearBattle(state, x, y) {
+  for (const f of state.fights || []) if (!f.over && Math.abs(f.x - x) < BURN_NEAR && Math.abs(f.y - y) < BURN_NEAR && Math.hypot(f.x - x, f.y - y) < BURN_NEAR) return true;
+  return false;
+}
+// A border tile just changed hands: show a blast or some fallen soldiers there; the trees around it are scorched only when
+// it was won in a battle (battle = true, or a battle is being fought near it), not when a quiet border just moves
+function warFlash(world, state, i, battle) {
   const size = state.size, r = Math.random(), x = (i % size) + 0.5, y = ((i / size) | 0) + 0.5;
+  if (battle || nearBattle(state, x, y)) scorch(world, state, i, 2, 170, 0.2);
   if (r < 0.3) pushEffect(state, x, y, 'boom');
   else if (r < 0.5) pushEffect(state, x, y, 'fallen');
 }
@@ -75,10 +82,13 @@ function stepWarEffects(world, state, edges) {
     // sample points along the front line
     const stride = Math.max(1, Math.floor(list.length / 20)), front = [];
     for (let k = Math.floor(rnd() * stride); k < list.length; k += stride) front.push(list[k]);
-    for (const [ia] of front) if (rnd() < 0.1) scorch(world, state, ia, 1, 90, 0.03); // armies trample and burn the woods
-    // towns are damaged only while a real battle between the two nations' corps is fought near them
+    // towns are damaged and woods trampled and burnt only while a real battle between the two nations' corps is fought near them
     const fights = (state.fights || []).filter(f => !f.over && ((f.a.nation === a && f.b.nation === b) || (f.a.nation === b && f.b.nation === a)));
     if (!fights.length) continue;
+    for (const [ia] of front) {
+      const x = ia % size, y = (ia / size) | 0;
+      if (fights.some(f => Math.hypot(f.x - x, f.y - y) < BURN_NEAR) && rnd() < 0.25) scorch(world, state, ia, 1, 90, 0.05);
+    }
     for (const c of cities) {
       const id = owner[c.y * size + c.x];
       if (id !== a && id !== b) continue;
