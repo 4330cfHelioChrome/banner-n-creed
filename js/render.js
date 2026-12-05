@@ -1296,6 +1296,12 @@ function drawArmies(lod, now) {
     if (a.vx === undefined) { a.vx = a.x; a.vy = a.y; a.vt = now; }
     const k = 1 - Math.exp(-Math.min(250, now - a.vt) / 400); a.vt = now;
     a.vx += (a.x - a.vx) * k; a.vy += (a.y - a.vy) * k;
+    // the way the corps faces (render-only): it turns smoothly and both the far bar and the soldiers use the same direction
+    const l0 = Math.hypot(a.fx, a.fy) || 1, tx = a.fx / l0, ty = a.fy / l0;
+    if (a.vfx === undefined) { a.vfx = tx; a.vfy = ty; }
+    a.vfx += (tx - a.vfx) * k; a.vfy += (ty - a.vfy) * k;
+    const lf = Math.hypot(a.vfx, a.vfy);
+    if (lf < 0.2) { a.vfx = tx; a.vfy = ty; } else { a.vfx /= lf; a.vfy /= lf; }
     if (a.vtr === undefined) a.vtr = a.troops;
     a.vtr += (a.troops - a.vtr) * k; // the soldiers drawn follow the real number smoothly: a fighting line gets shorter as men fall
     const cx0 = (a.vx - cam.x) * s + W / 2, cy0 = (a.vy - cam.y) * s + H / 2;
@@ -1306,7 +1312,7 @@ function drawArmies(lod, now) {
       const d = Math.max(3, Math.min(s * 1.4, s * 0.5 + Math.sqrt(a.vtr) * s * 0.012));
       const wide = a.front && a.mode === 'march' && !a.sortie && a.nx !== undefined ? Math.max(d, a.front * clamp(a.vtr / Math.max(a.vtr, a.peak || a.vtr), 0.15, 1) * s) : d; // in a battle line: stretched along the border
       if (wide > d) {
-        ctx.save(); ctx.translate(cx0, cy0); ctx.rotate(Math.atan2(a.nx, -a.ny));
+        ctx.save(); ctx.translate(cx0, cy0); ctx.rotate(Math.atan2(a.vfx, -a.vfy)); // the bar lies across the way the corps faces, like the rows of soldiers when zoomed in
         if (fighting) { ctx.fillStyle = (now / 200) % 1 < 0.5 ? '#ff9a2a' : '#fff2b0'; ctx.fillRect(-wide / 2 - 3, -d / 2 - 3, wide + 6, d + 6); } // the glow follows the shape of the line
         ctx.fillStyle = '#111'; ctx.fillRect(-wide / 2 - 1, -d / 2 - 1, wide + 2, d + 2);
         ctx.fillStyle = col; ctx.fillRect(-wide / 2, -d / 2, wide, d);
@@ -1319,7 +1325,7 @@ function drawArmies(lod, now) {
       ctx.globalAlpha = 1;
       continue;
     }
-    const len = Math.hypot(a.fx, a.fy) || 1, fx = a.fx / len, fy = a.fy / len, nx = -fy, ny = fx;
+    const fx = a.vfx, fy = a.vfy, nx = -fy, ny = fx;
     const fine = lod === 4, front = a.front && a.mode === 'march' && !a.sortie && a.nx !== undefined ? a.front : 0; // in a battle line the soldiers stand in long, close rows along the border
     const shrink = clamp(a.vtr / Math.max(a.vtr, a.peak || a.vtr), 0.15, 1), fw = front * shrink; // a line that lost men is shorter
     const count = front ? clamp(Math.round((6 + front * 5 + Math.sqrt(a.vtr) * 0.2) * shrink), 3, fine ? 44 : 30) : clamp(Math.round(3 + Math.sqrt(a.vtr) * (fine ? 0.5 : 0.3)), 3, fine ? 28 : 16);
