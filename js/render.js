@@ -1345,6 +1345,23 @@ function pixSeg(ax, ay, bx, by, wd, s) {
 }
 
 // Cities occupy a terrain-shaped footprint with roads and different kinds of buildings
+// How much of street piece e (index into c.streets) is laid, 0..1 (layLanes in cities.js)
+const laneLaid = (c, e) => (c.laneLaid && c.laneLaid.length === c.streets.length / 3 ? c.laneLaid[e / 3] : 1);
+// How far a battle line can stretch to each side of (x, y) along (nx, ny), up to `half` tiles, before its soldiers would stand
+// in the sea, in a river without a bridge or on a castle wall: [to the left, to the right]. The line is drawn only over that ground.
+function lineRoom(x, y, nx, ny, half) {
+  const size = world.size, ix0 = Math.floor(x), iy0 = Math.floor(y), i0 = iy0 * size + ix0, onRiver = !!world.river[i0], out = [half, half];
+  for (let side = 0; side < 2; side++) {
+    const sg = side ? 1 : -1;
+    for (let d = 0.25; d <= half + 1e-6; d += 0.25) {
+      const X = Math.floor(x + nx * d * sg), Y = Math.floor(y + ny * d * sg);
+      if (X === ix0 && Y === iy0) continue;
+      const i = Y * size + X;
+      if (X < 0 || Y < 0 || X >= size || Y >= size || isWater(world, X, Y) || (state.wallBlock && state.wallBlock.has(i)) || (world.river[i] && !onRiver && !(state.bridgeTiles && state.bridgeTiles.has(i)))) { out[side] = Math.max(0, d - 0.25); break; }
+    }
+  }
+  return out;
+}
 function drawCities(lod, now, pass) { // pass: 'ground' (built-up ground and streets), 'objects' (the rest) or 'all'
   const W = canvas.width, H = canvas.height, s = cam.scale, size = world.size;
   const tileX = (i) => ((i % size) - cam.x) * s + W / 2, tileY = (i) => (((i / size) | 0) - cam.y) * s + H / 2;
@@ -1379,19 +1396,23 @@ function drawCities(lod, now, pass) { // pass: 'ground' (built-up ground and str
     if (pass !== 'objects' && fine) { // close-up: streets laid out pixel by pixel on the art grid, with a darker kerb
       for (let pass2 = 0; pass2 < 2; pass2++)
         for (let e = 0; e < sts.length; e += 3) {
-          if (sts[e + 1] >= c.size) continue;
+          const lp = laneLaid(c, e);
+          if (sts[e + 1] >= c.size || lp <= 0) continue;
           const ta = c.footprint[sts[e]], tb = c.footprint[sts[e + 1]], paved = sts[e + 2] === 1, wd = paved ? 4 : 3;
           ctx.fillStyle = pass2 ? (paved ? '#a8a39a' : '#b79f6e') : (paved ? '#7f7b73' : '#8f7a52');
-          pixSeg((ta % size) * ART + 8, ((ta / size) | 0) * ART + 8, (tb % size) * ART + 8, ((tb / size) | 0) * ART + 8, wd + (pass2 ? 0 : 2), s);
+          const ax = (ta % size) * ART + 8, ay = ((ta / size) | 0) * ART + 8, bx = (tb % size) * ART + 8, by = ((tb / size) | 0) * ART + 8; // a lane being dug reaches only part way
+          pixSeg(ax, ay, Math.round(ax + (bx - ax) * lp), Math.round(ay + (by - ay) * lp), wd + (pass2 ? 0 : 2), s);
         }
       if (pass === 'ground') continue;
     } else if (pass !== 'objects') {
       ctx.lineCap = 'round'; ctx.lineJoin = 'round';
       for (let e = 0; e < sts.length; e += 3) {
-        if (sts[e + 1] >= c.size) continue;
+        const lp = laneLaid(c, e);
+        if (sts[e + 1] >= c.size || lp <= 0) continue;
         const ta = c.footprint[sts[e]], tb = c.footprint[sts[e + 1]], paved = sts[e + 2] === 1;
         ctx.strokeStyle = paved ? '#a8a39a' : '#b79f6e'; ctx.lineWidth = Math.max(PX, s * (paved ? 0.2 : 0.13));
-        ctx.beginPath(); ctx.moveTo(tileX(ta) + s / 2, tileY(ta) + s / 2); ctx.lineTo(tileX(tb) + s / 2, tileY(tb) + s / 2); ctx.stroke();
+        const ax = tileX(ta) + s / 2, ay = tileY(ta) + s / 2;
+        ctx.beginPath(); ctx.moveTo(ax, ay); ctx.lineTo(ax + (tileX(tb) + s / 2 - ax) * lp, ay + (tileY(tb) + s / 2 - ay) * lp); ctx.stroke();
       }
       if (pass === 'ground') continue;
     }
@@ -1416,7 +1437,7 @@ function drawCities(lod, now, pass) { // pass: 'ground' (built-up ground and str
     const agents = Math.min(c.size - 1, fine ? 18 : 10);
     for (let a = 0; a < agents; a++) {
       const hh = hash(c.x * 977 + c.y * 31 + a), ne = sts.length / 3, e = (hh % Math.max(1, ne)) * 3;
-      if (!ne || sts[e + 1] >= c.size || c.ruins.has(c.footprint[sts[e + 1]])) continue; // people walk along the streets
+      if (!ne || sts[e + 1] >= c.size || c.ruins.has(c.footprint[sts[e + 1]]) || laneLaid(c, e) < 1) continue; // people walk along the (finished) streets
       const p = c.footprint[sts[e]], t = c.footprint[sts[e + 1]], sp = 6000 + ((hh >>> 4) % 5000);
       let u = ((now / sp) + ((hh >> 9) & 255) / 255) % 1; u = u < 0.5 ? u * 2 : 2 - u * 2;
       const x0 = tileX(p) + s / 2, y0 = tileY(p) + s / 2, ax = x0 + (tileX(t) + s / 2 - x0) * u, ay = y0 + (tileY(t) + s / 2 - y0) * u;
@@ -2168,9 +2189,13 @@ function drawArmies(lod, now) {
     if (stranded) ctx.globalAlpha = 0.55 + 0.25 * Math.sin(now / 400 + a.id); // starving: pale and flickering
     if (lod === 2) {
       const d = Math.max(3, Math.min(s * 1.4, s * 0.5 + Math.sqrt(a.vtr) * s * 0.012));
-      const wide = a.front && a.mode === 'march' && !a.sortie && a.nx !== undefined ? Math.max(d, a.front * clamp(a.vtr / Math.max(a.vtr, a.peak || a.vtr), 0.15, 1) * s) : d; // in a battle line: stretched along the border
+      let wide = d, sh = 0;
+      if (a.front && a.mode === 'march' && !a.sortie && a.nx !== undefined) { // in a battle line: stretched along the border, but only over land
+        const half = a.front * clamp(a.vtr / Math.max(a.vtr, a.peak || a.vtr), 0.15, 1) / 2, rm = lineRoom(a.vx, a.vy, -a.vfy, a.vfx, half);
+        wide = Math.max(d, (rm[0] + rm[1]) * s); sh = (rm[1] - rm[0]) / 2 * s;
+      }
       if (wide > d) {
-        ctx.save(); ctx.translate(cx0, cy0); ctx.rotate(Math.atan2(a.vfx, -a.vfy)); // the bar lies across the way the corps faces, like the rows of soldiers when zoomed in
+        ctx.save(); ctx.translate(cx0, cy0); ctx.rotate(Math.atan2(a.vfx, -a.vfy)); ctx.translate(sh, 0); // the bar lies across the way the corps faces, like the rows of soldiers when zoomed in
         if (fighting) { ctx.fillStyle = (now / 200) % 1 < 0.5 ? '#ff9a2a' : '#fff2b0'; ctx.fillRect(-wide / 2 - 3, -d / 2 - 3, wide + 6, d + 6); } // the glow follows the shape of the line
         ctx.fillStyle = '#111'; ctx.fillRect(-wide / 2 - 1, -d / 2 - 1, wide + 2, d + 2);
         ctx.fillStyle = col; ctx.fillRect(-wide / 2, -d / 2, wide, d);
@@ -2184,8 +2209,16 @@ function drawArmies(lod, now) {
       continue;
     }
     const fx = a.vfx, fy = a.vfy, nx = -fy, ny = fx;
-    const fine = lod === 4, front = a.front && a.mode === 'march' && !a.sortie && a.nx !== undefined ? a.front : 0; // in a battle line the soldiers stand in long, close rows along the border
-    const shrink = clamp(a.vtr / Math.max(a.vtr, a.peak || a.vtr), 0.15, 1), fw = front * shrink; // a line that lost men is shorter
+    const fine = lod === 4;
+    let front = a.front && a.mode === 'march' && !a.sortie && a.nx !== undefined ? a.front : 0; // in a battle line the soldiers stand in long, close rows along the border
+    const shrink = clamp(a.vtr / Math.max(a.vtr, a.peak || a.vtr), 0.15, 1);
+    let fw = front * shrink, shift = 0; // a line that lost men is shorter
+    if (front) { // the line keeps to the land: no soldiers in the sea, in an unbridged river or on a castle wall
+      const rm = lineRoom(a.vx, a.vy, nx, ny, fw / 2);
+      fw = rm[0] + rm[1]; shift = (rm[1] - rm[0]) / 2;
+      if (fw < 0.5) { front = 0; fw = 0; shift = 0; } // no room for a line here: the corps stands bunched up
+      else front = fw / shrink;
+    }
     const pix = fine && artOn, gapL = pix ? pixGap(nx, ny) : 0.2, gapD = pix ? pixGap(fx, fy) : 0.2; // pixel soldiers stand apart, one pixel figure each
     let count = front ? clamp(Math.round((6 + front * 5 + Math.sqrt(a.vtr) * 0.2) * shrink), 3, fine ? 44 : 30) : clamp(Math.round(3 + Math.sqrt(a.vtr) * (fine ? 0.5 : 0.3)), 3, fine ? 28 : 16);
     if (pix) count = Math.min(count, front ? Math.max(3, (Math.floor(fw / gapL) + 1) * 2) : 16);
@@ -2193,7 +2226,7 @@ function drawArmies(lod, now) {
     const h0 = hash(a.id * 977 + a.nation);
     for (let k2 = 0; k2 < count; k2++) {
       const hh = hash(h0 + k2), row = Math.floor(k2 / cols), col2 = k2 % cols, inRow = Math.min(cols, count - row * cols);
-      const lat = (col2 - (inRow - 1) / 2) * (front ? (pix ? Math.max(gapL, Math.min(gapL * 1.3, fw / Math.max(1, cols - 1))) : clamp(fw / Math.max(1, cols - 1), 0.16, 0.3)) : gapL) + ((hh & 7) - 3.5) * (pix ? 0.004 : 0.01), depth = -row * gapD + ((hh >> 3 & 7) - 3.5) * (pix ? 0.004 : 0.01);
+      const lat = shift + (col2 - (inRow - 1) / 2) * (front ? (pix ? Math.max(gapL, Math.min(gapL * 1.3, fw / Math.max(1, cols - 1))) : clamp(fw / Math.max(1, cols - 1), 0.16, 0.3)) : gapL) + ((hh & 7) - 3.5) * (pix ? 0.004 : 0.01), depth = -row * gapD + ((hh >> 3 & 7) - 3.5) * (pix ? 0.004 : 0.01);
       const lunge = fighting ? Math.max(0, Math.sin(now / 170 + hh)) * 0.12 : 0, bob = fighting ? 0 : Math.abs(Math.sin(now / 220 + hh)) * 0.025;
       const x = cx0 + (nx * lat + fx * (depth + lunge + (fighting ? 0.25 : 0))) * s, y = cy0 + (ny * lat + fy * (depth + lunge + (fighting ? 0.25 : 0)) - bob) * s;
       drawSoldier(x, y, s, col, fx, fy, fine, k2 === 0, now, hh);
