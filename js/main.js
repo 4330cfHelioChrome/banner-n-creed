@@ -3,7 +3,7 @@ const TICK_MS = 100; // 1 tick = 1 year
 const MAX_SCALE = 200; // zoom range reaches the close-up level (LOD 4)
 
 const canvas = document.getElementById('map');
-const ctx = canvas.getContext('2d');
+let ctx = canvas.getContext('2d'); // render.js points this at the pixel-art layer while it draws the objects
 const stage = document.getElementById('stage');
 const infoEl = document.getElementById('info');
 const legendEl = document.getElementById('legend');
