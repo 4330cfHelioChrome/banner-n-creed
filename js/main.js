@@ -157,17 +157,22 @@ function tick(steps = 1) {
   if (now - lastUi > 300) { lastUi = now; updateLegend(); updateInfo(); updateLog(); }
 }
 
+// Height range of the mountain tiles, for shading
+function computeMountainRange() {
+  mtnLo = 1; mtnHi = 0;
+  for (let y = 0; y < MAP_SIZE; y++) for (let x = 0; x < MAP_SIZE; x++)
+    if (world.tiles[y][x] === T.MOUNTAIN) { const h = world.height[y * MAP_SIZE + x]; mtnLo = Math.min(mtnLo, h); mtnHi = Math.max(mtnHi, h); }
+  if (mtnHi - mtnLo < 0.05) { mtnLo = 0.7; mtnHi = 1; }
+}
+
 function newWorld(seedText) {
   const text = (seedText || '').trim() || String(Math.floor(Math.random() * 1000000));
-  document.getElementById('seed').value = text;
+  document.getElementById('seed').value = text; currentSeedText = text;
   history.replaceState(null, '', '#seed=' + encodeURIComponent(text)); // the address now names this world, so it can be shared
   world = generateMap(MAP_SIZE, seedFrom(text));
   state = createNations(world);
   updateFlagSpots(state);
-  mtnLo = 1; mtnHi = 0; // height range of mountain tiles, for shading
-  for (let y = 0; y < MAP_SIZE; y++) for (let x = 0; x < MAP_SIZE; x++)
-    if (world.tiles[y][x] === T.MOUNTAIN) { const h = world.height[y * MAP_SIZE + x]; mtnLo = Math.min(mtnLo, h); mtnHi = Math.max(mtnHi, h); }
-  if (mtnHi - mtnLo < 0.05) { mtnLo = 0.7; mtnHi = 1; }
+  computeMountainRange();
   selected = -1; lastLine = null;
   logEvent(state, `World created (seed ${text}) with ${state.nations.length} nations: ` + state.nations.map(n => n.name).join(', '));
   cam.x = cam.y = MAP_SIZE / 2; cam.scale = minScale();
@@ -254,6 +259,42 @@ if (window.ResizeObserver) new ResizeObserver(() => { if (state && (canvas.width
 
 document.getElementById('generate').addEventListener('click', () => newWorld(document.getElementById('seed').value));
 document.getElementById('random').addEventListener('click', () => newWorld(''));
+// ---- save / load (js/save.js) ----
+let currentSeedText = '';
+const gzipOk = typeof CompressionStream === 'function' && typeof DecompressionStream === 'function';
+async function saveToFile() {
+  if (!state) return;
+  const text = serializeGame(state, { seedText: currentSeedText, cam: { x: cam.x, y: cam.y, scale: cam.scale }, speed });
+  const blob = gzipOk ? await new Response(new Blob([text]).stream().pipeThrough(new CompressionStream('gzip'))).blob() : new Blob([text], { type: 'application/json' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = `banner-and-creed-year-${state.year}.json${gzipOk ? '.gz' : ''}`;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+}
+async function loadFromFile(file) {
+  try {
+    const head = new Uint8Array(await file.slice(0, 2).arrayBuffer());
+    const text = head[0] === 0x1f && head[1] === 0x8b // gzip
+      ? await new Response(file.stream().pipeThrough(new DecompressionStream('gzip'))).text() : await file.text();
+    const { state: loaded, extra } = deserializeGame(text);
+    currentSeedText = extra.seedText || '';
+    world = generateMap(MAP_SIZE, seedFrom(currentSeedText));
+    state = finishLoadedState(loaded);
+    computeMountainRange();
+    selected = -1; selectedCity = null; lastLine = null; lastLegend = '';
+    document.getElementById('seed').value = currentSeedText;
+    history.replaceState(null, '', '#seed=' + encodeURIComponent(currentSeedText));
+    if (extra.cam) { cam.x = extra.cam.x; cam.y = extra.cam.y; cam.scale = clamp(extra.cam.scale, minScale(), MAX_SCALE); }
+    if (SPEEDS.includes(extra.speed)) { speed = extra.speed; document.getElementById('speed').value = String(speed); }
+    logEvent(state, `Game loaded (year ${state.year})`);
+    draw(); updateLegend(); updateInfo(); updateLog(); restartTimer();
+  } catch (e) { alert('Could not load this file: ' + e.message); }
+}
+document.getElementById('save').addEventListener('click', saveToFile);
+document.getElementById('load').addEventListener('click', () => document.getElementById('loadFile').click());
+document.getElementById('loadFile').addEventListener('change', e => { const f = e.target.files[0]; e.target.value = ''; if (f) loadFromFile(f); });
+
 document.getElementById('speed').addEventListener('change', e => { speed = Number(e.target.value); restartTimer(); });
 function setPaused(p) { paused = p; document.getElementById('pause').textContent = paused ? 'Resume' : 'Pause'; }
 document.getElementById('pause').addEventListener('click', () => setPaused(!paused));
