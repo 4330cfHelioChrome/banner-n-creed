@@ -32,7 +32,7 @@ no direct control. Plain HTML + JavaScript + Canvas. **No build step, no npm, no
 | `js/main.js` | state setup, UI, input (mouse + touch), event loop, info panels |
 | `index.html` | page structure, controls, footer, script tags (no styles) |
 | `css/style.css` | all styles, including the phone layout (`max-width: 800px`) |
-| `images/` (`favicon.svg`, `favicon-32.png`, `apple-touch-icon.png`, `logo-512.png`) | logo |
+| `images/` (`favicon.svg`, `favicon-32.png`, `apple-touch-icon.png`, `logo-512.png`) | logo: a 16x16 pixel-art banner. All of them (and the header logo SVG in `index.html`) are made from one pixel grid by a small Node script (run once; plain rects with `shape-rendering="crispEdges"`, PNGs at whole-number scales: 2x, 11x on a full square for iOS, 32x); keep any new image pixel art at whole-number scales |
 
 Because everything is global, **a duplicate top-level `const`/`function` name in two files breaks the whole game**
 with an error in the console (this already happened once with `clamp`). Grep before adding a name.

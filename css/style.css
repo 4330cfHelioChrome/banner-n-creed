@@ -3,7 +3,7 @@
   body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.5 system-ui, "Segoe UI", Roboto, sans-serif; padding: 12px 16px; }
   .topbar { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; margin-bottom: 12px; padding: 8px 12px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; }
   .brand { display: flex; align-items: center; gap: 10px; font-size: 19px; font-weight: 700; letter-spacing: .5px; color: #e8d9a8; margin-right: 6px; }
-  .brand svg { width: 30px; height: 30px; }
+  .brand svg { width: 32px; height: 32px; image-rendering: pixelated; } /* the 16x16 pixel logo at exactly 2x */
   .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; flex: 1; }
   .row .grow { flex: 1; }
   .chip { background: var(--panel2); border: 1px solid var(--line); border-radius: 999px; padding: 3px 12px; font-size: 13px; color: var(--gold); white-space: nowrap; }
