@@ -158,6 +158,6 @@ Good checks: no two ships on one tile, no ship moves more than one tile per year
 about 10 ms per tick or less.
 
 ## Credits
-Made by 4330chHelioChrome. Source: https://github.com/4330cfHelioChrome/banner-n-creed
+Made by 4330cfHelioChrome. Source: https://github.com/4330cfHelioChrome/banner-n-creed
 
 Licensed under the terms in `LICENSE`.
