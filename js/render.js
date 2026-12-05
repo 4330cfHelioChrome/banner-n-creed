@@ -7,6 +7,7 @@
 //   4 close-up every tile split into 4x4 voxels with ragged edges, detailed buildings and ports, villagers,
 //              pixel-art trees, soldiers fighting, naval battles
 const lodOf = (s) => (s < 1.6 ? 1 : s < 6 ? 2 : s < 16 ? 3 : 4);
+const TREE_ZOOM = 10; // trees are drawn one by one only from this zoom (pixels per tile); below it a forest is its ground colour
 
 const COLORS = {
   [T.DEEP]: '#1f4e79', [T.SHALLOW]: '#3a7ca5', [T.BEACH]: '#e3d5a1', [T.PLAIN]: '#9cc45f',
@@ -396,7 +397,7 @@ function draw() {
     for (let y = y0; y < y1; y++) {
       for (let x = x0; x < x1; x++) {
         const t = world.tiles[y][x];
-        if ((t === T.FOREST || (lod === 4 && t === T.PLAIN)) && !built.has(y * size + x)) drawDetail(t, (x - cam.x) * s + W / 2, (y - cam.y) * s + H / 2, s, y * size + x, lod); // trees, grass
+        if (((t === T.FOREST && s >= TREE_ZOOM) || (lod === 4 && t === T.PLAIN)) && !built.has(y * size + x)) drawDetail(t, (x - cam.x) * s + W / 2, (y - cam.y) * s + H / 2, s, y * size + x, lod); // trees, grass
       }
     }
     drawBorderPieces(s, bt);
