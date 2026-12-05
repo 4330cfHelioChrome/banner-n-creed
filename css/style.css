@@ -19,7 +19,10 @@
   label { font-size: 13px; color: var(--dim); display: flex; align-items: center; gap: 6px; }
   .layout { display: grid; grid-template-columns: minmax(0, 1fr) 310px; gap: 12px; align-items: start; }
   @media (max-width: 800px) { .layout { grid-template-columns: 1fr; } }
-  #stage { border: 1px solid var(--line); border-radius: 8px; overflow: hidden; background: #000; }
+  #stage { border: 1px solid var(--line); border-radius: 8px; overflow: hidden; background: #000; position: relative; }
+  #tip { position: absolute; display: none; pointer-events: none; z-index: 5; background: rgba(15,19,22,.93); border: 1px solid var(--line); border-radius: 6px; padding: 6px 9px; font-size: 12px; line-height: 1.5; color: var(--text); white-space: nowrap; box-shadow: 0 2px 8px rgba(0,0,0,.5); }
+  #tip b { color: #e8d9a8; }
+  #tip .k { color: var(--dim); }
   canvas { display: block; width: 100%; cursor: grab; touch-action: none; }
   canvas:active { cursor: grabbing; }
   aside { max-height: calc(100vh - 24px); overflow: hidden auto; position: sticky; top: 8px; display: flex; flex-direction: column; gap: 10px; padding-right: 2px; }
