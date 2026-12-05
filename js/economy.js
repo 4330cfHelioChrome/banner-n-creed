@@ -119,23 +119,28 @@ function layRoads(state) {
   const { owner, size } = state;
   for (const r of state.routes) {
     if (roadDone(r)) continue;
-    const n = r.path.length, before = Math.floor(r.laid);
-    r.laid = Math.min(n, r.laid + ROAD_PACE);
-    for (let j = before; j < Math.floor(r.laid); j++) {
-      const t = r.path[j % 2 === 0 ? j / 2 : n - 1 - (j - 1) / 2];
-      state.roadTiles.set(t, (state.roadTiles.get(t) || 0) + 1);
-    }
+    r.laid = Math.min(r.path.length, r.laid + ROAD_PACE);
     if (!roadDone(r)) continue;
     const na = owner[r.a.y * size + r.a.x], nb = owner[r.b.y * size + r.b.x];
     if (na >= 0 && nb >= 0 && na !== nb && state.nations[na] && state.nations[nb]) logEvent(state, `A road now links ${r.a.name} (${state.nations[na].name}) and ${r.b.name} (${state.nations[nb].name})`);
   }
 }
 
+// roadTiles (how many roads use each tile) is made again every year from the roads that exist and the tiles laid so far, so a
+// dropped road never leaves invisible road behind (it kept trees away and let armies cross rivers on a bridge nobody sees)
+function rebuildRoadTiles(state) {
+  const m = new Map();
+  for (const r of state.routes) for (let k = 0; k < r.path.length; k++) if (roadTileLaid(r, k)) m.set(r.path[k], (m.get(r.path[k]) || 0) + 1);
+  state.roadTiles = m;
+}
+
 // One caravan at a time walks each active road, carries goods between the two cities and trades them on arrival.
 function stepCaravans(world, state) {
   const { owner, size } = state, rnd = Math.random;
-  state.routes = state.routes.filter(r => state.cities.includes(r.a) && state.cities.includes(r.b));
+  // a road whose city is gone (destroyed, merged) is dropped, and its caravan with it (it would trade with a city that no longer exists)
+  state.routes = state.routes.filter(r => { const ok = state.cities.includes(r.a) && state.cities.includes(r.b); if (!ok && r.caravan) r.caravan.dead = true; return ok; });
   layRoads(state);
+  rebuildRoadTiles(state);
   for (const r of state.routes) {
     const na = owner[r.a.y * size + r.a.x], nb = owner[r.b.y * size + r.b.x];
     r.active = roadDone(r) && na >= 0 && nb >= 0 && (na === nb || (state.trades.has(pairKey(na, nb)) && !state.wars.has(pairKey(na, nb))));
