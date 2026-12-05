@@ -92,6 +92,7 @@ banner-n-creed/
 │   ├── save.js
 │   ├── settings.js
 │   ├── i18n.js
+│   ├── i18n-log.js
 │   ├── render.js
 │   └── main.js
 ├── images/             favicon.svg, favicon-32.png, apple-touch-icon.png, logo-512.png
@@ -124,7 +125,8 @@ banner-n-creed/
 | file | what it holds |
 |---|---|
 | `js/settings.js` | player settings (language, zoom step, tree zoom, nation colour, labels, effects, tooltips, ...) kept in localStorage |
-| `js/i18n.js` | interface texts in 8 languages (buttons, panels, tooltips, settings); the event log stays in English |
+| `js/i18n.js` | interface texts in 8 languages (buttons, panels, tooltips, settings) |
+| `js/i18n-log.js` | the event log in the same languages: each English log line is matched by a pattern and shown in the chosen language |
 | `js/render.js` | all drawing (4 levels of detail), terrain cache, sprites, ship flow, labels |
 | `js/main.js` | setup, input (mouse and touch), tooltips, settings panel, event loop, side panels |
 
