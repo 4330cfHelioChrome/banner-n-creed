@@ -87,7 +87,7 @@ function freeNation(state, id) {
 function newNation(state, rnd, capital, gold) {
   const id = state.freeIds.length ? state.freeIds.pop() : state.nations.length;
   const color = pickNationColor(rnd, state.nations.filter((_, i) => i !== id)); // a colour no living nation has
-  const flag = { c1: color, c2: pickFrom(rnd, FLAG_ALT), p: Math.floor(rnd() * 4) };
+  const flag = makeFlag(rnd, color);
   const n = { id, name: uniqueName(rnd, state.usedNames, SYL_A, SYL_B, ''), color, flag, capital, gold };
   n.canvas = makeCanvas((c, w, h) => drawFlag(c, w, h, flag), 60, 40);
   n.url = n.canvas ? n.canvas.toDataURL() : '';
