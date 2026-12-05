@@ -17,6 +17,7 @@ Plain HTML + JavaScript + Canvas. **No build step, no npm, no libraries.**
 | **Random** | build a world with a random seed |
 | Drag / one finger | pan the map |
 | Mouse wheel / two-finger pinch | zoom (up to 200 pixels per tile) |
+| Hover over a ship or an army | a tooltip: ship type (trade ship, warship, settler ship, invasion ship ...), soldiers, where it comes from, where it goes, the year it was built; for armies the soldiers, home city and goal |
 | Click or tap | select a nation (and the city under the cursor); details show in the side panel |
 | **Pause** / **Resume** | stop or continue time |
 | **Speed** | 0.25x to 8x. One tick is one year |

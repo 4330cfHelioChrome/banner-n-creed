@@ -206,6 +206,66 @@ window.addEventListener('mouseup', e => {
   drag = null;
 });
 
+// ---- hover: what a ship or an army is doing (type, soldiers, where from, where to, when built) ----
+const tipEl = document.getElementById('tip');
+function hideTip() { tipEl.style.display = 'none'; }
+function placeName(tile) { // a city's name, or "near <city>" for any other tile
+  if (tile === undefined || tile === null) return '?';
+  const x = tile % MAP_SIZE, y = (tile / MAP_SIZE) | 0, c = state.cities.find(c => c.x === x && c.y === y);
+  return c ? c.name : 'near ' + nearestCityName(state, x, y);
+}
+function tipRows(title, n, rows) {
+  return `<b>${title}</b> <span class="k">·</span> ${n ? n.name : '?'}` + rows.filter(r => r[1] !== undefined && r[1] !== null && r[1] !== '').map(([k, v]) => `<div><span class="k">${k}:</span> ${v}</div>`).join('');
+}
+function shipTip(sh) {
+  const n = state.nations[sh.nation], trade = sh.kind === 'trade';
+  const type = trade ? (sh.river ? 'River barge' : 'Trade ship') : sh.mission ? 'Settler ship' : sh.invasion ? 'Invasion ship' : sh.transfer ? 'Troop transport' : 'Warship';
+  const from = trade ? sh.from && sh.from.name : sh.city && sh.city.name;
+  let to;
+  if (sh.battle) to = 'in a sea battle';
+  else if (trade) to = sh.to && sh.to.name;
+  else if (sh.mission) to = 'new land ' + placeName(sh.mission.target);
+  else if (sh.invasion) to = placeName(sh.invasion.target) + (state.nations[sh.invasion.enemy] ? ' (' + state.nations[sh.invasion.enemy].name + ')' : '');
+  else if (sh.transfer) to = sh.transfer.city && sh.transfer.city.name;
+  else if (sh.path && sh.path.length) to = placeName(sh.path[sh.path.length - 1]);
+  else to = 'on guard at ' + (from || 'its port');
+  return tipRows(type, n, [['Soldiers', trade ? null : Math.round(sh.troops || 0)], ['From', from], ['To', to], ['Built', sh.born !== undefined ? 'year ' + sh.born : null]]);
+}
+function corpsTip(a) {
+  const n = state.nations[a.nation], enemy = state.nations[a.enemy];
+  let to;
+  if (a.fight) to = 'in battle near ' + nearestCityName(state, a.x, a.y);
+  else if (a.mode === 'transfer') to = a.dest ? a.dest.name : '?';
+  else if (a.mode === 'home') to = 'home (the nearest own city)';
+  else if (a.mode === 'stranded') to = 'cut off, no way home';
+  else if (a.sortie) to = 'sortie against the besiegers';
+  else to = 'front near ' + nearestCityName(state, a.tx, a.ty) + (enemy && a.enemy >= 0 ? ' (vs ' + enemy.name + ')' : '');
+  return tipRows(a.mode === 'transfer' ? 'Army on the move' : 'Army', n, [['Soldiers', Math.round(a.troops)], ['From', a.home && a.home.name], ['To', to]]);
+}
+function hoverAt(e) {
+  const r = canvas.getBoundingClientRect(), mx = e.clientX - r.left, my = e.clientY - r.top, s = cam.scale;
+  const wx = (mx - canvas.width / 2) / s + cam.x, wy = (my - canvas.height / 2) / s + cam.y, near = s >= 6;
+  let best = null, bd = Math.max(0.7, 9 / s), html = '';
+  for (const sh of state.ships) {
+    if (sh.vx === undefined) continue;
+    const pts = [[sh.vx, sh.vy]];
+    if (near) for (const m of sh.mates || []) pts.push([m.px, m.py]);
+    for (const [px, py] of pts) { const d = Math.hypot(px + (near ? 0.5 : 0) - wx, py + (near ? 0.55 : 0) - wy); if (d < bd) { bd = d; best = sh; html = ''; } }
+  }
+  if (s >= 1.6) for (const a of state.corps || []) { // armies show from the middle zoom on
+    const d = Math.hypot((a.vx ?? a.x) - wx, (a.vy ?? a.y) - wy - (near ? 0.1 : 0));
+    if (d < bd) { bd = d; best = a; html = 'corps'; }
+  }
+  if (!best) { hideTip(); return; }
+  tipEl.innerHTML = html === 'corps' ? corpsTip(best) : shipTip(best);
+  tipEl.style.display = 'block';
+  const tw = tipEl.offsetWidth, th = tipEl.offsetHeight; // keep it inside the map
+  tipEl.style.left = Math.min(mx + 14, canvas.width - tw - 4) + 'px';
+  tipEl.style.top = (my + 16 + th > canvas.height ? my - th - 10 : my + 16) + 'px';
+}
+canvas.addEventListener('mousemove', e => { if (drag) hideTip(); else hoverAt(e); });
+canvas.addEventListener('mouseleave', hideTip);
+
 function selectAt(cx, cy) {
   const r = canvas.getBoundingClientRect();
   const tx = Math.floor((cx - r.left - canvas.width / 2) / cam.scale + cam.x);
