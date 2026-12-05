@@ -28,7 +28,6 @@ const orchardRows = (() => { // 3 x 3 fruit trees on grass
 const castleArt = (() => {
   const face = ['ZZZZZZZZZZZZZZZZ', 'SSSSSSSSSSSSSSSS', 'SSSOSSSSSSSOSSSS', 'OOOOOOOOOOOOOOOO', 'SSSSSSSOSSSSSSSO', 'SSSSSSSOSSSSSSSO', 'OOOOOOOOOOOOOOOO', 'SSSOSSSSSSSOSSSS', 'SSSOSSSSSSSOSSSS', 'OOOOOOOOOOOOOOOO', 'ssssssssssssssss'];
   const set = (rows, r, c, ch) => { rows[r] = rows[r].slice(0, c) + ch + rows[r].slice(c + 1); };
-  const vrow = (k) => (k % 4 === 3 ? 'OOOOOOs' : 'ZZZZSSs');
   const gate = (shut) => { // a front wall (merlons included) with an arched gateway; drawn 2 px below the tile top
     const rows = ['.ZZZZ.ZZZZ.ZZZZ.', '.SSSs.SSSs.SSSs.', '.SSSs.SSSs.SSSs.'].concat(face);
     for (let y = 6; y < 16; y++) {
@@ -42,18 +41,6 @@ const castleArt = (() => {
     }
     return rows;
   };
-  const gateV = (shut) => { // a gate in a north-south wall: the road passes through from side to side
-    const rows = [];
-    for (let y = 0; y < 16; y++) rows.push('....' + vrow(y) + '.....');
-    for (const y of [1, 2, 3, 12, 13, 14]) { set(rows, y, 3, y === 3 || y === 14 ? 'S' : 'Z'); set(rows, y, 4, y === 3 || y === 14 ? 's' : 'Z'); }
-    for (let x = 3; x <= 12; x++) {
-      set(rows, 4, x, 'Z');
-      for (let y = 5; y <= 11; y++) set(rows, y, x, 'K');
-      if (!shut) set(rows, 11, x, 'm');
-    }
-    if (shut) for (let y = 6; y <= 10; y++) for (let x = 4; x <= 11; x++) set(rows, y, x, y === 7 || y === 9 ? 'k' : 'B');
-    return rows;
-  };
   const tower = []; // 16 x 26, drawn 10 px above the tile top (the merlons are separate, some are shot away)
   tower.push('................', '................', 'ZZZZZZZZZZZZZZZZ', 'ZZZZZZZZZZZZZZZZ', 'ZZZZZZZZZZZZZZZZ', '.ssssssssssssss.');
   for (let k = 0; k < 19; k++) tower.push(k % 4 === 3 ? '.OOOOOOOOOOOOOs.' : '.ZSSSSSSSSSSsss.');
@@ -62,7 +49,9 @@ const castleArt = (() => {
   const post = ['............', '............', 'ZZZZZZZZZZZZ', 'ZZZZZZZZZZZZ'];
   for (let k = 0; k < 11; k++) post.push(k % 4 === 2 ? '.OOOOOOOOOs.' : '.SSSSSSSSss.');
   post.push('.ssssssssss.');
-  const v = []; for (let y = 0; y < 16; y++) v.push(vrow(y));
+  // A north-south wall seen from above and the south, as it runs away from the viewer: the lit wall walk in the middle between
+  // two parapets with a shaded inner edge (the merlons, w_mv, stand on both parapets in a row like the rungs of a ladder)
+  const v = []; for (let y = 0; y < 16; y++) v.push(y % 4 === 3 ? 'ssOZZZZZOss' : 'SSOZZZZZOSS');
   const scaffold = [];
   for (let y = 0; y < 14; y++) {
     let r = '.B............B.';
@@ -72,9 +61,9 @@ const castleArt = (() => {
     scaffold.push(r);
   }
   return {
-    w_h: { rows: face }, w_merlon: { rows: ['ZZZZ', 'SSSs', 'SSSs'] }, w_v: { rows: v }, w_mv: { rows: ['ZZ', 'ZZ', 'Ss'] },
+    w_h: { rows: face }, w_merlon: { rows: ['ZZZZ', 'SSSs', 'SSSs'] }, w_v: { rows: v }, w_mv: { rows: ['ZZ', 'ZZ', 'ss'] },
     w_post: { rows: post }, w_pm: { rows: ['ZZZ', 'SSs'] }, w_tower: { rows: tower }, w_tm: { rows: ['ZZZ', 'SSs', 'SSs'] },
-    w_gate: { rows: gate(false) }, w_gate_shut: { rows: gate(true) }, w_gatev: { rows: gateV(false) }, w_gatev_shut: { rows: gateV(true) },
+    w_gate: { rows: gate(false) }, w_gate_shut: { rows: gate(true) },
     w_crack: { rows: ['k..', '.k.', '.k.', '..k', '.k.', 'k..', '.k.', '.k.', '..k'] },
     w_rubble: { rows: ['......SS........', '..SS.sSSs..ss...', '.sSSsSSSSs.sSs..', '.ssSSSOSSSSSSSs.', 'sSSSsSSSSsSSSSSs', 'sSSSSSSsSSSSsSSs', 'ssssssssssssssss'] },
     w_scaffold: { rows: scaffold },
@@ -203,6 +192,24 @@ function drawSprite(sp, x, y, px, flip) {
   if (artOn) { x = (Math.round(x * artK + artTx) - artTx) / artK; y = (Math.round(y * artK + artTy) - artTy) / artK; }
   if (!flip) { ctx.drawImage(sp.cv, x, y, sp.w * px, sp.h * px); return; }
   ctx.save(); ctx.translate(x + sp.w * px, y); ctx.scale(-1, 1); ctx.drawImage(sp.cv, 0, 0, sp.w * px, sp.h * px); ctx.restore();
+}
+// A sprite shrunk to f of its size (0 < f < 1) by picking pixels (no blending), cached per size: the mid zoom draws the same
+// hand-made ships as the close-up, only smaller, so both levels look alike
+function spriteScaled(sp, f) {
+  const w = Math.max(3, Math.round(sp.w * f)), h = Math.max(3, Math.round(sp.h * f)), key = w + 'x' + h;
+  if (!sp.scaled) sp.scaled = {};
+  let o = sp.scaled[key];
+  if (!o) {
+    const cv = document.createElement('canvas'); cv.width = w; cv.height = h;
+    const c = cv.getContext('2d', { willReadFrequently: true }), src = sp.cv.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, sp.w, sp.h).data, img = c.createImageData(w, h);
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      const sx = Math.min(sp.w - 1, Math.floor((x + 0.5) * sp.w / w)), sy = Math.min(sp.h - 1, Math.floor((y + 0.5) * sp.h / h)), i = (sy * sp.w + sx) * 4, j = (y * w + x) * 4;
+      img.data[j] = src[i]; img.data[j + 1] = src[i + 1]; img.data[j + 2] = src[i + 2]; img.data[j + 3] = src[i + 3];
+    }
+    c.putImageData(img, 0, 0);
+    o = sp.scaled[key] = { cv, w, h, deck: Math.round(sp.deck * h / sp.h), x: 0, y: 0 };
+  }
+  return o;
 }
 // Stamp only the part of a sprite from column c0 to c1 and row r0 to r1 (exclusive); (x, y) is where the whole sprite's corner would be
 function drawSpritePart(sp, x, y, c0, r0, c1, r1, px) {

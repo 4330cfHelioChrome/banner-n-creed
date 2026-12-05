@@ -198,26 +198,66 @@ function drawDetail(t, px, py, s, i, lod) {
   }
 }
 
-// Roads between cities (with bridges where they cross a river)
+// The drawn line of a road (render-only, cached per route in a WeakMap, never in `state`): the route is a chain of tiles with
+// 8-way steps, which looks like a staircase. Each tile centre is pulled toward its neighbours (3 passes of a 1-2-1 average) and
+// given a small wobble, so the road bends softly; the two ends and the tiles at and next to a bridge stay put, so bridges and
+// city gates still line up. One point per path tile, so caravans can walk the same curve (routePoint).
+const routeCurves = new WeakMap();
+function routeCurve(r) {
+  const c = routeCurves.get(r);
+  if (c && c.n === r.path.length && c.w === world) return c.pts;
+  const size = world.size, p = r.path, n = p.length, raw = p.map(i => [(i % size) + 0.5, ((i / size) | 0) + 0.5]);
+  const pin = p.map((i, k) => k === 0 || k === n - 1 || !!world.river[i] || !!world.river[p[k - 1]] || !!world.river[p[k + 1]]);
+  let pts = raw;
+  for (let it = 0; it < 3; it++) pts = pts.map((q, k) => pin[k] ? raw[k] : [(pts[k - 1][0] + 2 * q[0] + pts[k + 1][0]) / 4, (pts[k - 1][1] + 2 * q[1] + pts[k + 1][1]) / 4]);
+  const h0 = hash(p[0] * 7 + p[n - 1]) >>> 0;
+  pts = pts.map((q, k) => {
+    if (pin[k] || k < 2 || k > n - 3) return q;
+    const dx = pts[k + 1][0] - pts[k - 1][0], dy = pts[k + 1][1] - pts[k - 1][1], l = Math.hypot(dx, dy) || 1, wob = Math.sin(k * 0.55 + (h0 & 255) / 40) * 0.12;
+    return [q[0] - dy / l * wob, q[1] + dx / l * wob];
+  });
+  routeCurves.set(r, { n, w: world, pts });
+  return pts;
+}
+// A point on a road curve at path position u (0 .. path length - 1), a Catmull-Rom spline through the curve points (tile units)
+function routePoint(pts, u) {
+  const n = pts.length - 1, k = Math.max(0, Math.min(n - 1, Math.floor(u))), t = Math.max(0, Math.min(1, u - k));
+  if (n < 1) return pts[0];
+  const p0 = pts[Math.max(0, k - 1)], p1 = pts[k], p2 = pts[k + 1], p3 = pts[Math.min(n, k + 2)], t2 = t * t, t3 = t2 * t;
+  const f = (a, b, c, d) => 0.5 * (2 * b + (c - a) * t + (2 * a - 5 * b + 4 * c - d) * t2 + (3 * b - a - 3 * c + d) * t3);
+  return [f(p0[0], p1[0], p2[0], p3[0]), f(p0[1], p1[1], p2[1], p3[1])];
+}
+
+// Roads between cities (with bridges where they cross a river): soft curves (routeCurve); in the close-up a worn dirt track of
+// pixels (a faint trodden verge, the road, a lighter middle where the wheels and feet go)
 function drawRoutes(lod, now) {
   if (lod < 2 || !state.routes.length) return;
   const W = canvas.width, H = canvas.height, s = cam.scale, size = world.size;
-  if (lod === 4) for (let pass = 0; pass < 2; pass++) { // close-up: pixel roads with a darker edge
-    ctx.fillStyle = pass ? '#b79f6e' : '#8f7a52';
-    for (const r of state.routes) for (let k = 1; k < r.path.length; k++) {
-      const a = r.path[k - 1], b = r.path[k], ax = a % size, ay = (a / size) | 0, bx = b % size, by = (b / size) | 0;
-      const sx = (ax - cam.x) * s + W / 2, sy = (ay - cam.y) * s + H / 2;
-      if (sx < -s * 2 || sy < -s * 2 || sx > W + s * 2 || sy > H + s * 2) continue;
-      pixSeg(ax * ART + 8, ay * ART + 8, bx * ART + 8, by * ART + 8, pass ? 3 : 5, s);
+  const X0 = cam.x - W / 2 / s - 2, X1 = cam.x + W / 2 / s + 2, Y0 = cam.y - H / 2 / s - 2, Y1 = cam.y + H / 2 / s + 2;
+  if (lod === 4) for (const [wd, colr] of [[7, 'rgba(120,98,60,0.28)'], [5, '#8f7a52'], [3, '#b79f6e'], [1, '#c9b386']]) {
+    ctx.fillStyle = colr;
+    for (const r of state.routes) {
+      const pts = routeCurve(r);
+      let last = null;
+      for (let k = 0; k < pts.length - 1; k++) {
+        const q = pts[k];
+        if (q[0] < X0 || q[0] > X1 || q[1] < Y0 || q[1] > Y1) { last = null; continue; }
+        for (let j = 0; j <= 4; j++) {
+          const pt = routePoint(pts, k + j / 4), ax = Math.round(pt[0] * ART), ay = Math.round(pt[1] * ART);
+          if (last && (last[0] !== ax || last[1] !== ay)) pixSeg(last[0], last[1], ax, ay, wd, s);
+          last = [ax, ay];
+        }
+      }
     }
   }
   ctx.lineCap = 'round'; ctx.lineJoin = 'round';
   ctx.strokeStyle = lod === 2 ? 'rgba(176,152,104,0.9)' : '#b79f6e'; ctx.lineWidth = lod === 2 ? 1 : Math.min(8, Math.max(1.5 * PX, s * 0.14));
   if (lod < 4) for (const r of state.routes) {
+    const pts = routeCurve(r), steps = lod === 2 ? 1 : 3;
     ctx.beginPath();
-    for (let k = 0; k < r.path.length; k++) {
-      const i = r.path[k], x = ((i % size) - cam.x) * s + W / 2 + s / 2, y = (((i / size) | 0) - cam.y) * s + H / 2 + s / 2;
-      if (k) ctx.lineTo(x, y); else ctx.moveTo(x, y);
+    for (let k = 0; k < pts.length - 1; k++) for (let j = k ? 1 : 0; j <= steps; j++) {
+      const pt = routePoint(pts, k + j / steps), x = (pt[0] - cam.x) * s + W / 2, y = (pt[1] - cam.y) * s + H / 2;
+      if (k || j) ctx.lineTo(x, y); else ctx.moveTo(x, y);
     }
     ctx.stroke();
   }
@@ -238,7 +278,7 @@ function drawCaravans(lod, now) {
   const W = canvas.width, H = canvas.height, s = cam.scale, size = world.size;
   for (const car of state.caravans) {
     const p = car.route.path, n = p.length - 1, a = p[car.idx], b = p[clamp(car.idx + car.dir, 0, n)], f = car.acc;
-    const tx = (a % size) + ((b % size) - (a % size)) * f, ty = ((a / size) | 0) + (((b / size) | 0) - ((a / size) | 0)) * f;
+    const cp = routePoint(routeCurve(car.route), clamp(car.idx + car.dir * f, 0, n)), tx = cp[0] - 0.5, ty = cp[1] - 0.5; // on the drawn road curve
     const x = (tx - cam.x) * s + W / 2 + s / 2, y = (ty - cam.y) * s + H / 2 + s / 2;
     if (x < -s || y < -s || x > W + s || y > H + s) continue;
     if (lod === 2) { // zoomed out: a dot in the colour of the nation the caravan left from
@@ -1102,12 +1142,16 @@ function pixWallH(px, py, h, hpF, c0, c1) {
   [1, 6, 11].forEach((mx, k) => { if (hpF > 0.6 || ((h >> k) & 1)) drawSpritePart(spriteCanvas('w_merlon'), px + mx * q, py + 2 * q, Math.max(0, c0 - mx), 0, Math.min(4, c1 - mx), 3, q); });
   wallHurt(px, py, h, hpF, c0, c1, 5);
 }
-// a side wall (north-south) from row r0 to r1 of the tile
+// a side wall (north-south) from row r0 to r1 of the tile: the wall walk seen from above, merlons on both parapets
 function pixWallV(px, py, h, hpF, r0, r1) {
   const q = PX;
-  drawSpritePart(spriteCanvas('w_v'), px + 4 * q, py, 0, r0, 7, r1, q);
-  [1, 6, 11].forEach((my, k) => { if (my >= r0 && my + 3 <= r1 && (hpF > 0.6 || ((h >> k) & 1))) drawSprite(spriteCanvas('w_mv'), px + 3 * q, py + my * q, q); });
-  wallHurt(px, py, h, hpF, 4, 11, Math.max(r0, 3));
+  drawSpritePart(spriteCanvas('w_v'), px + 2 * q, py, 0, r0, 11, r1, q);
+  [0, 4, 8, 12].forEach((my, k) => {
+    if (my < r0 || my + 3 > r1) return;
+    if (hpF > 0.6 || ((h >> k) & 1)) drawSprite(spriteCanvas('w_mv'), px + 2 * q, py + my * q, q);       // west parapet
+    if (hpF > 0.6 || ((h >> (k + 4)) & 1)) drawSprite(spriteCanvas('w_mv'), px + 11 * q, py + my * q, q); // east parapet
+  });
+  wallHurt(px, py, h, hpF, 4, 12, Math.max(r0, 3));
 }
 function wallHurt(px, py, h, hpF, c0, c1, top) { // cracks below 60% hit points, a missing chunk below 30%
   const q = PX;
@@ -1128,15 +1172,22 @@ function drawWallBody(g, px, py, s, fine, h, hpF) {
   if (hpF < 0.3) { ctx.fillStyle = '#4a4540'; ctx.fillRect(px + s * 0.5, py + s * 0.3, s * 0.35, s * 0.3); } // a chunk is gone
 }
 
-// A wall that runs north-south is seen from the side: a narrow stone band with its top face and battlements along its edge.
+// A wall that runs north-south runs away from the viewer, so it is seen from above: the lit wall walk in the middle between two
+// parapets, with merlons on both parapets one behind the other like the rungs of a ladder (like a real wall seen in 3D).
 // (An east-west wall is seen from the front: a tall face with battlements on top. The two are separate models.)
 function drawWallV(px, py, s, fine, h, hpF, y0, y1) {
   if (fine && artOn) { pixWallV(px, py, h, hpF, Math.round(y0 * 16), Math.round(y1 * 16)); return; }
-  const x = px + s * 0.28, w = s * 0.44, top = py + s * y0, len = s * (y1 - y0) + 0.5;
-  ctx.fillStyle = STONE; ctx.fillRect(x, top, w, len);
-  ctx.fillStyle = STONE_LIGHT; ctx.fillRect(x, top, w * 0.55, len);                       // the top face of the wall walk
-  ctx.fillStyle = STONE_DARK; ctx.fillRect(x + w * 0.82, top, w * 0.18, len);              // the shaded outer face
-  for (let k = 0; k < 3; k++) if (hpF > 0.6 || ((h >> k) & 1)) { ctx.fillStyle = STONE_LIGHT; ctx.fillRect(x - s * 0.1, py + s * (0.04 + k * 0.33), s * 0.14, s * 0.2); } // battlements along the edge
+  const x = px + s * 0.14, w = s * 0.7, top = py + s * y0, len = s * (y1 - y0) + 0.5;
+  ctx.fillStyle = STONE; ctx.fillRect(x, top, w, len);                                     // the parapets
+  ctx.fillStyle = STONE_DARK; ctx.fillRect(x + w * 0.2, top, w * 0.6, len);                // their shaded inner edges
+  ctx.fillStyle = STONE_LIGHT; ctx.fillRect(x + w * 0.27, top, w * 0.46, len);             // the wall walk
+  for (let k = 0; k < 4; k++) { // merlons on both parapets (some are shot away)
+    const my = py + s * k * 0.25;
+    if (my < top - s * 0.01 || my + s * 0.16 > top + len + s * 0.01) continue;
+    ctx.fillStyle = STONE_LIGHT;
+    if (hpF > 0.6 || ((h >> k) & 1)) ctx.fillRect(x, my, w * 0.2, s * 0.12);
+    if (hpF > 0.6 || ((h >> (k + 4)) & 1)) ctx.fillRect(x + w * 0.8, my, w * 0.2, s * 0.12);
+  }
   if (fine) { ctx.fillStyle = 'rgba(0,0,0,0.16)'; for (let k = 1; k < 5; k++) ctx.fillRect(x, py + s * k * 0.2, w, Math.max(PX, s * 0.015)); }
   if (hpF < 0.6) { ctx.strokeStyle = '#2b2926'; ctx.lineWidth = Math.max(PX, s * 0.035); const y = py + s * (0.2 + (h & 3) * 0.16); ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x + w * 0.5, y + s * 0.07); ctx.lineTo(x + w * 0.3, y + s * 0.16); ctx.lineTo(x + w, y + s * 0.2); ctx.stroke(); }
   if (hpF < 0.3) { ctx.fillStyle = '#4a4540'; ctx.fillRect(x + w * 0.1, py + s * 0.35, w * 0.8, s * 0.22); }
@@ -1183,17 +1234,11 @@ function drawWallPiece(g, px, py, s, fine, h, hpF) {
   drawWallCorner(g, px, py, s, fine, h, hpF);                               // corners, junctions: their own model
 }
 
-function drawGateV(g, px, py, s, fine, h, hpF, col, besieged) { // a gate in a north-south wall: the road runs through it from side to side
-  if (fine && artOn) { drawSprite(spriteCanvas(besieged ? 'w_gatev_shut' : 'w_gatev'), px, py, PX); if (hpF < 0.6) wallHurt(px, py, h, hpF, 4, 11, 0); drawBanner(px + s * 0.66, py + s * 0.02, s * 0.3, s * 0.2, col, 1.8); return; }
-  drawWallV(px, py, s, fine, h, hpF, 0, 0.3);
-  drawWallV(px, py, s, fine, h, hpF, 0.72, 1);
-  ctx.fillStyle = '#1d1a17'; ctx.fillRect(px + s * 0.2, py + s * 0.3, s * 0.6, s * 0.42);   // the passage
-  ctx.fillStyle = STONE_LIGHT; ctx.fillRect(px + s * 0.2, py + s * 0.26, s * 0.6, s * 0.08); // lintel
-  if (besieged) { ctx.fillStyle = '#6b4a2b'; ctx.fillRect(px + s * 0.28, py + s * 0.36, s * 0.44, s * 0.32); ctx.fillStyle = '#2b2b2b'; ctx.fillRect(px + s * 0.28, py + s * 0.46, s * 0.44, Math.max(PX, s * 0.03)); ctx.fillRect(px + s * 0.28, py + s * 0.58, s * 0.44, Math.max(PX, s * 0.03)); }
-  else if (fine) { ctx.fillStyle = '#6a6458'; ctx.fillRect(px + s * 0.2, py + s * 0.68, s * 0.6, s * 0.04); } // the sill
-  drawBanner(px + s * 0.66, py + s * 0.02, s * 0.3, s * 0.2, col, 1.8); // the nation's flag
+// A gate in a north-south wall works like any gate (roads, caravans and the siege use it), but seen from above and the south its
+// opening faces east or west and cannot be seen: it is drawn as a plain stretch of the wall.
+function drawGateV(g, px, py, s, fine, h, hpF, col, besieged) {
+  drawWallV(px, py, s, fine, h, hpF, 0, 1);
 }
-
 function drawTowerSeg(g, px, py, s, fine, now, col, besieged, aim) {
   const h = hash(g.i), hpF = g.hp / g.max;
   if (fine && artOn) { // pixel tower (sprites.js w_tower) with its merlons
@@ -1387,8 +1432,10 @@ function shipSprite(type, cx, y, w, col, fine, now, seed, moving, dir = 4) {
   w *= SHIP_SCALE;
   const hh = w * (type === 'longship' ? 0.2 : 0.3), hw = type === 'longship' ? w * 1.35 : w;
   y += fine ? Math.sin(now / 400 + seed) * w * 0.02 : 0;
-  if (fine && artOn) { // close-up: the hand-made pixel ship (sprites.js), deck row on the hull top
-    const v = shipView(type === 'sloop' && w < cam.scale * 0.5 ? 'boat' : SPRITES[type] ? type : 'cog', dir), sp = spriteCanvas(v.name, col);
+  if (artOn) { // the hand-made pixel ship (sprites.js), deck row on the hull top; at mid zoom (fewer art pixels per tile) the same sprite, shrunk
+    const v = shipView(type === 'sloop' && w < cam.scale * 0.5 ? 'boat' : SPRITES[type] ? type : 'cog', dir), f = Math.min(1, cam.scale / ART);
+    let sp = spriteCanvas(v.name, col);
+    if (f < 0.97) sp = spriteScaled(sp, f);
     if (moving) pixWake(cx - sp.w * PX / 2, y + (sp.h - sp.deck - 1) * PX, sp.w, now, seed);
     drawSprite(sp, cx - sp.w * PX / 2, y - sp.deck * PX, PX, v.flip);
     return;
