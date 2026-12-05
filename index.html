@@ -22,34 +22,33 @@
 <body>
   <div class="topbar"><header class="brand"><svg viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="12" fill="#1b2024"/><rect x="9" y="8" width="46" height="5" rx="2.5" fill="#d9b868"/><circle cx="9" cy="10.5" r="3.5" fill="#d9b868"/><circle cx="55" cy="10.5" r="3.5" fill="#d9b868"/><path d="M14 13 H50 V51 L32 42 L14 51 Z" fill="#c0392b" stroke="#7d2318" stroke-width="2" stroke-linejoin="round"/><path d="M32 19 L41 28.5 L32 38 L23 28.5 Z" fill="#f2c94c"/><circle cx="32" cy="28.5" r="3.2" fill="#c0392b"/></svg><span>Banner &amp; Creed</span></header>
   <div class="row">
-    <input id="seed" placeholder="Seed (number or text)">
-    <button id="generate" class="primary">Generate</button>
-    <button id="random">Random</button>
-    <button id="pause">Pause</button>
-    <button id="save" title="Download the world as a file">Save</button>
-    <button id="load" title="Open a saved world">Load</button>
-    <button id="settingsBtn" title="Zoom, display and other settings">Settings</button>
+    <input id="seed" placeholder="Seed (number or text)" data-i18n-ph="seedPh">
+    <button id="generate" class="primary" data-i18n="generate">Generate</button>
+    <button id="random" data-i18n="random">Random</button>
+    <button id="pause" data-i18n="pause">Pause</button>
+    <button id="save" title="Download the world as a file" data-i18n="save" data-i18n-title="saveTitle">Save</button>
+    <button id="load" title="Open a saved world" data-i18n="load" data-i18n-title="loadTitle">Load</button>
     <input type="file" id="loadFile" accept=".json,.gz,.bnc" hidden>
-    <label>Speed <select id="speed"><option value="0.25">0.25x</option><option value="0.5">0.5x</option><option value="1" selected>1x</option><option value="2">2x</option><option value="4">4x</option><option value="8">8x</option></select></label>
+    <label><span data-i18n="speed">Speed</span> <select id="speed"><option value="0.25">0.25x</option><option value="0.5">0.5x</option><option value="1" selected>1x</option><option value="2">2x</option><option value="4">4x</option><option value="8">8x</option></select></label>
     <span class="grow"></span>
     <span id="year" class="chip"></span>
     <span id="prices" class="chip"></span>
   </div></div>
   <div class="layout">
-    <div id="stage"><canvas id="map"></canvas><div id="tip"></div></div>
-    <div id="settings" hidden><div class="box" role="dialog" aria-labelledby="settingsTitle"><h3 id="settingsTitle">Settings</h3><p class="note">Saved in this browser. They change only how the world is shown, never what happens in it.</p><form id="settingsForm" onsubmit="return false"></form><div class="actions"><button id="settingsReset">Reset to defaults</button><button id="settingsClose" class="primary">Close</button></div></div></div>
+    <div id="stage"><canvas id="map"></canvas><div id="tip"></div><button id="settingsBtn" class="gear" title="Settings" data-i18n-title="settingsBtn">&#9881;</button></div>
+    <div id="settings" hidden><div class="box" role="dialog" aria-labelledby="settingsTitle"><h3 id="settingsTitle" data-i18n="setTitle">Settings</h3><p class="note" data-i18n="setNote">Saved in this browser. They change only how the world is shown, never what happens in it.</p><form id="settingsForm" onsubmit="return false"></form><div class="actions"><button id="settingsReset" data-i18n="setReset">Reset to defaults</button><button id="settingsClose" class="primary" data-i18n="setClose">Close</button></div></div></div>
     <aside>
-      <div class="card"><h4>Nations <span style="text-transform:none;letter-spacing:0">(tiles)</span></h4><ul id="legend"></ul></div>
-      <div class="card"><h4>Selected</h4><div id="info"></div></div>
-      <div class="card"><h4>Event log</h4><pre id="log"></pre></div>
+      <div class="card"><h4><span data-i18n="nations">Nations</span> <span style="text-transform:none;letter-spacing:0" data-i18n="tilesHead">(tiles)</span></h4><ul id="legend"></ul></div>
+      <div class="card"><h4 data-i18n="selected">Selected</h4><div id="info"></div></div>
+      <div class="card"><h4 data-i18n="eventLog">Event log</h4><pre id="log"></pre></div>
     </aside>
   </div>
   <footer>
-    <p class="help">Drag to pan &middot; wheel or pinch to zoom &middot; click a nation, city or the list &middot; Space pause &middot; + / &minus; speed &middot; N new world &middot; Esc clear</p>
-    Made by <strong>4330chHelioChrome</strong> &middot;
+    <p class="help" data-i18n="help">Drag to pan &middot; wheel or pinch to zoom &middot; click a nation, city or the list &middot; Space pause &middot; + / &minus; speed &middot; N new world &middot; Esc clear</p>
+    <span data-i18n="madeBy">Made by</span> <strong>4330chHelioChrome</strong> &middot;
     <a href="https://github.com/4330cfHelioChrome/banner-n-creed" target="_blank" rel="noopener noreferrer">GitHub</a>
   </footer>
-  <!-- Order matters (all in js/): map.js, nations.js, events.js, cities.js, economy.js, ships.js, war.js, corps.js, castle.js, save.js, settings.js, render.js, then main.js -->
+  <!-- Order matters (all in js/): map.js, nations.js, events.js, cities.js, economy.js, ships.js, war.js, corps.js, castle.js, save.js, settings.js, i18n.js, render.js, then main.js -->
   <script src="js/map.js"></script>
   <script src="js/nations.js"></script>
   <script src="js/events.js"></script>
@@ -61,6 +60,7 @@
   <script src="js/castle.js"></script>
   <script src="js/save.js"></script>
   <script src="js/settings.js"></script>
+  <script src="js/i18n.js"></script>
   <script src="js/render.js"></script>
   <script src="js/main.js"></script>
 </body>
