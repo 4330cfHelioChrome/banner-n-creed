@@ -23,6 +23,7 @@ no direct control. Plain HTML + JavaScript + Canvas. **No build step, no npm, no
 | `js/war.js` | war visuals and frontier damage: effects, forest scorch/fires/regrowth |
 | `js/corps.js` | field armies (corps): cities send troops to the front, they march, fight battles, win or lose border land, and walk home |
 | `js/castle.js` | castles: wall rings with towers and gates, wall hit points, repair, sieges (engines, archers, sorties, storming) |
+| `js/save.js` | save and load: object-graph encoder (`encodeGraph`/`decodeGraph`), `serializeGame`, `deserializeGame`, `finishLoadedState` |
 | `js/render.js` | everything that draws (4 levels of detail), ship/army/effect sprites, labels |
 | `js/main.js` | state setup, UI, input (mouse + touch), event loop, info panels |
 | `index.html` | page structure, controls, footer, script tags (no styles) |
@@ -145,6 +146,9 @@ with an error in the console (this already happened once with `clamp`). Grep bef
   matter. Earnings (trade, plunder) are deliberately **not** scaled, otherwise prices run away. Big treasuries lose 0.4%/year
   (`updateStats`) so prices settle around 2–4.
 - Religion was removed on purpose. Betting was removed on purpose. Do not bring them back unasked.
+
+## Save and load (save.js, main.js)
+Save downloads `banner-and-creed-year-N.json.gz` (gzip via `CompressionStream`, plain `.json` where it is missing); Load reads either. Only the seed text and `state` are stored: `world` is generated again from the seed. `state` is written by a graph encoder that keeps shared references and cycles and handles Map, Set and typed arrays; canvases and functions are dropped. Render-only lists (`effects`, `wrecks`, `fades`) are emptied, the flag canvases are redrawn (`finishLoadedState`), the beachhead camps get their `army` alias again, and `corpsId` is raised above every loaded corps id. **When you add state, keep it plain data** (no closures, no DOM objects); anything that cannot be stored must be rebuilt in `finishLoadedState`. Test: `serializeGame` then `deserializeGame` in Node and run more years (see the test pattern above, add `save.js` to the file list).
 
 ## UI (main.js, css/style.css)
 Clicking a nation in the list selects it and centres the camera on its capital. Keys: Space pause, + / - speed, N new random world, Esc clear selection (ignored while typing in the seed box). The address bar holds `#seed=...` (set in `newWorld`, read at start) so a world can be shared. The event log is built by `logHtml` (dimmed year, red for war-like lines, green for treaties/growth).
