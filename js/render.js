@@ -1610,9 +1610,8 @@ function keepFleetsOnWater() {
   }
 }
 
-// Render-only: a new ship is built up at its dock (hull first, then masts and sails) and a ship that leaves service without
-// sinking (retired, laid up, broken up, gone with its nation) is taken down where it was (sails and masts first, then the hull),
-// instead of popping in or out; on the far map the marker fades. Sunk and scuttled
+// Render-only: a new ship fades in at its dock and a ship that leaves service without sinking (retired, laid up, broken up,
+// gone with its nation) fades out where it was, instead of popping in or out. Sunk and scuttled
 // ships are left to drawWrecks. Nothing here is stored in `state` (WeakMap and a module list), so saves are not touched.
 const SHIP_FADE = 1500, shipFirst = new WeakMap(), shipGhosts = [];
 let shipPrev = null, shipPrevState = null, shipPrevYear = -1;
@@ -1654,7 +1653,7 @@ function drawShips(lod, now) {
 function drawShipNow(sh, col, lod, now, px, py, a, ghost) {
   if (a <= 0.02) return;
   const s = cam.scale, W = canvas.width, H = canvas.height, trade = sh.kind === 'trade', bt = ghost ? null : sh.battle;
-  if (a < 1 && lod < 3) ctx.globalAlpha = a;
+  if (a < 1) ctx.globalAlpha = a; // fading in or out (in the pixel-art layer this becomes an ordered dither)
   try { drawShipBody(sh, col, lod, now, px, py, a, ghost, s, W, H, trade, bt); } finally { ctx.globalAlpha = 1; }
 }
 function drawShipBody(sh, col, lod, now, px, py, a, ghost, s, W, H, trade, bt) {
@@ -1677,22 +1676,23 @@ function drawShipBody(sh, col, lod, now, px, py, a, ghost, s, W, H, trade, bt) {
     const dmg = bt ? (sh === bt.loser ? p : p * 0.4) : 0;
     for (const m of members) {
       const mx = (m.x - cam.x) * s + W / 2 + s / 2, my = (m.y - cam.y) * s + H / 2 + s * 0.65, mw = w * m.sc;
-      if (a < 1) { // only the part below the build line is there: it climbs from the hull to the flag (new) or comes down (leaving)
-        const top = my + mw * 0.3 - a * mw * 1.5;
-        ctx.save(); ctx.beginPath(); ctx.rect(mx - mw * 1.5, top, mw * 3, mw * 2); ctx.clip();
-        shipSprite(m.type, mx, my, mw, col, fine, now, id + m.k * 3, false, sh.vdir);
-        ctx.restore();
-        ctx.fillStyle = '#c9a36a'; // fresh timber / scaffold along the build line
-        ctx.fillRect(mx - mw * 0.4, top, mw * 0.8, Math.max(PX, s * 0.03));
-        continue;
-      }
-      shipSprite(m.type, mx, my, mw, col, fine, now, id + m.k * 3, !bt, sh.vdir); // escorts sail the same way as their leader
+      shipSprite(m.type, mx, my, mw, col, fine, now, id + m.k * 3, !bt && !ghost && a >= 1, sh.vdir); // escorts sail the same way as their leader
       if (bt) fightFx(mx, my, mw, dmg * (m.k ? 0.8 : 1), now, id * 5 + m.k, dir, s);
     }
-    if (ghost || a < 1) return;
-    const cx = px + s / 2, base = py + s * 0.65;
-    if (sh.mission) { ctx.fillStyle = '#ffd9a0'; for (let k = 0; k < 3; k++) ctx.fillRect(cx - w * 0.3 + k * w * 0.25, base - Math.max(2, s * 0.2), Math.max(1.5 * PX, s * 0.12), Math.max(2, s * 0.2)); } // settlers on deck
-    if ((sh.troops || 0) >= 60) { ctx.fillStyle = '#cfd4da'; for (let k = 0; k < Math.min(5, Math.ceil(sh.troops / 80)); k++) ctx.fillRect(cx - w * 0.3 + k * w * 0.15, base - Math.max(2, s * 0.22), Math.max(1.5 * PX, s * 0.1), Math.max(2, s * 0.22)); } // soldiers on deck (they drown if the ship sinks)
+    if (ghost) return;
+    // people on deck stand along the deck as the ship is seen: in a row from bow to stern from the side, a shorter row on a
+    // diagonal, and two abreast (the ones further back a little higher) when the ship sails toward or away from the viewer
+    const cx = px + s / 2, base = py + s * 0.65, d = ((sh.vdir ?? 4) % 8 + 8) % 8, endOn = d === 2 || d === 6, span = endOn ? 0.2 : d % 2 ? 0.42 : 0.6;
+    const crew = (n, colr, wd, ht) => {
+      ctx.fillStyle = colr;
+      const m = endOn ? Math.min(n, 4) : n;
+      for (let k = 0; k < m; k++) {
+        const x = endOn ? cx + ((k % 2) - 0.5) * w * span : cx + (m > 1 ? k / (m - 1) - 0.5 : 0) * w * span, y = base - ht - (endOn ? ((k / 2) | 0) * s * 0.08 : 0);
+        ctx.fillRect(x - wd / 2, y, wd, ht);
+      }
+    };
+    if (sh.mission) crew(3, '#ffd9a0', Math.max(1.5 * PX, s * 0.12), Math.max(2, s * 0.2)); // settlers on deck
+    if ((sh.troops || 0) >= 60) crew(Math.min(5, Math.ceil(sh.troops / 80)), '#cfd4da', Math.max(1.5 * PX, s * 0.1), Math.max(2, s * 0.22)); // soldiers on deck (they drown if the ship sinks)
   }
 }
 
