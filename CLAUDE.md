@@ -66,6 +66,7 @@ with an error in the console (this already happened once with `clamp`). Grep bef
   and so on are drawn from simulation results only. The only gameplay effects in `war.js` are frontier town damage.
   Render code may keep its own state (`sh.vx`, `sh.mates`), but must not feed it back into the simulation.
 - Ships are drawn at `SHIP_SCALE` (0.85) of their tile-based size (`shipSprite`). An invasion ship whose war ends on the way drops its `invasion` and sails home with its soldiers (`stepShips`).
+- **Ships that lose their harbor** (`relocateShips`): a ship whose home port falls sails to another own port on the same sea. With none left, a war ship goes over to the nation that now holds the port (`captureShip`: soldiers taken prisoner, missions dropped, log "X loses N war ships to Y with their harbor"); if nobody holds it the ship is `adrift` and is scuttled one at a time (`SCUTTLE_RATE` 0.2 a year, drawn as a wreck); a merchant is `orphan`ed, finishes its trip and is laid up on arrival. Ships of a nation that dies also go over to whoever holds their port (`freeNation`, start of `stepShips`). Never delete a whole fleet at once: it looks like ships vanish.
 - Ships: never faster than one tile per year (speeds 0.8 war / 0.6 merchant / 0.5 river, via `acc`), never on a tile
   another ship holds (`occ` map in `stepShips`), never teleport; home-port changes follow a real `seaPath`.
   A war ship loads soldiers from its home city (`TROOPS`), they drown if it sinks. Naval battles are timed
