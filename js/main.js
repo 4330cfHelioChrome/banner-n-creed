@@ -44,7 +44,7 @@ let lastLegend = '', lastUi = 0;
 function updateLegend() {
   const sorted = state.nations.filter(n => n.tiles > 0).sort((a, b) => b.tiles - a.tiles);
   const html = sorted.map(n => {
-    return `<li><img class="flag" src="${n.url}" alt=""><span>${n.name}</span><b>${n.tiles}</b></li>`;
+    return `<li data-id="${n.id}"${n.id === selected ? ' class="sel"' : ''}><img class="flag" src="${n.url}" alt=""><span>${n.name}</span><b>${n.tiles}</b></li>`;
   }).join('');
   if (html !== lastLegend) { lastLegend = html; legendEl.innerHTML = html; } // only touch the page when something changed
   document.getElementById('year').textContent = 'Year ' + state.year;
@@ -105,13 +105,21 @@ function updateInfo() {
 }
 
 // ---- event log text box (mirrors console.log) ----
+// One line per event: the year is dimmed, wars and disasters are red, treaties and growth are green
+const escapeHtml = (t) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+function logHtml(line) {
+  const m = /^\[Year (\d+)\] (.*)$/.exec(line), year = m ? m[1] : '', text = escapeHtml(m ? m[2] : line);
+  const cls = /war|battle|siege|sinks|storm|revolt|plague|famine|overrun|surrender|falls|razed|ERROR/i.test(text) ? 'bad' : /peace|alliance|trad|road|harbor|founded|colony|merge|castle|finished/i.test(text) ? 'good' : '';
+  return `<div class="ln ${cls}">${year ? `<span class="yr">${year}</span>` : ''}${text}</div>`;
+}
+
 let lastLine = null;
 function updateLog() {
   const last = state.log[state.log.length - 1];
   if (last === lastLine) return;
   lastLine = last;
   const el = document.getElementById('log');
-  el.textContent = state.log.slice(-80).join('\n');
+  el.innerHTML = state.log.slice(-80).map(logHtml).join('');
   el.scrollTop = el.scrollHeight;
 }
 
@@ -144,6 +152,7 @@ function tick(steps = 1) {
 function newWorld(seedText) {
   const text = (seedText || '').trim() || String(Math.floor(Math.random() * 1000000));
   document.getElementById('seed').value = text;
+  history.replaceState(null, '', '#seed=' + encodeURIComponent(text)); // the address now names this world, so it can be shared
   world = generateMap(MAP_SIZE, seedFrom(text));
   state = createNations(world);
   updateFlagSpots(state);
@@ -237,10 +246,34 @@ window.addEventListener('resize', () => { resize(); draw(); });
 document.getElementById('generate').addEventListener('click', () => newWorld(document.getElementById('seed').value));
 document.getElementById('random').addEventListener('click', () => newWorld(''));
 document.getElementById('speed').addEventListener('change', e => { speed = Number(e.target.value); restartTimer(); });
-document.getElementById('pause').addEventListener('click', e => { paused = !paused; e.target.textContent = paused ? 'Resume' : 'Pause'; });
+function setPaused(p) { paused = p; document.getElementById('pause').textContent = paused ? 'Resume' : 'Pause'; }
+document.getElementById('pause').addEventListener('click', () => setPaused(!paused));
+
+// Click a nation in the list: select it and move the camera to its capital
+legendEl.addEventListener('click', e => {
+  const li = e.target.closest('li[data-id]');
+  if (!li || !state) return;
+  selected = Number(li.dataset.id); selectedCity = null;
+  const cap = state.nations[selected].capital;
+  if (cap) { cam.x = clamp(cap.x, 0, MAP_SIZE); cam.y = clamp(cap.y, 0, MAP_SIZE); cam.scale = Math.max(cam.scale, 4); }
+  lastLegend = ''; updateLegend(); updateInfo(); requestDraw();
+});
+
+// Keyboard: Space pause, + / - speed, Esc clears the selection, N new random world (not while typing in the seed box)
+const SPEEDS = [0.25, 0.5, 1, 2, 4, 8];
+window.addEventListener('keydown', e => {
+  if (e.target.tagName === 'INPUT' || e.ctrlKey || e.metaKey || e.altKey) return;
+  const sel = document.getElementById('speed');
+  if (e.key === ' ') { e.preventDefault(); setPaused(!paused); }
+  else if (e.key === '+' || e.key === '=' || e.key === '-') {
+    const k = clamp(SPEEDS.indexOf(speed) + (e.key === '-' ? -1 : 1), 0, SPEEDS.length - 1);
+    speed = SPEEDS[k]; sel.value = String(speed); restartTimer();
+  } else if (e.key === 'Escape') { selected = -1; selectedCity = null; lastLegend = ''; updateLegend(); updateInfo(); }
+  else if (e.key === 'n' || e.key === 'N') newWorld('');
+});
 
 resize();
-newWorld('');
+newWorld((/^#seed=(.+)$/.exec(location.hash) || [])[1] ? decodeURIComponent(RegExp.$1) : '');
 window.addEventListener('load', () => { resize(); draw(); });
 
 // Animation loop: effects (explosions, naval battles) and the close-up views keep moving between simulation ticks
