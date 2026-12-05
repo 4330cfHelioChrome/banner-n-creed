@@ -7,7 +7,7 @@
 //   4 close-up every tile split into 4x4 voxels with ragged edges, detailed buildings and ports, villagers,
 //              pixel-art trees, soldiers fighting, naval battles
 const lodOf = (s) => (s < 1.6 ? 1 : s < 6 ? 2 : s < 16 ? 3 : 4);
-const TREE_ZOOM = 10; // trees are drawn one by one only from this zoom (pixels per tile); below it a forest is its ground colour
+const TREE_ZOOM = 10; // default of SETTINGS.treeZoom: trees are drawn one by one only from this zoom (pixels per tile); below it a forest is its ground colour
 
 const COLORS = {
   [T.DEEP]: '#1f4e79', [T.SHALLOW]: '#3a7ca5', [T.BEACH]: '#e3d5a1', [T.PLAIN]: '#9cc45f',
@@ -325,7 +325,7 @@ function buildTerrainCache() {
   const N = world.size, K = TERRAIN_K, W = N * K, tc = terrainCache;
   const all = layer(tc, 'all', W), ground = layer(tc, 'ground', W), tint = layer(tc, 'tint', W);
   const px = all.px, gp = ground.px, tp = tint.px, owner = state.owner, nat = state.nations, wars = state.wars;
-  const WAR = packRgb(255, 42, 42), VASSAL = packRgb(224, 180, 60), PLAIN = packRgb(17, 17, 17), borders = [];
+  const WAR = packRgb(255, 42, 42), VASSAL = packRgb(224, 180, 60), PLAIN = packRgb(17, 17, 17), borders = [], mix = Math.min(1, 0.45 * SETTINGS.tint);
   tp.fill(0);
   for (let y = 0; y < N; y++) {
     for (let x = 0; x < N; x++) {
@@ -336,7 +336,7 @@ function buildTerrainCache() {
       if (o >= 0) {
         const t = rgbOfColor(nat[o].color), tc2 = packRgb(t[0] | 0, t[1] | 0, t[2] | 0);
         tp[p] = tc2; tp[p + 1] = tc2; tp[p + W] = tc2; tp[p + W + 1] = tc2;
-        col = packRgb((c0[0] + (t[0] - c0[0]) * 0.45) | 0, (c0[1] + (t[1] - c0[1]) * 0.45) | 0, (c0[2] + (t[2] - c0[2]) * 0.45) | 0);
+        col = packRgb((c0[0] + (t[0] - c0[0]) * mix) | 0, (c0[1] + (t[1] - c0[1]) * mix) | 0, (c0[2] + (t[2] - c0[2]) * mix) | 0);
       }
       px[p] = col; px[p + 1] = col; px[p + W] = col; px[p + W + 1] = col;
       if (x + 1 < N) { const r = owner[i + 1]; if (r !== o && (o >= 0 || r >= 0)) { const k = o >= 0 && r >= 0 && wars.has(pairKey(o, r)) ? 1 : vassalPair(o, r) ? 2 : 0, bc = k === 1 ? WAR : k === 2 ? VASSAL : PLAIN; px[p + 1] = bc; px[p + W + 1] = bc; borders.push(i, 0, k); } }
@@ -345,9 +345,9 @@ function buildTerrainCache() {
   }
   for (const l of [all, ground, tint]) l.ctx.putImageData(l.img, 0, 0);
   tc.cv = all.cv; tc.borders = borders;
-  tc.state = state; tc.year = state.year;
+  tc.state = state; tc.year = state.year; tc.tintSet = SETTINGS.tint;
 }
-function ensureTerrainCache() { if (terrainCache.state !== state || terrainCache.year !== state.year) buildTerrainCache(); }
+function ensureTerrainCache() { if (terrainCache.state !== state || terrainCache.year !== state.year || terrainCache.tintSet !== SETTINGS.tint) buildTerrainCache(); }
 const BORDER_COLORS = ['#111', '#ff2a2a', '#e0b43c'];
 // Near and close-up views: plain ground and nation tint come from the cache, so the tile loop only paints details
 function drawGroundCache(tintAlpha) {
@@ -383,7 +383,7 @@ function draw() {
   if (lod <= 2) drawTerrainCache(); // far and mid views: the whole map is one cached picture, redrawn only when a year passes
   else {
     ensureTerrainCache();
-    const tintLayer = drawGroundCache(lod === 4 ? 0.2 : 0.3); // plain ground comes from the cache; the nation tint goes over the ground details
+    const tintLayer = drawGroundCache(Math.min(1, (lod === 4 ? 0.2 : 0.3) * SETTINGS.tint)); // plain ground comes from the cache; the nation tint goes over the ground details
     for (let y = y0; y < y1; y++) {
       for (let x = x0; x < x1; x++) {
         const i = y * size + x, t = world.tiles[y][x];
@@ -396,14 +396,14 @@ function draw() {
     for (let y = y0; y < y1; y++) {
       for (let x = x0; x < x1; x++) {
         const t = world.tiles[y][x];
-        if (((t === T.FOREST && s >= TREE_ZOOM) || (lod === 4 && t === T.PLAIN)) && !built.has(y * size + x)) drawDetail(t, (x - cam.x) * s + W / 2, (y - cam.y) * s + H / 2, s, y * size + x, lod); // trees, grass
+        if (((t === T.FOREST && s >= SETTINGS.treeZoom) || (lod === 4 && t === T.PLAIN)) && !built.has(y * size + x)) drawDetail(t, (x - cam.x) * s + W / 2, (y - cam.y) * s + H / 2, s, y * size + x, lod); // trees, grass
       }
     }
     tintLayer(); // the nation's see-through colour goes over the ground and the trees alike
     drawBorderPieces(s, bt);
   }
   ctx.imageSmoothingEnabled = true;
-  drawRivers(); drawFires(lod, now); drawRoutes(lod, now); drawCities(lod, now); drawCastles(lod, now); drawCamps(lod, now); drawCaravans(lod, now); drawShips(lod, now); drawWrecks(lod, now); drawArmies(lod, now); drawFades(lod, now); drawLandings(lod, now); drawEffects(lod, now); drawCityNames(lod); drawLabels();
+  drawRivers(); drawFires(lod, now); drawRoutes(lod, now); drawCities(lod, now); drawCastles(lod, now); drawCamps(lod, now); drawCaravans(lod, now); drawShips(lod, now); drawWrecks(lod, now); drawArmies(lod, now); drawFades(lod, now); drawLandings(lod, now); if (SETTINGS.effects) drawEffects(lod, now); if (SETTINGS.cityNames) drawCityNames(lod); if (SETTINGS.nationLabels) drawLabels();
 }
 
 // ---------- buildings ----------
@@ -1353,7 +1353,7 @@ function drawArmies(lod, now) {
     }
     if (a.engines) drawEngines(a, cx0, cy0, fx, fy, s, now, fine);
     if (fighting && (now / 260 + a.id) % 1 < 0.35) { ctx.fillStyle = '#fff2b0'; disc(cx0 + fx * s * 0.55, cy0 + fy * s * 0.55 - s * 0.1, Math.max(2, s * 0.1)); } // clash
-    if (s >= 7) { // troop count
+    if (s >= 7 && SETTINGS.armyCounts) { // troop count
       ctx.font = 'bold ' + clamp(s * 0.28, 9, 14) + 'px sans-serif'; ctx.textAlign = 'center'; ctx.lineWidth = 3; ctx.strokeStyle = '#000'; ctx.fillStyle = '#fff';
       const label = Math.round(a.vtr).toString(), ly = cy0 - s * (0.35 + Math.ceil(count / cols) * 0.1) - 4;
       ctx.strokeText(label, cx0, ly); ctx.fillText(label, cx0, ly);

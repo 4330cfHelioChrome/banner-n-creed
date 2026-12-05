@@ -28,6 +28,7 @@
     <button id="pause">Pause</button>
     <button id="save" title="Download the world as a file">Save</button>
     <button id="load" title="Open a saved world">Load</button>
+    <button id="settingsBtn" title="Zoom, display and other settings">Settings</button>
     <input type="file" id="loadFile" accept=".json,.gz,.bnc" hidden>
     <label>Speed <select id="speed"><option value="0.25">0.25x</option><option value="0.5">0.5x</option><option value="1" selected>1x</option><option value="2">2x</option><option value="4">4x</option><option value="8">8x</option></select></label>
     <span class="grow"></span>
@@ -36,6 +37,7 @@
   </div></div>
   <div class="layout">
     <div id="stage"><canvas id="map"></canvas><div id="tip"></div></div>
+    <div id="settings" hidden><div class="box" role="dialog" aria-labelledby="settingsTitle"><h3 id="settingsTitle">Settings</h3><p class="note">Saved in this browser. They change only how the world is shown, never what happens in it.</p><form id="settingsForm" onsubmit="return false"></form><div class="actions"><button id="settingsReset">Reset to defaults</button><button id="settingsClose" class="primary">Close</button></div></div></div>
     <aside>
       <div class="card"><h4>Nations <span style="text-transform:none;letter-spacing:0">(tiles)</span></h4><ul id="legend"></ul></div>
       <div class="card"><h4>Selected</h4><div id="info"></div></div>
@@ -45,9 +47,9 @@
   <footer>
     <p class="help">Drag to pan &middot; wheel or pinch to zoom &middot; click a nation, city or the list &middot; Space pause &middot; + / &minus; speed &middot; N new world &middot; Esc clear</p>
     Made by <strong>4330chHelioChrome</strong> &middot;
-    <a href="https://github.com/4330cfHelioChrome/banner-n-creed" target="_blank" rel="noopener noreferrer">GitHub repo</a>
+    <a href="https://github.com/4330cfHelioChrome/banner-n-creed" target="_blank" rel="noopener noreferrer">GitHub</a>
   </footer>
-  <!-- Order matters (all in js/): map.js, nations.js, events.js, cities.js, economy.js, ships.js, war.js, corps.js, castle.js, render.js, then main.js -->
+  <!-- Order matters (all in js/): map.js, nations.js, events.js, cities.js, economy.js, ships.js, war.js, corps.js, castle.js, save.js, settings.js, render.js, then main.js -->
   <script src="js/map.js"></script>
   <script src="js/nations.js"></script>
   <script src="js/events.js"></script>
@@ -58,6 +60,7 @@
   <script src="js/corps.js"></script>
   <script src="js/castle.js"></script>
   <script src="js/save.js"></script>
+  <script src="js/settings.js"></script>
   <script src="js/render.js"></script>
   <script src="js/main.js"></script>
 </body>

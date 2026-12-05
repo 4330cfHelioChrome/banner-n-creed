@@ -127,7 +127,7 @@ function updateLog() {
   if (last === lastLine) return;
   lastLine = last;
   const el = document.getElementById('log');
-  el.innerHTML = state.log.slice(-80).map(logHtml).join('');
+  el.innerHTML = state.log.slice(-SETTINGS.logLines).map(logHtml).join('');
   el.scrollTop = el.scrollHeight;
 }
 
@@ -176,6 +176,7 @@ function newWorld(seedText) {
   selected = -1; lastLine = null;
   logEvent(state, `World created (seed ${text}) with ${state.nations.length} nations: ` + state.nations.map(n => n.name).join(', '));
   cam.x = cam.y = MAP_SIZE / 2; cam.scale = minScale();
+  speed = SETTINGS.startSpeed; document.getElementById('speed').value = String(speed);
   draw(); updateLegend(); updateInfo(); updateLog();
   restartTimer();
 }
@@ -245,6 +246,7 @@ function corpsTip(a) {
   return tipRows(a.mode === 'transfer' ? 'Army on the move' : 'Army', n, [['Soldiers', Math.round(a.vtr ?? a.troops)], ['From', a.home && a.home.name], ['To', to]]);
 }
 function hoverAt(e) {
+  if (!SETTINGS.tooltips) { hideTip(); return; }
   const r = canvas.getBoundingClientRect(), mx = e.clientX - r.left, my = e.clientY - r.top, s = cam.scale;
   const wx = (mx - canvas.width / 2) / s + cam.x, wy = (my - canvas.height / 2) / s + cam.y, near = s >= 6;
   let best = null, bd = Math.max(0.7, 9 / s), html = '';
@@ -314,7 +316,7 @@ canvas.addEventListener('touchend', e => {
 canvas.addEventListener('wheel', e => {
   e.preventDefault();
   const r = canvas.getBoundingClientRect();
-  zoomAt(e.clientX - r.left, e.clientY - r.top, e.deltaY < 0 ? 1.2 : 0.83);
+  zoomAt(e.clientX - r.left, e.clientY - r.top, e.deltaY < 0 ? SETTINGS.zoomStep : 1 / SETTINGS.zoomStep);
 }, { passive: false });
 window.addEventListener('error', e => { console.log('ERROR: ' + e.message); if (state) logEvent(state, 'ERROR: ' + e.message); });
 window.addEventListener('resize', () => { resize(); draw(); });
@@ -375,10 +377,42 @@ legendEl.addEventListener('click', e => {
   lastLegend = ''; updateLegend(); updateInfo(); requestDraw();
 });
 
+// ---- settings panel (values in js/settings.js, kept in localStorage) ----
+const settingsEl = document.getElementById('settings'), settingsForm = document.getElementById('settingsForm');
+function buildSettingsForm() {
+  settingsForm.innerHTML = SETTING_DEFS.map(d => {
+    const v = SETTINGS[d.key], id = 'set-' + d.key;
+    if (d.type === 'check') return `<label class="set check" for="${id}"><input type="checkbox" id="${id}" data-key="${d.key}"${v ? ' checked' : ''}> ${d.label}</label>`;
+    const out = `<output id="${id}-v">${d.fmt(v)}</output>`;
+    if (d.type === 'select') return `<label class="set sel" for="${id}"><span>${d.label}</span><select id="${id}" data-key="${d.key}">${d.options.map(o => `<option value="${o}"${o === v ? ' selected' : ''}>${d.fmt(o)}</option>`).join('')}</select></label>`;
+    return `<label class="set" for="${id}"><span>${d.label} ${out}</span><input type="range" id="${id}" data-key="${d.key}" min="${d.min}" max="${d.max}" step="${d.step}" value="${v}"></label>`;
+  }).join('');
+}
+function applySettings() { // everything that has to follow a changed setting at once
+  lastLine = null; updateLog();
+  if (!SETTINGS.tooltips) hideTip();
+  requestDraw();
+}
+function openSettings() { buildSettingsForm(); settingsEl.hidden = false; }
+function closeSettings() { settingsEl.hidden = true; }
+settingsForm.addEventListener('input', e => {
+  const d = SETTING_DEFS.find(d => d.key === e.target.dataset.key);
+  if (!d) return;
+  SETTINGS[d.key] = settingValue(d, d.type === 'check' ? e.target.checked : Number(e.target.value));
+  const out = document.getElementById('set-' + d.key + '-v');
+  if (out) out.textContent = d.fmt(SETTINGS[d.key]);
+  saveSettings(); applySettings();
+});
+document.getElementById('settingsBtn').addEventListener('click', openSettings);
+document.getElementById('settingsClose').addEventListener('click', closeSettings);
+document.getElementById('settingsReset').addEventListener('click', () => { resetSettings(); buildSettingsForm(); applySettings(); });
+settingsEl.addEventListener('click', e => { if (e.target === settingsEl) closeSettings(); }); // a click outside the box closes it
+
 // Keyboard: Space pause, + / - speed, Esc clears the selection, N new random world (not while typing in the seed box)
 const SPEEDS = [0.25, 0.5, 1, 2, 4, 8];
 window.addEventListener('keydown', e => {
-  if (e.target.tagName === 'INPUT' || e.ctrlKey || e.metaKey || e.altKey) return;
+  if (e.key === 'Escape' && !settingsEl.hidden) { closeSettings(); return; }
+  if (e.target.tagName === 'INPUT' || !settingsEl.hidden || e.ctrlKey || e.metaKey || e.altKey) return;
   const sel = document.getElementById('speed');
   if (e.key === ' ') { e.preventDefault(); setPaused(!paused); }
   else if (e.key === '+' || e.key === '=' || e.key === '-') {
