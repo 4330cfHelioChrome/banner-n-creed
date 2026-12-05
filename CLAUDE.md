@@ -11,7 +11,7 @@ no direct control. Plain HTML + JavaScript + Canvas. **No build step, no npm, no
 - The footer says "Made by 4330chHelioChrome" and links to `https://github.com/4330cfHelioChrome/banner-n-creed`.
   The name has `ch`, the URL has `cf`. This is exactly what the owner wrote; ask before "fixing" either one.
 
-## Files and load order (all scripts live in `js/`; order matters: classic `<script>` tags, everything is global)
+## Files and load order (styles live in `css/style.css`; all scripts live in `js/`; order matters: classic `<script>` tags, everything is global)
 | file | what it holds |
 |---|---|
 | `js/map.js` | seeded noise, `generateMap` (terrain, height, forest density, rivers, resources, water/river components), `MinHeap`, `hash`, `clamp`-style helpers |
@@ -25,7 +25,8 @@ no direct control. Plain HTML + JavaScript + Canvas. **No build step, no npm, no
 | `js/castle.js` | castles: wall rings with towers and gates, wall hit points, repair, sieges (engines, archers, sorties, storming) |
 | `js/render.js` | everything that draws (4 levels of detail), ship/army/effect sprites, labels |
 | `js/main.js` | state setup, UI, input (mouse + touch), event loop, info panels |
-| `index.html` | page, controls, styles, footer, script tags |
+| `index.html` | page structure, controls, footer, script tags (no styles) |
+| `css/style.css` | all styles, including the phone layout (`max-width: 800px`) |
 | `images/` (`favicon.svg`, `favicon-32.png`, `apple-touch-icon.png`, `logo-512.png`) | logo |
 
 Because everything is global, **a duplicate top-level `const`/`function` name in two files breaks the whole game**
