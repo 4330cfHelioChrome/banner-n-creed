@@ -1,3 +1,9 @@
+/* Galmuri pixel fonts (2.40.3, Lee Minseo, SIL OFL 1.1: fonts/OFL-Galmuri.txt), bundled so the page needs no CDN */
+@font-face { font-family: Galmuri11; font-weight: 400; font-display: swap; src: url("../fonts/Galmuri11.woff2") format("woff2"); }
+@font-face { font-family: Galmuri11; font-weight: 700; font-display: swap; src: url("../fonts/Galmuri11-Bold.woff2") format("woff2"); }
+@font-face { font-family: Galmuri9; font-weight: 400; font-display: swap; src: url("../fonts/Galmuri9.woff2") format("woff2"); }
+@font-face { font-family: Galmuri14; font-weight: 400; font-display: swap; src: url("../fonts/Galmuri14.woff2") format("woff2"); }
+
   :root { --bg: #14181b; --panel: #1d2327; --panel2: #262e33; --line: #333d44; --text: #d8d2c4; --dim: #8e999f; --gold: #e0c36a; --accent: #c0392b; }
   * { box-sizing: border-box; }
   body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.5 system-ui, "Segoe UI", Roboto, sans-serif; padding: 12px 16px; }
@@ -125,8 +131,7 @@
 }
 
 
-/* Pixel skin: the same layout, colours and sizes as above, drawn in pixels. A bitmap font (Galmuri, with Hangul; loaded by
-   index.html, monospace offline) at its own pixel sizes (Galmuri11 12px for 12-14px text, Galmuri9 10px for small headings,
+/* Pixel skin: the same layout, colours and sizes as above, drawn in pixels. A bitmap font (Galmuri, with Hangul; bundled in fonts/) at its own pixel sizes (Galmuri11 12px for 12-14px text, Galmuri9 10px for small headings,
    Galmuri14 15px for titles), no font smoothing, and stepped pixel corners (clip-path) in place of rounded ones. */
 :root { --pxfont: Galmuri11, ui-monospace, Consolas, monospace; --corner: polygon(0px 4px, 1px 4px, 1px 2px, 2px 2px, 2px 1px, 4px 1px, 4px 0px, calc(100% - 4px) 0px, calc(100% - 4px) 1px, calc(100% - 2px) 1px, calc(100% - 2px) 2px, calc(100% - 1px) 2px, calc(100% - 1px) 4px, calc(100% - 0px) 4px, calc(100% - 0px) calc(100% - 4px), calc(100% - 1px) calc(100% - 4px), calc(100% - 1px) calc(100% - 2px), calc(100% - 2px) calc(100% - 2px), calc(100% - 2px) calc(100% - 1px), calc(100% - 4px) calc(100% - 1px), calc(100% - 4px) calc(100% - 0px), 4px calc(100% - 0px), 4px calc(100% - 1px), 2px calc(100% - 1px), 2px calc(100% - 2px), 1px calc(100% - 2px), 1px calc(100% - 4px), 0px calc(100% - 4px)); --corner-s: polygon(0px 2px, 1px 2px, 1px 1px, 2px 1px, 2px 0px, calc(100% - 2px) 0px, calc(100% - 2px) 1px, calc(100% - 1px) 1px, calc(100% - 1px) 2px, calc(100% - 0px) 2px, calc(100% - 0px) calc(100% - 2px), calc(100% - 1px) calc(100% - 2px), calc(100% - 1px) calc(100% - 1px), calc(100% - 2px) calc(100% - 1px), calc(100% - 2px) calc(100% - 0px), 2px calc(100% - 0px), 2px calc(100% - 1px), 1px calc(100% - 1px), 1px calc(100% - 2px), 0px calc(100% - 2px)); }
 * { border-radius: 0 !important; }
