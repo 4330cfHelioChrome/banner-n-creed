@@ -1,7 +1,8 @@
 const NATION_COUNT = 8;
 // 32 well separated colours (picked to be far apart in Lab space); no two living nations share one (see pickNationColor)
 const NATION_COLORS = ['#e23636', '#36e236', '#3636e2', '#36c0e2', '#f368c9', '#cfb16e', '#367be2', '#68f3bb', '#d1e236', '#cf6e81', '#ab5e2b', '#d136e2', '#2bab45', '#a8cf6e', '#2b78ab', '#2b38ab', '#a86ecf', '#e2367b', '#2bab9f', '#a0f368', '#68f3f3', '#852bab', '#8468f3', '#f37668', '#ab2b38', '#ab2b85', '#e28c36', '#cf8b6e', '#2bab78', '#68adf3', '#cf6ea8', '#68f392'];
-const FLAG_ALT = ['#f5f0e1', '#1d1d1d', '#f2c94c', '#2d6a4f'];
+const FLAG_ALT = ['#f5f0e1', '#1d1d1d', '#f2c94c', '#2d6a4f', '#b3262b', '#1f4e9c', '#7a4a21', '#e8e8e8'];
+const FLAG_PATTERNS = 15; // number of designs in drawFlag
 const SYL_A = ['Al', 'Bren', 'Cael', 'Dun', 'Esk', 'Val', 'Gar', 'Hol', 'Mor', 'Ther', 'Ast', 'Kor', 'Lun', 'Ber', 'Fen', 'Ys', 'Aur', 'Bel', 'Cor', 'Dra', 'Eld', 'Fal', 'Gor', 'Hal', 'Ir', 'Jar', 'Kal', 'Lor', 'Mal', 'Nor', 'Ost', 'Pel', 'Quen', 'Rav', 'Sar', 'Tor', 'Ul', 'Vor', 'Wyn', 'Xan', 'Yor', 'Zar', 'Ath', 'Bor', 'Cym', 'Dor', 'Ev', 'Fro'];
 const SYL_B = ['doria', 'mark', 'heim', 'haven', 'ara', 'toria', 'row', 'lin', 'gard', 'mere', 'land', 'vale', 'wick', 'ond', 'ia', 'moor', 'shire', 'reach', 'stan', 'holm', 'wyn', 'garde', 'thia', 'dell', 'crest', 'fell', 'mont', 'nia', 'sund', 'ven'];
 
@@ -24,13 +25,36 @@ function uniqueName(rng, used, a, b, sep) {
   return n;
 }
 
+// A flag: main colour c1 (the nation's colour), stripe/charge colours c2 and c3, and one of FLAG_PATTERNS designs
+function makeFlag(rng, color) {
+  const dist = (p, q) => { const f = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16)); const a = f(p), b = f(q); return Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]); };
+  const alts = FLAG_ALT.filter(c => dist(c, color) > 90); // a stripe must be readable on the main colour
+  const c2 = pickFrom(rng, alts), rest = alts.filter(c => c !== c2);
+  return { c1: color, c2, c3: pickFrom(rng, rest.length ? rest : alts), p: Math.floor(rng() * FLAG_PATTERNS) };
+}
+
 function drawFlag(c, w, h, f) {
-  c.fillStyle = f.c1; c.fillRect(0, 0, w, h);
+  const c3 = f.c3 || f.c2, R = (x, y, ww, hh) => c.fillRect(x, y, ww, hh);
+  const poly = (pts) => { c.beginPath(); c.moveTo(pts[0][0], pts[0][1]); for (let i = 1; i < pts.length; i++) c.lineTo(pts[i][0], pts[i][1]); c.closePath(); c.fill(); };
+  c.fillStyle = f.c1; R(0, 0, w, h);
   c.fillStyle = f.c2;
-  if (f.p === 0) c.fillRect(0, h / 3, w, h / 3);
-  else if (f.p === 1) c.fillRect(w / 3, 0, w / 3, h);
-  else if (f.p === 2) { c.fillRect(0, h * 0.4, w, h * 0.2); c.fillRect(w * 0.3, 0, w * 0.2, h); }
-  else { c.beginPath(); c.moveTo(0, h); c.lineTo(w, 0); c.lineTo(w, h * 0.4); c.lineTo(w * 0.4, h); c.closePath(); c.fill(); }
+  switch (f.p) {
+    case 0: R(0, h / 3, w, h / 3); break;                                              // horizontal band
+    case 1: R(w / 3, 0, w / 3, h); break;                                              // vertical band
+    case 2: R(0, h * 0.4, w, h * 0.2); R(w * 0.3, 0, w * 0.2, h); break;               // nordic cross
+    case 3: poly([[0, h], [w, 0], [w, h * 0.4], [w * 0.4, h]]); break;                  // diagonal band
+    case 4: R(0, h / 2, w, h / 2); break;                                              // two horizontal halves
+    case 5: R(w / 2, 0, w / 2, h); break;                                              // two vertical halves
+    case 6: R(0, h * 0.4, w, h * 0.2); R(w * 0.4, 0, w * 0.2, h); c.fillStyle = c3; R(w * 0.43, h * 0.43, w * 0.14, h * 0.14); break; // centred cross with a dot
+    case 7: poly([[0, 0], [w * 0.15, 0], [w, h * 0.85], [w, h], [w * 0.85, h], [0, h * 0.15]]); poly([[w, 0], [w, h * 0.15], [w * 0.15, h], [0, h], [0, h * 0.85], [w * 0.85, 0]]); break; // saltire
+    case 8: poly([[w / 2, h * 0.08], [w * 0.88, h / 2], [w / 2, h * 0.92], [w * 0.12, h / 2]]); c.fillStyle = c3; c.beginPath(); c.arc(w / 2, h / 2, h * 0.14, 0, 7); c.fill(); break; // diamond with a dot
+    case 9: poly([[0, 0], [w * 0.45, h / 2], [0, h]]); break;                           // triangle at the hoist
+    case 10: R(0, 0, w, h * 0.2); R(0, h * 0.8, w, h * 0.2); c.fillStyle = c3; R(0, h * 0.4, w, h * 0.2); break; // three stripes
+    case 11: c.beginPath(); c.arc(w / 2, h / 2, h * 0.3, 0, 7); c.fill(); break;        // disc
+    case 12: R(0, 0, w * 0.4, h * 0.5); c.fillStyle = c3; R(w * 0.14, h * 0.14, w * 0.12, h * 0.22); break; // canton
+    case 13: poly([[0, h * 0.35], [w / 2, h * 0.7], [w, h * 0.35], [w, h * 0.6], [w / 2, h * 0.95], [0, h * 0.6]]); break; // chevron
+    default: R(0, 0, w / 2, h / 2); R(w / 2, h / 2, w / 2, h / 2); break;               // quarters
+  }
   c.strokeStyle = '#000'; c.lineWidth = 1; c.strokeRect(0.5, 0.5, w - 1, h - 1);
 }
 
@@ -66,7 +90,7 @@ function createNations(world) {
       if (!nations.every(n => Math.hypot(n.capital.x - s.x, n.capital.y - s.y) >= minDist)) continue;
       const id = nations.length;
       const color = pickNationColor(rng, nations);
-      const flag = { c1: color, c2: pickFrom(rng, FLAG_ALT), p: Math.floor(rng() * 4) };
+      const flag = makeFlag(rng, color);
       const n = {
         id, name: uniqueName(rng, usedNames, SYL_A, SYL_B, ''), color, flag,
         capital: s, gold: 100,
