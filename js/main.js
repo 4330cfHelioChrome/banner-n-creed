@@ -63,8 +63,12 @@ function popTrend(n) {
 
 function updateInfo() {
   if (selected < 0) { infoEl.innerHTML = '<i>Click a nation on the map</i>'; return; }
-  const n = state.nations[selected];
   if (selectedCity && !state.cities.includes(selectedCity)) selectedCity = null;
+  if (selectedCity) { // a viewed city that changed hands: the panel follows it to its new nation
+    const o = state.owner[selectedCity.y * state.size + selectedCity.x];
+    if (o >= 0 && o !== selected) { selected = o; lastLegend = ''; updateLegend(); }
+  }
+  const n = state.nations[selected];
   const top = n.res.map((c, k) => [k, c]).filter(([k, c]) => k && c)
     .sort((a, b) => b[1] * RES_VALUE[b[0]] - a[1] * RES_VALUE[a[0]]).slice(0, 4)
     .map(([k, c]) => `${RES_NAMES[k]} ${c}`).join(', ');
