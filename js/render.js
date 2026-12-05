@@ -128,7 +128,24 @@ function buildFineStatic() {
       const f0 = fw[o] * w00 + fw[o + 4] * w10 + fw[o2] * w01 + fw[o2 + 4] * w11, f1 = fw[o + 1] * w00 + fw[o + 5] * w10 + fw[o2 + 1] * w01 + fw[o2 + 5] * w11;
       // keep the warped spot within half a tile of this tile, so the chosen tile is this one or a neighbour
       const wx = Math.max(tx - 0.49, Math.min(tx + 1.49, fx + f0)), wy = Math.max(ty - 0.49, Math.min(ty + 1.49, fy + f1));
-      const nx = Math.max(0, Math.min(N - 1, Math.floor(wx))), ny = Math.max(0, Math.min(N - 1, Math.floor(wy))), t = tt[ny * N + nx], g = tg[ny * N + nx];
+      let nx = Math.max(0, Math.min(N - 1, Math.floor(wx))), ny = Math.max(0, Math.min(N - 1, Math.floor(wy))), t = tt[ny * N + nx], g = tg[ny * N + nx];
+      // Two tiles of the same kind that touch only at a corner (the other two tiles there are of another kind) looked like
+      // blocks sticking out: the gap between them is filled with a band along their diagonal, of a random width per corner
+      // and a slightly ragged edge, so they join like one patch. Where both diagonals pair up, a hash picks the one that joins.
+      const kx = Math.round(wx), ky = Math.round(wy);
+      if (kx > 0 && ky > 0 && kx < N && ky < N) {
+        const a = tg[(ky - 1) * N + kx - 1], b = tg[(ky - 1) * N + kx], c = tg[ky * N + kx - 1], d = tg[ky * N + kx];
+        const ad = a === d && b !== a && c !== a, bc = b === c && a !== b && d !== b;
+        if (ad || bc) {
+          const hc = hash(Math.imul(kx, 92821) ^ Math.imul(ky, 68917) ^ sd), main = ad && bc ? hc >>> 31 : ad ? 0 : 1;
+          const ex = wx - kx, ey = wy - ky, pd = Math.abs(main === 0 ? ex - ey : ex + ey) * 0.7071, along = (main === 0 ? ex + ey : ex - ey) * 0.7071;
+          const wdt = 0.3 + ((hc >>> 8) & 255) / 255 * 0.3 + (((hash(p ^ sd) >>> 4) & 3) - 1.5) * 0.025;
+          if (pd < wdt && Math.abs(along) < 0.9) {
+            if (main === 0) { nx = along < 0 ? kx - 1 : kx; ny = along < 0 ? ky - 1 : ky; } else { nx = along > 0 ? kx : kx - 1; ny = along > 0 ? ky - 1 : ky; }
+            t = tt[ny * N + nx]; g = tg[ny * N + nx];
+          }
+        }
+      }
       // the four nearest tile centres of the same kind share the pixel by an ordered dither
       const cx = Math.floor(wx - 0.5), cy = Math.floor(wy - 0.5), u = wx - 0.5 - cx, v = wy - 0.5 - cy;
       let tot = 0;
