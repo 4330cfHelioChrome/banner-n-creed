@@ -21,6 +21,8 @@ Plain HTML + JavaScript + Canvas. **No build step, no npm, no libraries.**
 | Click or tap | select a nation (and the city under the cursor); details show in the side panel |
 | **Pause** / **Resume** | stop or continue time |
 | **Speed** | 0.25x to 8x. One tick is one year |
+| **Save** / **Load** | download the world as a file, or open a saved one |
+| **Settings** | wheel zoom step, zoom where single trees appear, nation colour strength, speed of a new world, event log length, and on/off for city names, nation labels, army numbers, effects and tooltips. Saved in the browser (localStorage); they never change what happens in the world |
 
 The side panel shows the selected nation (territory, people, army, treasury, main industry, resources, cities, ships,
 allies, wars, trade partners, colony ties), the list of nations with their flags, and the event log.
@@ -88,6 +90,7 @@ banner-n-creed/
 │   ├── corps.js
 │   ├── castle.js
 │   ├── save.js
+│   ├── settings.js
 │   ├── render.js
 │   └── main.js
 ├── images/             favicon.svg, favicon-32.png, apple-touch-icon.png, logo-512.png
@@ -119,8 +122,9 @@ banner-n-creed/
 ### Drawing and page logic
 | file | what it holds |
 |---|---|
+| `js/settings.js` | player settings (zoom step, tree zoom, nation colour, labels, effects, tooltips, ...) kept in localStorage |
 | `js/render.js` | all drawing (4 levels of detail), terrain cache, sprites, ship flow, labels |
-| `js/main.js` | setup, input (mouse and touch), tooltips, event loop, side panels |
+| `js/main.js` | setup, input (mouse and touch), tooltips, settings panel, event loop, side panels |
 
 ### Other
 | file | what it holds |
