@@ -26,6 +26,9 @@
     <button id="generate" class="primary">Generate</button>
     <button id="random">Random</button>
     <button id="pause">Pause</button>
+    <button id="save" title="Download the world as a file">Save</button>
+    <button id="load" title="Open a saved world">Load</button>
+    <input type="file" id="loadFile" accept=".json,.gz,.bnc" hidden>
     <label>Speed <select id="speed"><option value="0.25">0.25x</option><option value="0.5">0.5x</option><option value="1" selected>1x</option><option value="2">2x</option><option value="4">4x</option><option value="8">8x</option></select></label>
     <span class="grow"></span>
     <span id="year" class="chip"></span>
@@ -54,6 +57,7 @@
   <script src="js/war.js"></script>
   <script src="js/corps.js"></script>
   <script src="js/castle.js"></script>
+  <script src="js/save.js"></script>
   <script src="js/render.js"></script>
   <script src="js/main.js"></script>
 </body>
