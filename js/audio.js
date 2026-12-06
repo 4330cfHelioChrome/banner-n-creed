@@ -5,7 +5,7 @@
 let AC = null, masterGain = null, noiseBuf = null, ambience = null, activeVoices = 0;
 let sndSeed = 12345;
 function sndRand() { sndSeed = (sndSeed * 1664525 + 1013904223) >>> 0; return sndSeed / 4294967296; }
-const SOUND_COOLDOWN = { clash: 250, boom: 140, fallen: 500, naval: 600, march: 2500, sail: 2500 };
+const SOUND_COOLDOWN = { clash: 250, boom: 140, fallen: 500, naval: 600, march: 2500, sail: 2500, wake: 1800 };
 const soundLast = {};
 
 function unlockAudio() {
@@ -83,6 +83,7 @@ const SOUNDS = {
   fallen(t, o) { sndTone(t, 150, 60, 0.35, 'triangle', 0.5, o); sndNoise(t, 0.3, 'lowpass', 400, 120, 0.5, 0.4, o); },
   naval(t, o) { sndNoise(t, 0.9, 'lowpass', 1400, 120, 0.8, 0.9, o); sndTone(t, 90, 40, 0.6, 'sine', 0.9, o); sndNoise(t + 0.35, 0.7, 'bandpass', 1800, 600, 1, 0.3, o); },
   march(t, o) { for (let i = 0; i < 4; i++) sndTone(t + i * 0.28, 90, 70, 0.12, 'sine', 0.3, o, 0.003); }, // drum steps
+  wake(t, o) { sndNoise(t, 1.6, 'bandpass', 500, 1100, 0.9, 0.35, o, 0.5); sndNoise(t + 0.2, 1.2, 'highpass', 2500, 1800, 0.5, 0.06, o, 0.4); }, // water running along a hull
   sail(t, o) { sndNoise(t, 1.6, 'bandpass', 400, 700, 0.6, 0.18, o, 0.4); }, // a gust in the sails
 };
 
@@ -139,8 +140,14 @@ function ambienceStep() {
   const t = AC.currentTime;
   ambience.g.gain.linearRampToValueAtTime((0.005 + 0.1 * near * near + 0.08 * sea * near * near) * SETTINGS.ambienceVolume * 2, t + 1.4);
   ambience.f.frequency.linearRampToValueAtTime(350 + 500 * sea + 300 * near, t + 1.4);
+  if (sea > 0 && near > 0.2 && sndRand() < 0.35 + sea) { // sea near the camera: waves breaking, louder close up
+    const b = AC.createGain(); b.gain.value = 0.5 * near * near * Math.min(1, 0.3 + sea) * SETTINGS.ambienceVolume * 2;
+    const pan = sndRand() * 1.2 - 0.6; if (AC.createStereoPanner) { const p = AC.createStereoPanner(); p.pan.value = pan; b.connect(p); p.connect(masterGain); } else b.connect(masterGain);
+    SOUNDS.wave(t + sndRand() * 0.5, b);
+  }
   if (near > 0.5 && sea < 0.3 && sndRand() < 0.5 && SOUNDS.bird) SOUNDS.bird(t + sndRand(), (() => { const b = AC.createGain(); b.gain.value = 0.25 * near * SETTINGS.ambienceVolume * 2; b.connect(masterGain); return b; })());
 }
+SOUNDS.wave = (t, o) => { sndNoise(t, 3.2, 'lowpass', 500, 1500, 0.7, 0.5, o, 1.2); sndNoise(t + 1.2, 2.4, 'bandpass', 1800, 500, 0.6, 0.18, o, 0.3); }; // a wave rolls in and washes out
 SOUNDS.bird = (t, o) => { const f = 2200 + sndRand() * 1200; for (let i = 0; i < 2 + (sndRand() * 3 | 0); i++) sndTone(t + i * 0.12, f, f * 1.25, 0.08, 'sine', 0.2, o, 0.005); };
 
 // ---- the sound of battle and movement: land fights and naval battles near the camera make clashes whose rate follows how close the camera is and how many fights it sees ----
@@ -160,6 +167,12 @@ function battleStep() {
     for (let k = 0; k < 6 && list && list.length; k++) {
       const u = list[(sndRand() * list.length) | 0];
       if (u && typeof u.x === 'number' && !u.fight && Math.abs(u.x - cam.x) < W / 2 && Math.abs(u.y - cam.y) < H / 2) { playSound(name, u.x, u.y); break; }
+    }
+  }
+  if (cam.scale >= 4 && state.ships && sndRand() < 0.6) { // ships under way push water aside
+    for (let k = 0; k < 6; k++) {
+      const u = state.ships[(sndRand() * state.ships.length) | 0];
+      if (u && typeof u.x === 'number' && u.path && !u.battle && Math.abs(u.x - cam.x) < W / 2 && Math.abs(u.y - cam.y) < H / 2) { playSound('wake', u.x, u.y); break; }
     }
   }
   if (!near || !SETTINGS.battleSounds) return;
