@@ -5,7 +5,7 @@
 let AC = null, masterGain = null, noiseBuf = null, ambience = null, activeVoices = 0;
 let sndSeed = 12345;
 function sndRand() { sndSeed = (sndSeed * 1664525 + 1013904223) >>> 0; return sndSeed / 4294967296; }
-const SOUND_COOLDOWN = { boom: 140, fallen: 500, naval: 600, horn: 3000, chime: 1500, coins: 900, bell: 1500, doom: 3000, click: 40, march: 2500, build: 1200, splash: 400, fire: 1200, sail: 2500 };
+const SOUND_COOLDOWN = { clash: 250, boom: 140, fallen: 500, naval: 600, horn: 3000, chime: 1500, coins: 900, bell: 1500, doom: 3000, click: 40, march: 2500, build: 1200, splash: 400, fire: 1200, sail: 2500 };
 const soundLast = {};
 
 function unlockAudio() {
@@ -37,9 +37,10 @@ function sndEnv(g, t, a, peak, dur) { // fast attack, exponential fall
   g.gain.linearRampToValueAtTime(peak, t + a);
   g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
 }
-function sndOut(node, pan, vol) { // volume and left-right position, then to the master
+function sndOut(node, pan, vol, open) { // volume, muffling (open 0..1: far away sounds lose their high tones) and left-right position, then to the master
   const g = AC.createGain(); g.gain.value = vol;
-  node.connect(g);
+  const lp = AC.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 500 + 15000 * (open === undefined ? 1 : open * open);
+  node.connect(lp); lp.connect(g);
   let last = g;
   if (AC.createStereoPanner) { const p = AC.createStereoPanner(); p.pan.value = pan; g.connect(p); last = p; }
   last.connect(masterGain);
@@ -64,7 +65,21 @@ function sndNoise(t, dur, filt, f0, f1, q, peak, out, atk = 0.005) {
 
 // ---- the sounds ----
 const SOUNDS = {
-  boom(t, o) { sndNoise(t, 1.0, 'lowpass', 900, 80, 0.7, 1.0, o); sndTone(t, 110, 35, 0.7, 'sine', 1.0, o); },
+  boom(t, o) { // crack, fireball roar, deep thump, a late rumble and falling debris
+    sndNoise(t, 0.06, 'highpass', 2500, 2500, 0.7, 0.9, o, 0.001);
+    sndNoise(t, 1.3, 'lowpass', 2200, 70, 0.8, 1.0, o, 0.004);
+    sndTone(t, 140, 28, 0.9, 'sine', 1.1, o, 0.003);
+    sndNoise(t + 0.15, 1.8, 'lowpass', 220, 50, 1.2, 0.7, o, 0.15);
+    for (let i = 0; i < 4; i++) sndNoise(t + 0.4 + sndRand() * 0.8, 0.07, 'bandpass', 1500 + sndRand() * 2000, 800, 2, 0.18, o, 0.002);
+  },
+  clash(t, o) { // swords and shields: a few metallic hits and a shout of noise
+    for (let i = 0; i < 3 + (sndRand() * 3 | 0); i++) {
+      const tt = t + sndRand() * 0.6, f = 1800 + sndRand() * 2600;
+      sndTone(tt, f, f * 0.97, 0.18, 'square', 0.07, o, 0.001); sndTone(tt, f * 1.51, f * 1.5, 0.12, 'sine', 0.08, o, 0.001);
+      sndNoise(tt, 0.05, 'bandpass', 3500, 3000, 1.5, 0.25, o, 0.001);
+    }
+    sndNoise(t, 0.7, 'bandpass', 700, 500, 0.7, 0.12, o, 0.2);
+  },
   fallen(t, o) { sndTone(t, 150, 60, 0.35, 'triangle', 0.5, o); sndNoise(t, 0.3, 'lowpass', 400, 120, 0.5, 0.4, o); },
   naval(t, o) { sndNoise(t, 0.9, 'lowpass', 1400, 120, 0.8, 0.9, o); sndTone(t, 90, 40, 0.6, 'sine', 0.9, o); sndNoise(t + 0.35, 0.7, 'bandpass', 1800, 600, 1, 0.3, o); },
   splash(t, o) { sndNoise(t, 0.5, 'bandpass', 2500, 700, 0.8, 0.5, o, 0.02); },
@@ -86,21 +101,24 @@ const SOUNDS = {
 // playSound(name, x, y): x, y in tiles; no position = the same loudness everywhere (interface and nation-wide sounds).
 function playSound(name, x, y) {
   if (!AC || !SETTINGS.sound || AC.state !== 'running' || !SOUNDS[name] || activeVoices > 28) return;
+  if (name === 'click' && !SETTINGS.uiSounds) return;
+  if ((name === 'boom' || name === 'naval' || name === 'clash' || name === 'fallen') && !SETTINGS.battleSounds) return;
   const now = performance.now();
   if (now - (soundLast[name] || 0) < (SOUND_COOLDOWN[name] || 100)) return;
-  let vol = 1, pan = 0;
-  if (typeof x === 'number' && typeof cam !== 'undefined' && canvas) { // far from the camera or off screen: quieter or silent
+  let vol = SETTINGS.sfxVolume, pan = 0, open = 1;
+  if (typeof x === 'number' && SETTINGS.spatial && typeof cam !== 'undefined' && canvas) { // far from the camera or off screen: quieter or silent
     const W = canvas.width, H = canvas.height, sx = (x - cam.x) * cam.scale, sy = (y - cam.y) * cam.scale;
     if (Math.abs(sx) > W / 2 + 80 || Math.abs(sy) > H / 2 + 80) return;
     pan = Math.max(-0.9, Math.min(0.9, sx / (W / 2)));
-    vol = 0.25 + 0.75 * Math.min(1, cam.scale / 12); // zoomed far out the world is quiet, close up it is loud
-    vol *= 1 - 0.35 * Math.min(1, Math.hypot(sx / W, sy / H) * 1.4);
+    const close = Math.min(1, cam.scale / 12), off = Math.min(1, Math.hypot(sx / W, sy / H) * 1.4); // close = zoom, off = distance from the screen middle
+    vol *= (0.2 + 0.8 * close) * (1 - 0.4 * off); // zoomed far out the world is quiet, close up it is loud
+    open = 0.25 + 0.75 * close * (1 - 0.5 * off); // and muffled
   }
   if (typeof speed === 'number' && speed > 2) vol *= 2 / speed + 0.25; // fast forward: fewer and softer
   soundLast[name] = now;
   activeVoices++;
   setTimeout(() => { activeVoices--; }, 1500);
-  const bus = AC.createGain(); sndOut(bus, pan, vol * 0.8); // all parts of one sound feed this bus
+  const bus = AC.createGain(); sndOut(bus, pan, vol * 0.8, open); // all parts of one sound feed this bus
   SOUNDS[name](AC.currentTime + 0.01, bus);
 }
 
@@ -132,9 +150,9 @@ function ambienceStep() {
   }
   sea /= 25;
   const t = AC.currentTime;
-  ambience.g.gain.linearRampToValueAtTime(0.03 + 0.08 * near + 0.08 * sea * near, t + 1.4);
+  ambience.g.gain.linearRampToValueAtTime((0.03 + 0.08 * near + 0.08 * sea * near) * SETTINGS.ambienceVolume * 2, t + 1.4);
   ambience.f.frequency.linearRampToValueAtTime(350 + 500 * sea + 300 * near, t + 1.4);
-  if (near > 0.5 && sea < 0.3 && sndRand() < 0.5 && SOUNDS.bird) SOUNDS.bird(t + sndRand(), (() => { const b = AC.createGain(); b.gain.value = 0.25 * near; b.connect(masterGain); return b; })());
+  if (near > 0.5 && sea < 0.3 && sndRand() < 0.5 && SOUNDS.bird) SOUNDS.bird(t + sndRand(), (() => { const b = AC.createGain(); b.gain.value = 0.25 * near * SETTINGS.ambienceVolume * 2; b.connect(masterGain); return b; })());
 }
 SOUNDS.bird = (t, o) => { const f = 2200 + sndRand() * 1200; for (let i = 0; i < 2 + (sndRand() * 3 | 0); i++) sndTone(t + i * 0.12, f, f * 1.25, 0.08, 'sine', 0.2, o, 0.005); };
 
@@ -154,3 +172,21 @@ function logSound(text) { // called by logEvent: the sound has no position, a lo
 
 // ---- interface clicks: every button gets a small click ----
 document.addEventListener('click', e => { if (e.target.closest && e.target.closest('button, select, .nation-row, #legend li')) playSound('click'); }, true);
+
+// ---- the sound of battle: land fights and naval battles near the camera make clashes whose rate follows how close the camera is and how many fights it sees ----
+function battleStep() {
+  if (!AC || !SETTINGS.sound || !SETTINGS.battleSounds || AC.state !== 'running' || typeof state === 'undefined' || !state || typeof cam === 'undefined' || !canvas) return;
+  const W = canvas.width / cam.scale, H = canvas.height / cam.scale; // the visible part of the map in tiles
+  let near = 0, nx = 0, ny = 0;
+  const spots = [];
+  for (const f of state.fights || []) spots.push([f.x, f.y, 1]);
+  for (const b of state.battles || []) spots.push([b.cx, b.cy, 0.6]);
+  for (const [x, y, w] of spots) {
+    if (Math.abs(x - cam.x) > W / 2 + 4 || Math.abs(y - cam.y) > H / 2 + 4) continue;
+    near += w; nx = x; ny = y;
+  }
+  if (!near) return;
+  const chance = Math.min(1, 0.25 + near * 0.25) * Math.min(1, 0.3 + cam.scale / 10);
+  if (sndRand() < chance) playSound('clash', nx + (sndRand() - 0.5) * 3, ny + (sndRand() - 0.5) * 3);
+}
+setInterval(battleStep, 450);
