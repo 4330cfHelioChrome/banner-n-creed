@@ -99,7 +99,7 @@ const SOUNDS = {
 
 // playSound(name, x, y): x, y in tiles; no position = the same loudness everywhere (interface and nation-wide sounds).
 function playSound(name, x, y) {
-  if (!AC || !SETTINGS.sound || AC.state !== 'running' || !SOUNDS[name] || activeVoices > 28) return;
+  if (!AC || !SETTINGS.sound || AC.state !== 'running' || !SOUNDS[name] || activeVoices > 20 || document.hidden) return;
   if (BATTLE_SOUNDS.has(name) ? !SETTINGS.battleSounds : (name !== 'march' && name !== 'sail' && name !== 'wake' && name !== 'wave' && name !== 'bird' && !SETTINGS.lifeSounds)) return; // battle sounds and town/country sounds have their own switches
   const now = performance.now();
   if (now - (soundLast[name] || 0) < (SOUND_COOLDOWN[name] || 100)) return;
