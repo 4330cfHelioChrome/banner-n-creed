@@ -196,6 +196,27 @@ function buildStreets(world, city) {
   const flat = [];
   for (const [key, kind] of edges) flat.push((key / 1024) | 0, key % 1024, kind);
   city.styles = style; city.streets = flat;
+  // how much of each street piece is laid (0..1): paved main streets and pieces between tiles that are already built are
+  // there; new dirt lanes are dug a little every year (layLanes), like the roads between cities
+  city.laneLaid = new Float32Array(flat.length / 3);
+  for (let e = 0; e < flat.length; e += 3) city.laneLaid[e / 3] = flat[e + 2] === 1 || flat[e + 1] < (city.size || 0) ? 1 : 0;
+}
+// Dirt lanes in a city grow from the older tile (lower footprint index) toward the newer one, LANE_PACE tiles a year, once the
+// newer tile is built. A city without `laneLaid` (older saves) gets all its lanes as laid.
+const LANE_PACE = 0.5;
+function layLanes(world, state) {
+  const size = world.size;
+  for (const c of state.cities) {
+    const st = c.streets;
+    if (!st) continue;
+    if (!c.laneLaid || c.laneLaid.length !== st.length / 3) { c.laneLaid = new Float32Array(st.length / 3).fill(1); continue; }
+    for (let e = 0; e < st.length; e += 3) {
+      const k = e / 3;
+      if (c.laneLaid[k] >= 1 || st[e + 1] >= c.size) continue;
+      const a = c.footprint[st[e]], b = c.footprint[st[e + 1]], len = Math.hypot((a % size) - (b % size), ((a / size) | 0) - ((b / size) | 0)) || 1;
+      c.laneLaid[k] = Math.min(1, c.laneLaid[k] + LANE_PACE / len);
+    }
+  }
 }
 
 const IND_KIND = { Timber: 'sawmill', Fish: 'fishery', Cattle: 'ranch', Iron: 'mine', Gold: 'mine', Spice: 'plantation', Grain: 'farm', Trade: 'warehouse', Crafts: 'smithy' };

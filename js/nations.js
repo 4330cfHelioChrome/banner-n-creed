@@ -58,6 +58,11 @@ function drawFlag(c, w, h, f) {
   c.strokeStyle = '#000'; c.lineWidth = 1; c.strokeRect(0.5, 0.5, w - 1, h - 1);
 }
 
+// A nation's flag as pixel art: drawn at 60x40, then sampled down to 15x10 pixels (shown without smoothing everywhere)
+function makeFlagCanvas(flag) {
+  const big = makeCanvas((c, w, h) => drawFlag(c, w, h, flag), 60, 40);
+  return big && makeCanvas((c) => { c.imageSmoothingEnabled = false; c.drawImage(big, 0, 0, 15, 10); }, 15, 10);
+}
 function makeCanvas(fn, w, h) {
   if (typeof document === 'undefined') return null; // skip when testing without a browser
   const cv = document.createElement('canvas');
@@ -95,7 +100,7 @@ function createNations(world) {
         id, name: uniqueName(rng, usedNames, SYL_A, SYL_B, ''), color, flag,
         capital: s, gold: 100,
       };
-      n.canvas = makeCanvas((c, w, h) => drawFlag(c, w, h, flag), 60, 40);
+      n.canvas = makeFlagCanvas(flag);
       n.url = n.canvas ? n.canvas.toDataURL() : '';
       nations.push(n);
       owner[s.y * size + s.x] = id;
@@ -152,19 +157,20 @@ function updateStats(world, state, pay = true) {
 function stepNations(world, state) {
   const { size, owner } = state;
   const claims = [];
-  const dirs = [[1, 0], [-1, 0], [0, 1], [0, -1]];
-  for (let y = 0; y < size; y++)
-    for (let x = 0; x < size; x++) {
-      const id = owner[y * size + x];
+  if (!world.growP) { // chance per year that free land next to a nation is claimed (terrain never changes, so made once per world)
+    world.growP = new Float64Array(size * size);
+    for (let i = 0; i < size * size; i++) world.growP[i] = GROWTH[world.tiles[(i / size) | 0][i % size]] * (world.river[i] ? 1.5 : 1) * (size / 128);
+  }
+  const gp = world.growP, rnd = Math.random;
+  const claim = (ni, id) => { if (owner[ni] === -1 && rnd() < gp[ni]) claims.push([ni, id]); };
+  for (let y = 0, i = 0; y < size; y++)
+    for (let x = 0; x < size; x++, i++) {
+      const id = owner[i];
       if (id < 0) continue;
-      for (const [dx, dy] of dirs) {
-        const nx = x + dx, ny = y + dy;
-        if (nx < 0 || ny < 0 || nx >= size || ny >= size) continue;
-        const ni = ny * size + nx;
-        if (owner[ni] !== -1) continue;
-        const p = GROWTH[world.tiles[ny][nx]] * (world.river[ni] ? 1.5 : 1) * (size / 128);
-        if (Math.random() < p) claims.push([ni, id]);
-      }
+      if (x + 1 < size) claim(i + 1, id); // same order as before: right, left, down, up
+      if (x > 0) claim(i - 1, id);
+      if (y + 1 < size) claim(i + size, id);
+      if (y > 0) claim(i - size, id);
     }
   for (let i = claims.length - 1; i > 0; i--) {
     const j = Math.floor(Math.random() * (i + 1));

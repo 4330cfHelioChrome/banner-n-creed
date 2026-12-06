@@ -37,37 +37,49 @@ function groundAt(world, x, y) {
 // and land of its allies and lords/colonies. Foreign land is only entered for a few steps (up to 8), so an army never
 // "walks home" across another country. dist = -1 means no way home. foreign = steps spent on foreign land (0 = at home).
 const FOREIGN_STEPS = 8;
+const DX8 = DIRS8.map(d => d[0]), DY8 = DIRS8.map(d => d[1]);
+// 1 for every land tile of the map (the terrain never changes after generation, so it is made once per world)
+function landMask(world) {
+  if (!world.landMask) {
+    const size = world.size, m = new Uint8Array(size * size);
+    for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) m[y * size + x] = isWater(world, x, y) ? 0 : 1;
+    world.landMask = m;
+  }
+  return world.landMask;
+}
 function homeField(world, state, id, only, noBarracks) { // only: a field that leads to just this one city (for troop transfers); noBarracks: real cities only
+  // (the hottest loop of the simulation: plain typed arrays and unrolled neighbour offsets, same visiting order as DIRS8)
   const { size, owner } = state, N = size * size, dist = new Int16Array(N).fill(-1), foreign = new Uint8Array(N).fill(255);
-  const friend = new Set([id, ...alliesOf(state, id)]);
-  for (const [v, o] of state.vassals) { if (v === id) friend.add(o.lord); if (o.lord === id) friend.add(v); }
-  const cityAt = new Map(), queue = new Int32Array(N), rim = [];
+  const friend = new Uint8Array(128); friend[id] = 1;
+  for (const a of alliesOf(state, id)) friend[a] = 1;
+  for (const [v, o] of state.vassals) { if (v === id) friend[o.lord] = 1; if (o.lord === id) friend[v] = 1; }
+  const land = landMask(world), cityAt = new Map(), queue = new Int32Array(N), rim = [];
   let qh = 0, qt = 0;
   for (const c of only ? [only] : (state.byNation.get(id) || []).filter(q => !noBarracks || !q.barracks)) { const t = c.y * size + c.x; cityAt.set(t, c); dist[t] = 0; foreign[t] = 0; queue[qt++] = t; }
-  const land = (x, y) => !isWater(world, x, y);
   while (qh < qt) { // own, free and friendly land first
-    const i = queue[qh++], x = i % size, y = (i / size) | 0;
-    for (const [dx, dy] of DIRS8) {
-      const nx = x + dx, ny = y + dy;
-      if (nx < 0 || ny < 0 || nx >= size || ny >= size || !land(nx, ny)) continue;
+    const i = queue[qh++], x = i % size, y = (i - x) / size, di = dist[i] + 1, home = foreign[i] === 0;
+    for (let k = 0; k < 8; k++) {
+      const nx = x + DX8[k], ny = y + DY8[k];
+      if (nx < 0 || ny < 0 || nx >= size || ny >= size) continue;
       const j = ny * size + nx;
-      if (dist[j] >= 0) continue;
+      if (!land[j] || dist[j] >= 0) continue;
       const o = owner[j];
-      if (o < 0 || friend.has(o)) { dist[j] = dist[i] + 1; foreign[j] = 0; queue[qt++] = j; }
-      else if (foreign[i] === 0) { dist[j] = dist[i] + 1; foreign[j] = 1; rim.push(j); }
+      if (o < 0 || friend[o]) { dist[j] = di; foreign[j] = 0; queue[qt++] = j; }
+      else if (home) { dist[j] = di; foreign[j] = 1; rim.push(j); }
     }
   }
   qh = 0; qt = 0;
   for (const j of rim) queue[qt++] = j;
   while (qh < qt) { // then a few steps into foreign land
-    const i = queue[qh++], x = i % size, y = (i / size) | 0;
-    if (foreign[i] >= FOREIGN_STEPS) continue;
-    for (const [dx, dy] of DIRS8) {
-      const nx = x + dx, ny = y + dy;
-      if (nx < 0 || ny < 0 || nx >= size || ny >= size || !land(nx, ny)) continue;
+    const i = queue[qh++], f = foreign[i];
+    if (f >= FOREIGN_STEPS) continue;
+    const x = i % size, y = (i - x) / size, di = dist[i] + 1;
+    for (let k = 0; k < 8; k++) {
+      const nx = x + DX8[k], ny = y + DY8[k];
+      if (nx < 0 || ny < 0 || nx >= size || ny >= size) continue;
       const j = ny * size + nx;
-      if (dist[j] >= 0) continue;
-      dist[j] = dist[i] + 1; foreign[j] = foreign[i] + 1; queue[qt++] = j;
+      if (!land[j] || dist[j] >= 0) continue;
+      dist[j] = di; foreign[j] = f + 1; queue[qt++] = j;
     }
   }
   return { dist, foreign, cityAt };
@@ -96,6 +108,7 @@ function walkHome(world, state, c, fld, budget) {
         if (nx < 0 || ny < 0 || nx >= size || ny >= size) continue;
         const d = fld.dist[ny * size + nx];
         if (d < 0 || d >= bd) continue;
+        if (dx && dy && (isWater(world, x + dx, y) || isWater(world, x, y + dy))) continue; // a diagonal step would cut a water corner
         if (riverBlocked(world, state, c, nx, ny) && !world.river[i]) { riverStep = true; continue; }
         bd = d; bx = nx; by = ny;
       }
@@ -121,10 +134,15 @@ function walkHome(world, state, c, fld, budget) {
 
 // Render-only record of troops that disappear from the map (walk into their city, fall, starve, surrender), so the picture
 // fades them out instead of removing them in one frame. Never read by the simulation.
-function addFade(state, c, tx, ty, dur) {
+// fell = the troops died where they stood (battle, hunger, surrender): they collapse on the spot, even if they were marching
+// (the drawn position can lag behind the real one, which used to look like a march home).
+function addFade(state, c, tx, ty, dur, fell) {
   if (!state.fades) state.fades = [];
   if (state.fades.length > 80) state.fades.shift();
-  state.fades.push({ x: c.vx ?? c.x, y: c.vy ?? c.y, tx, ty, nation: c.nation, troops: c.troops, fx: c.fx || 1, fy: c.fy || 0, t0: performance.now(), dur: dur || 2400, id: c.id });
+  const x = c.vx ?? c.x, y = c.vy ?? c.y;
+  let fx = c.vfx ?? c.fx ?? 1, fy = c.vfy ?? c.fy ?? 0;
+  if (!fx && !fy) fx = 1;
+  state.fades.push({ x, y, tx: fell ? x : tx, ty: fell ? y : ty, fell: !!fell, nation: c.nation, troops: c.troops, fx, fy, t0: performance.now(), dur: dur || 2400, id: c.id });
 }
 
 // Soldiers of a nation that are out in the field
@@ -509,7 +527,9 @@ function formLine(world, state, id, sectors, nearest) {
       const off = (k - (m - 1) / 2) * gap;
       let px = bx + tx * off, py = by + ty * off;
       const qx = Math.floor(px), qy = Math.floor(py); // (a post can fall off the map near its edge)
-      if (qx < 0 || qy < 0 || qx >= world.size || qy >= world.size || isWater(world, qx, qy)) { px = clamp(s.x, 0.5, world.size - 0.5); py = clamp(s.y, 0.5, world.size - 0.5); }
+      const qo = qx < 0 || qy < 0 || qx >= world.size || qy >= world.size ? -2 : state.owner[qy * world.size + qx];
+      // a post off the map, in the water, on a castle wall or in a third country's land (the corps would march through it): stand at the sector itself
+      if (qo === -2 || isWater(world, qx, qy) || (state.wallBlock && state.wallBlock.has(qy * world.size + qx)) || (qo >= 0 && qo !== id && qo !== s.enemy)) { px = clamp(s.x, 0.5, world.size - 0.5); py = clamp(s.y, 0.5, world.size - 0.5); }
       if (Math.hypot(px - c.tx, py - c.ty) > 1.2) { c.tx = px; c.ty = py; } // small changes are ignored, so the row does not fidget
       c.nx = s.nx; c.ny = s.ny; c.front = facing ? Math.min(6, gap * 0.85) : undefined; // frontage: its soldiers are drawn stretched along the border over this width
     });
@@ -532,7 +552,7 @@ function pressLine(world, state, f, edges) {
   for (const [, lt, wt] of near) {
     if (k <= 0) break;
     if (castleShields(state, lt) || castleShields(state, wt) || (state.holdUntil.get(lt) || 0) > state.year) continue;
-    owner[lt] = w.nation; warFlash(world, state, lt); k--;
+    owner[lt] = w.nation; warFlash(world, state, lt, true); k--; // won in the battle that just ended
   }
 }
 
@@ -545,7 +565,7 @@ function stepCorps(world, state, edges) {
   for (const i of state.roadTiles.keys()) if (world.river[i]) state.bridgeTiles.add(i);
 
   // 1. Remove corps of fallen nations (slots are reused, so compare the nation object itself)
-  for (const c of corps) if (nations[c.nation] !== c.ref || c.ref.tiles === 0) c.dead = true;
+  for (const c of corps) if (nations[c.nation] !== c.ref || c.ref.tiles === 0) { addFade(state, c, c.x, c.y, 2600, true); c.dead = true; } // its nation is gone: the army breaks up where it stands
   state.corps = state.corps.filter(c => !c.dead);
 
   // Beachhead camps work as temporary cities for the rest of this function (they are taken out of state.byNation again at its end)
@@ -655,7 +675,7 @@ function stepCorps(world, state, edges) {
         if (c.peak >= 150) logEvent(state, there >= 0 && there !== c.nation
           ? `A stranded army of ${nations[c.nation].name} surrenders to ${nations[there].name}`
           : `A stranded army of ${nations[c.nation].name} starves in the wilderness`);
-        addFade(state, c, c.x, c.y, 3200); c.dead = true;
+        addFade(state, c, c.x, c.y, 3200, true); c.dead = true;
       }
       if (retreat) { // walk toward it (bridges and rivers as for any march)
         if (!c.rt || c.rt[0] !== retreat[0] || c.rt[1] !== retreat[1]) { c.rt = retreat; c.route = null; }
@@ -665,7 +685,7 @@ function stepCorps(world, state, edges) {
       }
       continue;
     }
-    if (c.troops < 8) { addFade(state, c, c.x, c.y, 2000); c.dead = true; continue; }
+    if (c.troops < 8) { addFade(state, c, c.x, c.y, 2400, true); c.dead = true; continue; } // wiped out on the march (hunger, cold, desert): they fall where they are
     if (c.mode === 'transfer') { // troops moving between two cities of their own nation: they join the garrison of the city they reach
       const dest = c.dest;
       if (!dest || !state.cities.includes(dest) || owner[dest.y * size + dest.x] !== c.nation || c.tfld.dist[idx] < 0) c.mode = 'home';
@@ -713,7 +733,7 @@ function stepCorps(world, state, edges) {
     a.troops = f.a0 + (f.aEnd - f.a0) * p; b.troops = f.b0 + (f.bEnd - f.b0) * p;
     if (p < 1) continue;
     const w = f.winner, l = f.loser;
-    l.dead = true; w.fight = null; l.fight = null; f.over = true; addFade(state, l, l.x, l.y, 3000);
+    l.dead = true; w.fight = null; l.fight = null; f.over = true; addFade(state, l, l.x, l.y, 3000, true);
     w.troops = Math.max(1, w.troops);
     if (f.a0 + f.b0 >= 200) logEvent(state, `Battle near ${nearestCityName(state, f.x, f.y)}: ${nations[w.nation].name} defeats ${nations[l.nation].name} (${Math.round(f.a0 + f.b0 - w.troops)} soldiers fall)`);
     pushEffect(state, f.x, f.y, 'fallen'); pushEffect(state, f.x, f.y, 'boom');

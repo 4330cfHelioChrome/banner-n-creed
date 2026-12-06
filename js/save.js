@@ -85,7 +85,7 @@ function finishLoadedState(state) {
     Object.defineProperty(b, 'army', { get() { return this.troops; }, set(v) { this.troops = v; }, enumerable: true, configurable: true });
   }
   for (const n of state.nations) if (n && n.flag) {
-    n.canvas = makeCanvas((c, w, h) => drawFlag(c, w, h, n.flag), 60, 40);
+    n.canvas = makeFlagCanvas(n.flag);
     n.url = n.canvas ? n.canvas.toDataURL() : '';
   }
   state.effects = state.effects || []; state.wrecks = state.wrecks || []; state.fades = state.fades || [];
