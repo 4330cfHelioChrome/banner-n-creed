@@ -13,6 +13,9 @@ const SETTING_DEFS = [ // labels come from i18n.js ('s_' + key)
   { key: 'nationLabels', label: 'Nation flags and names', type: 'check', def: true },
   { key: 'armyCounts', label: 'Soldier numbers over armies', type: 'check', def: true },
   { key: 'effects', label: 'Explosions and battle effects', type: 'check', def: true },
+  { key: 'sound', label: 'Sound', type: 'check', def: true },
+  { key: 'volume', label: 'Volume', type: 'range', min: 0, max: 1, step: 0.05, def: 0.6, fmt: v => Math.round(v * 100) + '%' },
+  { key: 'ambience', label: 'Ambient wind, sea and birds', type: 'check', def: true },
   { key: 'tooltips', label: 'Tooltips over ships and armies', type: 'check', def: true },
 ];
 const SETTINGS = {};

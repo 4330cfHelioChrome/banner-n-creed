@@ -393,6 +393,7 @@ function applySettings() { // everything that has to follow a changed setting at
   applyStaticText(); lastLegend = ''; updateLegend(); updateInfo();
   lastLine = null; updateLog();
   if (!SETTINGS.tooltips) hideTip();
+  applySound();
   requestDraw();
 }
 function openSettings() { buildSettingsForm(); settingsEl.hidden = false; }
