@@ -797,6 +797,7 @@ function drawTerrainCache() {
 // transform maps them to art pixels. While the layer is drawn `ctx` points at it, `artOn` is true and `PX` is the size
 // of one art pixel in screen pixels (1 elsewhere): use it for the smallest sizes so thin parts keep one art pixel.
 const ART = 16;
+let artLow = false; // slow machine: the pixel-art layer uses art pixels twice as big (a quarter of the work) from zoom 8 up; set by timedDraw in main.js
 let PX = 1, artOn = false, artK = 1, artTx = 0, artTy = 0;
 const artLayer = { cv: null, ctx: null, list: null, main: null, ox: 0, oy: 0, A: 16 };
 const SOFT = 0.86; // draw with this alpha for pixels that stay solid but get no dark outline (water foam, ripples)
@@ -918,7 +919,7 @@ function pixelizeContext(c) {
 }
 
 function beginArt(s) {
-  const W = canvas.width, H = canvas.height, A = Math.min(ART, s), k = A / s, L = artLayer;
+  const W = canvas.width, H = canvas.height, A = Math.min(ART, s) / (artLow && s >= 8 ? 2 : 1), k = A / s, L = artLayer;
   const ox = Math.floor((cam.x - W / 2 / s) * A) - 1, oy = Math.floor((cam.y - H / 2 / s) * A) - 1;
   const w = Math.ceil(W * k) + 3, h = Math.ceil(H * k) + 3;
   if (!L.cv) { L.cv = document.createElement('canvas'); L.ctx = L.cv.getContext('2d', { willReadFrequently: true }); pixelizeContext(L.ctx); }

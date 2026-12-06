@@ -40,7 +40,19 @@ let drawQueued = false;
 function requestDraw() {
   if (drawQueued) return;
   drawQueued = true;
-  requestAnimationFrame(() => { drawQueued = false; draw(); refreshTip(); });
+  requestAnimationFrame(() => { drawQueued = false; timedDraw(); refreshTip(); });
+}
+// Draw cost is measured (smoothed) so the animation and the yearly redraw back off on a slow machine instead of piling up
+let drawMs = 8, lastDrawAt = 0, slowRun = 0;
+function timedDraw() {
+  const t0 = performance.now();
+  draw();
+  const t1 = performance.now();
+  drawMs += (Math.min(200, t1 - t0) - drawMs) * 0.25; lastDrawAt = t1;
+  if (cam.scale >= 8) { // zoomed in: if frames stay slow, draw the pixel-art layer coarser; go back to fine art once it is clearly fast
+    slowRun = t1 - t0 > 30 ? slowRun + 1 : t1 - t0 < 11 ? Math.max(-80, slowRun - 1) : Math.max(0, slowRun - 1);
+    if (!artLow && slowRun >= 6) { artLow = true; slowRun = 0; } else if (artLow && slowRun <= -60) { artLow = false; slowRun = 0; }
+  }
 }
 
 // ---- side panels ----
@@ -135,9 +147,15 @@ function updateLog() {
 // speed < 1: one year per (100 / speed) ms; speed >= 1: `speed` years per 100 ms, drawn once
 let speed = 1;
 function restartTimer() {
-  clearInterval(timer);
-  const steps = speed > 1 ? speed : 1;
-  timer = setInterval(() => tick(steps), speed < 1 ? TICK_MS / speed : TICK_MS);
+  clearTimeout(timer);
+  const steps = speed > 1 ? speed : 1, gap = speed < 1 ? TICK_MS / speed : TICK_MS;
+  const run = () => { // the next year is planned after this one ends, so slow years never queue up and the page keeps time to draw and take input
+    const t0 = performance.now();
+    tick(steps);
+    const spent = performance.now() - t0;
+    timer = setTimeout(run, Math.max(gap - spent, spent * 0.7));
+  };
+  timer = setTimeout(run, gap);
 }
 
 let lastTickError = '';
@@ -152,7 +170,7 @@ function tick(steps = 1) {
       if (e.message !== lastTickError) { lastTickError = e.message; console.error('tick error in year ' + state.year, e); }
     }
   }
-  requestDraw();
+  if (drawMs < 10 || performance.now() - lastDrawAt > drawMs * 2.5) requestDraw(); // a slow draw is not asked for again at once: the animation loop draws in between
   const now = performance.now(); // the side panels are rebuilt at most about 3 times a second, not on every tick
   if (now - lastUi > 300) { lastUi = now; updateLegend(); updateInfo(); updateLog(); }
 }
@@ -435,10 +453,11 @@ window.addEventListener('load', () => { resize(); draw(); });
 let lastAnim = 0;
 function animLoop(now) {
   requestAnimationFrame(animLoop);
-  if (!state || now - lastAnim < (cam.scale >= 16 ? 90 : 70)) return; // the close-up is heavier, so it animates a bit slower
+  const gapMs = Math.max(cam.scale >= 16 ? 90 : 70, drawMs * 3); // a slow draw spaces the animation out (at most about a third of the time is spent drawing)
+  if (!state || now - lastAnim < gapMs || now - lastDrawAt < gapMs * 0.6 || document.hidden) return;
   refreshTip(); // an open tooltip follows the numbers as they change (the drawn army count eases between years)
   const lod = lodOf(cam.scale), t = performance.now();
   state.effects = state.effects.filter(e => t - e.t0 < EFFECT_LIFE[e.kind]);
-  if (lod === 4 || (lod === 3 && (state.effects.length || state.armies.length || state.fades.length)) || (lod >= 2 && (state.effects.length || state.corps.length || state.fades.length || state.fires.size || state.wrecks.length || state.battles.length))) { lastAnim = now; draw(); }
+  if (lod === 4 || (lod === 3 && (state.effects.length || state.armies.length || state.fades.length)) || (lod >= 2 && (state.effects.length || state.corps.length || state.fades.length || state.fires.size || state.wrecks.length || state.battles.length))) { lastAnim = now; timedDraw(); }
 }
 requestAnimationFrame(animLoop);
