@@ -437,6 +437,24 @@ function closeBarracks(world, state, b, real, why) {
   if (b.troops >= 60) logEvent(state, `The beachhead camp of ${n.name} closes (${why}) and its soldiers disband`);
 }
 
+// The nearest land tile (within 14 tiles, no water) that a stranded corps can get to and from which the nation's home field reaches it again
+function retreatTile(world, state, c, fld) {
+  const { size } = state, sx = Math.floor(c.x), sy = Math.floor(c.y), seen = new Set([sy * size + sx]);
+  let layer = [[sx, sy]];
+  for (let d = 0; d < 14 && layer.length; d++) {
+    const next = [];
+    for (const [x, y] of layer) for (const [dx, dy] of DIRS) {
+      const nx = x + dx, ny = y + dy, i = ny * size + nx;
+      if (nx < 0 || ny < 0 || nx >= size || ny >= size || seen.has(i) || isWater(world, nx, ny)) continue;
+      seen.add(i);
+      if (fld.dist[i] >= 0) return [nx, ny];
+      next.push([nx, ny]);
+    }
+    layer = next;
+  }
+  return null;
+}
+
 // Peacetime troop movements: a nation not at war moves soldiers from cities that have more than they need (for instance
 // after a returning army) to cities that are short, and prefers its border cities. The corps walks over its own land
 // and its soldiers join the garrison of the city it reaches.
@@ -624,7 +642,8 @@ function stepCorps(world, state, edges) {
     if (fld.dist[idx] < 0) { if (c.mode !== 'stranded') { c.mode = 'stranded'; c.since = state.year; } }
     else if (c.mode === 'stranded') c.mode = corpsWar(state, c) ? 'march' : 'home';
     let extra = 0;
-    if (c.mode === 'stranded') extra = 0.12;
+    let retreat = null; // a stranded corps does not stand still: it walks to the nearest ground from which friendly land can be reached
+    if (c.mode === 'stranded') { retreat = retreatTile(world, state, c, fld); extra = retreat ? 0.05 : 0.12; }
     else if (fld.foreign[idx] > 3) extra = 0.04;       // deep in foreign land: no supplies
     else if (fld.foreign[idx] > 0) extra = 0.006;
     const tt = world.tiles[Math.floor(c.y)][Math.floor(c.x)];
@@ -632,13 +651,19 @@ function stepCorps(world, state, edges) {
     c.troops *= 1 - Math.min(0.5, rate);
     if (c.mode === 'stranded') {
       const there = owner[idx];
-      if (c.troops < 15 || state.year - c.since >= 4 + (c.id % 3)) {
+      if (c.troops < 15 || state.year - c.since >= (retreat ? 8 : 4) + (c.id % 3)) {
         if (c.peak >= 150) logEvent(state, there >= 0 && there !== c.nation
           ? `A stranded army of ${nations[c.nation].name} surrenders to ${nations[there].name}`
           : `A stranded army of ${nations[c.nation].name} starves in the wilderness`);
         addFade(state, c, c.x, c.y, 3200); c.dead = true;
       }
-      continue; // it cannot move
+      if (retreat) { // walk toward it (bridges and rivers as for any march)
+        if (!c.rt || c.rt[0] !== retreat[0] || c.rt[1] !== retreat[1]) { c.rt = retreat; c.route = null; }
+        c.tx = retreat[0] + 0.5; c.ty = retreat[1] + 0.5; c.fx = c.tx - c.x; c.fy = c.ty - c.y;
+        const [hx, hy] = headingTo(world, state, c, c.tx, c.ty, null);
+        marchCorps(world, state, c, hx, hy);
+      }
+      continue;
     }
     if (c.troops < 8) { addFade(state, c, c.x, c.y, 2000); c.dead = true; continue; }
     if (c.mode === 'transfer') { // troops moving between two cities of their own nation: they join the garrison of the city they reach
