@@ -5,7 +5,7 @@
 let AC = null, masterGain = null, noiseBuf = null, ambience = null, activeVoices = 0;
 let sndSeed = 12345;
 function sndRand() { sndSeed = (sndSeed * 1664525 + 1013904223) >>> 0; return sndSeed / 4294967296; }
-const SOUND_COOLDOWN = { clash: 250, boom: 140, fallen: 500, naval: 600, march: 2500, sail: 2500, wake: 1800 };
+const SOUND_COOLDOWN = { clash: 250, boom: 140, fallen: 500, naval: 600, march: 2500, sail: 2500, wake: 1800, cannon: 220, splinter: 700, shout: 900 };
 const soundLast = {};
 
 function unlockAudio() {
@@ -84,13 +84,23 @@ const SOUNDS = {
   naval(t, o) { sndNoise(t, 0.9, 'lowpass', 1400, 120, 0.8, 0.9, o); sndTone(t, 90, 40, 0.6, 'sine', 0.9, o); sndNoise(t + 0.35, 0.7, 'bandpass', 1800, 600, 1, 0.3, o); },
   march(t, o) { for (let i = 0; i < 4; i++) sndTone(t + i * 0.28, 90, 70, 0.12, 'sine', 0.3, o, 0.003); }, // drum steps
   wake(t, o) { sndNoise(t, 1.6, 'bandpass', 500, 1100, 0.9, 0.35, o, 0.5); sndNoise(t + 0.2, 1.2, 'highpass', 2500, 1800, 0.5, 0.06, o, 0.4); }, // water running along a hull
+  cannon(t, o) { // a broadside: sharp bang, deep thump, smoke hiss, and the splash of the shot
+    sndNoise(t, 0.05, 'highpass', 2000, 2000, 0.7, 0.8, o, 0.001); sndNoise(t, 0.5, 'lowpass', 1800, 100, 0.8, 0.9, o, 0.002);
+    sndTone(t, 120, 40, 0.4, 'sine', 0.9, o, 0.002); sndNoise(t + 0.5 + sndRand() * 0.5, 0.5, 'bandpass', 2200, 700, 0.8, 0.25, o, 0.02);
+  },
+  splinter(t, o) { // timber cracking and tearing
+    sndNoise(t, 0.25, 'bandpass', 900, 300, 3, 0.7, o, 0.002);
+    for (let i = 0; i < 4; i++) sndTone(t + i * 0.05 + sndRand() * 0.04, 250 + sndRand() * 300, 120, 0.1, 'sawtooth', 0.25, o, 0.001);
+    sndNoise(t + 0.1, 0.6, 'lowpass', 500, 120, 0.6, 0.4, o, 0.05);
+  },
+  shout(t, o) { for (let i = 0; i < 3; i++) { const f = 180 + sndRand() * 150, tt = t + i * 0.22 + sndRand() * 0.1; sndTone(tt, f, f * 0.75, 0.35, 'sawtooth', 0.09, o, 0.05); sndNoise(tt, 0.3, 'bandpass', f * 4, f * 3, 1.5, 0.08, o, 0.05); } }, // crews calling out
   sail(t, o) { sndNoise(t, 1.6, 'bandpass', 400, 700, 0.6, 0.18, o, 0.4); }, // a gust in the sails
 };
 
 // playSound(name, x, y): x, y in tiles; no position = the same loudness everywhere (interface and nation-wide sounds).
 function playSound(name, x, y) {
   if (!AC || !SETTINGS.sound || AC.state !== 'running' || !SOUNDS[name] || activeVoices > 28) return;
-  if ((name === 'boom' || name === 'naval' || name === 'clash' || name === 'fallen') && !SETTINGS.battleSounds) return;
+  if ((name === 'boom' || name === 'naval' || name === 'cannon' || name === 'splinter' || name === 'shout' || name === 'clash' || name === 'fallen') && !SETTINGS.battleSounds) return;
   const now = performance.now();
   if (now - (soundLast[name] || 0) < (SOUND_COOLDOWN[name] || 100)) return;
   let vol = SETTINGS.sfxVolume, pan = 0, open = 1;
@@ -157,7 +167,7 @@ function battleStep() {
   let near = 0, nx = 0, ny = 0;
   const spots = [];
   for (const f of state.fights || []) spots.push([f.x, f.y, 1]);
-  for (const b of state.battles || []) spots.push([b.cx, b.cy, 0.6]);
+  
   for (const [x, y, w] of spots) {
     if (Math.abs(x - cam.x) > W / 2 + 4 || Math.abs(y - cam.y) > H / 2 + 4) continue;
     near += w; nx = x; ny = y;
@@ -174,6 +184,15 @@ function battleStep() {
       const u = state.ships[(sndRand() * state.ships.length) | 0];
       if (u && typeof u.x === 'number' && u.path && !u.battle && Math.abs(u.x - cam.x) < W / 2 && Math.abs(u.y - cam.y) < H / 2) { playSound('wake', u.x, u.y); break; }
     }
+  }
+  if (SETTINGS.battleSounds) for (const bt of state.battles || []) { // ships fighting: every battle in view fires, splinters and shouts, near or far
+    const ax = (bt.a.x + bt.b.x) / 2, ay = (bt.a.y + bt.b.y) / 2;
+    if (Math.abs(ax - cam.x) > W / 2 + 4 || Math.abs(ay - cam.y) > H / 2 + 4) continue;
+    const spread = () => (sndRand() - 0.5) * 2.5, big = bt.dur > 20 ? 1 : 0.5; // a long battle is a big one
+    if (sndRand() < 0.55 * big + 0.2) playSound('cannon', bt.a.x + spread(), bt.a.y + spread());
+    if (sndRand() < 0.35 * big + 0.1) playSound('cannon', bt.b.x + spread(), bt.b.y + spread());
+    if (sndRand() < 0.2) playSound('splinter', ax + spread(), ay + spread());
+    if (sndRand() < 0.15) playSound('shout', ax + spread(), ay + spread());
   }
   if (!near || !SETTINGS.battleSounds) return;
   const chance = Math.min(1, 0.25 + near * 0.25) * Math.min(1, 0.3 + cam.scale / 10);
