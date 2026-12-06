@@ -8,6 +8,7 @@ const pairIds = (key) => key.split('-').map(Number);
 function logEvent(state, text) {
   const line = `[Year ${state.year}] ${text}`;
   state.log.push(line);
+  if (typeof logSound === 'function') logSound(text);
   if (state.log.length > 300) state.log.shift(); // shown only in the event log box, not in the browser console
 }
 
