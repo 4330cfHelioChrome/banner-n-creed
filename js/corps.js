@@ -671,7 +671,8 @@ function stepCorps(world, state, edges) {
     c.troops *= 1 - Math.min(0.5, rate);
     if (c.mode === 'stranded') {
       const there = owner[idx];
-      if (c.troops < 15 || state.year - c.since >= (retreat ? 8 : 4) + (c.id % 3)) {
+      const cutOff = !retreat && there >= 0 && there !== c.nation && state.year - c.since >= 1; // no ground to fall back to, standing in enemy or third-party land: it gives up at once instead of standing and starving
+      if (cutOff || c.troops < 15 || state.year - c.since >= (retreat ? 8 : 4) + (c.id % 3)) {
         if (c.peak >= 150) logEvent(state, there >= 0 && there !== c.nation
           ? `A stranded army of ${nations[c.nation].name} surrenders to ${nations[there].name}`
           : `A stranded army of ${nations[c.nation].name} starves in the wilderness`);
