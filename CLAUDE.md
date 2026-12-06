@@ -246,3 +246,6 @@ For visuals, drive the page with Playwright (Chromium) and call the globals from
 - Commits: the owner is the author (`4330cfHelioChrome <kimsean517@gmail.com>`, same as the owner's own commits) and Claude is
   added with a `Co-Authored-By` trailer, so both names show on GitHub. Set it with `git config user.name/user.email` in the
   repo if a new environment starts with a different identity.
+
+## Keeping the page light (itch.io lag)
+`timedDraw` (main.js) measures every draw (`drawMs`, smoothed). The animation loop spaces itself by 3x that cost and skips frames right after a draw or while the tab is hidden; the yearly `requestDraw` in `tick` is skipped while the last draw was slow. The year timer (`restartTimer`) is a chained `setTimeout` (never `setInterval`), so a slow year cannot queue up behind the next one. If frames stay over 30 ms at zoom 8+ the pixel-art layer switches to art pixels twice as big (`artLow`, render.js `beginArt`) and goes back when frames are fast again. Most of the close-up cost is `endArt` (reading the layer back). Sounds are not played while the tab is hidden and at most 20 voices sound at once.
