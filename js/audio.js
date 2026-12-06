@@ -5,7 +5,7 @@
 let AC = null, masterGain = null, noiseBuf = null, ambience = null, activeVoices = 0;
 let sndSeed = 12345;
 function sndRand() { sndSeed = (sndSeed * 1664525 + 1013904223) >>> 0; return sndSeed / 4294967296; }
-const SOUND_COOLDOWN = { clash: 250, boom: 140, fallen: 500, naval: 600, horn: 3000, chime: 1500, coins: 900, bell: 1500, doom: 3000, click: 40, march: 2500, build: 1200, splash: 400, fire: 1200, sail: 2500 };
+const SOUND_COOLDOWN = { clash: 250, boom: 140, fallen: 500, naval: 600, march: 2500, sail: 2500 };
 const soundLast = {};
 
 function unlockAudio() {
@@ -82,26 +82,13 @@ const SOUNDS = {
   },
   fallen(t, o) { sndTone(t, 150, 60, 0.35, 'triangle', 0.5, o); sndNoise(t, 0.3, 'lowpass', 400, 120, 0.5, 0.4, o); },
   naval(t, o) { sndNoise(t, 0.9, 'lowpass', 1400, 120, 0.8, 0.9, o); sndTone(t, 90, 40, 0.6, 'sine', 0.9, o); sndNoise(t + 0.35, 0.7, 'bandpass', 1800, 600, 1, 0.3, o); },
-  splash(t, o) { sndNoise(t, 0.5, 'bandpass', 2500, 700, 0.8, 0.5, o, 0.02); },
-  horn(t, o) { // a war horn: two low notes with a rough tone
-    sndTone(t, 130, 130, 1.2, 'sawtooth', 0.35, o, 0.15); sndTone(t, 131.5, 131.5, 1.2, 'square', 0.15, o, 0.15);
-    sndTone(t + 1.0, 98, 98, 1.6, 'sawtooth', 0.35, o, 0.15); sndTone(t + 1.0, 99.2, 99.2, 1.6, 'square', 0.15, o, 0.15);
-  },
-  chime(t, o) { [523.25, 659.25, 783.99, 1046.5].forEach((f, i) => sndTone(t + i * 0.16, f, f, 1.4, 'sine', 0.3, o, 0.01)); }, // peace and treaties: a rising bell arpeggio
-  coins(t, o) { [1568, 2093, 1760].forEach((f, i) => sndTone(t + i * 0.07, f, f, 0.3, 'triangle', 0.22, o, 0.002)); },
-  bell(t, o) { sndTone(t, 392, 392, 2.2, 'sine', 0.45, o, 0.005); sndTone(t, 784 * 1.01, 784 * 1.01, 1.6, 'sine', 0.2, o, 0.005); sndTone(t, 1180, 1180, 1.0, 'sine', 0.12, o, 0.005); },
-  doom(t, o) { [196, 164.8, 130.8].forEach((f, i) => sndTone(t + i * 0.55, f, f * 0.98, 1.3, 'triangle', 0.4, o, 0.03)); }, // a nation falls: three falling notes
-  build(t, o) { for (let i = 0; i < 3; i++) { sndNoise(t + i * 0.18, 0.08, 'bandpass', 1400, 900, 2, 0.3, o, 0.002); sndTone(t + i * 0.18, 220, 160, 0.08, 'square', 0.12, o, 0.002); } }, // hammering
-  fire(t, o) { for (let i = 0; i < 6; i++) sndNoise(t + i * 0.11, 0.08, 'highpass', 3000 + sndRand() * 3000, 3000, 1, 0.2, o, 0.002); },
   march(t, o) { for (let i = 0; i < 4; i++) sndTone(t + i * 0.28, 90, 70, 0.12, 'sine', 0.3, o, 0.003); }, // drum steps
   sail(t, o) { sndNoise(t, 1.6, 'bandpass', 400, 700, 0.6, 0.18, o, 0.4); }, // a gust in the sails
-  click(t, o) { sndTone(t, 880, 660, 0.06, 'square', 0.12, o, 0.002); },
 };
 
 // playSound(name, x, y): x, y in tiles; no position = the same loudness everywhere (interface and nation-wide sounds).
 function playSound(name, x, y) {
   if (!AC || !SETTINGS.sound || AC.state !== 'running' || !SOUNDS[name] || activeVoices > 28) return;
-  if (name === 'click' && !SETTINGS.uiSounds) return;
   if ((name === 'boom' || name === 'naval' || name === 'clash' || name === 'fallen') && !SETTINGS.battleSounds) return;
   const now = performance.now();
   if (now - (soundLast[name] || 0) < (SOUND_COOLDOWN[name] || 100)) return;
@@ -111,8 +98,8 @@ function playSound(name, x, y) {
     if (Math.abs(sx) > W / 2 + 80 || Math.abs(sy) > H / 2 + 80) return;
     pan = Math.max(-0.9, Math.min(0.9, sx / (W / 2)));
     const close = Math.min(1, cam.scale / 12), off = Math.min(1, Math.hypot(sx / W, sy / H) * 1.4); // close = zoom, off = distance from the screen middle
-    vol *= (0.2 + 0.8 * close) * (1 - 0.4 * off); // zoomed far out the world is quiet, close up it is loud
-    open = 0.25 + 0.75 * close * (1 - 0.5 * off); // and muffled
+    vol *= (0.02 + 0.98 * close * close) * (1 - 0.4 * off); // zoomed far out the world is almost silent, close up it is loud
+    open = 0.1 + 0.9 * close * (1 - 0.5 * off); // and muffled
   }
   if (typeof speed === 'number' && speed > 2) vol *= 2 / speed + 0.25; // fast forward: fewer and softer
   soundLast[name] = now;
@@ -150,32 +137,15 @@ function ambienceStep() {
   }
   sea /= 25;
   const t = AC.currentTime;
-  ambience.g.gain.linearRampToValueAtTime((0.03 + 0.08 * near + 0.08 * sea * near) * SETTINGS.ambienceVolume * 2, t + 1.4);
+  ambience.g.gain.linearRampToValueAtTime((0.005 + 0.1 * near * near + 0.08 * sea * near * near) * SETTINGS.ambienceVolume * 2, t + 1.4);
   ambience.f.frequency.linearRampToValueAtTime(350 + 500 * sea + 300 * near, t + 1.4);
   if (near > 0.5 && sea < 0.3 && sndRand() < 0.5 && SOUNDS.bird) SOUNDS.bird(t + sndRand(), (() => { const b = AC.createGain(); b.gain.value = 0.25 * near * SETTINGS.ambienceVolume * 2; b.connect(masterGain); return b; })());
 }
 SOUNDS.bird = (t, o) => { const f = 2200 + sndRand() * 1200; for (let i = 0; i < 2 + (sndRand() * 3 | 0); i++) sndTone(t + i * 0.12, f, f * 1.25, 0.08, 'sine', 0.2, o, 0.005); };
 
-// ---- event log lines that deserve a sound (the log is stored in English, so these patterns match the English text) ----
-const LOG_SOUNDS = [
-  [/declares war|lays siege/, 'horn'],
-  [/make peace|form an alliance|ally against/, 'chime'],
-  [/start trading|open (sea|river) trade|buys .* tiles|A road now links/, 'coins'],
-  [/has fallen|collapses: no city|merges into|surrenders to/, 'doom'],
-  [/breached|storms and takes|devastated|Plague|overrun/, 'bell'],
-  [/begins to build castle|finished its castle|founds the settlement|fishing harbor/, 'build'],
-  [/lands .* soldiers|sends a (warship|wave)/, 'sail'],
-];
-function logSound(text) { // called by logEvent: the sound has no position, a log line has none either
-  for (const [re, name] of LOG_SOUNDS) if (re.test(text)) { playSound(name); return; }
-}
-
-// ---- interface clicks: every button gets a small click ----
-document.addEventListener('click', e => { if (e.target.closest && e.target.closest('button, select, .nation-row, #legend li')) playSound('click'); }, true);
-
-// ---- the sound of battle: land fights and naval battles near the camera make clashes whose rate follows how close the camera is and how many fights it sees ----
+// ---- the sound of battle and movement: land fights and naval battles near the camera make clashes whose rate follows how close the camera is and how many fights it sees ----
 function battleStep() {
-  if (!AC || !SETTINGS.sound || !SETTINGS.battleSounds || AC.state !== 'running' || typeof state === 'undefined' || !state || typeof cam === 'undefined' || !canvas) return;
+  if (!AC || !SETTINGS.sound || AC.state !== 'running' || typeof state === 'undefined' || !state || typeof cam === 'undefined' || !canvas) return;
   const W = canvas.width / cam.scale, H = canvas.height / cam.scale; // the visible part of the map in tiles
   let near = 0, nx = 0, ny = 0;
   const spots = [];
@@ -185,7 +155,14 @@ function battleStep() {
     if (Math.abs(x - cam.x) > W / 2 + 4 || Math.abs(y - cam.y) > H / 2 + 4) continue;
     near += w; nx = x; ny = y;
   }
-  if (!near) return;
+  if (cam.scale >= 6 && sndRand() < 0.5) { // movement: marching armies and sailing ships in view (only when zoomed in)
+    const list = sndRand() < 0.5 ? state.corps : state.ships, name = list === state.corps ? 'march' : 'sail';
+    for (let k = 0; k < 6 && list && list.length; k++) {
+      const u = list[(sndRand() * list.length) | 0];
+      if (u && typeof u.x === 'number' && !u.fight && Math.abs(u.x - cam.x) < W / 2 && Math.abs(u.y - cam.y) < H / 2) { playSound(name, u.x, u.y); break; }
+    }
+  }
+  if (!near || !SETTINGS.battleSounds) return;
   const chance = Math.min(1, 0.25 + near * 0.25) * Math.min(1, 0.3 + cam.scale / 10);
   if (sndRand() < chance) playSound('clash', nx + (sndRand() - 0.5) * 3, ny + (sndRand() - 0.5) * 3);
 }
