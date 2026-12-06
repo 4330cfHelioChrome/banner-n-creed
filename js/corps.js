@@ -676,6 +676,11 @@ function stepCorps(world, state, edges) {
         if (c.peak >= 150) logEvent(state, there >= 0 && there !== c.nation
           ? `A stranded army of ${nations[c.nation].name} surrenders to ${nations[there].name}`
           : `A stranded army of ${nations[c.nation].name} starves in the wilderness`);
+        if (there >= 0 && there !== c.nation && nations[there].tiles > 0) { // the soldiers that give up join the army of the nation they surrender to (half of them: the rest are lost to hunger and desertion)
+          let near = null, nd = Infinity;
+          for (const q of state.byNation.get(there) || []) { const d = Math.hypot(q.x - c.x, q.y - c.y); if (d < nd) { nd = d; near = q; } }
+          if (near) near.army += c.troops * 0.5;
+        }
         addFade(state, c, c.x, c.y, 3200, true); c.dead = true;
       }
       if (retreat) { // walk toward it (bridges and rivers as for any march)
