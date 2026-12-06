@@ -8,6 +8,7 @@ function pushEffect(state, x, y, kind, extra) {
   const list = state.effects;
   if (list.length > 300) list.shift();
   list.push(Object.assign({ x, y, kind, t0: performance.now(), seed: Math.random() }, extra || {}));
+  if (typeof playSound === 'function') playSound(kind, x, y); // sound only listens, it never changes the simulation
 }
 
 // ----- Forests: war destroys trees, fires spread through living forest, and given time the trees grow back -----
