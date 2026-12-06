@@ -62,6 +62,9 @@ allies, wars, trade partners, colony ties), the list of nations with their flags
   battles, and can land armies or carry settlers to found colonies. The number of war ships a nation keeps depends on its
   ports, land and people (about 30-40 for a 10000-tile nation, growing, more in war); the whole world holds at most 320 ships.
 
+## Sound
+Every sound is made live in the browser (Web Audio, no sound files). Land battles mix swords, shields, spears, arrows, war cries, drums, horns and hooves; sieges add rams, catapults, ballistae, falling masonry and alarm bells; fire crackles; ships fire cannon and sink. Towns have bells, smiths, taverns, mills and animals, harbours have gulls and ship bells, caravans creak, roads ring with picks and axes, and forests and fields have their own small sounds. Sound follows the camera (quiet when zoomed out, left and right by screen position) and starts after the first click or key press. The gear button has switches and volumes for all of it.
+
 ## Four levels of detail
 | LOD | zoom (pixels per tile) | what you see |
 |---|---|---|
