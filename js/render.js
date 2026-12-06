@@ -4,9 +4,10 @@
 //   1 far      big 4x4 blocks, borders, one marker per city, flags
 //   2 mid      single tiles, rivers, cities as dots over a tinted footprint, army dots
 //   3 near     houses and roads, varied buildings, trees, harbors with moored ships, ship fleets, soldiers
-//   4 close-up every tile split into 4x4 voxels with ragged edges, detailed buildings and ports, villagers,
+//   4 close-up fine pixel ground (fineGround, from LOD 3 on), detailed buildings and ports, villagers,
 //              pixel-art trees, soldiers fighting, naval battles
 const lodOf = (s) => (s < 1.6 ? 1 : s < 6 ? 2 : s < 16 ? 3 : 4);
+const TREE_ZOOM = 10; // default of SETTINGS.treeZoom: trees are drawn one by one only from this zoom (pixels per tile); below it a forest is its ground colour
 
 const COLORS = {
   [T.DEEP]: '#1f4e79', [T.SHALLOW]: '#3a7ca5', [T.BEACH]: '#e3d5a1', [T.PLAIN]: '#9cc45f',
@@ -30,13 +31,20 @@ const MTN_SHADE = Array.from({ length: 16 }, (_, k) => k < 11
   ? mixColor('#4f4b46', '#9a968c', k / 10) : mixColor('#9a968c', '#f4f6f8', (k - 10) / 5));
 const mtnIdx = (i) => Math.max(0, Math.min(15, Math.floor((world.height[i] - mtnLo) / (mtnHi - mtnLo) * 15.99)));
 
+// How much of a forest tile's own tree cover is gone (0 = untouched, 1 = burnt bare). The scorched ground and the number of
+// trees both come from this one share, so the trees and the ground recover together.
+function burntShare(i) {
+  const l = state.loss.get(i);
+  return l ? Math.min(1, l / Math.max(25, world.dens[i])) : 0;
+}
+
 function tileColorAt(x, y) {
   const size = world.size;
   if (x < 0 || y < 0 || x >= size || y >= size) return null;
   const i = y * size + x, t = world.tiles[y][x];
   if (t === T.FOREST) {
-    const l = state.loss.get(i);
-    return l ? FOREST_BURN[Math.min(5, Math.ceil(l / 45))][world.dens[i] >> 5] : FOREST_SHADE[world.dens[i] >> 5];
+    const b = burntShare(i);
+    return b > 0 ? FOREST_BURN[Math.min(5, Math.ceil(b * 5))][world.dens[i] >> 5] : FOREST_SHADE[world.dens[i] >> 5];
   }
   return t === T.MOUNTAIN ? MTN_SHADE[mtnIdx(i)] : COLORS[t];
 }
@@ -45,83 +53,340 @@ function tileColorAt(x, y) {
 function tri(cx, topY, halfW, h) { // triangle: apex at (cx, topY), base at topY + h
   ctx.beginPath(); ctx.moveTo(cx, topY); ctx.lineTo(cx + halfW, topY + h); ctx.lineTo(cx - halfW, topY + h); ctx.closePath(); ctx.fill();
 }
-function disc(x, y, r) { ctx.beginPath(); ctx.arc(x, y, Math.max(0.5, r), 0, 6.2832); ctx.fill(); }
+function disc(x, y, r) { ctx.beginPath(); ctx.arc(x, y, Math.max(0.5 * PX, r), 0, 6.2832); ctx.fill(); }
 
 // ---------- terrain ----------
-// Very faint block texture (just enough to feel like blocks, not a pattern)
-function blockLook(i, px, py, s) {
-  const h = hash(i) & 7;
-  if (h === 0) { ctx.fillStyle = 'rgba(255,255,255,0.02)'; ctx.fillRect(px, py, s, s); }
-  else if (h === 1) { ctx.fillStyle = 'rgba(0,0,0,0.025)'; ctx.fillRect(px, py, s, s); }
+// Near and close-up views (LOD 3-4): the ground is one picture with FINE_K pixels per tile (fineGround), so tiles are not
+// flat squares. Each pixel looks up a tile through a smooth noise warp (borders between kinds of ground wander and fray),
+// tiles of the same kind blend into each other by an ordered dither (forest density, mountain height), the land is lit
+// from the north-west by its height (hills and ridges instead of a grid of grey squares), and grass, sand and rock get a
+// faint mottling. Water next to land gets a pale shore line, and the rivers are drawn into it as smooth bands (riverCourses).
+// The per-pixel choices (which tile, how light, river or shore) never change for a map and are worked out once; each year
+// only the pixels around tiles whose colour changed (a burnt wood growing back) are painted again. Render-only.
+const FINE_K = 8;
+const fineGround = { world: null, cv: null, ctx: null, img: null, px: null, code: null, shade: null, flag: null, cols: null };
+const BAYER4 = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5];
+// Smooth value noise over the map (0..1, features 1/freq tiles apart): random values on a lattice, made once, blended smoothly
+function noiseGrid(N, freq, seed) {
+  const L = Math.ceil(N * freq) + 3, a = new Float32Array(L * L);
+  for (let y = 0; y < L; y++) for (let x = 0; x < L; x++) a[y * L + x] = (hash(Math.imul(x, 73856093) ^ Math.imul(y, 19349663) ^ seed) & 1023) / 1023;
+  return { a, L, f: freq };
 }
-// Cliff faces where mountain ground steps down to the south
-function cliffFace(t, i, px, py, s, size) {
-  if (t !== T.MOUNTAIN && t !== T.SNOW) return;
-  ctx.fillStyle = 'rgba(255,255,255,0.07)'; ctx.fillRect(px, py, s, Math.max(1, s * 0.06));
-  if (((i / size) | 0) + 1 < size) {
-    const d = Math.floor(world.height[i] * 24) - Math.floor(world.height[i + size] * 24);
-    if (d > 0) { const f = 0.2 * Math.min(2, d); ctx.fillStyle = 'rgba(0,0,0,0.2)'; ctx.fillRect(px, py + s * (1 - f), s, s * f); }
+function gridNoise(gd, x, y) { // x, y in tiles, 0..N
+  x *= gd.f; y *= gd.f;
+  const ix = x | 0, iy = y | 0, fx = x - ix, fy = y - iy, u = fx * fx * (3 - 2 * fx), v = fy * fy * (3 - 2 * fy), a = gd.a, o = iy * gd.L + ix;
+  const p = a[o], q = a[o + 1], m = a[o + gd.L], n = a[o + gd.L + 1];
+  return p + (q - p) * u + (m - p) * v + (p - q - m + n) * u * v;
+}
+const groundGroup = (t) => (t <= T.SHALLOW ? 0 : t); // deep and shallow sea blend into each other; land kinds keep their own edge
+// Flags per pixel: 1 river bank, 2 shallow river edge, 3 river water, 4 the deeper middle of a big river, 5/6 shore foam on water
+const FG_BANK = 1, FG_EDGE = 2, FG_WATER = 3, FG_DEEP = 4, FG_SURF = 5, FG_SURF2 = 6;
+function buildFineStatic() {
+  const N = world.size, K = FINE_K, W = N * K, P = W * W, fg = fineGround, sd = (world.seed | 0) ^ 0x5bd1e995;
+  if (!fg.cv || fg.cv.width !== W) {
+    fg.cv = document.createElement('canvas'); fg.cv.width = fg.cv.height = W;
+    fg.ctx = fg.cv.getContext('2d'); fg.img = fg.ctx.createImageData(W, W); fg.px = new Uint32Array(fg.img.data.buffer);
+    fg.code = new Uint8Array(P); fg.shade = new Int8Array(P); fg.flag = new Uint8Array(P); fg.grp = new Uint8Array(P);
+  }
+  const code = fg.code, shade = fg.shade, flag = fg.flag, grp = fg.grp, tiles = world.tiles;
+  flag.fill(0);
+  const hs = new Float32Array(N * N); // heights smoothed a little, for the light
+  for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
+    let sum = 0, c = 0;
+    for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) { const X = x + dx, Y = y + dy; if (X >= 0 && Y >= 0 && X < N && Y < N) { sum += world.height[Y * N + X]; c++; } }
+    hs[y * N + x] = sum / c;
+  }
+  const hAt = (x, y) => { // bilinear height at tile coordinates (tile centres at +0.5)
+    x = Math.max(0, Math.min(N - 1.001, x - 0.5)); y = Math.max(0, Math.min(N - 1.001, y - 0.5));
+    const ix = x | 0, iy = y | 0, u = x - ix, v = y - iy, o = iy * N + ix;
+    return (hs[o] * (1 - u) + hs[o + 1] * u) * (1 - v) + (hs[o + N] * (1 - u) + hs[o + N + 1] * u) * v;
+  };
+  // the smooth fields (warp, mottling, slope) are sampled every G pixels and blended in between: same look, much less work
+  const G = 2, GW = W / G + 1, fw = new Float32Array(GW * GW * 4);
+  const nA = noiseGrid(N, 1.7, sd), nB = noiseGrid(N, 4.6, sd + 7), nC = noiseGrid(N, 1.7, sd + 3), nD = noiseGrid(N, 4.6, sd + 11), nE = noiseGrid(N, 3.1, sd + 19);
+  for (let gy = 0; gy < GW; gy++) for (let gx = 0; gx < GW; gx++) {
+    const fx = gx * G / K, fy = gy * G / K, o = (gy * GW + gx) * 4;
+    const wx = fx + (gridNoise(nA, fx, fy) - 0.5) * 0.66 + (gridNoise(nB, fx, fy) - 0.5) * 0.22;
+    const wy = fy + (gridNoise(nC, fx, fy) - 0.5) * 0.66 + (gridNoise(nD, fx, fy) - 0.5) * 0.22;
+    fw[o] = wx - fx; fw[o + 1] = wy - fy;
+    fw[o + 2] = gridNoise(nE, fx, fy) - 0.5;
+    fw[o + 3] = -((hAt(wx + 0.3, wy) - hAt(wx - 0.3, wy)) + (hAt(wx, wy + 0.3) - hAt(wx, wy - 0.3)));
+  }
+  const bx = [0, 0, 0, 0], by = [0, 0, 0, 0], bw = [0, 0, 0, 0], tg = new Uint8Array(N * N), tt = new Uint8Array(N * N), coast = new Uint8Array(N * N);
+  for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) { tt[y * N + x] = tiles[y][x]; tg[y * N + x] = groundGroup(tiles[y][x]); }
+  for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) { // tiles with both land and water around them (only there is a shore)
+    let l = 0, w = 0;
+    for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) { const X = x + dx, Y = y + dy; if (X < 0 || Y < 0 || X >= N || Y >= N) continue; if (tg[Y * N + X]) l = 1; else w = 1; }
+    coast[y * N + x] = l & w;
+  }
+  for (let py = 0; py < W; py++) {
+    const ty = (py / K) | 0, fy = (py + 0.5) / K, gyf = (py + 0.5) / G, iy = Math.min(GW - 2, gyf | 0), v0 = gyf - iy, brow = (py & 3) * 4;
+    for (let px = 0; px < W; px++) {
+      const p = py * W + px, tx = (px / K) | 0, fx = (px + 0.5) / K;
+      const gxf = (px + 0.5) / G, ix = Math.min(GW - 2, gxf | 0), u0 = gxf - ix, o = (iy * GW + ix) * 4, o2 = o + GW * 4; // the smooth fields here
+      const w00 = (1 - u0) * (1 - v0), w10 = u0 * (1 - v0), w01 = (1 - u0) * v0, w11 = u0 * v0;
+      const f0 = fw[o] * w00 + fw[o + 4] * w10 + fw[o2] * w01 + fw[o2 + 4] * w11, f1 = fw[o + 1] * w00 + fw[o + 5] * w10 + fw[o2 + 1] * w01 + fw[o2 + 5] * w11;
+      // keep the warped spot within half a tile of this tile, so the chosen tile is this one or a neighbour
+      const wx = Math.max(tx - 0.49, Math.min(tx + 1.49, fx + f0)), wy = Math.max(ty - 0.49, Math.min(ty + 1.49, fy + f1));
+      let nx = Math.max(0, Math.min(N - 1, Math.floor(wx))), ny = Math.max(0, Math.min(N - 1, Math.floor(wy))), t = tt[ny * N + nx], g = tg[ny * N + nx];
+      // Two tiles of the same kind that touch only at a corner (the other two tiles there are of another kind) looked like
+      // blocks sticking out: the gap between them is filled with a band along their diagonal, of a random width per corner
+      // and a slightly ragged edge, so they join like one patch. Where both diagonals pair up, a hash picks the one that joins.
+      const kx = Math.round(wx), ky = Math.round(wy);
+      if (kx > 0 && ky > 0 && kx < N && ky < N) {
+        const a = tg[(ky - 1) * N + kx - 1], b = tg[(ky - 1) * N + kx], c = tg[ky * N + kx - 1], d = tg[ky * N + kx];
+        const ad = a === d && b !== a && c !== a, bc = b === c && a !== b && d !== b;
+        if (ad || bc) {
+          const hc = hash(Math.imul(kx, 92821) ^ Math.imul(ky, 68917) ^ sd), main = ad && bc ? hc >>> 31 : ad ? 0 : 1;
+          const ex = wx - kx, ey = wy - ky, pd = Math.abs(main === 0 ? ex - ey : ex + ey) * 0.7071, along = (main === 0 ? ex + ey : ex - ey) * 0.7071;
+          const wdt = 0.3 + ((hc >>> 8) & 255) / 255 * 0.3 + (((hash(p ^ sd) >>> 4) & 3) - 1.5) * 0.025;
+          if (pd < wdt && Math.abs(along) < 0.9) {
+            if (main === 0) { nx = along < 0 ? kx - 1 : kx; ny = along < 0 ? ky - 1 : ky; } else { nx = along > 0 ? kx : kx - 1; ny = along > 0 ? ky - 1 : ky; }
+            t = tt[ny * N + nx]; g = tg[ny * N + nx];
+          }
+        }
+      }
+      // the four nearest tile centres of the same kind share the pixel by an ordered dither
+      const cx = Math.floor(wx - 0.5), cy = Math.floor(wy - 0.5), u = wx - 0.5 - cx, v = wy - 0.5 - cy;
+      let tot = 0;
+      for (let k = 0; k < 4; k++) {
+        const X = cx + (k & 1), Y = cy + (k >> 1);
+        bx[k] = X; by[k] = Y;
+        bw[k] = X < 0 || Y < 0 || X >= N || Y >= N || tg[Y * N + X] !== g ? 0 : ((k & 1) ? u : 1 - u) * ((k >> 1) ? v : 1 - v);
+        tot += bw[k];
+      }
+      let sx = nx, sy = ny;
+      if (tot > 0) {
+        let thr = (BAYER4[brow + (px & 3)] + 0.5) / 16 * tot;
+        for (let k = 0; k < 4; k++) { if (bw[k] <= 0) continue; sx = bx[k]; sy = by[k]; thr -= bw[k]; if (thr < 0) break; }
+      }
+      code[p] = (sy - ty + 1) * 3 + (sx - tx + 1);
+      grp[p] = g;
+      let sh = (fw[o + 2] * w00 + fw[o + 6] * w10 + fw[o2 + 2] * w01 + fw[o2 + 6] * w11) * (g === 0 ? 3 : 9); // mottling
+      if (g !== 0) {
+        sh += (fw[o + 3] * w00 + fw[o + 7] * w10 + fw[o2 + 3] * w01 + fw[o2 + 7] * w11) * (t === T.MOUNTAIN || t === T.SNOW ? 520 : 260); // lit from the north-west
+        const hh = hash(p ^ sd);
+        if ((hh & 63) === 0) sh += (hh & 64) ? 7 : -7; // a pebble or a bright blade here and there
+      }
+      sh = Math.max(-30, Math.min(30, sh));
+      shade[p] = Math.floor(sh / 4 + BAYER4[brow + (px & 3)] / 16) * 4; // steps of 4%, dithered between them
+    }
+  }
+  for (let py = 0; py < W; py++) for (let px = 0; px < W; px++) { // a pale line where the sea meets the land
+    const p = py * W + px;
+    if (grp[p] !== 0 || !coast[((py / K) | 0) * N + ((px / K) | 0)]) continue;
+    let near = 3;
+    for (let dy = -2; dy <= 2 && near > 1; dy++) for (let dx = -2; dx <= 2; dx++) {
+      const X = px + dx, Y = py + dy;
+      if (X < 0 || Y < 0 || X >= W || Y >= W || grp[Y * W + X] === 0) continue;
+      near = Math.min(near, Math.abs(dx) + Math.abs(dy) <= 1 ? 1 : 2);
+    }
+    if (near === 1) flag[p] = FG_SURF; else if (near === 2 && ((px + py) & 1)) flag[p] = FG_SURF2;
+  }
+  for (const c of riverCourses()) { // rivers: bands along the smoothed course, wider downstream
+    for (let k = 0; k < c.pts.length - 1; k++) {
+      const steps = Math.max(2, Math.ceil(Math.hypot(c.pts[k + 1][0] - c.pts[k][0], c.pts[k + 1][1] - c.pts[k][1]) * K * 3));
+      for (let j = 0; j < steps; j++) {
+        const f = j / steps, pt = routePoint(c.pts, k + f), rad = (c.wd[k] + (c.wd[k + 1] - c.wd[k]) * f) / 2 * K, ext = rad + 1.2;
+        const X0 = Math.floor(pt[0] * K - ext), X1 = Math.ceil(pt[0] * K + ext), Y0 = Math.floor(pt[1] * K - ext), Y1 = Math.ceil(pt[1] * K + ext);
+        for (let Y = Math.max(0, Y0); Y <= Math.min(W - 1, Y1); Y++) for (let X = Math.max(0, X0); X <= Math.min(W - 1, X1); X++) {
+          const p = Y * W + X;
+          if (grp[p] === 0) continue; // the river ends where the sea or lake begins
+          const d = Math.hypot(X + 0.5 - pt[0] * K, Y + 0.5 - pt[1] * K);
+          const cls = d < rad * 0.42 && rad > 2.2 ? FG_DEEP : d < rad - 0.9 ? FG_WATER : d < rad ? FG_EDGE : d < rad + 1.2 ? FG_BANK : 0;
+          if (cls > flag[p]) flag[p] = cls;
+        }
+      }
+    }
+  }
+  fg.world = world; fg.cols = null;
+}
+// The course of every river, in tile units: chains of tile centres from each source down to the sea, a lake or the river
+// it joins, pulled smooth (two passes of a 1-2-1 average, ends kept) with a little meander, and a width per point from
+// how much water passes there. Cached per world (render-only).
+let riverCache = null, riverCacheWorld = null, riverTan = null;
+function riverCourses() {
+  if (riverCacheWorld === world) return riverCache;
+  const N = world.size, down = world.riverDown, flow = world.riverFlow, rv = world.river, list = world.riverList, up = new Int32Array(N * N).fill(-1);
+  let fmin = Infinity;
+  for (const i of list) {
+    fmin = Math.min(fmin, flow[i]);
+    const d = down[i];
+    if (d >= 0 && rv[d] && (up[d] < 0 || flow[i] > flow[up[d]])) up[d] = i; // the main branch upstream
+  }
+  const width = (i) => Math.min(0.78, 0.3 + 0.11 * Math.log2(Math.max(1, flow[i] / fmin)));
+  const done = new Uint8Array(N * N), out = [], tan = new Float32Array(N * N * 2);
+  for (const i0 of list) {
+    if (done[i0] || (up[i0] >= 0)) continue; // start at sources and at the heads of side branches
+    const chain = [];
+    let i = i0;
+    while (i >= 0 && rv[i] && !done[i]) { chain.push(i); done[i] = 1; i = down[i]; }
+    if (i >= 0) chain.push(i); // where it ends: the sea, a lake or the river it joins
+    if (chain.length < 2) continue;
+    const raw = chain.map(j => [(j % N) + 0.5, ((j / N) | 0) + 0.5]);
+    let pts = raw;
+    for (let it = 0; it < 2; it++) pts = pts.map((q, k) => k === 0 || k === pts.length - 1 ? q : [(pts[k - 1][0] + 2 * q[0] + pts[k + 1][0]) / 4, (pts[k - 1][1] + 2 * q[1] + pts[k + 1][1]) / 4]);
+    const h0 = hash(i0) & 255;
+    pts = pts.map((q, k) => {
+      if (k === 0 || k >= pts.length - 2) return q;
+      const dx = pts[k + 1][0] - pts[k - 1][0], dy = pts[k + 1][1] - pts[k - 1][1], l = Math.hypot(dx, dy) || 1, wob = Math.sin(k * 0.7 + h0 / 40) * 0.1;
+      return [q[0] - dy / l * wob, q[1] + dx / l * wob];
+    });
+    const wd = chain.map((j, k) => width(rv[j] ? j : chain[Math.max(0, k - 1)]));
+    for (let k = 0; k < chain.length - 1; k++) { // the way the river runs at each of its tiles (bridges lie across it)
+      const a = pts[Math.max(0, k - 1)], b = pts[k + 1];
+      tan[chain[k] * 2] = b[0] - a[0]; tan[chain[k] * 2 + 1] = b[1] - a[1];
+    }
+    out.push({ pts, wd, tiles: chain });
+  }
+  riverCache = out; riverCacheWorld = world; riverTan = tan;
+  return out;
+}
+// Is this spot (tile units) on a drawn river or its bank? Trees and grass tufts stay off the water.
+function onRiver(x, y) {
+  const fg = fineGround, W = world.size * FINE_K, X = (x * FINE_K) | 0, Y = (y * FINE_K) | 0;
+  if (fg.world !== world || X < 0 || Y < 0 || X >= W || Y >= W) return false;
+  const f = fg.flag[Y * W + X];
+  return f >= FG_BANK && f <= FG_DEEP;
+}
+// The colour of one pixel of the fine ground from its tile's colour (packed) and its shade and flag
+function finePixel(p, c) {
+  const f = fineGround.flag[p];
+  if (f === FG_WATER) return 0xffae7e3e; // #3e7eae
+  if (f === FG_DEEP) return 0xff9a6c33; // #336c9a
+  if (f === FG_EDGE) return 0xffc29b62; // #629bc2
+  let r = c & 255, g = (c >> 8) & 255, b = (c >> 16) & 255;
+  const m = 100 + fineGround.shade[p];
+  r = r * m / 100; g = g * m / 100; b = b * m / 100;
+  if (f === FG_BANK) { r = r * 0.6 + 34; g = g * 0.6 + 28; b = b * 0.6 + 16; } // muddy bank
+  else if (f === FG_SURF) { r = r * 0.55 + 100; g = g * 0.55 + 112; b = b * 0.55 + 112; }
+  else if (f === FG_SURF2) { r = r * 0.8 + 40; g = g * 0.8 + 48; b = b * 0.8 + 50; }
+  return packRgb(Math.min(255, r) | 0, Math.min(255, g) | 0, Math.min(255, b) | 0);
+}
+// Paint the fine ground pixels of tiles x0..x1, y0..y1 (inclusive) from the tile colours
+function paintFine(cols, x0, y0, x1, y1) {
+  const N = world.size, K = FINE_K, W = N * K, fg = fineGround, code = fg.code, px = fg.px;
+  for (let py = y0 * K; py < (y1 + 1) * K; py++) {
+    const ty = (py / K) | 0;
+    for (let qx = x0 * K; qx < (x1 + 1) * K; qx++) {
+      const p = py * W + qx, cd = code[p];
+      px[p] = finePixel(p, cols[(ty + ((cd / 3) | 0) - 1) * N + ((qx / K) | 0) + (cd % 3) - 1]);
+    }
   }
 }
-// Close-up: every tile is 4x4 voxels. Voxels on the rim sometimes take the neighbor's color (ragged, organic
-// borders between terrain types) and a few get a barely visible tint.
-// The voxel pattern of a tile (which of its 4x4 voxels take the colour of a neighbouring tile, which are speckled) never
-// changes for a given map, so it is worked out once per tile (16 hashes) and then only read. Code per voxel:
-// bits 0-1: 1 = colour of the horizontal neighbour, 2 = colour of the vertical neighbour; bits 2-3: 1 = light speckle, 2 = dark speckle.
-let fineCodes = null, fineWorld = null;
-function fineTile(i) {
-  if (fineWorld !== world) { fineWorld = world; fineCodes = new Uint8Array(world.size * world.size * 16); fineSeen = new Uint8Array(world.size * world.size); }
-  if (fineSeen[i]) return fineCodes;
-  fineSeen[i] = 1;
-  for (let v = 0; v < 4; v++)
-    for (let u = 0; u < 4; u++) {
-      const h = hash(i * 16 + v * 4 + u + 7), ex = u === 0 ? -1 : u === 3 ? 1 : 0, ey = v === 0 ? -1 : v === 3 ? 1 : 0;
-      let code = 0;
-      if ((ex || ey) && (h & 3) < 2) code = (ex && (!ey || (h & 4))) ? 1 : 2;
-      if (((h >> 3) & 7) === 0) code |= ((h & 1) ? 1 : 2) << 2;
-      fineCodes[i * 16 + v * 4 + u] = code;
-    }
-  return fineCodes;
-}
-let fineSeen = null;
-function drawTileFine(x, y, i, px, py, s, base) {
-  const sub = s / 4, codes = fineTile(i), o = i * 16;
-  for (let v = 0; v < 4; v++)
-    for (let u = 0; u < 4; u++) {
-      const code = codes[o + v * 4 + u];
-      if (!code) continue;
-      let col = null;
-      if (code & 3) {
-        const c2 = (code & 3) === 1 ? tileColorAt(x + (u === 0 ? -1 : 1), y) : tileColorAt(x, y + (v === 0 ? -1 : 1));
-        if (c2 && c2 !== base) col = c2;
-      }
-      if (col) { ctx.fillStyle = col; ctx.fillRect(px + u * sub, py + v * sub, sub + 0.5, sub + 0.5); }
-      else if (code >> 2) { ctx.fillStyle = (code >> 2) === 1 ? 'rgba(255,255,255,0.03)' : 'rgba(0,0,0,0.035)'; ctx.fillRect(px + u * sub, py + v * sub, sub + 0.5, sub + 0.5); }
-    }
+// Keep the fine ground up to date: built once per map, then only tiles whose colour changed (and their neighbours) repainted
+function ensureFineGround() {
+  const N = world.size, fg = fineGround, cols = terrainCache.cols;
+  if (fg.world !== world) buildFineStatic();
+  if (fg.cols === cols) return;
+  if (!fg.cols || fg.cols.length !== cols.length) { paintFine(cols, 0, 0, N - 1, N - 1); fg.ctx.putImageData(fg.img, 0, 0); fg.cols = cols; return; }
+  let x0 = N, y0 = N, x1 = -1, y1 = -1;
+  for (let i = 0; i < cols.length; i++) {
+    if (cols[i] === fg.cols[i]) continue;
+    const x = i % N, y = (i / N) | 0;
+    paintFine(cols, Math.max(0, x - 1), Math.max(0, y - 1), Math.min(N - 1, x + 1), Math.min(N - 1, y + 1));
+    x0 = Math.min(x0, x - 1); y0 = Math.min(y0, y - 1); x1 = Math.max(x1, x + 1); y1 = Math.max(y1, y + 1);
+  }
+  fg.cols = cols;
+  if (x1 < 0) return;
+  x0 = Math.max(0, x0); y0 = Math.max(0, y0); x1 = Math.min(N - 1, x1); y1 = Math.min(N - 1, y1);
+  fg.ctx.putImageData(fg.img, 0, 0, x0 * FINE_K, y0 * FINE_K, (x1 - x0 + 1) * FINE_K, (y1 - y0 + 1) * FINE_K);
 }
 
-const TREE_ROWS = ['..xx..', '.xxxx.', 'xxxxxx', 'xxxxxx', '.xxxx.', '..tt..', '..tt..'];
-// A pixel tree is painted once into a tiny 6x7 picture and then stamped with one drawImage call (it used to be about 30
-// fillRect calls per tree, which made forests very slow in the close-up). Image smoothing is off while the terrain is drawn.
-const treeSprites = [null, null];
-function treeSprite(dense) {
-  const k = dense ? 1 : 0;
-  if (!treeSprites[k]) {
-    const cv = document.createElement('canvas'); cv.width = 6; cv.height = 7;
-    const c = cv.getContext('2d');
-    for (let r = 0; r < 7; r++)
-      for (let q = 0; q < 6; q++) {
-        const ch = TREE_ROWS[r][q];
-        if (ch === '.') continue;
-        c.fillStyle = ch === 't' ? '#5a3d22' : (r < 2 && q < 3) ? '#4a9a3c' : (r > 2 && q > 2) ? (dense ? '#143a18' : '#1f5a22') : (dense ? '#1f5a22' : '#2f6b2a');
-        c.fillRect(q, r, 1, 1);
-      }
-    treeSprites[k] = cv;
-  }
-  return treeSprites[k];
+// Trees in the close-up are 8x9 pixel sprites (sprites.js: tree, pine and their dense-forest colours) stamped with one drawImage
+// each (one fillRect per pixel made forests lag). One sprite pixel = 1/16 tile, the same grid as the pixel-art layer.
+
+// Trees are not placed tile by tile (that made each forest tile a little clump): drawForest scatters them over a jittered
+// grid in world space (art pixels), and the chance of a tree at a spot comes from the tree cover of the four nearest tile
+// centres (bilinear), so woods thin out softly at their edges and spill a few trees onto the open land next to them.
+// A tree only stands on forest or grass that is not built on. Drawn row by row, so lower trees cover the ones behind.
+const TREES_BLEND = true;
+function treeCover(x, y) { // 0..1: how many trees a tile carries (dense forest = 1), less where it burnt
+  if (x < 0 || y < 0 || x >= world.size || y >= world.size || world.tiles[y][x] !== T.FOREST) return 0;
+  const i = y * world.size + x, d = world.dens[i];
+  return (d < 25 ? 0.18 : Math.min(1, (1 + (d >> 6)) / 3.2)) * (1 - burntShare(i)); // a thin wood still has a tree here and there
 }
-function pixelTree(x, y, h, dense) { // h = total height in px
-  ctx.drawImage(treeSprite(dense), x, y, h * 6 / 7, h);
+// Trees change only once a year (burning, regrowth, new houses), so they are painted into cached pictures of TREE_CHUNK x
+// TREE_CHUNK tiles (16 px per tile in the close-up, 8 at LOD 3, plus a tile of margin for crowns that reach over the edge)
+// and each frame only stamps the visible chunks. A chunk is painted again only when its signature (tree cover and built
+// tiles around it) changed; the least recently used ones are dropped. Painting thousands of trees every frame made the
+// near views lag.
+const TREE_CHUNK = 16, treeChunks = { world: null, map: new Map(), scratch: null };
+function forestChunkSig(cx, cy, built) {
+  const size = world.size, x0 = cx * TREE_CHUNK - 2, y0 = cy * TREE_CHUNK - 2;
+  let h = 0;
+  for (let y = Math.max(0, y0); y < Math.min(size, y0 + TREE_CHUNK + 4); y++)
+    for (let x = Math.max(0, x0); x < Math.min(size, x0 + TREE_CHUNK + 4); x++) {
+      const i = y * size + x, c = world.tiles[y][x] === T.FOREST ? (treeCover(x, y) * 64) | 0 : 0;
+      h = (Math.imul(h ^ (c | (built.has(i) ? 128 : 0)), 16777619) + i) | 0;
+    }
+  return h;
+}
+function drawForest(x0, x1, y0, y1, s, lod, built) {
+  const tc = treeChunks, size = world.size, CH = TREE_CHUNK, R = lod === 4 ? ART : 8, dim = (CH + 2) * R, W = canvas.width, H = canvas.height;
+  if (tc.world !== world) { tc.map.clear(); tc.world = world; }
+  if (!tc.scratch || tc.scratch.width !== dim) { tc.scratch = document.createElement('canvas'); tc.scratch.width = tc.scratch.height = dim; tc.sctx = tc.scratch.getContext('2d', { willReadFrequently: true }); }
+  const last = Math.ceil(size / CH) - 1;
+  for (let cy = Math.max(0, Math.floor(y0 / CH)); cy <= Math.min(last, Math.floor((y1 + 1) / CH)); cy++)
+    for (let cx = Math.max(0, Math.floor((x0 - 1) / CH)); cx <= Math.min(last, Math.floor((x1 + 1) / CH)); cx++) {
+      const key = lod * 1000000 + cy * 1000 + cx;
+      let ch = tc.map.get(key);
+      if (!ch || ch.year !== state.year || ch.built !== built) {
+        const sig = forestChunkSig(cx, cy, built);
+        if (!ch || ch.sig !== sig) {
+          const sc = tc.sctx; sc.clearRect(0, 0, dim, dim);
+          const n = treesInto(sc, cx, cy, R, lod, built);
+          if (!ch) { const cv = document.createElement('canvas'); cv.width = cv.height = dim; ch = { cv, c: cv.getContext('2d') }; }
+          ch.c.clearRect(0, 0, dim, dim); if (n) ch.c.drawImage(tc.scratch, 0, 0); // copied once into a normal canvas, so stamping it is cheap
+          ch.sig = sig; ch.n = n;
+        }
+        ch.year = state.year; ch.built = built;
+      }
+      tc.map.delete(key); tc.map.set(key, ch); // most recently used last
+      if (ch.n) ctx.drawImage(ch.cv, (cx * CH - 1 - cam.x) * s + W / 2, (cy * CH - 1 - cam.y) * s + H / 2, dim * s / R, dim * s / R);
+    }
+  while (tc.map.size > 90) tc.map.delete(tc.map.keys().next().value);
+}
+// Paint the trees whose foot is in chunk (cx, cy) into c2 at R pixels per tile (one tile of margin); returns how many
+function treesInto(c2, cx, cy, R, lod, built) {
+  const size = world.size, s = R, q = R / ART, x0 = cx * TREE_CHUNK, y0 = cy * TREE_CHUNK, x1 = Math.min(size, x0 + TREE_CHUNK), y1 = Math.min(size, y0 + TREE_CHUNK);
+  const ox = (1 - x0) * R, oy = (1 - y0) * R;
+  const bx0 = x0 - 2, by0 = y0 - 2, bw = x1 - x0 + 4, bh = y1 - y0 + 4, cover = new Float32Array(bw * bh);
+  for (let y = 0; y < bh; y++) for (let x = 0; x < bw; x++) cover[y * bw + x] = treeCover(bx0 + x, by0 + y);
+  const cov = (x, y) => (x < bx0 || y < by0 || x >= bx0 + bw || y >= by0 + bh ? 0 : cover[(y - by0) * bw + (x - bx0)]);
+  const step = lod === 4 ? 5 : 7, jit = lod === 4 ? 4 : 6, perTile = (ART / step) * (ART / step);
+  const gx0 = Math.floor(x0 * ART / step) - 1, gx1 = Math.ceil(x1 * ART / step) + 1, gy0 = Math.floor(y0 * ART / step) - 1, gy1 = Math.ceil(y1 * ART / step) + 1;
+  let n = 0;
+  for (let gy = gy0; gy < gy1; gy++)
+    for (let gx = gx0; gx < gx1; gx++) {
+      const hh = hash(gx * 7919 + gy * 1000003);
+      const ax = gx * step + (hh & 7) % jit, ay = gy * step + ((hh >>> 3) & 7) % jit; // the foot of the tree, in art pixels
+      const tx = Math.floor(ax / ART), ty = Math.floor(ay / ART);
+      if (tx < x0 || ty < y0 || tx >= x1 || ty >= y1) continue; // each tree belongs to the chunk its foot is in
+      const t = world.tiles[ty][tx];
+      if ((t !== T.FOREST && t !== T.PLAIN) || built.has(ty * size + tx)) continue;
+      const fx = ax / ART - 0.5, fy = ay / ART - 0.5, ix = Math.floor(fx), iy = Math.floor(fy), u = fx - ix, v = fy - iy;
+      let c = (cov(ix, iy) * (1 - u) + cov(ix + 1, iy) * u) * (1 - v) + (cov(ix, iy + 1) * (1 - u) + cov(ix + 1, iy + 1) * u) * v;
+      if (t === T.PLAIN) c *= 0.45; // a few strays on the grass at the edge of a wood
+      if (c <= 0 || ((hh >>> 8) & 1023) / 1024 >= c * 4.2 / perTile) continue;
+      if (world.river[ty * size + tx] || world.river[ty * size + tx + 1] || world.river[ty * size + tx - 1] || world.river[(ty + 1) * size + tx] || world.river[(ty - 1) * size + tx]) { // keep the crown off the river
+        const fx2 = ax / ART, fy2 = ay / ART;
+        if (onRiver(fx2, fy2) || onRiver(fx2 - 0.22, fy2) || onRiver(fx2 + 0.22, fy2) || onRiver(fx2, fy2 - 0.25)) continue;
+      }
+      const dense = cov(tx, ty) > 0.8, sx = ox + ax * q, sy = oy + ay * q;
+      n++;
+      if (lod === 4) {
+        const sp = spriteCanvas(dense ? ((hh >>> 20) & 1 ? 'pineD' : 'treeD') : ((hh >>> 20) & 3) === 0 ? 'pine' : 'tree');
+        c2.drawImage(sp.cv, Math.round(sx - 4 * q), Math.round(sy - 8 * q), Math.round(8 * q), Math.round(9 * q));
+      } else {
+        const ts = Math.max(2, Math.round(s * 0.32)), x = Math.round(sx - ts / 2), y = Math.round(sy - ts * 1.3);
+        c2.fillStyle = '#0f240f'; c2.fillRect(x - 1, y - 1, ts + 2, ts + 2);
+        c2.fillStyle = '#5a3d22'; c2.fillRect(x + ts * 0.4, y + ts, Math.max(1, ts * 0.2), ts * 0.4);
+        c2.fillStyle = dense ? '#1b4a1f' : '#2f6b2a'; c2.fillRect(x, y, ts, ts);
+        c2.fillStyle = '#3d8a35'; c2.fillRect(x, y, ts, Math.max(1, ts * 0.3));
+      }
+    }
+  return n;
 }
 
 // Tiles under houses and inside castle walls (and the walls themselves): no trees grow there. Rebuilt once per simulated year.
@@ -139,25 +404,28 @@ function builtTiles() {
 
 function drawDetail(t, px, py, s, i, lod) {
   if (t === T.FOREST) { // trees at random spots; denser forest = more trees
-    const l = state.loss.get(i) || 0, d = Math.max(0, world.dens[i] - l), n = d < 25 ? 0 : 1 + (d >> 6); // only surviving trees
+    const b = burntShare(i), d = world.dens[i] * (1 - b), full = world.dens[i] < 25 ? 0 : 1 + (world.dens[i] >> 6);
+    const n = Math.round(full * (1 - b)); // only the surviving (or regrown) share of the trees, in step with the ground colour
     let h = (i * 2654435761) >>> 0;
-    if (l > 40) for (let k = 0; k < 2; k++) { // charred stumps
+    if (b > 0.3) for (let k = 0; k < 2; k++) { // charred stumps
       const hh = hash(i * 5 + k); ctx.fillStyle = '#2a1f18';
-      ctx.fillRect(px + ((hh & 15) / 16) * s * 0.8, py + (((hh >> 4) & 15) / 16) * s * 0.8, Math.max(1.5, s * 0.07), Math.max(2, s * 0.12));
+      ctx.fillRect(px + ((hh & 15) / 16) * s * 0.8, py + (((hh >> 4) & 15) / 16) * s * 0.8, Math.max(1.5 * PX, s * 0.07), Math.max(2, s * 0.12));
     }
+    if (TREES_BLEND) return; // the trees themselves are drawn by drawForest
     for (let k = 0; k < n; k++) {
       h = (Math.imul(h, 1103515245) + 12345) >>> 0;
       const fx = ((h >>> 8) & 255) / 255, fy = ((h >>> 16) & 255) / 255;
-      if (lod === 4) { const th = s * 0.5; pixelTree(px + fx * (s - th * 0.86), py + fy * (s - th), th, d > 150); continue; }
+      if (lod === 4) { const q = s / ART, pine = (h >>> 5) & 1, sp = spriteCanvas(d > 150 ? (pine ? 'pineD' : 'treeD') : (pine ? 'pine' : 'tree')); ctx.drawImage(sp.cv, px + Math.round(fx * 8) * q, py + Math.round(fy * 7) * q, 8 * q, 9 * q); continue; }
       const ts = Math.max(2, Math.round(s * 0.32)), x = px + fx * (s - ts), y = py + fy * (s - ts * 1.4);
-      ctx.fillStyle = '#5a3d22'; ctx.fillRect(x + ts * 0.4, y + ts, Math.max(1, ts * 0.2), ts * 0.4);
+      ctx.fillStyle = '#0f240f'; ctx.fillRect(x - 1, y - 1, ts + 2, ts + 2); // dark outline, like the pixel-art layer
+      ctx.fillStyle = '#5a3d22'; ctx.fillRect(x + ts * 0.4, y + ts, Math.max(PX, ts * 0.2), ts * 0.4);
       ctx.fillStyle = d > 150 ? '#1b4a1f' : '#2f6b2a'; ctx.fillRect(x, y, ts, ts);
-      ctx.fillStyle = '#3d8a35'; ctx.fillRect(x, y, ts, Math.max(1, ts * 0.3));
+      ctx.fillStyle = '#3d8a35'; ctx.fillRect(x, y, ts, Math.max(PX, ts * 0.3));
     }
   } else if (lod === 4 && t === T.PLAIN) { // grass tufts and a few flowers
     for (let k = 0; k < 3; k++) {
       const h = hash(i * 3 + k);
-      if ((h & 3) > 1) continue;
+      if ((h & 3) > 1 || (world.river[i] && onRiver(i % world.size + ((h >> 3) & 15) / 16 * 0.9, ((i / world.size) | 0) + ((h >> 8) & 15) / 16 * 0.9))) continue;
       const x = px + ((h >> 3) & 15) / 16 * s * 0.9, y = py + ((h >> 8) & 15) / 16 * s * 0.9, q = s / 8;
       ctx.fillStyle = (h & 64) ? '#f2c94c' : '#7aa83f';
       ctx.fillRect(x, y, q, q * ((h & 64) ? 1 : 1.6));
@@ -165,43 +433,175 @@ function drawDetail(t, px, py, s, i, lod) {
   }
 }
 
-// Roads between cities (with bridges where they cross a river)
+// The drawn line of a road (render-only, cached per route in a WeakMap, never in `state`): the route is a chain of tiles with
+// 8-way steps, which looks like a staircase. Each tile centre is pulled toward its neighbours (3 passes of a 1-2-1 average) and
+// given a small wobble, so the road bends softly; the two ends and the tiles at and next to a bridge stay put, so bridges and
+// city gates still line up. One point per path tile, so caravans can walk the same curve (routePoint).
+const routeCurves = new WeakMap();
+function routeCurve(r) {
+  const c = routeCurves.get(r);
+  if (c && c.n === r.path.length && c.w === world) return c.pts;
+  const size = world.size, p = r.path, n = p.length, raw = p.map(i => [(i % size) + 0.5, ((i / size) | 0) + 0.5]);
+  const pin = p.map((i, k) => k === 0 || k === n - 1 || !!world.river[i] || !!world.river[p[k - 1]] || !!world.river[p[k + 1]]);
+  let pts = raw;
+  for (let it = 0; it < 3; it++) pts = pts.map((q, k) => pin[k] ? raw[k] : [(pts[k - 1][0] + 2 * q[0] + pts[k + 1][0]) / 4, (pts[k - 1][1] + 2 * q[1] + pts[k + 1][1]) / 4]);
+  const h0 = hash(p[0] * 7 + p[n - 1]) >>> 0;
+  pts = pts.map((q, k) => {
+    if (pin[k] || k < 2 || k > n - 3) return q;
+    const dx = pts[k + 1][0] - pts[k - 1][0], dy = pts[k + 1][1] - pts[k - 1][1], l = Math.hypot(dx, dy) || 1, wob = Math.sin(k * 0.55 + (h0 & 255) / 40) * 0.12;
+    return [q[0] - dy / l * wob, q[1] + dx / l * wob];
+  });
+  routeCurves.set(r, { n, w: world, pts });
+  return pts;
+}
+// A point on a road curve at path position u (0 .. path length - 1), a Catmull-Rom spline through the curve points (tile units)
+function routePoint(pts, u) {
+  const n = pts.length - 1, k = Math.max(0, Math.min(n - 1, Math.floor(u))), t = Math.max(0, Math.min(1, u - k));
+  if (n < 1) return pts[0];
+  const p0 = pts[Math.max(0, k - 1)], p1 = pts[k], p2 = pts[k + 1], p3 = pts[Math.min(n, k + 2)], t2 = t * t, t3 = t2 * t;
+  const f = (a, b, c, d) => 0.5 * (2 * b + (c - a) * t + (2 * a - 5 * b + 4 * c - d) * t2 + (3 * b - a - 3 * c + d) * t3);
+  return [f(p0[0], p1[0], p2[0], p3[0]), f(p0[1], p1[1], p2[1], p3[1])];
+}
+
+// Roads between cities (with bridges where they cross a river): soft curves (routeCurve); in the close-up a worn dirt track of
+// pixels (a faint trodden verge, the road, a lighter middle where the wheels and feet go)
 function drawRoutes(lod, now) {
   if (lod < 2 || !state.routes.length) return;
   const W = canvas.width, H = canvas.height, s = cam.scale, size = world.size;
-  ctx.lineCap = 'round'; ctx.lineJoin = 'round';
-  ctx.strokeStyle = lod === 2 ? 'rgba(176,152,104,0.9)' : '#b79f6e'; ctx.lineWidth = lod === 2 ? 1 : Math.min(8, Math.max(1.5, s * 0.14));
-  for (const r of state.routes) {
-    ctx.beginPath();
-    for (let k = 0; k < r.path.length; k++) {
-      const i = r.path[k], x = ((i % size) - cam.x) * s + W / 2 + s / 2, y = (((i / size) | 0) - cam.y) * s + H / 2 + s / 2;
-      if (k) ctx.lineTo(x, y); else ctx.moveTo(x, y);
+  const X0 = cam.x - W / 2 / s - 2, X1 = cam.x + W / 2 / s + 2, Y0 = cam.y - H / 2 / s - 2, Y1 = cam.y + H / 2 / s + 2;
+  if (lod === 4) for (const [wd, colr] of [[7, 'rgba(120,98,60,0.28)'], [5, '#8f7a52'], [3, '#b79f6e'], [1, '#c9b386']]) {
+    ctx.fillStyle = colr;
+    for (const r of state.routes) {
+      const pts = routeCurve(r);
+      for (const [u0, u1] of roadSpans(r)) {
+        let last = null;
+        for (let u = u0; ; u = Math.min(u1, u + 0.25)) {
+          const pt = routePoint(pts, u);
+          if (pt[0] < X0 || pt[0] > X1 || pt[1] < Y0 || pt[1] > Y1) last = null;
+          else {
+            const ax = Math.round(pt[0] * ART), ay = Math.round(pt[1] * ART);
+            if (last && (last[0] !== ax || last[1] !== ay)) pixSeg(last[0], last[1], ax, ay, wd, s);
+            last = [ax, ay];
+          }
+          if (u >= u1) break;
+        }
+      }
     }
-    ctx.stroke();
   }
-  if (lod < 3) return;
-  for (const r of state.routes) {
-    if (!r.bridgeTiles) r.bridgeTiles = r.path.filter(t => world.river[t]);
-    for (const t of r.bridgeTiles) {
-      const bx = ((t % size) - cam.x) * s + W / 2, by = (((t / size) | 0) - cam.y) * s + H / 2;
-      if (bx < -s * 2 || by < -s * 2 || bx > W + s * 2 || by > H + s * 2) continue;
-      drawBuilding('bridge', bx, by, s, '#fff', 0, lod === 4, now, t);
+  ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+  ctx.strokeStyle = lod === 2 ? 'rgba(176,152,104,0.9)' : '#b79f6e'; ctx.lineWidth = lod === 2 ? 1 : Math.min(8, Math.max(1.5 * PX, s * 0.14));
+  if (lod < 4) for (const r of state.routes) {
+    const pts = routeCurve(r), st = lod === 2 ? 1 : 1 / 3;
+    for (const [u0, u1] of roadSpans(r)) {
+      ctx.beginPath();
+      for (let u = u0, first = true; ; u = Math.min(u1, u + st), first = false) {
+        const pt = routePoint(pts, u), x = (pt[0] - cam.x) * s + W / 2, y = (pt[1] - cam.y) * s + H / 2;
+        if (first) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+        if (u >= u1) break;
+      }
+      ctx.stroke();
     }
   }
 }
 
+// A bridge as a pixel sprite, laid across the river where it crosses this tile: the river's own direction comes from its
+// drawn course (riverCourses), so a bridge over a river that runs diagonally lies diagonally too. A bridge looks the same
+// from both ends, so br_h, br_v and br_d (mirrored for the other diagonal) cover all 8 directions.
+function drawBridgeSprite(px, py, s, tile) {
+  const size = world.size;
+  riverCourses();
+  let tx = riverTan[tile * 2], ty = riverTan[tile * 2 + 1];
+  if (!tx && !ty) { const x = tile % size, alongX = (x + 1 < size && world.river[tile + 1]) || (x > 0 && world.river[tile - 1]); tx = alongX ? 1 : 0; ty = alongX ? 0 : 1; }
+  const d = dir8(-ty, tx) % 4, f = Math.min(1, s / ART);
+  let sp = spriteCanvas(d === 0 ? 'br_h' : d === 2 ? 'br_v' : 'br_d');
+  if (f < 0.97) sp = spriteScaled(sp, f);
+  drawSprite(sp, px + s / 2 - sp.w * PX / 2, py + s / 2 - sp.h * PX / 2, PX, d === 3);
+}
+// Bridges of the roads between cities (pixel-art layer)
+function drawRoadBridges(lod, now) {
+  if (lod < 3) return;
+  const W = canvas.width, H = canvas.height, s = cam.scale, size = world.size;
+  drawRoadWorks(lod, now);
+  for (const r of state.routes) {
+    if (!r.bridgeTiles) r.bridgeTiles = r.path.filter(t => world.river[t]);
+    for (const t of r.bridgeTiles) {
+      if (!roadDone(r) && !roadTileLaid(r, r.path.indexOf(t))) continue; // not built yet
+      const bx = ((t % size) - cam.x) * s + W / 2, by = (((t / size) | 0) - cam.y) * s + H / 2;
+      if (bx < -s * 2 || by < -s * 2 || bx > W + s * 2 || by > H + s * 2) continue;
+      drawBridgeSprite(bx, by, s, t);
+    }
+  }
+}
+// What a caravan carries on this leg (render-only, kept per caravan until it turns round): the good the city it left has
+// most to spare and the other city is short of; a covered wagon when there is nothing in particular (or it goes home)
+const caravanLoads = new WeakMap();
+function caravanCargo(car) {
+  const m = caravanLoads.get(car);
+  if (m && m.dir === car.dir && m.ret === !!car.returning) return m.kind;
+  const from = car.dir > 0 ? car.route.a : car.route.b, to = car.dir > 0 ? car.route.b : car.route.a;
+  let best = 0, bs = 1;
+  if (!car.returning && from.stock && to.stock) for (let k = 1; k < 8; k++) {
+    const sc = (from.stock[k] - stockTarget(from, k)) - Math.max(0, to.stock[k] - stockTarget(to, k));
+    if (sc > bs) { bs = sc; best = k; }
+  }
+  const kind = CARAVAN_CARGO[best]; // same order as RES_NAMES (0 = nothing in particular)
+  caravanLoads.set(car, { dir: car.dir, ret: !!car.returning, kind });
+  return kind;
+}
+// The drawn parts of a road (path positions): all of it once finished, else the stretch laid from each end (roadTileLaid)
+function roadSpans(r) {
+  const n = r.path.length;
+  if (roadDone(r)) return [[0, n - 1]];
+  const l = Math.floor(r.laid), A = Math.ceil(l / 2), B = Math.floor(l / 2), out = [];
+  if (A > 0) out.push([0, Math.min(n - 1, A - 0.5)]);
+  if (B > 0) out.push([Math.max(0, n - B - 0.5), n - 1]);
+  return out;
+}
+// Road builders at work (LOD 3-4): at each unfinished end of a road a pile of stones and a worker swinging a pick
+function drawRoadWorks(lod, now) {
+  const W = canvas.width, H = canvas.height, s = cam.scale;
+  for (const r of state.routes) {
+    if (roadDone(r)) continue;
+    const n = r.path.length, l = Math.floor(r.laid), pts = routeCurve(r);
+    for (const [u, dir] of [[Math.ceil(l / 2) - 0.3, 1], [n - 1 - Math.floor(l / 2) + 0.3, -1]]) {
+      if (u < 0 || u > n - 1) continue;
+      const pt = routePoint(pts, u), x = (pt[0] - cam.x) * s + W / 2, y = (pt[1] - cam.y) * s + H / 2;
+      if (x < -s || y < -s || x > W + s || y > H + s) continue;
+      const nx = routePoint(pts, Math.max(0, Math.min(n - 1, u + dir * 0.5))), face = nx[0] >= pt[0] ? 1 : -1, sw = Math.sin(now / 260 + u) > 0;
+      ctx.fillStyle = '#8f8a80'; ctx.fillRect(x - face * s * 0.3 - s * 0.1, y + s * 0.02, s * 0.2, s * 0.1); // stones
+      ctx.fillStyle = '#6d6a63'; ctx.fillRect(x - face * s * 0.3 - s * 0.05, y - s * 0.04, s * 0.1, s * 0.07);
+      ctx.fillStyle = '#6b4a2b'; ctx.fillRect(x - s * 0.04, y - s * 0.2, s * 0.08, s * 0.16); // the worker
+      ctx.fillStyle = '#f0d2a8'; ctx.fillRect(x - s * 0.035, y - s * 0.28, s * 0.07, s * 0.07);
+      ctx.fillStyle = '#3a2a1a'; ctx.fillRect(x - s * 0.035, y - s * 0.04, Math.max(PX, s * 0.03), s * 0.06); ctx.fillRect(x + s * 0.01, y - s * 0.04, Math.max(PX, s * 0.03), s * 0.06);
+      ctx.fillStyle = '#5a3d22'; // the pick: up, then down
+      if (sw) ctx.fillRect(x + face * s * 0.04, y - s * 0.34, Math.max(PX, s * 0.03), s * 0.16);
+      else ctx.fillRect(x + (face > 0 ? s * 0.04 : -s * 0.2), y - s * 0.12, s * 0.16, Math.max(PX, s * 0.03));
+      ctx.fillStyle = '#b8bec6'; ctx.fillRect(sw ? x + face * s * 0.02 - s * 0.03 : x + face * s * 0.19 - s * 0.015, sw ? y - s * 0.36 : y - s * 0.14, sw ? s * 0.09 : Math.max(PX, s * 0.03), sw ? Math.max(PX, s * 0.03) : s * 0.08);
+    }
+  }
+}
 // Caravans: carts with an ox walking the roads at a constant pace
+const CARAVAN_VIEW = ['s', 'fd', 'f', 'fd', 's', 'bd', 'b', 'bd']; // sprite view per compass octant (see drawCaravans)
 function drawCaravans(lod, now) {
   if (lod < 2) return;
   const W = canvas.width, H = canvas.height, s = cam.scale, size = world.size;
   for (const car of state.caravans) {
     const p = car.route.path, n = p.length - 1, a = p[car.idx], b = p[clamp(car.idx + car.dir, 0, n)], f = car.acc;
-    const tx = (a % size) + ((b % size) - (a % size)) * f, ty = ((a / size) | 0) + (((b / size) | 0) - ((a / size) | 0)) * f;
+    const cp = routePoint(routeCurve(car.route), clamp(car.idx + car.dir * f, 0, n)), tx = cp[0] - 0.5, ty = cp[1] - 0.5; // on the drawn road curve
     const x = (tx - cam.x) * s + W / 2 + s / 2, y = (ty - cam.y) * s + H / 2 + s / 2;
     if (x < -s || y < -s || x > W + s || y > H + s) continue;
     if (lod === 2) { // zoomed out: a dot in the colour of the nation the caravan left from
       const from = car.dir > 0 ? car.route.a : car.route.b, no = state.owner[from.y * size + from.x];
       ctx.fillStyle = '#000'; ctx.fillRect(x - 2, y - 2, 4, 4); ctx.fillStyle = no >= 0 && state.nations[no] ? state.nations[no].color : '#e8c070'; ctx.fillRect(x - 1, y - 1, 2, 2); continue;
+    }
+    if (artOn) { // the pixel caravan: one of eight views by the way it walks (west-facing ones mirrored), its load by what it carries
+      const ah = routePoint(routeCurve(car.route), clamp(car.idx + car.dir * (f + 0.35), 0, n)), dx = ah[0] - cp[0], dy = ah[1] - cp[1];
+      const oct = (Math.round(Math.atan2(dy, dx) / (Math.PI / 4)) + 8) & 7; // 0 east, 1 south-east, 2 south ... 7 north-east
+      const view = CARAVAN_VIEW[oct], fz = Math.min(1, s / ART);
+      let sp = spriteCanvas('car_' + caravanCargo(car) + '_' + view);
+      if (fz < 0.97) sp = spriteScaled(sp, fz);
+      drawSprite(sp, x - sp.w * PX / 2, y - sp.h * PX + 2 * PX, PX, oct >= 3 && oct <= 5);
+      continue;
     }
     const face = ((b % size) - (a % size)) >= 0 ? 1 : -1;
     ctx.fillStyle = '#7a5230'; ctx.fillRect(x - s * 0.2, y - s * 0.16, s * 0.34, s * 0.14);
@@ -221,8 +621,9 @@ function drawLandings(lod, now) {
     if (x < -s * 2 || y < -s * 2 || x > W + s * 2 || y > H + s * 2) continue;
     const col = state.nations[L.nation].color;
     if (lod < 3) { ctx.fillStyle = '#000'; ctx.fillRect(x - 2, y - 2, 6, 6); ctx.fillStyle = col; ctx.fillRect(x - 1, y - 1, 4, 4); continue; }
-    ctx.fillStyle = '#d9d2c0'; for (let k = 0; k < 3; k++) tri(x + s * (0.2 + k * 0.28), y + s * (0.3 + (k % 2) * 0.25), s * 0.16, s * 0.2);
-    ctx.fillStyle = '#4b3320'; ctx.fillRect(x + s * 0.45, y - s * 0.1, Math.max(1, s * 0.04), s * 0.4); ctx.fillStyle = col; ctx.fillRect(x + s * 0.5, y - s * 0.1, s * 0.25, s * 0.15);
+    if (s >= 16 && artOn) for (let k = 0; k < 3; k++) drawSprite(spriteCanvas('tent', col), x + s * (0.2 + k * 0.28) - 4.5 * PX, y + s * (0.5 + (k % 2) * 0.25) - 6 * PX, PX); // pixel tents
+    else { ctx.fillStyle = '#d9d2c0'; for (let k = 0; k < 3; k++) tri(x + s * (0.2 + k * 0.28), y + s * (0.3 + (k % 2) * 0.25), s * 0.16, s * 0.2); }
+    ctx.fillStyle = '#4b3320'; ctx.fillRect(x + s * 0.45, y - s * 0.1, Math.max(PX, s * 0.04), s * 0.4); ctx.fillStyle = col; ctx.fillRect(x + s * 0.5, y - s * 0.1, s * 0.25, s * 0.15);
   }
 }
 
@@ -236,10 +637,7 @@ function drawCityNames(lod) {
     if (lod === 2 && !(c.capital || c.size >= 22)) continue;
     const px = (c.x - cam.x) * s + W / 2 + s / 2, py = (c.y - cam.y) * s + H / 2 - s * (c.capital ? 0.75 : 0.35);
     if (px < -100 || py < -40 || px > W + 100 || py > H + 40) continue;
-    const fs = lod === 2 ? 10 : clamp(s * 0.8, 10, 15);
-    ctx.font = `${c.capital ? 'bold ' : ''}${fs}px sans-serif`;
-    ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(0,0,0,0.85)'; ctx.strokeText(c.name, px, py);
-    ctx.fillStyle = c.capital ? '#ffe08a' : '#f4efe0'; ctx.fillText(c.name, px, py);
+    pixText(c.name, px, py, lod === 2 ? 10 : clamp(s * 0.8, 10, 15), c.capital ? '#ffe08a' : '#f4efe0', c.capital);
   }
 }
 
@@ -262,21 +660,44 @@ function drawFires(lod, now) {
   }
 }
 
-// Rivers: one tile wide when zoomed out (thin lines); narrow winding tubes when zoomed in
-function drawRivers() {
-  const W = canvas.width, H = canvas.height, s = cam.scale, size = world.size, tube = s >= 6;
-  ctx.fillStyle = COLORS[T.SHALLOW];
-  const w = Math.max(1, s);
-  for (const i of world.riverList) {
-    const x = i % size, y = (i / size) | 0, px = (x - cam.x) * s + W / 2, py = (y - cam.y) * s + H / 2;
-    if (px < -w || py < -w || px > W || py > H) continue;
-    if (!tube) { ctx.fillRect(px, py, w + 0.5, w + 0.5); continue; }
-    const m = s * 0.2, wd = s * 0.6, link = (nx, ny) => nx >= 0 && ny >= 0 && nx < size && ny < size && (world.river[ny * size + nx] || isWater(world, nx, ny));
-    ctx.fillRect(px + m, py + m, wd, wd);
-    if (link(x + 1, y)) ctx.fillRect(px + s - m, py + m, m + 0.5, wd);
-    if (link(x - 1, y)) ctx.fillRect(px, py + m, m + 0.5, wd);
-    if (link(x, y + 1)) ctx.fillRect(px + m, py + s - m, wd, m + 0.5);
-    if (link(x, y - 1)) ctx.fillRect(px + m, py, wd, m + 0.5);
+// Rivers. Far view: one pixel per river tile. Mid view: the smooth river courses (riverCourses) as lines, wider downstream.
+// Near and close-up: the rivers are part of the fine ground picture; the close-up adds a few glints drifting downstream.
+function drawRivers(lod, now) {
+  const W = canvas.width, H = canvas.height, s = cam.scale, size = world.size;
+  if (lod === 1) {
+    ctx.fillStyle = COLORS[T.SHALLOW];
+    const w = Math.max(1, s);
+    for (const i of world.riverList) {
+      const px = (i % size - cam.x) * s + W / 2, py = (((i / size) | 0) - cam.y) * s + H / 2;
+      if (px < -w || py < -w || px > W || py > H) continue;
+      ctx.fillRect(px, py, w + 0.5, w + 0.5);
+    }
+    return;
+  }
+  const X0 = cam.x - W / 2 / s - 2, X1 = cam.x + W / 2 / s + 2, Y0 = cam.y - H / 2 / s - 2, Y1 = cam.y + H / 2 / s + 2;
+  const vis = (q) => q[0] > X0 && q[0] < X1 && q[1] > Y0 && q[1] < Y1;
+  if (lod === 2) {
+    ctx.strokeStyle = '#3e7eae'; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+    for (const c of riverCourses()) for (let k = 0; k < c.pts.length - 1; k++) {
+      if (!vis(c.pts[k]) && !vis(c.pts[k + 1])) continue;
+      ctx.lineWidth = Math.max(1, c.wd[k] * s);
+      ctx.beginPath();
+      for (let j = 0; j <= 3; j++) { const pt = routePoint(c.pts, k + j / 3), x = (pt[0] - cam.x) * s + W / 2, y = (pt[1] - cam.y) * s + H / 2; if (j) ctx.lineTo(x, y); else ctx.moveTo(x, y); }
+      ctx.stroke();
+    }
+    return;
+  }
+  if (lod < 4) return;
+  const q = s / ART, ox = W / 2 - cam.x * s, oy = H / 2 - cam.y * s;
+  for (const c of riverCourses()) for (let k = 0; k < c.pts.length - 1; k++) {
+    if (!vis(c.pts[k])) continue;
+    const h = hash(c.tiles[k] * 31), ph = (now / 2600 + (h & 255) / 255) % 1, pt = routePoint(c.pts, k + ph);
+    const off = ((h >>> 8) % 5 - 2) / 2 * c.wd[k] * 0.4, nxt = routePoint(c.pts, Math.min(c.pts.length - 1, k + ph + 0.1));
+    const dx = nxt[0] - pt[0], dy = nxt[1] - pt[1], l = Math.hypot(dx, dy) || 1;
+    const ax = Math.round((pt[0] - dy / l * off) * ART), ay = Math.round((pt[1] + dx / l * off) * ART), len = 2 + ((h >>> 12) & 1);
+    ctx.fillStyle = ph < 0.5 ? 'rgba(200,230,242,0.8)' : 'rgba(160,205,226,0.6)';
+    const along = Math.abs(dx) >= Math.abs(dy);
+    ctx.fillRect(Math.round(ox + ax * q), Math.round(oy + ay * q), Math.ceil((along ? len : 1) * q), Math.ceil((along ? 1 : len) * q));
   }
 }
 
@@ -314,36 +735,40 @@ function layer(tc, name, W) {
 }
 function buildTerrainCache() {
   const N = world.size, K = TERRAIN_K, W = N * K, tc = terrainCache;
-  const all = layer(tc, 'all', W), ground = layer(tc, 'ground', W), tint = layer(tc, 'tint', W);
-  const px = all.px, gp = ground.px, tp = tint.px, owner = state.owner, nat = state.nations, wars = state.wars;
-  const WAR = packRgb(255, 42, 42), VASSAL = packRgb(224, 180, 60), PLAIN = packRgb(17, 17, 17), borders = [];
+  const all = layer(tc, 'all', W), tint = layer(tc, 'tint', W), cols = new Uint32Array(N * N); // cols: plain ground colour per tile (fineGround)
+  const px = all.px, tp = tint.px, owner = state.owner, nat = state.nations, wars = state.wars;
+  const WAR = packRgb(255, 42, 42), VASSAL = packRgb(224, 180, 60), PLAIN = packRgb(17, 17, 17), borders = [], mix = Math.min(1, 0.45 * SETTINGS.tint);
   tp.fill(0);
   for (let y = 0; y < N; y++) {
     for (let x = 0; x < N; x++) {
       const i = y * N + x, o = owner[i], c0 = rgbOfColor(tileColorAt(x, y)), p = y * K * W + x * K;
       const g = packRgb(c0[0] | 0, c0[1] | 0, c0[2] | 0);
-      gp[p] = g; gp[p + 1] = g; gp[p + W] = g; gp[p + W + 1] = g;
+      cols[i] = g;
       let col = g;
       if (o >= 0) {
         const t = rgbOfColor(nat[o].color), tc2 = packRgb(t[0] | 0, t[1] | 0, t[2] | 0);
         tp[p] = tc2; tp[p + 1] = tc2; tp[p + W] = tc2; tp[p + W + 1] = tc2;
-        col = packRgb((c0[0] + (t[0] - c0[0]) * 0.45) | 0, (c0[1] + (t[1] - c0[1]) * 0.45) | 0, (c0[2] + (t[2] - c0[2]) * 0.45) | 0);
+        col = packRgb((c0[0] + (t[0] - c0[0]) * mix) | 0, (c0[1] + (t[1] - c0[1]) * mix) | 0, (c0[2] + (t[2] - c0[2]) * mix) | 0);
       }
       px[p] = col; px[p + 1] = col; px[p + W] = col; px[p + W + 1] = col;
       if (x + 1 < N) { const r = owner[i + 1]; if (r !== o && (o >= 0 || r >= 0)) { const k = o >= 0 && r >= 0 && wars.has(pairKey(o, r)) ? 1 : vassalPair(o, r) ? 2 : 0, bc = k === 1 ? WAR : k === 2 ? VASSAL : PLAIN; px[p + 1] = bc; px[p + W + 1] = bc; borders.push(i, 0, k); } }
       if (y + 1 < N) { const d = owner[i + N]; if (d !== o && (o >= 0 || d >= 0)) { const k = o >= 0 && d >= 0 && wars.has(pairKey(o, d)) ? 1 : vassalPair(o, d) ? 2 : 0, bc = k === 1 ? WAR : k === 2 ? VASSAL : PLAIN; px[p + W] = bc; px[p + W + 1] = bc; borders.push(i, 1, k); } }
     }
   }
-  for (const l of [all, ground, tint]) l.ctx.putImageData(l.img, 0, 0);
-  tc.cv = all.cv; tc.borders = borders;
-  tc.state = state; tc.year = state.year;
+  for (const l of [all, tint]) l.ctx.putImageData(l.img, 0, 0);
+  tc.cv = all.cv; tc.borders = borders; tc.cols = cols;
+  tc.state = state; tc.year = state.year; tc.tintSet = SETTINGS.tint;
 }
-function ensureTerrainCache() { if (terrainCache.state !== state || terrainCache.year !== state.year) buildTerrainCache(); }
+function ensureTerrainCache() { if (terrainCache.state !== state || terrainCache.year !== state.year || terrainCache.tintSet !== SETTINGS.tint) buildTerrainCache(); }
 const BORDER_COLORS = ['#111', '#ff2a2a', '#e0b43c'];
-// Near and close-up views: plain ground and nation tint come from the cache, so the tile loop only paints details
+// Near and close-up views: the fine ground picture (rivers included) and the nation tint from the cache, so the tile loop
+// only paints details. Only the part of the ground picture on screen is drawn.
 function drawGroundCache(tintAlpha) {
-  const tc = terrainCache, s = cam.scale, N = world.size, x = (0 - cam.x) * s + canvas.width / 2, y = (0 - cam.y) * s + canvas.height / 2;
-  ctx.drawImage(tc.ground.cv, x, y, N * s, N * s);
+  const tc = terrainCache, s = cam.scale, N = world.size, x = (0 - cam.x) * s + canvas.width / 2, y = (0 - cam.y) * s + canvas.height / 2, K = FINE_K;
+  ensureFineGround();
+  const sx0 = Math.max(0, Math.floor((cam.x - canvas.width / 2 / s) * K) - 1), sy0 = Math.max(0, Math.floor((cam.y - canvas.height / 2 / s) * K) - 1);
+  const sx1 = Math.min(N * K, Math.ceil((cam.x + canvas.width / 2 / s) * K) + 1), sy1 = Math.min(N * K, Math.ceil((cam.y + canvas.height / 2 / s) * K) + 1);
+  if (sx1 > sx0 && sy1 > sy0) ctx.drawImage(fineGround.cv, sx0, sy0, sx1 - sx0, sy1 - sy0, x + sx0 * s / K, y + sy0 * s / K, (sx1 - sx0) * s / K, (sy1 - sy0) * s / K);
   return () => { ctx.globalAlpha = tintAlpha; ctx.drawImage(tc.tint.cv, x, y, N * s, N * s); ctx.globalAlpha = 1; };
 }
 function drawBorderPieces(bs, bt) {
@@ -362,8 +787,197 @@ function drawTerrainCache() {
   ctx.drawImage(tc.cv, (0 - cam.x) * s + canvas.width / 2, (0 - cam.y) * s + canvas.height / 2, N * s, N * s);
 }
 
+// ---------- pixel-art layer ----------
+// In the near and close-up views (LOD 3-4) every object (buildings, people, castles, camps, caravans, ships, soldiers,
+// effects) is drawn into an offscreen picture at a low resolution (ART art pixels per tile, or one per screen pixel
+// below that), then turned into pixel art: see-through edges become solid or empty by an ordered (Bayer) pattern and
+// every solid shape gets a dark outline (a darker shade of the pixel next to it); the picture is then scaled up without
+// smoothing. The art pixels are tied to the world, so they do not swim when the camera moves. Render-only.
+// Ground, roads, rivers and city streets stay on the main canvas. Drawing code keeps using screen coordinates: the layer's
+// transform maps them to art pixels. While the layer is drawn `ctx` points at it, `artOn` is true and `PX` is the size
+// of one art pixel in screen pixels (1 elsewhere): use it for the smallest sizes so thin parts keep one art pixel.
+const ART = 16;
+let PX = 1, artOn = false, artK = 1, artTx = 0, artTy = 0;
+const artLayer = { cv: null, ctx: null, list: null, main: null, ox: 0, oy: 0, A: 16 };
+const SOFT = 0.86; // draw with this alpha for pixels that stay solid but get no dark outline (water foam, ripples)
+const BAYER = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5].map(v => (v + 0.5) * 16);
+// Map text in the page's pixel font (Galmuri, loaded by index.html; monospace until it arrives or offline) at the nearest of
+// its own pixel sizes, on whole pixels, with a square one-pixel black outline (two at 24px). Each label is drawn once into a
+// small canvas and stamped from then on; the cache is emptied when a web font finishes loading.
+const PIX_FONTS = [[10, 'Galmuri9'], [12, 'Galmuri11'], [15, 'Galmuri14'], [24, 'Galmuri11']];
+const pixTextCache = new Map();
+if (document.fonts) document.fonts.addEventListener('loadingdone', () => pixTextCache.clear());
+function pixText(txt, x, y, size, fill, bold) {
+  let f = PIX_FONTS[0];
+  for (const g of PIX_FONTS) if (Math.abs(g[0] - size) < Math.abs(f[0] - size)) f = g;
+  const key = f[0] + (bold ? 'b' : '') + fill + '|' + txt;
+  let c = pixTextCache.get(key);
+  if (!c) {
+    if (pixTextCache.size > 800) pixTextCache.clear();
+    const font = (bold && f[1] === 'Galmuri11' ? 'bold ' : '') + f[0] + 'px ' + f[1] + ', monospace', o = f[0] >= 24 ? 2 : 1;
+    ctx.font = font;
+    const w = Math.ceil(ctx.measureText(txt).width) + 2 * o + 2, h = Math.ceil(f[0] * 1.5) + 2 * o;
+    c = document.createElement('canvas'); c.width = w; c.height = h;
+    const g = c.getContext('2d'); g.font = font; g.textBaseline = 'alphabetic'; g.textAlign = 'left';
+    const bx = o + 1, by = o + Math.round(f[0] * 1.1);
+    g.fillStyle = '#000';
+    for (let dx = -o; dx <= o; dx += o) for (let dy = -o; dy <= o; dy += o) if (dx || dy) g.fillText(txt, bx + dx, by + dy);
+    g.fillStyle = fill; g.fillText(txt, bx, by);
+    c.by = by;
+    pixTextCache.set(key, c);
+  }
+  ctx.drawImage(c, Math.round(x - c.width / 2), Math.round(y - c.by));
+}
+const textJobs = []; // texts drawn by object code (army counts): written on the main canvas after the layer, so they stay sharp
+// Pixel rasterizer for the art layer: rectangles snap to whole art pixels, and paths (triangles, discs, arcs, lines) are
+// filled and stroked pixel by pixel in JavaScript, so everything drawn with the canvas API comes out as crisp pixel art
+// instead of a blurred shape cut into pixels. The context's transform is tracked here (save/restore/translate/rotate/scale/
+// setTransform) to know where the art pixels are; path calls are passed on as well, so clip() still works.
+function pixelizeContext(c) {
+  const P = CanvasRenderingContext2D.prototype, stack = [];
+  let m = [1, 0, 0, 1, 0, 0], subs = [], sub = null;
+  const tp = (x, y) => [m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]];
+  const scaleOf = () => Math.sqrt(Math.abs(m[0] * m[3] - m[1] * m[2]));
+  c.resetPixelState = () => { while (stack.length) c.restore(); subs = []; sub = null; };
+  c.unwind = () => { while (stack.length) c.restore(); c.globalAlpha = 1; };
+  c.setTransform = function (a, b, cc, d, e, f) { m = [a, b, cc, d, e, f]; P.setTransform.call(c, a, b, cc, d, e, f); };
+  c.save = function () { stack.push(m); P.save.call(c); };
+  c.restore = function () { if (stack.length) m = stack.pop(); P.restore.call(c); };
+  c.translate = function (x, y) { m = [m[0], m[1], m[2], m[3], m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]]; P.translate.call(c, x, y); };
+  c.rotate = function (a) { const co = Math.cos(a), si = Math.sin(a); m = [m[0] * co + m[2] * si, m[1] * co + m[3] * si, m[2] * co - m[0] * si, m[3] * co - m[1] * si, m[4], m[5]]; P.rotate.call(c, a); };
+  c.scale = function (x, y) { m = [m[0] * x, m[1] * x, m[2] * y, m[3] * y, m[4], m[5]]; P.scale.call(c, x, y); };
+  c.fillRect = function (x, y, w, h) {
+    if (!w || !h) return;
+    if (m[1] !== 0 || m[2] !== 0) { P.fillRect.call(c, x, y, w, h); return; } // turned (a sinking ship): drawn as it is
+    let X0 = m[0] * x + m[4], X1 = m[0] * (x + w) + m[4], Y0 = m[3] * y + m[5], Y1 = m[3] * (y + h) + m[5];
+    if (X1 < X0) { const t = X0; X0 = X1; X1 = t; }
+    if (Y1 < Y0) { const t = Y0; Y0 = Y1; Y1 = t; }
+    X0 = Math.round(X0); Y0 = Math.round(Y0); X1 = Math.max(X0 + 1, Math.round(X1)); Y1 = Math.max(Y0 + 1, Math.round(Y1));
+    P.fillRect.call(c, (X0 - m[4]) / m[0], (Y0 - m[5]) / m[3], (X1 - X0) / m[0], (Y1 - Y0) / m[3]);
+  };
+  c.beginPath = function () { subs = []; sub = null; P.beginPath.call(c); };
+  c.moveTo = function (x, y) { sub = [tp(x, y)]; subs.push(sub); P.moveTo.call(c, x, y); };
+  c.lineTo = function (x, y) { if (!sub) { sub = []; subs.push(sub); } sub.push(tp(x, y)); P.lineTo.call(c, x, y); };
+  c.closePath = function () { if (sub) sub.closed = true; sub = null; P.closePath.call(c); };
+  c.rect = function (x, y, w, h) { P.rect.call(c, x, y, w, h); const r = [tp(x, y), tp(x + w, y), tp(x + w, y + h), tp(x, y + h)]; r.closed = true; subs.push(r); sub = null; };
+  c.arc = function (x, y, r, a0, a1, ccw) {
+    P.arc.call(c, x, y, r, a0, a1, ccw);
+    const T = Math.PI * 2;
+    let sw = a1 - a0;
+    if (!ccw) { if (sw < 0) sw = sw % T + T; if (sw > T) sw = T; } else { if (sw > 0) sw = sw % T - T; if (sw < -T) sw = -T; }
+    const n = Math.max(6, Math.ceil(Math.abs(sw) * r * scaleOf() / 1.5));
+    if (!sub) { sub = []; subs.push(sub); }
+    for (let k = 0; k <= n; k++) { const a = a0 + sw * k / n; sub.push(tp(x + Math.cos(a) * r, y + Math.sin(a) * r)); }
+  };
+  const device = (fn) => { P.save.call(c); P.setTransform.call(c, 1, 0, 0, 1, 0, 0); fn(); P.restore.call(c); };
+  c.fill = function () { // scanline fill (even-odd), pixel centres inside the shape; a shape too small for any pixel gets one
+    device(() => {
+      let y0 = Infinity, y1 = -Infinity, cx = 0, cy = 0, np = 0, drawn = 0;
+      for (const sp of subs) for (const p of sp) { if (p[1] < y0) y0 = p[1]; if (p[1] > y1) y1 = p[1]; cx += p[0]; cy += p[1]; np++; }
+      if (!np) return;
+      const xs = [];
+      for (let Y = Math.floor(y0); Y < Math.ceil(y1); Y++) {
+        const yc = Y + 0.5; xs.length = 0;
+        for (const sp of subs) {
+          const n = sp.length;
+          for (let k = 0; k < n; k++) {
+            const a = sp[k], b = sp[(k + 1) % n];
+            if ((a[1] <= yc) !== (b[1] <= yc)) xs.push(a[0] + (yc - a[1]) * (b[0] - a[0]) / (b[1] - a[1]));
+          }
+        }
+        xs.sort((p, q) => p - q);
+        for (let k = 0; k + 1 < xs.length; k += 2) { const XA = Math.round(xs[k]), XB = Math.round(xs[k + 1]); if (XB > XA) { P.fillRect.call(c, XA, Y, XB - XA, 1); drawn++; } }
+      }
+      if (!drawn) P.fillRect.call(c, Math.floor(cx / np), Math.floor(cy / np), 1, 1);
+    });
+  };
+  const strokeSubs = (list) => device(() => {
+    const lw = Math.max(1, Math.round(c.lineWidth * scaleOf())), o = lw >> 1;
+    c.fillStyle = c.strokeStyle;
+    const seg = (a, b) => {
+      let x = Math.floor(a[0]), y = Math.floor(a[1]);
+      const bx = Math.floor(b[0]), by = Math.floor(b[1]), dx = Math.abs(bx - x), dy = -Math.abs(by - y), sx = x < bx ? 1 : -1, sy = y < by ? 1 : -1;
+      let e = dx + dy;
+      for (let guard = 0; guard < 4000; guard++) {
+        P.fillRect.call(c, x - o, y - o, lw, lw);
+        if (x === bx && y === by) break;
+        const e2 = 2 * e;
+        if (e2 >= dy) { e += dy; x += sx; }
+        if (e2 <= dx) { e += dx; y += sy; }
+      }
+    };
+    for (const sp of list) {
+      const n = sp.length;
+      if (n === 1) seg(sp[0], sp[0]);
+      for (let k = 0; k + 1 < n; k++) seg(sp[k], sp[k + 1]);
+      if (sp.closed && n > 2) seg(sp[n - 1], sp[0]);
+    }
+  });
+  c.stroke = function () { strokeSubs(subs); };
+  c.strokeRect = function (x, y, w, h) { const r = [tp(x, y), tp(x + w, y), tp(x + w, y + h), tp(x, y + h)]; r.closed = true; strokeSubs([r]); };
+}
+
+function beginArt(s) {
+  const W = canvas.width, H = canvas.height, A = Math.min(ART, s), k = A / s, L = artLayer;
+  const ox = Math.floor((cam.x - W / 2 / s) * A) - 1, oy = Math.floor((cam.y - H / 2 / s) * A) - 1;
+  const w = Math.ceil(W * k) + 3, h = Math.ceil(H * k) + 3;
+  if (!L.cv) { L.cv = document.createElement('canvas'); L.ctx = L.cv.getContext('2d', { willReadFrequently: true }); pixelizeContext(L.ctx); }
+  L.ctx.resetPixelState();
+  if (L.cv.width !== w || L.cv.height !== h) { L.cv.width = w; L.cv.height = h; L.list = new Int32Array(w * h); }
+  else { L.ctx.setTransform(1, 0, 0, 1, 0, 0); L.ctx.clearRect(0, 0, w, h); }
+  artK = k; artTx = cam.x * A - W / 2 * k - ox; artTy = cam.y * A - H / 2 * k - oy;
+  L.ctx.setTransform(k, 0, 0, k, artTx, artTy); L.ctx.imageSmoothingEnabled = false;
+  L.ox = ox; L.oy = oy; L.A = A; L.main = ctx;
+  ctx = L.ctx; artOn = true; PX = 1 / k;
+}
+function endArt() {
+  const L = artLayer, c = L.ctx, w = L.cv.width, h = L.cv.height, list = L.list;
+  ctx = L.main; artOn = false; PX = 1;
+  const img = c.getImageData(0, 0, w, h), d = new Uint32Array(img.data.buffer);
+  // see-through pixels: the soft edge of a solid shape is cut at half (clean edges); see-through things (smoke, fading
+  // soldiers, sinking ships) become solid or empty by the ordered pattern. Most pixels are empty, so they are skipped
+  // at once, and the outline pass only visits the solid pixels (`list`).
+  let m = 0;
+  for (let y = 0, i = 0; y < h; y++) {
+    const br = (y & 3) * 4;
+    for (let x = 0; x < w; x++, i++) {
+      const v = d[i];
+      if (v === 0) continue;
+      const a = v >>> 24;
+      if (a < 250) {
+        if (a >= 205 && a <= 235) { d[i] = v | 0xff000000; continue; } // "soft" pixels (SOFT alpha, e.g. foam on the water): solid but no outline
+        const edge = (y > 0 && d[i - w] >>> 24 >= 250) || (x > 0 && d[i - 1] >>> 24 >= 250) || (x < w - 1 && d[i + 1] >>> 24 >= 250) || (y < h - 1 && d[i + w] >>> 24 >= 250);
+        if (!(edge ? a >= 128 : a >= BAYER[br + (x & 3)])) { d[i] = 0; continue; }
+        d[i] = v | 0xff000000;
+      }
+      if (a >= 128) list[m++] = i; // solid enough to get an outline
+    }
+  }
+  // outline: an empty pixel next to a solid one takes its dark shade
+  const shade = (v) => 0xff000000 | ((((v >>> 16) & 255) * 0.22 + 8) << 16) | ((((v >>> 8) & 255) * 0.24 + 6) << 8) | (((v & 255) * 0.3 + 8) | 0);
+  for (let q = 0; q < m; q++) {
+    const i = list[q], x = i % w, v = d[i];
+    if (i >= w && d[i - w] === 0) d[i - w] = shade(v);
+    if (i + w < w * h && d[i + w] === 0) d[i + w] = shade(v);
+    if (x > 0 && d[i - 1] === 0) d[i - 1] = shade(v);
+    if (x < w - 1 && d[i + 1] === 0) d[i + 1] = shade(v);
+  }
+  c.putImageData(img, 0, 0);
+  const W = canvas.width, H = canvas.height, s = cam.scale, p = s / L.A;
+  ctx.imageSmoothingEnabled = false;
+  ctx.drawImage(L.cv, Math.round((L.ox / L.A - cam.x) * s + W / 2), Math.round((L.oy / L.A - cam.y) * s + H / 2), w * p, h * p);
+  ctx.imageSmoothingEnabled = true;
+}
+function flushText() {
+  for (const j of textJobs) {
+    pixText(j.text, j.x, j.y, j.size, '#fff', true);
+  }
+  textJobs.length = 0;
+}
+
 function draw() {
   const W = canvas.width, H = canvas.height, s = cam.scale, size = world.size, now = performance.now();
+  ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = 1; // start clean even if an earlier frame failed half-way
   ctx.fillStyle = '#0f1316'; ctx.fillRect(0, 0, W, H);
   const lod = lodOf(s), step = lod === 1 ? 4 : s < 3 ? 2 : 1, bs = step * s, half = step >> 1, bt = bs < 5 ? 1 : 2;
   const x0 = Math.max(0, Math.floor(cam.x - W / 2 / s)), x1 = Math.min(size, Math.ceil(cam.x + W / 2 / s));
@@ -371,38 +985,60 @@ function draw() {
   const at = (x, y) => Math.min(size - 1, y) * size + Math.min(size - 1, x);
 
   ctx.imageSmoothingEnabled = false; // crisp pixel trees and voxels
+  if (lod <= 2 && fineGround.world !== world && !fineGround.pending) { // get the near-view ground ready in the background
+    fineGround.pending = true;
+    setTimeout(() => { fineGround.pending = false; try { if (world && fineGround.world !== world) { ensureTerrainCache(); ensureFineGround(); } } catch (e) { console.error('fine ground', e); } }, 400);
+  }
   if (lod <= 2) drawTerrainCache(); // far and mid views: the whole map is one cached picture, redrawn only when a year passes
   else {
     ensureTerrainCache();
-    const tintLayer = drawGroundCache(lod === 4 ? 0.2 : 0.3); // plain ground comes from the cache; the nation tint goes over the ground details
-    for (let y = y0; y < y1; y++) {
-      for (let x = x0; x < x1; x++) {
-        const i = y * size + x, t = world.tiles[y][x];
-        if (lod === 4) drawTileFine(x, y, i, (x - cam.x) * s + W / 2, (y - cam.y) * s + H / 2, s, tileColorAt(x, y));
-        else blockLook(i, (x - cam.x) * s + W / 2, (y - cam.y) * s + H / 2, s);
-        cliffFace(t, i, (x - cam.x) * s + W / 2, (y - cam.y) * s + H / 2, s, size);
-      }
-    }
-    tintLayer();
+    const tintLayer = drawGroundCache(Math.min(1, (lod === 4 ? 0.2 : 0.3) * SETTINGS.tint)); // plain ground comes from the cache; the nation tint goes over the ground details
     const built = builtTiles();
     for (let y = y0; y < y1; y++) {
       for (let x = x0; x < x1; x++) {
         const t = world.tiles[y][x];
-        if ((t === T.FOREST || (lod === 4 && t === T.PLAIN)) && !built.has(y * size + x)) drawDetail(t, (x - cam.x) * s + W / 2, (y - cam.y) * s + H / 2, s, y * size + x, lod); // trees, grass
+        if (((t === T.FOREST && s >= SETTINGS.treeZoom) || (lod === 4 && t === T.PLAIN)) && !built.has(y * size + x)) drawDetail(t, (x - cam.x) * s + W / 2, (y - cam.y) * s + H / 2, s, y * size + x, lod); // trees, grass
       }
     }
+    if (s >= SETTINGS.treeZoom) drawForest(x0, x1, y0, y1, s, lod, built);
+    tintLayer(); // the nation's see-through colour goes over the ground and the trees alike
     drawBorderPieces(s, bt);
   }
   ctx.imageSmoothingEnabled = true;
-  drawRivers(); drawFires(lod, now); drawRoutes(lod, now); drawCities(lod, now); drawCastles(lod, now); drawCamps(lod, now); drawCaravans(lod, now); drawShips(lod, now); drawWrecks(lod, now); drawArmies(lod, now); drawFades(lod, now); drawLandings(lod, now); drawEffects(lod, now); drawCityNames(lod); drawLabels();
+  drawRivers(lod, now); drawRoutes(lod, now);
+  const art = lod >= 3; // objects go through the pixel-art layer in the near views
+  if (art) { drawCities(lod, now, 'ground'); beginArt(s); }
+  // Every object pass is guarded: a bug in one of them must never leave `ctx` pointing at the pixel-art layer (that froze
+  // the map for good, even after a new world, until the page was reloaded). The error is reported once and the rest is drawn.
+  try {
+    if (art) safeDraw(drawRoadBridges, lod, now);
+    safeDraw(drawFires, lod, now); safeDraw(drawCities, lod, now, art ? 'objects' : 'all'); safeDraw(drawCastles, lod, now); safeDraw(drawCamps, lod, now);
+    safeDraw(drawCaravans, lod, now); safeDraw(drawShips, lod, now); safeDraw(drawWrecks, lod, now); safeDraw(drawArmies, lod, now);
+    safeDraw(drawFades, lod, now); safeDraw(drawLandings, lod, now); if (SETTINGS.effects) safeDraw(drawEffects, lod, now);
+  } finally {
+    if (artOn) endArt();
+    ctx.globalAlpha = 1;
+  }
+  flushText(); if (SETTINGS.cityNames) safeDraw(drawCityNames, lod); if (SETTINGS.nationLabels) safeDraw(drawLabels);
+}
+const drawErrors = new Set();
+function safeDraw(fn, ...args) {
+  try { fn(...args); }
+  catch (e) {
+    if (artOn) ctx.unwind(); // undo a save() (transform, clip) the failed pass left open in the layer
+    else { ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = 1; }
+    const key = fn.name + ': ' + e.message;
+    if (!drawErrors.has(key)) { drawErrors.add(key); console.error('draw error in ' + key, e); }
+  }
 }
 
 // ---------- buildings ----------
 const WALLS = ['#e6d9b8', '#d9cba5', '#cdbb94', '#e9dfc7'];
 const ROOFS = ['#a4472f', '#8f3b2a', '#b5653a', '#7a4a3a'];
 
-function houseSprite(x, y, w, wall, roof, fine) { // (x, y) = top-left of its bounding box, w = width
+function houseSprite(x, y, w, wall, roof, fine, v) { // (x, y) = top-left of its bounding box, w = width; v = cottage model (close-up)
   const bh = w * 0.65, rh = w * 0.5;
+  if (fine && artOn) { const sp = spriteCanvas('house' + (v || 0), null, wall, roof); drawSprite(sp, x + (w - sp.w * PX) / 2, y + rh + bh - sp.h * PX, PX); return; }
   ctx.fillStyle = wall; ctx.fillRect(x, y + rh, w, bh);
   ctx.fillStyle = roof; tri(x + w / 2, y, w * 0.62, rh);
   if (!fine) return;
@@ -413,27 +1049,40 @@ function houseSprite(x, y, w, wall, roof, fine) { // (x, y) = top-left of its bo
 
 function drawBuilding(kind, px, py, s, col, h, fine, now, tile, ind) {
   const wall = WALLS[h & 3], roof = ROOFS[(h >> 2) & 3];
+  if (artOn && kind !== 'bridge') { // the hand-made pixel building (sprites.js): in the close-up with its moving parts; at LOD 3
+    // the same sprite shrunk by picking pixels (one stamp instead of dozens of drawn shapes, and the two levels look alike)
+    const name = kind === 'house' ? 'b_house' + ((h >>> 3) % 4) : 'b_' + kind;
+    if (SPRITES[name]) {
+      const rf = kind === 'church' || kind === 'chapel' ? '#7a5a4a' : kind === 'guildhall' || kind === 'windmill' ? '#7a4a3a' : roof;
+      const sp = spriteCanvas(name, kind === 'mine' ? (ind === 'Gold' ? '#f2c94c' : '#5a6068') : col, wall, rf);
+      if (fine) { drawSprite(sp, px + sp.x * PX, py + sp.y * PX, PX); buildingLife(kind, sp, px, py, h, now); return; }
+      const f = Math.min(1, s / PX / ART), sc = f < 0.97 ? spriteScaled(sp, f) : sp;
+      drawSprite(sc, px + Math.round(sp.x * f) * PX, py + Math.round(sp.y * f) * PX, PX);
+      return;
+    }
+  }
+  if (kind === 'bridge' && artOn) { drawBridgeSprite(px, py, s, tile); return; }
   if (kind === 'bridge') { // a wooden bridge across the river, laid across its direction
     const size = world.size, x = tile % size, alongX = (x + 1 < size && world.river[tile + 1]) || (x > 0 && world.river[tile - 1]);
     const bx = alongX ? px + s * 0.3 : px - s * 0.06, by = alongX ? py - s * 0.06 : py + s * 0.3, bw = alongX ? s * 0.4 : s * 1.12, bh = alongX ? s * 1.12 : s * 0.4;
     ctx.fillStyle = '#8a6a3f'; ctx.fillRect(bx, by, bw, bh);
     ctx.fillStyle = '#5a3d22';
-    if (alongX) { ctx.fillRect(bx, by, Math.max(1, s * 0.04), bh); ctx.fillRect(bx + bw - Math.max(1, s * 0.04), by, Math.max(1, s * 0.04), bh); }
-    else { ctx.fillRect(bx, by, bw, Math.max(1, s * 0.04)); ctx.fillRect(bx, by + bh - Math.max(1, s * 0.04), bw, Math.max(1, s * 0.04)); }
-    if (fine) { ctx.fillStyle = 'rgba(0,0,0,0.25)'; for (let k = 1; k < 8; k++) { if (alongX) ctx.fillRect(bx, by + k * bh / 8, bw, Math.max(1, s * 0.01)); else ctx.fillRect(bx + k * bw / 8, by, Math.max(1, s * 0.01), bh); } }
+    if (alongX) { ctx.fillRect(bx, by, Math.max(PX, s * 0.04), bh); ctx.fillRect(bx + bw - Math.max(PX, s * 0.04), by, Math.max(PX, s * 0.04), bh); }
+    else { ctx.fillRect(bx, by, bw, Math.max(PX, s * 0.04)); ctx.fillRect(bx, by + bh - Math.max(PX, s * 0.04), bw, Math.max(PX, s * 0.04)); }
+    if (fine) { ctx.fillStyle = 'rgba(0,0,0,0.25)'; for (let k = 1; k < 8; k++) { if (alongX) ctx.fillRect(bx, by + k * bh / 8, bw, Math.max(PX, s * 0.01)); else ctx.fillRect(bx + k * bw / 8, by, Math.max(PX, s * 0.01), bh); } }
   } else if (kind === 'sawmill') { // logging camp: shed, log pile, saw blade
     ctx.fillStyle = '#7a5a3a'; ctx.fillRect(px + s * 0.1, py + s * 0.45, s * 0.5, s * 0.4);
     ctx.fillStyle = '#4b3a28'; tri(px + s * 0.35, py + s * 0.28, s * 0.36, s * 0.2);
     for (let k = 0; k < 3; k++) for (let j = 0; j <= k; j++) { ctx.fillStyle = (k + j) % 2 ? '#a07a45' : '#8b6a3a'; disc(px + s * (0.72 + j * 0.1 - k * 0.05), py + s * (0.62 + k * 0.1), s * 0.05); }
     ctx.fillStyle = '#6b4a2b'; ctx.fillRect(px + s * 0.12, py + s * 0.88, s * 0.12, s * 0.07); ctx.fillRect(px + s * 0.3, py + s * 0.9, s * 0.1, s * 0.06);
-    if (fine) { ctx.strokeStyle = '#d0d0d0'; ctx.lineWidth = Math.max(1, s * 0.02); const a = now / 120 + h; ctx.beginPath(); ctx.arc(px + s * 0.35, py + s * 0.65, s * 0.1, a, a + 4); ctx.stroke(); }
+    if (fine) { ctx.strokeStyle = '#d0d0d0'; ctx.lineWidth = Math.max(PX, s * 0.02); const a = now / 120 + h; ctx.beginPath(); ctx.arc(px + s * 0.35, py + s * 0.65, s * 0.1, a, a + 4); ctx.stroke(); }
   } else if (kind === 'fishery') { // drying racks with fish, a net and a hut
-    ctx.strokeStyle = '#5a3d22'; ctx.lineWidth = Math.max(1, s * 0.03);
+    ctx.strokeStyle = '#5a3d22'; ctx.lineWidth = Math.max(PX, s * 0.03);
     for (let k = 0; k < 2; k++) { const y = py + s * (0.3 + k * 0.25); ctx.beginPath(); ctx.moveTo(px + s * 0.1, y); ctx.lineTo(px + s * 0.7, y); ctx.stroke(); for (let j = 0; j < 4; j++) { ctx.fillStyle = (j + k) % 2 ? '#c9d3da' : '#e0a060'; ctx.fillRect(px + s * (0.14 + j * 0.15), y, s * 0.07, s * 0.12); } }
     ctx.fillStyle = '#8a7355'; ctx.fillRect(px + s * 0.62, py + s * 0.62, s * 0.3, s * 0.25); ctx.fillStyle = '#5b4636'; tri(px + s * 0.77, py + s * 0.5, s * 0.2, s * 0.14);
     if (fine) { ctx.strokeStyle = 'rgba(220,220,220,0.6)'; for (let k = 0; k < 4; k++) { ctx.beginPath(); ctx.moveTo(px + s * 0.1, py + s * (0.78 + k * 0.04)); ctx.lineTo(px + s * 0.5, py + s * (0.78 + k * 0.04)); ctx.stroke(); } }
   } else if (kind === 'ranch') { // fenced pen with cattle
-    ctx.strokeStyle = '#7a5230'; ctx.lineWidth = Math.max(1, s * 0.03); ctx.strokeRect(px + s * 0.08, py + s * 0.18, s * 0.84, s * 0.64);
+    ctx.strokeStyle = '#7a5230'; ctx.lineWidth = Math.max(PX, s * 0.03); ctx.strokeRect(px + s * 0.08, py + s * 0.18, s * 0.84, s * 0.64);
     ctx.fillStyle = '#9fcb62'; ctx.fillRect(px + s * 0.1, py + s * 0.2, s * 0.8, s * 0.6);
     for (let k = 0; k < 3; k++) {
       const cx = px + s * (0.25 + k * 0.25) + (fine ? Math.sin(now / 1500 + h + k) * s * 0.04 : 0), cy = py + s * (0.4 + (k % 2) * 0.2);
@@ -448,7 +1097,7 @@ function drawBuilding(kind, px, py, s, col, h, fine, now, tile, ind) {
     ctx.fillStyle = '#4b3320'; ctx.fillRect(px + s * 0.74, py + s * 0.38, s * 0.06, s * 0.45); ctx.fillStyle = '#9a9a9a'; disc(px + s * 0.77, py + s * 0.4, s * 0.06);
     const gold = ind === 'Gold';
     for (let k = 0; k < 4; k++) { ctx.fillStyle = gold ? '#f2c94c' : '#4a4f55'; disc(px + s * (0.12 + k * 0.07), py + s * 0.85 - (k % 2) * s * 0.05, s * 0.05); }
-    ctx.strokeStyle = '#3b2a1a'; ctx.lineWidth = Math.max(1, s * 0.02); ctx.beginPath(); ctx.moveTo(px + s * 0.46, py + s * 0.75); ctx.lineTo(px + s * 0.46, py + s * 0.98); ctx.stroke();
+    ctx.strokeStyle = '#3b2a1a'; ctx.lineWidth = Math.max(PX, s * 0.02); ctx.beginPath(); ctx.moveTo(px + s * 0.46, py + s * 0.75); ctx.lineTo(px + s * 0.46, py + s * 0.98); ctx.stroke();
     if (fine && gold) { const tw = (now / 400 + h) % 1; if (tw < 0.3) { ctx.fillStyle = '#fff6c0'; ctx.fillRect(px + s * (0.12 + (h % 4) * 0.07), py + s * 0.76, s * 0.04, s * 0.04); } }
     if (fine) { const u = (now / 4000 + (h & 7) / 8) % 1; ctx.fillStyle = '#6b4a2b'; ctx.fillRect(px + s * (0.46 + Math.sin(u * 6.28) * 0.05), py + s * (0.76 + u * 0.18), s * 0.08, s * 0.06); }
   } else if (kind === 'plantation') { // rows of spice plants and a small house
@@ -462,8 +1111,8 @@ function drawBuilding(kind, px, py, s, col, h, fine, now, tile, ind) {
     const u = (now / 1500 + (h & 7) / 8) % 1; ctx.fillStyle = `rgba(70,70,70,${0.5 * (1 - u)})`; disc(px + s * 0.65, py + s * 0.18 - u * s * 0.5, s * (0.06 + u * 0.1));
   } else if (kind === 'house') {
     if (fine) { // two small houses per tile, plus a garden bush
-      houseSprite(px + s * 0.06, py + s * 0.1 + ((h >> 4) & 3) * s * 0.02, s * 0.42, wall, roof, true);
-      houseSprite(px + s * 0.52, py + s * 0.4 + ((h >> 6) & 3) * s * 0.02, s * 0.4, WALLS[(h >> 8) & 3], ROOFS[(h >> 10) & 3], true);
+      houseSprite(px + s * 0.06, py + s * 0.1 + ((h >> 4) & 3) * s * 0.02, s * 0.42, wall, roof, true, (h >>> 3) % 3);
+      houseSprite(px + s * 0.52, py + s * 0.4 + ((h >> 6) & 3) * s * 0.02, s * 0.4, WALLS[(h >> 8) & 3], ROOFS[(h >> 10) & 3], true, (h >>> 13) % 3);
       if ((h >> 12) & 1) { ctx.fillStyle = '#4a9a3c'; disc(px + s * 0.18, py + s * 0.78, s * 0.06); }
     } else houseSprite(px + s * 0.2, py + s * 0.2, s * (0.5 + (h & 3) * 0.04), wall, roof, false);
   } else if (kind === 'longhouse') {
@@ -483,7 +1132,7 @@ function drawBuilding(kind, px, py, s, col, h, fine, now, tile, ind) {
     const x = px + s * 0.3, w = s * 0.4;
     ctx.fillStyle = '#9b958a'; ctx.fillRect(x, py + s * 0.2, w, s * 0.7);
     for (let k = 0; k < 3; k++) ctx.fillRect(x + k * w * 0.4, py + s * 0.1, w * 0.2, s * 0.12);
-    ctx.fillStyle = '#4b3320'; ctx.fillRect(x + w * 0.46, py - s * 0.15, Math.max(1, s * 0.03), s * 0.3);
+    ctx.fillStyle = '#4b3320'; ctx.fillRect(x + w * 0.46, py - s * 0.15, Math.max(PX, s * 0.03), s * 0.3);
     ctx.fillStyle = col; ctx.fillRect(x + w * 0.52, py - s * 0.15, s * 0.2, s * 0.12);
     if (fine) { ctx.fillStyle = '#2a2a2a'; ctx.fillRect(x + w * 0.38, py + s * 0.35, w * 0.24, w * 0.35); }
   } else if (kind === 'market') {
@@ -508,7 +1157,7 @@ function drawBuilding(kind, px, py, s, col, h, fine, now, tile, ind) {
   } else if (kind === 'townhouse') { // a tall narrow house of two storeys, shoulder to shoulder with its neighbours
     const x = px + s * 0.24, w = s * 0.52, top = py + s * 0.3;
     ctx.fillStyle = wall; ctx.fillRect(x, top, w, s * 0.6);
-    ctx.fillStyle = 'rgba(90,60,40,0.55)'; ctx.fillRect(x, top + s * 0.28, w, Math.max(1, s * 0.03));
+    ctx.fillStyle = 'rgba(90,60,40,0.55)'; ctx.fillRect(x, top + s * 0.28, w, Math.max(PX, s * 0.03));
     ctx.fillStyle = roof; tri(x + w / 2, py + s * 0.05, w * 0.62, s * 0.27);
     ctx.fillStyle = '#7d6b52'; ctx.fillRect(x + w * 0.7, py + s * 0.1, w * 0.13, s * 0.15);
     if (fine) { ctx.fillStyle = '#f5e6a8'; for (let k = 0; k < 2; k++) { ctx.fillRect(x + w * 0.15, top + s * (0.06 + k * 0.28), w * 0.2, s * 0.1); ctx.fillRect(x + w * 0.62, top + s * (0.06 + k * 0.28), w * 0.2, s * 0.1); } ctx.fillStyle = '#5a3d22'; ctx.fillRect(x + w * 0.38, top + s * 0.44, w * 0.24, s * 0.16); }
@@ -541,7 +1190,7 @@ function drawBuilding(kind, px, py, s, col, h, fine, now, tile, ind) {
     ctx.fillStyle = '#a63d2f'; ctx.fillRect(px + s * 0.1, py + s * 0.4, s * 0.8, s * 0.48);
     ctx.fillStyle = '#6b2a20'; tri(px + s * 0.5, py + s * 0.15, s * 0.46, s * 0.27);
     ctx.fillStyle = '#e8e2d4'; ctx.fillRect(px + s * 0.38, py + s * 0.56, s * 0.24, s * 0.32);
-    ctx.strokeStyle = '#a63d2f'; ctx.lineWidth = Math.max(1, s * 0.02); ctx.beginPath(); ctx.moveTo(px + s * 0.38, py + s * 0.56); ctx.lineTo(px + s * 0.62, py + s * 0.88); ctx.moveTo(px + s * 0.62, py + s * 0.56); ctx.lineTo(px + s * 0.38, py + s * 0.88); ctx.stroke();
+    ctx.strokeStyle = '#a63d2f'; ctx.lineWidth = Math.max(PX, s * 0.02); ctx.beginPath(); ctx.moveTo(px + s * 0.38, py + s * 0.56); ctx.lineTo(px + s * 0.62, py + s * 0.88); ctx.moveTo(px + s * 0.62, py + s * 0.56); ctx.lineTo(px + s * 0.38, py + s * 0.88); ctx.stroke();
   } else if (kind === 'orchard') { // rows of fruit trees
     ctx.fillStyle = '#8fbf4a'; ctx.fillRect(px + s * 0.05, py + s * 0.08, s * 0.9, s * 0.84);
     for (let r = 0; r < 3; r++) for (let q = 0; q < 3; q++) { const x = px + s * (0.22 + q * 0.28), y = py + s * (0.24 + r * 0.26); ctx.fillStyle = '#5a3d22'; ctx.fillRect(x - s * 0.01, y, s * 0.03, s * 0.09); ctx.fillStyle = '#3d8a35'; disc(x, y - s * 0.02, s * 0.09); if (fine || (r + q) % 2) { ctx.fillStyle = ((h >> (r * 3 + q)) & 1) ? '#c0392b' : '#e8c040'; ctx.fillRect(x + s * 0.02, y - s * 0.04, s * 0.04, s * 0.04); } }
@@ -563,19 +1212,48 @@ function drawBuilding(kind, px, py, s, col, h, fine, now, tile, ind) {
     if (fine) { ctx.fillStyle = '#5a3d22'; ctx.fillRect(px + s * 0.44, py + s * 0.68, s * 0.12, s * 0.2); ctx.fillStyle = '#7ec0e8'; ctx.fillRect(px + s * 0.34, py + s * 0.58, s * 0.08, s * 0.1); ctx.fillRect(px + s * 0.58, py + s * 0.58, s * 0.08, s * 0.1); }
   } else if (kind === 'windmill') {
     const cx = px + s * 0.5, cy = py + s * 0.35;
-    ctx.fillStyle = '#d8cfb8'; ctx.beginPath(); ctx.moveTo(cx - s * 0.14, py + s * 0.9); ctx.lineTo(cx + s * 0.14, py + s * 0.9); ctx.lineTo(cx + s * 0.07, cy); ctx.lineTo(cx - s * 0.07, cy); ctx.closePath(); ctx.fill();
+    ctx.fillStyle = '#9d907a'; ctx.beginPath(); ctx.moveTo(cx - s * 0.14, py + s * 0.9); ctx.lineTo(cx + s * 0.14, py + s * 0.9); ctx.lineTo(cx + s * 0.07, cy); ctx.lineTo(cx - s * 0.07, cy); ctx.closePath(); ctx.fill();
     ctx.fillStyle = '#7a4a3a'; tri(cx, cy - s * 0.14, s * 0.1, s * 0.14);
     const a = (fine ? now / 900 : 0.4) + h;
-    ctx.strokeStyle = '#efe6d0'; ctx.lineWidth = Math.max(1, s * 0.035);
+    ctx.strokeStyle = '#b9a785'; ctx.lineWidth = Math.max(PX, s * 0.035);
     for (let k = 0; k < 4; k++) { const ang = a + k * 1.5708; ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(cx + Math.cos(ang) * s * 0.38, cy + Math.sin(ang) * s * 0.38); ctx.stroke(); }
   }
 }
 
+// The moving parts of a pixel building: windmill sails, chimney smoke, the forge fire (one art pixel = PX)
+function buildingLife(kind, sp, px, py, h, now) {
+  const q = PX, x0 = px + sp.x * q, y0 = py + sp.y * q;
+  const smoke = (cx, cy, rgb, a0, per) => { // a little square puff that rises and fades (the layer dithers it away)
+    const u = (now / per + (h & 7) / 8) % 1, r = Math.round(2 + u * 2) * q;
+    ctx.fillStyle = 'rgba(' + rgb + ',' + (a0 * (1 - u)) + ')'; ctx.fillRect(cx - r / 2 + Math.round(Math.sin(u * 5 + h)) * q, cy - u * 9 * q - r, r, r);
+  };
+  if (kind === 'windmill') {
+    const cx = x0 + 7.5 * q, cy = y0 + 2 * q, a = now / 900 + h;
+    for (let k = 0; k < 4; k++) { // each sail: weathered canvas on a dark wooden spar
+      const ang = a + k * 1.5708, ex = cx + Math.cos(ang) * 7 * q, ey = cy + Math.sin(ang) * 7 * q;
+      ctx.strokeStyle = '#b9a785'; ctx.lineWidth = q * 2; ctx.beginPath(); ctx.moveTo(cx + Math.cos(ang) * 2 * q, cy + Math.sin(ang) * 2 * q); ctx.lineTo(ex, ey); ctx.stroke();
+      ctx.strokeStyle = '#5a3d22'; ctx.lineWidth = q; ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(ex, ey); ctx.stroke();
+    }
+    ctx.fillStyle = '#4f3420'; ctx.fillRect(cx - q, cy - q, 2 * q, 2 * q);
+  } else if (kind === 'bakery') smoke(x0 + 11 * q, y0, '235,235,235', 0.6, 1700);
+  else if (kind === 'smithy') {
+    smoke(x0 + 12 * q, y0, '70,70,70', 0.6, 1500);
+    if (Math.sin(now / 130 + h) > 0) { ctx.fillStyle = '#ffd24a'; ctx.fillRect(x0 + 4 * q, y0 + 8 * q, 2 * q, 2 * q); }
+  } else if (kind === 'tavern') smoke(x0 + 4 * q, y0, '90,90,90', 0.45, 2000);
+  else if (kind === 'house' && (h & 3) === 1) smoke(x0 + 10 * q, y0, '120,120,120', 0.35, 2300);
+}
+
+// A destroyed house: broken walls in the house's own colour, a few stones and weeds on slightly trodden ground (not a dark
+// patch); it smoulders for the first years
 function drawRuin(px, py, s, age, h, now) {
-  ctx.fillStyle = 'rgba(25,15,10,0.55)'; ctx.fillRect(px, py, s, s);
-  ctx.fillStyle = '#6f6a62';
-  for (let k = 0; k < 3; k++) { const hh = hash(h + k); ctx.fillRect(px + s * (0.1 + (hh & 7) * 0.09), py + s * (0.35 + ((hh >> 3) & 3) * 0.14), s * 0.14, s * 0.1); }
-  ctx.fillStyle = '#3b2a1a'; ctx.fillRect(px + s * 0.3, py + s * 0.5, s * 0.05, s * 0.3);
+  if (artOn && s >= 16) { const sp = spriteCanvas('b_ruin' + (h & 1), null, WALLS[(h >>> 2) & 3]); drawSprite(sp, px + sp.x * PX, py + sp.y * PX, PX, (h >>> 4) & 1); }
+  else {
+    ctx.fillStyle = 'rgba(74,52,32,0.5)'; ctx.fillRect(px + s * 0.06, py + s * 0.5, s * 0.88, s * 0.45); // burnt, trodden ground
+    ctx.fillStyle = WALLS[(h >>> 2) & 3]; ctx.fillRect(px + s * 0.14, py + s * 0.3, s * 0.14, s * 0.5); ctx.fillRect(px + s * 0.14, py + s * 0.66, s * 0.38, s * 0.14); // a broken wall
+    ctx.fillStyle = '#9b958a';
+    for (let k = 0; k < 4; k++) { const hh = hash(h + k); ctx.fillRect(px + s * (0.08 + (hh & 7) * 0.1), py + s * (0.6 + ((hh >>> 3) & 3) * 0.08), s * 0.14, s * 0.1); } // rubble
+    ctx.fillStyle = '#2e2218'; ctx.fillRect(px + s * 0.6, py + s * 0.35, s * 0.07, s * 0.45); ctx.fillRect(px + s * 0.5, py + s * 0.72, s * 0.32, s * 0.07); // charred beams
+  }
   if (age < 6) { // still burning
     for (let k = 0; k < 3; k++) {
       const fl = 0.6 + 0.4 * Math.sin(now / 90 + h + k * 2), fx = px + s * (0.25 + k * 0.25), fh = s * 0.32 * fl;
@@ -589,6 +1267,7 @@ function drawRuin(px, py, s, age, h, now) {
 
 function drawPerson(x, y, s, col, h, now) {
   const u = Math.max(3, s * 0.28), bob = Math.sin(now / 110 + h) * u * 0.08;
+  if (artOn) { drawSprite(spriteCanvas('person', col), x - 1.5 * PX, y - 5 * PX + (bob > u * 0.04 ? -PX : 0), PX); return; }
   ctx.fillStyle = col; ctx.fillRect(x - u * 0.3, y - u * 0.7 + bob, u * 0.6, u * 0.7);
   ctx.fillStyle = '#f0d2a8'; ctx.fillRect(x - u * 0.22, y - u * 1.1 + bob, u * 0.44, u * 0.4);
 }
@@ -630,8 +1309,9 @@ function drawFishingBoats(c, dock, n, maxD, s, fine, now) {
     const i = Math.min(len - 1, Math.floor(f)), u = f - i, wx = route[i][0] + (route[i + 1][0] - route[i][0]) * u, wy = route[i][1] + (route[i + 1][1] - route[i][1]) * u;
     const bx = (wx - cam.x) * s + W / 2 + s / 2, by = (wy - cam.y) * s + H / 2 + s * 0.6 + Math.sin(now / 700 + h) * s * 0.02;
     if (bx < -s * 2 || by < -s * 2 || bx > W + s * 2 || by > H + s * 2) continue;
-    shipSprite('sloop', bx, by, s * 0.55, '#c9b78a', fine, now, h, true);
-    if (fine) { ctx.strokeStyle = 'rgba(235,235,235,0.55)'; ctx.lineWidth = Math.max(1, s * 0.015); ctx.beginPath(); ctx.arc(bx - s * 0.3, by + s * 0.12, s * 0.22, 0.3, 2.6); ctx.stroke(); } // the net
+    const back = ph >= 0.5, sx = route[i + 1][0] - route[i][0], sy = route[i + 1][1] - route[i][1]; // sailing out, or back home
+    shipSprite('sloop', bx, by, s * 0.55, '#c9b78a', fine, now, h, true, back ? dir8(-sx, -sy) : dir8(sx, sy));
+    if (fine) { ctx.strokeStyle = 'rgba(235,235,235,0.55)'; ctx.lineWidth = Math.max(PX, s * 0.015); ctx.beginPath(); ctx.arc(bx - s * 0.3, by + s * 0.12, s * 0.22, 0.3, 2.6); ctx.stroke(); } // the net
   }
 }
 
@@ -640,12 +1320,12 @@ function drawPort(c, s, fine, now) {
   const dx = (c.dock.x - cam.x) * s + W / 2, dy = (c.dock.y - cam.y) * s + H / 2;
   ctx.fillStyle = '#7a5230'; ctx.fillRect(dx + s * 0.1, dy + s * 0.1, s * 0.8, s * 0.3); ctx.fillRect(dx + s * 0.4, dy + s * 0.1, s * 0.2, s * 0.8); // pier
   if (fine) {
-    ctx.fillStyle = 'rgba(0,0,0,0.25)'; for (let k = 1; k < 7; k++) ctx.fillRect(dx + s * 0.4, dy + s * (0.1 + k * 0.1), s * 0.2, Math.max(1, s * 0.01));
+    ctx.fillStyle = 'rgba(0,0,0,0.25)'; for (let k = 1; k < 7; k++) ctx.fillRect(dx + s * 0.4, dy + s * (0.1 + k * 0.1), s * 0.2, Math.max(PX, s * 0.01));
     ctx.fillStyle = '#3b2a1a'; for (let k = 0; k < 3; k++) { ctx.fillRect(dx + s * 0.35, dy + s * (0.2 + k * 0.25), s * 0.05, s * 0.05); ctx.fillRect(dx + s * 0.6, dy + s * (0.2 + k * 0.25), s * 0.05, s * 0.05); }
     ctx.fillStyle = '#a07a45'; ctx.fillRect(dx + s * 0.12, dy + s * 0.14, s * 0.13, s * 0.13); ctx.fillRect(dx + s * 0.28, dy + s * 0.2, s * 0.1, s * 0.1);
     ctx.fillStyle = '#6b4a2b'; disc(dx + s * 0.7, dy + s * 0.3, s * 0.06); disc(dx + s * 0.82, dy + s * 0.28, s * 0.06);
     if (c.size >= 20) { // crane
-      ctx.strokeStyle = '#4b3320'; ctx.lineWidth = Math.max(1, s * 0.03);
+      ctx.strokeStyle = '#4b3320'; ctx.lineWidth = Math.max(PX, s * 0.03);
       const sw = Math.sin(now / 1500 + c.x) * s * 0.08;
       ctx.beginPath(); ctx.moveTo(dx + s * 0.15, dy + s * 0.4); ctx.lineTo(dx + s * 0.15, dy - s * 0.2); ctx.lineTo(dx + s * 0.55 + sw, dy - s * 0.2); ctx.lineTo(dx + s * 0.55 + sw, dy + s * 0.05); ctx.stroke();
     }
@@ -659,7 +1339,7 @@ function drawPort(c, s, fine, now) {
   const m = Math.min(c.berths.length, 1 + Math.floor(c.size / 10) + (c.industry === 'Trade' ? 2 : 0));
   for (let k = 0; k < m; k++) {
     const b = c.berths[k], h = hash(c.x * 131 + c.y * 17 + k), type = (h & 1) ? TRADE_TYPES[h % 3] : WAR_TYPES[h % 3];
-    shipSprite(type, (b.x - cam.x) * s + W / 2 + s / 2, (b.y - cam.y) * s + H / 2 + s * 0.6, s * 0.9, '#c9b78a', fine, now, h, false);
+    shipSprite(type, (b.x - cam.x) * s + W / 2 + s / 2, (b.y - cam.y) * s + H / 2 + s * 0.6, s * 0.9, '#c9b78a', fine, now, h, false, (h >>> 3) & 1 ? 0 : 4);
   }
   if (c.industry === 'Fish' && c.berths.length > 3) drawFishingBoats(c, c.dock, 3 + (c.size >= 25 ? 1 : 0), 9, s, fine, now); // fishing boats sail well out to sea
 }
@@ -673,8 +1353,46 @@ function drawLakePort(c, s, fine, now) {
   drawFishingBoats(c, d, Math.min(4, 2 + Math.floor(c.size / 20)), 8, s, fine, now); // across the whole lake
 }
 
+// A pixel street or road piece on the ground (main canvas, close-up): a line of wd x wd squares from art pixel (ax, ay) to
+// (bx, by) (world x 16), drawn with the current fill colour on the art grid
+function pixSeg(ax, ay, bx, by, wd, s) {
+  const q = s / ART, ox = canvas.width / 2 - cam.x * s, oy = canvas.height / 2 - cam.y * s, o = wd >> 1;
+  const dx = Math.abs(bx - ax), dy = -Math.abs(by - ay), sx = ax < bx ? 1 : -1, sy = ay < by ? 1 : -1;
+  let e = dx + dy, x = ax, y = ay;
+  for (let guard = 0; guard < 2000; guard++) {
+    const X = Math.round(ox + (x - o) * q), Y = Math.round(oy + (y - o) * q);
+    ctx.fillRect(X, Y, Math.round(ox + (x - o + wd) * q) - X, Math.round(oy + (y - o + wd) * q) - Y);
+    if (x === bx && y === by) break;
+    const e2 = 2 * e;
+    if (e2 >= dy) { e += dy; x += sx; }
+    if (e2 <= dx) { e += dx; y += sy; }
+  }
+}
+
 // Cities occupy a terrain-shaped footprint with roads and different kinds of buildings
-function drawCities(lod, now) {
+// How much of street piece e (index into c.streets) is laid, 0..1 (layLanes in cities.js)
+const laneLaid = (c, e) => (c.laneLaid && c.laneLaid.length === c.streets.length / 3 ? c.laneLaid[e / 3] : 1);
+// How far a battle line can stretch to each side of (x, y) along (nx, ny), up to `half` tiles, before its soldiers would stand
+// in the sea, in a river without a bridge, on a castle wall, on mountains or in the land of a third country (neither the corps'
+// own nation nor the enemy it faces): [to the left, to the right]. The line is drawn only over that ground. Where the corps
+// itself stands on a river or a mountain, that kind of ground does not stop it.
+function lineRoom(x, y, nx, ny, half, nation = -1, enemy = -1) {
+  const size = world.size, ix0 = clamp(Math.floor(x), 0, size - 1), iy0 = clamp(Math.floor(y), 0, size - 1), i0 = iy0 * size + ix0, onRiver = !!world.river[i0], out = [half, half];
+  const high = (t) => t === T.MOUNTAIN || t === T.SNOW, onHigh = high(world.tiles[iy0][ix0]);
+  for (let side = 0; side < 2; side++) {
+    const sg = side ? 1 : -1;
+    for (let d = 0.25; d <= half + 1e-6; d += 0.25) {
+      const X = Math.floor(x + nx * d * sg), Y = Math.floor(y + ny * d * sg);
+      if (X === ix0 && Y === iy0) continue;
+      const i = Y * size + X;
+      const o = X < 0 || Y < 0 || X >= size || Y >= size ? -2 : state.owner[i];
+      if (o === -2 || isWater(world, X, Y) || (state.wallBlock && state.wallBlock.has(i)) || (world.river[i] && !onRiver && !(state.bridgeTiles && state.bridgeTiles.has(i)))
+        || (!onHigh && high(world.tiles[Y][X])) || (nation >= 0 && o >= 0 && o !== nation && o !== enemy)) { out[side] = Math.max(0, d - 0.25); break; }
+    }
+  }
+  return out;
+}
+function drawCities(lod, now, pass) { // pass: 'ground' (built-up ground and streets), 'objects' (the rest) or 'all'
   const W = canvas.width, H = canvas.height, s = cam.scale, size = world.size;
   const tileX = (i) => ((i % size) - cam.x) * s + W / 2, tileY = (i) => (((i / size) | 0) - cam.y) * s + H / 2;
   for (const c of state.cities) {
@@ -689,10 +1407,12 @@ function drawCities(lod, now) {
       ctx.fillStyle = col; ctx.fillRect(cx - sz / 2, cy - sz / 2, sz, sz);
       continue;
     }
-    ctx.fillStyle = lod === 4 ? 'rgba(110, 90, 60, 0.22)' : 'rgba(110, 90, 60, 0.4)'; // built-up ground shows the city's shape
-    for (let n = 1; n < c.size; n++) { if (c.kinds[n] === 'bridge') continue; const h = c.footprint[n]; ctx.fillRect(tileX(h), tileY(h), s + 0.5, s + 0.5); }
+    if (pass !== 'objects') {
+      ctx.fillStyle = lod === 4 ? 'rgba(110, 90, 60, 0.22)' : 'rgba(110, 90, 60, 0.4)'; // built-up ground shows the city's shape
+      for (let n = 1; n < c.size; n++) { if (c.kinds[n] === 'bridge') continue; const h = c.footprint[n]; ctx.fillRect(tileX(h), tileY(h), s + 0.5, s + 0.5); }
+    }
     if (lod === 2) {
-      const d = Math.max(1.5, s * 0.55), o = (s - d) / 2, sz = Math.max(3, s * (c.level >= 3 ? 2 : 1.4));
+      const d = Math.max(1.5 * PX, s * 0.55), o = (s - d) / 2, sz = Math.max(3, s * (c.level >= 3 ? 2 : 1.4));
       for (let n = 1; n < c.size; n++) { const h = c.footprint[n]; if (c.ruins.has(h)) continue; ctx.fillStyle = c.kinds[n] === 'bridge' ? '#8a6a3f' : '#f1e6c8'; ctx.fillRect(tileX(h) + o, tileY(h) + o, d, d); }
       ctx.fillStyle = '#000'; ctx.fillRect(px + s / 2 - sz / 2 - 1, py + s / 2 - sz / 2 - 1, sz + 2, sz + 2);
       ctx.fillStyle = col; ctx.fillRect(px + s / 2 - sz / 2, py + s / 2 - sz / 2, sz, sz);
@@ -702,23 +1422,40 @@ function drawCities(lod, now) {
     }
     const fine = lod === 4;
     // streets: the city's street plan (grid, ring, winding and branching streets); main streets are paved
-    ctx.lineCap = 'round'; ctx.lineJoin = 'round';
     const sts = c.streets;
-    for (let e = 0; e < sts.length; e += 3) {
-      if (sts[e + 1] >= c.size) continue;
-      const ta = c.footprint[sts[e]], tb = c.footprint[sts[e + 1]], paved = sts[e + 2] === 1;
-      ctx.strokeStyle = paved ? '#a8a39a' : '#b79f6e'; ctx.lineWidth = Math.max(1, s * (paved ? 0.2 : 0.13));
-      ctx.beginPath(); ctx.moveTo(tileX(ta) + s / 2, tileY(ta) + s / 2); ctx.lineTo(tileX(tb) + s / 2, tileY(tb) + s / 2); ctx.stroke();
+    if (pass !== 'objects' && fine) { // close-up: streets laid out pixel by pixel on the art grid, with a darker kerb
+      for (let pass2 = 0; pass2 < 2; pass2++)
+        for (let e = 0; e < sts.length; e += 3) {
+          const lp = laneLaid(c, e);
+          if (sts[e + 1] >= c.size || lp <= 0) continue;
+          const ta = c.footprint[sts[e]], tb = c.footprint[sts[e + 1]], paved = sts[e + 2] === 1, wd = paved ? 4 : 3;
+          ctx.fillStyle = pass2 ? (paved ? '#a8a39a' : '#b79f6e') : (paved ? '#7f7b73' : '#8f7a52');
+          const ax = (ta % size) * ART + 8, ay = ((ta / size) | 0) * ART + 8, bx = (tb % size) * ART + 8, by = ((tb / size) | 0) * ART + 8; // a lane being dug reaches only part way
+          pixSeg(ax, ay, Math.round(ax + (bx - ax) * lp), Math.round(ay + (by - ay) * lp), wd + (pass2 ? 0 : 2), s);
+        }
+      if (pass === 'ground') continue;
+    } else if (pass !== 'objects') {
+      ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+      for (let e = 0; e < sts.length; e += 3) {
+        const lp = laneLaid(c, e);
+        if (sts[e + 1] >= c.size || lp <= 0) continue;
+        const ta = c.footprint[sts[e]], tb = c.footprint[sts[e + 1]], paved = sts[e + 2] === 1;
+        ctx.strokeStyle = paved ? '#a8a39a' : '#b79f6e'; ctx.lineWidth = Math.max(PX, s * (paved ? 0.2 : 0.13));
+        const ax = tileX(ta) + s / 2, ay = tileY(ta) + s / 2;
+        ctx.beginPath(); ctx.moveTo(ax, ay); ctx.lineTo(ax + (tileX(tb) + s / 2 - ax) * lp, ay + (tileY(tb) + s / 2 - ay) * lp); ctx.stroke();
+      }
+      if (pass === 'ground') continue;
     }
     for (let n = 1; n < c.size; n++) {
       const h = c.footprint[n], hh = hash(h), bx = tileX(h), by = tileY(h);
       if (c.ruins.has(h)) { drawRuin(bx, by, s, state.year - c.ruins.get(h), hh, now); continue; }
       drawBuilding(c.kinds[n], bx, by, s, col, hh, fine, now, h, c.industry);
     }
-    if (c.capital) { // the capital has a castle with a flag
+    if (fine && artOn) { const sp = spriteCanvas(c.capital ? 'b_keep' : 'b_hall', col, null, '#7a4a3a'); drawSprite(sp, px + sp.x * PX, py + sp.y * PX, PX); } // close-up: pixel keep or town hall
+    else if (c.capital) { // the capital has a castle with a flag
       ctx.fillStyle = '#b9b2a3'; ctx.fillRect(px + s * 0.1, py + s * 0.3, s * 0.8, s * 0.65);
       for (let b = 0; b < 3; b++) ctx.fillRect(px + s * (0.1 + b * 0.3), py + s * 0.18, s * 0.2, s * 0.15);
-      ctx.fillStyle = '#4b3320'; ctx.fillRect(px + s * 0.47, py - s * 0.35, Math.max(1, s * 0.06), s * 0.55);
+      ctx.fillStyle = '#4b3320'; ctx.fillRect(px + s * 0.47, py - s * 0.35, Math.max(PX, s * 0.06), s * 0.55);
       ctx.fillStyle = col; ctx.fillRect(px + s * 0.53, py - s * 0.35 + (fine ? Math.sin(now / 300) * s * 0.01 : 0), s * 0.35, s * 0.22);
       if (fine) { ctx.fillStyle = '#3b2a1a'; ctx.fillRect(px + s * 0.4, py + s * 0.62, s * 0.2, s * 0.33); ctx.fillStyle = '#2a2a2a'; ctx.fillRect(px + s * 0.18, py + s * 0.45, s * 0.1, s * 0.14); ctx.fillRect(px + s * 0.72, py + s * 0.45, s * 0.1, s * 0.14); }
     } else {
@@ -730,7 +1467,7 @@ function drawCities(lod, now) {
     const agents = Math.min(c.size - 1, fine ? 18 : 10);
     for (let a = 0; a < agents; a++) {
       const hh = hash(c.x * 977 + c.y * 31 + a), ne = sts.length / 3, e = (hh % Math.max(1, ne)) * 3;
-      if (!ne || sts[e + 1] >= c.size || c.ruins.has(c.footprint[sts[e + 1]])) continue; // people walk along the streets
+      if (!ne || sts[e + 1] >= c.size || c.ruins.has(c.footprint[sts[e + 1]]) || laneLaid(c, e) < 1) continue; // people walk along the (finished) streets
       const p = c.footprint[sts[e]], t = c.footprint[sts[e + 1]], sp = 6000 + ((hh >>> 4) % 5000);
       let u = ((now / sp) + ((hh >> 9) & 255) / 255) % 1; u = u < 0.5 ? u * 2 : 2 - u * 2;
       const x0 = tileX(p) + s / 2, y0 = tileY(p) + s / 2, ax = x0 + (tileX(t) + s / 2 - x0) * u, ay = y0 + (tileY(t) + s / 2 - y0) * u;
@@ -753,36 +1490,38 @@ function castleRows(cs) { if (!cs.byY) cs.byY = cs.segs.slice().sort((a, b) => a
 // The flag of the nation that owns the castle (its real flag picture, waving); a plain patch if there is no picture
 let castleFlag = null;
 function drawBanner(x, y, w, h, col, pole) { // a flag on its own flagpole (the pole is pole x the flag's height long); the flag hangs still
-  const pw = Math.max(1, w * 0.06);
+  const pw = Math.max(PX, w * 0.06);
   ctx.fillStyle = '#4b3320'; ctx.fillRect(x - pw, y - h * 0.15, pw, h * (pole || 2.2));
   const cv = castleFlag;
   if (!cv) { ctx.fillStyle = col; ctx.fillRect(x, y, w, h); return; }
+  if (artOn) { const fw = Math.max(3, Math.round(w / PX)), fh = Math.max(2, Math.round(h / PX)); drawSprite({ cv: flagPixels(cv, fw, fh), w: fw, h: fh }, x, y, PX); return; } // one flag pixel = one art pixel
   ctx.drawImage(cv, x, y, w, h);
-  ctx.strokeStyle = 'rgba(0,0,0,0.55)'; ctx.lineWidth = Math.max(1, h * 0.05); ctx.strokeRect(x, y, w, h);
+  ctx.strokeStyle = 'rgba(0,0,0,0.55)'; ctx.lineWidth = Math.max(PX, h * 0.05); ctx.strokeRect(x, y, w, h);
 }
 
 function drawArcher(x, y, u, col, tx, ty) { // a small archer; u = size in px, he aims at (tx, ty)
   ctx.fillStyle = col; ctx.fillRect(x - u * 0.25, y - u * 0.7, u * 0.5, u * 0.7);
   ctx.fillStyle = '#f0d2a8'; ctx.fillRect(x - u * 0.2, y - u * 1.1, u * 0.4, u * 0.4);
   const dx = tx - x, dy = ty - y, l = Math.hypot(dx, dy) || 1, a = Math.atan2(dy, dx);
-  ctx.strokeStyle = '#5a3d22'; ctx.lineWidth = Math.max(1, u * 0.12);
+  ctx.strokeStyle = '#5a3d22'; ctx.lineWidth = Math.max(PX, u * 0.12);
   ctx.beginPath(); ctx.arc(x + dx / l * u * 0.5, y - u * 0.45 + dy / l * u * 0.5, u * 0.5, a - 1.1, a + 1.1); ctx.stroke();
 }
 
 function drawArrow(x0, y0, x1, y1, t, s) { // an arrow on its way, flying in an arc
   const x = x0 + (x1 - x0) * t, y = y0 + (y1 - y0) * t - Math.sin(Math.PI * t) * s * 0.9;
-  ctx.fillStyle = '#3b2a1a'; ctx.fillRect(x, y, Math.max(2, s * 0.09), Math.max(1, s * 0.025));
+  ctx.fillStyle = '#3b2a1a'; ctx.fillRect(x, y, Math.max(2, s * 0.09), Math.max(PX, s * 0.025));
 }
 
 function drawCrack(px, py, s, h) {
-  ctx.strokeStyle = '#2b2926'; ctx.lineWidth = Math.max(1, s * 0.035);
+  ctx.strokeStyle = '#2b2926'; ctx.lineWidth = Math.max(PX, s * 0.035);
   const x = px + s * (0.2 + (h & 3) * 0.16);
   ctx.beginPath(); ctx.moveTo(x, py + s * 0.3); ctx.lineTo(x + s * 0.08, py + s * 0.5); ctx.lineTo(x - s * 0.05, py + s * 0.68); ctx.lineTo(x + s * 0.06, py + s * 0.9); ctx.stroke();
 }
 
 function drawRubbleSeg(g, px, py, s, fine, now) {
-  ctx.fillStyle = STONE_DARK; ctx.fillRect(px + s * 0.06, py + s * 0.72, s * 0.88, s * 0.28);
-  for (let k = 0; k < 6; k++) { const h = hash(g.i * 7 + k); ctx.fillStyle = (h & 1) ? STONE : '#58544d'; ctx.fillRect(px + ((h >> 3) & 7) / 8 * s * 0.8 + s * 0.05, py + s * 0.55 + ((h >> 6) & 3) * s * 0.1, s * 0.16, s * 0.14); }
+  if (fine && artOn) drawSprite(spriteCanvas('w_rubble'), px, py + 9 * PX, PX, g.i & 1); // pixel heap of fallen stones
+  else ctx.fillStyle = STONE_DARK, ctx.fillRect(px + s * 0.06, py + s * 0.72, s * 0.88, s * 0.28);
+  if (!(fine && artOn)) for (let k = 0; k < 6; k++) { const h = hash(g.i * 7 + k); ctx.fillStyle = (h & 1) ? STONE : '#58544d'; ctx.fillRect(px + ((h >> 3) & 7) / 8 * s * 0.8 + s * 0.05, py + s * 0.55 + ((h >> 6) & 3) * s * 0.1, s * 0.16, s * 0.14); }
   if (fine && state.year - (g.fell ?? -99) < 3) { // freshly fallen: smoke and flames
     const u = (now / 1100 + (g.i % 7) / 7) % 1;
     ctx.fillStyle = 'rgba(70,70,70,' + (0.5 * (1 - u)) + ')'; disc(px + s * 0.5, py + s * 0.5 - u * s * 0.7, s * (0.15 + u * 0.2));
@@ -790,28 +1529,61 @@ function drawRubbleSeg(g, px, py, s, fine, now) {
   }
 }
 
+// Pixel castle (close-up, sprites.js w_*): a front wall between columns c0 and c1 of the tile (merlons shot away as hit points drop)
+function pixWallH(px, py, h, hpF, c0, c1) {
+  const q = PX;
+  drawSpritePart(spriteCanvas('w_h'), px, py + 5 * q, c0, 0, c1, 11, q);
+  [1, 6, 11].forEach((mx, k) => { if (hpF > 0.6 || ((h >> k) & 1)) drawSpritePart(spriteCanvas('w_merlon'), px + mx * q, py + 2 * q, Math.max(0, c0 - mx), 0, Math.min(4, c1 - mx), 3, q); });
+  wallHurt(px, py, h, hpF, c0, c1, 5);
+}
+// a side wall (north-south) from row r0 to r1 of the tile: the wall walk seen from above, merlons on both parapets
+function pixWallV(px, py, h, hpF, r0, r1) {
+  const q = PX;
+  drawSpritePart(spriteCanvas('w_v'), px + 2 * q, py, 0, r0, 11, r1, q);
+  [0, 4, 8, 12].forEach((my, k) => {
+    if (my < r0 || my + 3 > r1) return;
+    if (hpF > 0.6 || ((h >> k) & 1)) drawSprite(spriteCanvas('w_mv'), px + 2 * q, py + my * q, q);       // west parapet
+    if (hpF > 0.6 || ((h >> (k + 4)) & 1)) drawSprite(spriteCanvas('w_mv'), px + 11 * q, py + my * q, q); // east parapet
+  });
+  wallHurt(px, py, h, hpF, 4, 12, Math.max(r0, 3));
+}
+function wallHurt(px, py, h, hpF, c0, c1, top) { // cracks below 60% hit points, a missing chunk below 30%
+  const q = PX;
+  if (hpF < 0.6) { const cx = c0 + 1 + (h & 3) * Math.max(1, Math.floor((c1 - c0 - 4) / 3)); if (cx + 3 <= c1) drawSpritePart(spriteCanvas('w_crack'), px + cx * q, py + top * q, 0, 0, 3, Math.min(9, 16 - top), q); }
+  if (hpF < 0.3) { ctx.fillStyle = '#4a4540'; const a = Math.max(c0, c1 - 6); ctx.fillRect(px + a * q, py + (top + 1) * q, (Math.min(c1, a + 5) - a) * q, 4 * q); }
+}
+
 function drawWallBody(g, px, py, s, fine, h, hpF) {
+  if (fine && artOn) { pixWallH(px, py, h, hpF, 0, 16); return; }
   ctx.fillStyle = STONE; ctx.fillRect(px, py + s * 0.3, s + 0.5, s * 0.7);
   ctx.fillStyle = STONE_LIGHT; ctx.fillRect(px, py + s * 0.3, s + 0.5, s * 0.1);
   for (let k = 0; k < 3; k++) if (hpF > 0.6 || ((h >> k) & 1)) { ctx.fillStyle = STONE_LIGHT; ctx.fillRect(px + s * (0.05 + k * 0.34), py + s * 0.15, s * 0.24, s * 0.17); } // battlements (some are shot away)
   if (fine) {
-    ctx.fillStyle = 'rgba(0,0,0,0.16)'; ctx.fillRect(px, py + s * 0.55, s, Math.max(1, s * 0.02)); ctx.fillRect(px, py + s * 0.78, s, Math.max(1, s * 0.02));
-    for (let r = 0; r < 2; r++) for (let k = 0; k < 3; k++) ctx.fillRect(px + s * (0.18 + k * 0.33 + r * 0.16), py + s * (0.4 + r * 0.23), Math.max(1, s * 0.02), s * 0.15);
+    ctx.fillStyle = 'rgba(0,0,0,0.16)'; ctx.fillRect(px, py + s * 0.55, s, Math.max(PX, s * 0.02)); ctx.fillRect(px, py + s * 0.78, s, Math.max(PX, s * 0.02));
+    for (let r = 0; r < 2; r++) for (let k = 0; k < 3; k++) ctx.fillRect(px + s * (0.18 + k * 0.33 + r * 0.16), py + s * (0.4 + r * 0.23), Math.max(PX, s * 0.02), s * 0.15);
   }
   if (hpF < 0.6) drawCrack(px, py, s, h);
   if (hpF < 0.3) { ctx.fillStyle = '#4a4540'; ctx.fillRect(px + s * 0.5, py + s * 0.3, s * 0.35, s * 0.3); } // a chunk is gone
 }
 
-// A wall that runs north-south is seen from the side: a narrow stone band with its top face and battlements along its edge.
+// A wall that runs north-south runs away from the viewer, so it is seen from above: the lit wall walk in the middle between two
+// parapets, with merlons on both parapets one behind the other like the rungs of a ladder (like a real wall seen in 3D).
 // (An east-west wall is seen from the front: a tall face with battlements on top. The two are separate models.)
 function drawWallV(px, py, s, fine, h, hpF, y0, y1) {
-  const x = px + s * 0.28, w = s * 0.44, top = py + s * y0, len = s * (y1 - y0) + 0.5;
-  ctx.fillStyle = STONE; ctx.fillRect(x, top, w, len);
-  ctx.fillStyle = STONE_LIGHT; ctx.fillRect(x, top, w * 0.55, len);                       // the top face of the wall walk
-  ctx.fillStyle = STONE_DARK; ctx.fillRect(x + w * 0.82, top, w * 0.18, len);              // the shaded outer face
-  for (let k = 0; k < 3; k++) if (hpF > 0.6 || ((h >> k) & 1)) { ctx.fillStyle = STONE_LIGHT; ctx.fillRect(x - s * 0.1, py + s * (0.04 + k * 0.33), s * 0.14, s * 0.2); } // battlements along the edge
-  if (fine) { ctx.fillStyle = 'rgba(0,0,0,0.16)'; for (let k = 1; k < 5; k++) ctx.fillRect(x, py + s * k * 0.2, w, Math.max(1, s * 0.015)); }
-  if (hpF < 0.6) { ctx.strokeStyle = '#2b2926'; ctx.lineWidth = Math.max(1, s * 0.035); const y = py + s * (0.2 + (h & 3) * 0.16); ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x + w * 0.5, y + s * 0.07); ctx.lineTo(x + w * 0.3, y + s * 0.16); ctx.lineTo(x + w, y + s * 0.2); ctx.stroke(); }
+  if (fine && artOn) { pixWallV(px, py, h, hpF, Math.round(y0 * 16), Math.round(y1 * 16)); return; }
+  const x = px + s * 0.14, w = s * 0.7, top = py + s * y0, len = s * (y1 - y0) + 0.5;
+  ctx.fillStyle = STONE; ctx.fillRect(x, top, w, len);                                     // the parapets
+  ctx.fillStyle = STONE_DARK; ctx.fillRect(x + w * 0.2, top, w * 0.6, len);                // their shaded inner edges
+  ctx.fillStyle = STONE_LIGHT; ctx.fillRect(x + w * 0.27, top, w * 0.46, len);             // the wall walk
+  for (let k = 0; k < 4; k++) { // merlons on both parapets (some are shot away)
+    const my = py + s * k * 0.25;
+    if (my < top - s * 0.01 || my + s * 0.16 > top + len + s * 0.01) continue;
+    ctx.fillStyle = STONE_LIGHT;
+    if (hpF > 0.6 || ((h >> k) & 1)) ctx.fillRect(x, my, w * 0.2, s * 0.12);
+    if (hpF > 0.6 || ((h >> (k + 4)) & 1)) ctx.fillRect(x + w * 0.8, my, w * 0.2, s * 0.12);
+  }
+  if (fine) { ctx.fillStyle = 'rgba(0,0,0,0.16)'; for (let k = 1; k < 5; k++) ctx.fillRect(x, py + s * k * 0.2, w, Math.max(PX, s * 0.015)); }
+  if (hpF < 0.6) { ctx.strokeStyle = '#2b2926'; ctx.lineWidth = Math.max(PX, s * 0.035); const y = py + s * (0.2 + (h & 3) * 0.16); ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x + w * 0.5, y + s * 0.07); ctx.lineTo(x + w * 0.3, y + s * 0.16); ctx.lineTo(x + w, y + s * 0.2); ctx.stroke(); }
   if (hpF < 0.3) { ctx.fillStyle = '#4a4540'; ctx.fillRect(x + w * 0.1, py + s * 0.35, w * 0.8, s * 0.22); }
 }
 
@@ -820,6 +1592,16 @@ function drawWallV(px, py, s, fine, h, hpF, y0, y1) {
 // (a front face towards west and/or east, a side wall towards north and/or south), so every corner looks different.
 function drawWallCorner(g, px, py, s, fine, h, hpF) {
   const a = g.arms || {};
+  if (fine && artOn) { // the arms that exist, then the square post with its two corner merlons
+    const q = PX;
+    if (a.l || a.r) pixWallH(px, py, h, hpF, a.l ? 0 : 4, a.r ? 16 : 12);
+    if (a.u || a.d) pixWallV(px, py, h, hpF, a.u ? 0 : 7, a.d ? 16 : 11);
+    drawSprite(spriteCanvas('w_post'), px + 2 * q, py, q);
+    if (hpF > 0.5 || (h & 1)) drawSprite(spriteCanvas('w_pm'), px + 2 * q, py, q);
+    if (hpF > 0.5 || (h & 2)) drawSprite(spriteCanvas('w_pm'), px + 11 * q, py, q);
+    wallHurt(px, py, h, hpF, 3, 13, 4);
+    return;
+  }
   if (a.l || a.r) { // the front faces end at the post (or run out through the tile)
     const x0 = a.l ? 0 : 0.28, x1 = a.r ? 1 : 0.72;
     ctx.save(); ctx.beginPath(); ctx.rect(px + s * x0, py, s * (x1 - x0) + 0.5, s); ctx.clip();
@@ -833,7 +1615,7 @@ function drawWallCorner(g, px, py, s, fine, h, hpF) {
   ctx.fillStyle = STONE_LIGHT; ctx.fillRect(x - s * 0.03, py + s * 0.1, w + s * 0.06, s * 0.14);     // the top
   if (hpF > 0.5 || (h & 1)) ctx.fillRect(x - s * 0.03, py - s * 0.02, s * 0.16, s * 0.14);          // merlons on its corners
   if (hpF > 0.5 || (h & 2)) ctx.fillRect(x + w - s * 0.13, py - s * 0.02, s * 0.16, s * 0.14);
-  if (fine) { ctx.fillStyle = 'rgba(0,0,0,0.16)'; ctx.fillRect(x, py + s * 0.45, w, Math.max(1, s * 0.02)); ctx.fillRect(x, py + s * 0.7, w, Math.max(1, s * 0.02)); }
+  if (fine) { ctx.fillStyle = 'rgba(0,0,0,0.16)'; ctx.fillRect(x, py + s * 0.45, w, Math.max(PX, s * 0.02)); ctx.fillRect(x, py + s * 0.7, w, Math.max(PX, s * 0.02)); }
   if (hpF < 0.6) drawCrack(px, py, s, h);
   if (hpF < 0.3) { ctx.fillStyle = '#4a4540'; ctx.fillRect(x + w * 0.1, py + s * 0.25, w * 0.5, s * 0.3); }
 }
@@ -846,24 +1628,24 @@ function drawWallPiece(g, px, py, s, fine, h, hpF) {
   drawWallCorner(g, px, py, s, fine, h, hpF);                               // corners, junctions: their own model
 }
 
-function drawGateV(g, px, py, s, fine, h, hpF, col, besieged) { // a gate in a north-south wall: the road runs through it from side to side
-  drawWallV(px, py, s, fine, h, hpF, 0, 0.3);
-  drawWallV(px, py, s, fine, h, hpF, 0.72, 1);
-  ctx.fillStyle = '#1d1a17'; ctx.fillRect(px + s * 0.2, py + s * 0.3, s * 0.6, s * 0.42);   // the passage
-  ctx.fillStyle = STONE_LIGHT; ctx.fillRect(px + s * 0.2, py + s * 0.26, s * 0.6, s * 0.08); // lintel
-  if (besieged) { ctx.fillStyle = '#6b4a2b'; ctx.fillRect(px + s * 0.28, py + s * 0.36, s * 0.44, s * 0.32); ctx.fillStyle = '#2b2b2b'; ctx.fillRect(px + s * 0.28, py + s * 0.46, s * 0.44, Math.max(1, s * 0.03)); ctx.fillRect(px + s * 0.28, py + s * 0.58, s * 0.44, Math.max(1, s * 0.03)); }
-  else if (fine) { ctx.fillStyle = '#6a6458'; ctx.fillRect(px + s * 0.2, py + s * 0.68, s * 0.6, s * 0.04); } // the sill
-  drawBanner(px + s * 0.66, py + s * 0.02, s * 0.3, s * 0.2, col, 1.8); // the nation's flag
+// A gate in a north-south wall works like any gate (roads, caravans and the siege use it), but seen from above and the south its
+// opening faces east or west and cannot be seen: it is drawn as a plain stretch of the wall.
+function drawGateV(g, px, py, s, fine, h, hpF, col, besieged) {
+  drawWallV(px, py, s, fine, h, hpF, 0, 1);
 }
-
 function drawTowerSeg(g, px, py, s, fine, now, col, besieged, aim) {
   const h = hash(g.i), hpF = g.hp / g.max;
+  if (fine && artOn) { // pixel tower (sprites.js w_tower) with its merlons
+    drawSprite(spriteCanvas('w_tower'), px, py - 10 * PX, PX);
+    [0, 4, 9, 13].forEach((mx, k) => { if (hpF > 0.5 || ((h >> k) & 1)) drawSprite(spriteCanvas('w_tm'), px + mx * PX, py - 10 * PX, PX); });
+  } else {
   ctx.fillStyle = STONE; ctx.fillRect(px + s * 0.08, py - s * 0.35, s * 0.84, s * 1.35);
   ctx.fillStyle = 'rgba(0,0,0,0.13)'; ctx.fillRect(px + s * 0.66, py - s * 0.35, s * 0.26, s * 1.35);
   ctx.fillStyle = STONE_LIGHT; ctx.fillRect(px + s * 0.02, py - s * 0.5, s * 0.96, s * 0.18);
   for (let k = 0; k < 4; k++) if (hpF > 0.5 || ((h >> k) & 1)) ctx.fillRect(px + s * (0.02 + k * 0.25), py - s * 0.66, s * 0.17, s * 0.17); // battlements
   ctx.fillStyle = '#1d1a17'; ctx.fillRect(px + s * 0.44, py + s * 0.05, s * 0.12, s * 0.28); // arrow slit
-  if (fine) { ctx.fillStyle = 'rgba(0,0,0,0.16)'; ctx.fillRect(px + s * 0.08, py + s * 0.4, s * 0.84, Math.max(1, s * 0.02)); ctx.fillRect(px + s * 0.08, py + s * 0.7, s * 0.84, Math.max(1, s * 0.02)); }
+  }
+  if (fine && !artOn) { ctx.fillStyle = 'rgba(0,0,0,0.16)'; ctx.fillRect(px + s * 0.08, py + s * 0.4, s * 0.84, Math.max(PX, s * 0.02)); ctx.fillRect(px + s * 0.08, py + s * 0.7, s * 0.84, Math.max(PX, s * 0.02)); }
   drawBanner(px + s * 0.5, py - s * 1.1, s * 0.42, s * 0.28, col, 2.2); // the nation's flag on its pole
   if (hpF < 0.5) drawCrack(px, py - s * 0.2, s * 1.2, h);
   if (hpF < 0.25) { ctx.fillStyle = '#4a4540'; ctx.fillRect(px + s * 0.1, py - s * 0.35, s * 0.5, s * 0.4); }
@@ -878,18 +1660,25 @@ function drawTowerSeg(g, px, py, s, fine, now, col, besieged, aim) {
 function drawGateSeg(g, px, py, s, fine, now, col, besieged) {
   const h = hash(g.i), hpF = g.hp / g.max;
   if (g.orient === 'v') { drawGateV(g, px, py, s, fine, h, hpF, col, besieged); return; }
+  if (fine && artOn) { // pixel gatehouse: open with the portcullis raised, or shut with barred doors when besieged
+    drawSprite(spriteCanvas(besieged ? 'w_gate_shut' : 'w_gate'), px, py + 2 * PX, PX);
+    if (hpF < 0.6) wallHurt(px, py, h, hpF, 0, 4, 5);
+    drawBanner(px + s * 0.38, py - s * 0.22, s * 0.36, s * 0.24, col, 2);
+    return;
+  }
   drawWallBody(g, px, py, s, fine, h, hpF);
   ctx.fillStyle = '#1d1a17'; ctx.fillRect(px + s * 0.26, py + s * 0.55, s * 0.48, s * 0.45); // the archway
   ctx.beginPath(); ctx.arc(px + s * 0.5, py + s * 0.55, s * 0.24, Math.PI, 0); ctx.fill();
   if (besieged) { // shut: wooden doors with iron bands
     ctx.fillStyle = '#6b4a2b'; ctx.fillRect(px + s * 0.3, py + s * 0.58, s * 0.4, s * 0.42); ctx.beginPath(); ctx.arc(px + s * 0.5, py + s * 0.58, s * 0.2, Math.PI, 0); ctx.fill();
-    ctx.fillStyle = '#2b2b2b'; ctx.fillRect(px + s * 0.3, py + s * 0.7, s * 0.4, Math.max(1, s * 0.03)); ctx.fillRect(px + s * 0.3, py + s * 0.85, s * 0.4, Math.max(1, s * 0.03)); ctx.fillRect(px + s * 0.49, py + s * 0.4, Math.max(1, s * 0.03), s * 0.6);
-  } else if (fine) { ctx.strokeStyle = '#555'; ctx.lineWidth = Math.max(1, s * 0.02); for (let k = 0; k < 4; k++) { const x = px + s * (0.32 + k * 0.12); ctx.beginPath(); ctx.moveTo(x, py + s * 0.5); ctx.lineTo(x, py + s * 0.62); ctx.stroke(); } } // raised portcullis
+    ctx.fillStyle = '#2b2b2b'; ctx.fillRect(px + s * 0.3, py + s * 0.7, s * 0.4, Math.max(PX, s * 0.03)); ctx.fillRect(px + s * 0.3, py + s * 0.85, s * 0.4, Math.max(PX, s * 0.03)); ctx.fillRect(px + s * 0.49, py + s * 0.4, Math.max(PX, s * 0.03), s * 0.6);
+  } else if (fine) { ctx.strokeStyle = '#555'; ctx.lineWidth = Math.max(PX, s * 0.02); for (let k = 0; k < 4; k++) { const x = px + s * (0.32 + k * 0.12); ctx.beginPath(); ctx.moveTo(x, py + s * 0.5); ctx.lineTo(x, py + s * 0.62); ctx.stroke(); } } // raised portcullis
   drawBanner(px + s * 0.38, py - s * 0.22, s * 0.36, s * 0.24, col, 2); // the nation's flag above the gate
 }
 
 function drawScaffold(px, py, s) {
-  ctx.strokeStyle = '#8a6a3f'; ctx.lineWidth = Math.max(1, s * 0.05);
+  if (artOn && s >= 16) { drawSprite(spriteCanvas('w_scaffold'), px, py + 2 * PX, PX); return; }
+  ctx.strokeStyle = '#8a6a3f'; ctx.lineWidth = Math.max(PX, s * 0.05);
   ctx.beginPath(); ctx.moveTo(px + s * 0.1, py + s); ctx.lineTo(px + s * 0.1, py + s * 0.2); ctx.moveTo(px + s * 0.9, py + s); ctx.lineTo(px + s * 0.9, py + s * 0.2);
   ctx.moveTo(px + s * 0.1, py + s * 0.5); ctx.lineTo(px + s * 0.9, py + s * 0.5); ctx.moveTo(px + s * 0.1, py + s * 0.8); ctx.lineTo(px + s * 0.9, py + s * 0.2); ctx.stroke();
 }
@@ -908,7 +1697,7 @@ function drawCamps(lod, now) {
     const t = clamp((state.year - v.born + 1) / 2, 0.35, 1), h = hash(v.x * 131 + v.y * 7);
     if (v.kind === 'barricade') {
       const east = v.dx > 0, south = v.dy > 0, vert = v.dx !== 0;
-      ctx.strokeStyle = '#6b4a2b'; ctx.lineWidth = Math.max(1, s * 0.07);
+      ctx.strokeStyle = '#6b4a2b'; ctx.lineWidth = Math.max(PX, s * 0.07);
       ctx.beginPath();
       if (vert) { const x = px + s * (east ? 0.86 : 0.14); ctx.moveTo(x, py + s * 0.05); ctx.lineTo(x, py + s * (0.05 + 0.9 * t)); for (let k = 0; k < 3; k++) { const y = py + s * (0.2 + k * 0.3); if (0.2 + k * 0.3 < t) { ctx.moveTo(x - s * 0.1, y - s * 0.1); ctx.lineTo(x + s * 0.1, y + s * 0.1); ctx.moveTo(x + s * 0.1, y - s * 0.1); ctx.lineTo(x - s * 0.1, y + s * 0.1); } } }
       else { const y = py + s * (south ? 0.88 : 0.12); ctx.moveTo(px + s * 0.05, y); ctx.lineTo(px + s * (0.05 + 0.9 * t), y); for (let k = 0; k < 3; k++) { const x = px + s * (0.2 + k * 0.3); if (0.2 + k * 0.3 < t) { ctx.moveTo(x - s * 0.1, y - s * 0.1); ctx.lineTo(x + s * 0.1, y + s * 0.1); ctx.moveTo(x + s * 0.1, y - s * 0.1); ctx.lineTo(x - s * 0.1, y + s * 0.1); } } }
@@ -918,23 +1707,26 @@ function drawCamps(lod, now) {
     }
     const col = nat.color;
     const tent = (cx, by, w, k) => { // a tent
+      if (fine && artOn) { drawSprite(spriteCanvas('tent', col), cx - 4.5 * PX, by - 6 * PX, PX); return; } // pixel tent
       ctx.fillStyle = col; ctx.beginPath(); ctx.moveTo(cx - w / 2, by); ctx.lineTo(cx, by - w * 0.8 * t); ctx.lineTo(cx + w / 2, by); ctx.closePath(); ctx.fill();
       ctx.fillStyle = 'rgba(255,255,255,0.35)'; ctx.beginPath(); ctx.moveTo(cx - w * 0.12, by); ctx.lineTo(cx, by - w * 0.8 * t); ctx.lineTo(cx + w * 0.12, by); ctx.closePath(); ctx.fill();
       ctx.fillStyle = '#1d1a17'; ctx.fillRect(cx - w * 0.07, by - w * 0.28 * t, w * 0.14, w * 0.28 * t);
     };
     tent(px + s * 0.22, py + s * 0.62, s * 0.34, 0); tent(px + s * 0.62, py + s * 0.7, s * 0.3, 1);
-    if (v.big) { // a barracks hut with a roof
+    if (v.big && fine && artOn) drawSprite(spriteCanvas('hut'), px + s * 0.5, py + s * 0.24, PX); // pixel barracks hut
+    else if (v.big) { // a barracks hut with a roof
       const bx = px + s * 0.5, by = py + s * 0.3;
       ctx.fillStyle = '#7a5a3a'; ctx.fillRect(bx, by, s * 0.42 * t, s * 0.22 * t);
       ctx.fillStyle = '#4b3320'; ctx.fillRect(bx - s * 0.03, by - s * 0.07 * t, s * 0.48 * t, s * 0.09 * t);
     }
-    ctx.fillStyle = '#4b3320'; ctx.fillRect(px + s * 0.08, py + s * 0.12, Math.max(1, s * 0.03), s * 0.32 * t); // flagpole
-    if (nat.canvas) ctx.drawImage(nat.canvas, px + s * 0.1, py + s * 0.12, s * 0.2 * t, s * 0.13 * t); else { ctx.fillStyle = col; ctx.fillRect(px + s * 0.1, py + s * 0.12, s * 0.2 * t, s * 0.13 * t); }
+    ctx.fillStyle = '#4b3320'; ctx.fillRect(px + s * 0.08, py + s * 0.12, Math.max(PX, s * 0.03), s * 0.32 * t); // flagpole
+    if (nat.canvas && artOn) { const fw = Math.max(3, Math.round(s * 0.2 * t / PX)), fh = Math.max(2, Math.round(s * 0.13 * t / PX)); drawSprite({ cv: flagPixels(nat.canvas, fw, fh), w: fw, h: fh }, px + s * 0.1, py + s * 0.12, PX); }
+    else if (nat.canvas) ctx.drawImage(nat.canvas, px + s * 0.1, py + s * 0.12, s * 0.2 * t, s * 0.13 * t); else { ctx.fillStyle = col; ctx.fillRect(px + s * 0.1, py + s * 0.12, s * 0.2 * t, s * 0.13 * t); }
     if (fine) { // campfire and a spear rack
       const f = 0.7 + 0.3 * Math.sin(now / 90 + h);
       ctx.fillStyle = '#5a3a22'; ctx.fillRect(px + s * 0.4, py + s * 0.82, s * 0.12, s * 0.04);
       ctx.fillStyle = '#e8541c'; ctx.beginPath(); ctx.moveTo(px + s * 0.42, py + s * 0.82); ctx.lineTo(px + s * 0.46, py + s * (0.82 - 0.16 * f)); ctx.lineTo(px + s * 0.5, py + s * 0.82); ctx.fill();
-      ctx.strokeStyle = '#c9c9c9'; ctx.lineWidth = Math.max(1, s * 0.015); ctx.beginPath(); for (let k = 0; k < 3; k++) { ctx.moveTo(px + s * (0.78 + k * 0.05), py + s * 0.9); ctx.lineTo(px + s * (0.8 + k * 0.05), py + s * 0.62); } ctx.stroke();
+      ctx.strokeStyle = '#c9c9c9'; ctx.lineWidth = Math.max(PX, s * 0.015); ctx.beginPath(); for (let k = 0; k < 3; k++) { ctx.moveTo(px + s * (0.78 + k * 0.05), py + s * 0.9); ctx.lineTo(px + s * (0.8 + k * 0.05), py + s * 0.62); } ctx.stroke();
     }
   }
 }
@@ -952,13 +1744,13 @@ function drawCastles(lod, now) {
     const col = state.nations[id].color, besieged = castleBesieged(state, c);
     castleFlag = state.nations[id].canvas || null;
     if (lod === 2) { // small stone dots round the city; a flashing frame when it is besieged
-      const d = Math.max(1.5, s * 0.8);
+      const d = Math.max(1.5 * PX, s * 0.8);
       for (const g of cs.segs) {
         if (!g.on) continue;
         ctx.fillStyle = g.hp <= 0 ? '#3c3834' : g.type === 'tower' ? '#d4cebf' : g.type === 'gate' ? '#7a5230' : STONE;
         ctx.fillRect((g.x - cam.x) * s + W / 2 + (s - d) / 2, (g.y - cam.y) * s + H / 2 + (s - d) / 2, d, d);
       }
-      if (besieged) { ctx.strokeStyle = (now / 300) % 1 < 0.5 ? '#ff4a4a' : '#ffd24a'; ctx.lineWidth = 2; const r = (cs.R + 1) * s; ctx.strokeRect(cx - r, cy - r, 2 * r, 2 * r); }
+      if (besieged) { ctx.strokeStyle = (now / 300) % 1 < 0.5 ? '#ff4a4a' : '#ffd24a'; ctx.lineWidth = Math.max(2, PX); const r = (cs.R + 1) * s; ctx.strokeRect(cx - r, cy - r, 2 * r, 2 * r); }
       continue;
     }
     const fine = lod === 4;
@@ -1018,8 +1810,8 @@ function drawEngines(a, cx0, cy0, fx, fy, s, now, fine) {
       if (fine && tx !== null && ph > 0.15 && ph < 0.55) { const q = (ph - 0.15) / 0.4; ctx.fillStyle = '#555'; disc(x + (tx - x) * q, y + (ty - y) * q - Math.sin(Math.PI * q) * s * 1.6, Math.max(2, u * 0.16)); } // a boulder flies at the walls
     } else {
       ctx.fillStyle = '#7a5230'; ctx.fillRect(x - u * 0.45, y - u * 0.22, u * 0.9, u * 0.26);
-      ctx.strokeStyle = '#3b2a1a'; ctx.lineWidth = Math.max(1.5, u * 0.1); ctx.beginPath(); ctx.arc(x + sign * u * 0.25, y - u * 0.35, u * 0.4, sign > 0 ? -1.4 : Math.PI - 1.4 + 0, sign > 0 ? 1.4 : Math.PI + 1.4); ctx.stroke();
-      if (fine && tx !== null && ph > 0.5 && ph < 0.8) { const q = (ph - 0.5) / 0.3; ctx.fillStyle = '#3b2a1a'; ctx.fillRect(x + (tx - x) * q, y + (ty - y) * q - Math.sin(Math.PI * q) * s * 0.5, Math.max(3, u * 0.35), Math.max(1, u * 0.05)); } // a bolt
+      ctx.strokeStyle = '#3b2a1a'; ctx.lineWidth = Math.max(1.5 * PX, u * 0.1); ctx.beginPath(); ctx.arc(x + sign * u * 0.25, y - u * 0.35, u * 0.4, sign > 0 ? -1.4 : Math.PI - 1.4 + 0, sign > 0 ? 1.4 : Math.PI + 1.4); ctx.stroke();
+      if (fine && tx !== null && ph > 0.5 && ph < 0.8) { const q = (ph - 0.5) / 0.3; ctx.fillStyle = '#3b2a1a'; ctx.fillRect(x + (tx - x) * q, y + (ty - y) * q - Math.sin(Math.PI * q) * s * 0.5, Math.max(3, u * 0.35), Math.max(PX, u * 0.05)); } // a bolt
     }
   });
 }
@@ -1027,16 +1819,38 @@ function drawEngines(a, cx0, cy0, fx, fy, s, now, fine) {
 // ---------- ships ----------
 // type: cog / caravel / sloop (merchants), galleon / longship / sloop (war ships)
 const SHIP_SCALE = 0.85; // all ship sprites are drawn at this share of their tile-based size
-function shipSprite(type, cx, y, w, col, fine, now, seed, moving) {
+// Map direction (0 = east, 1 = south-east, 2 = south ... 7 = north-east) of a vector
+const dir8 = (dx, dy) => ((Math.round(Math.atan2(dy, dx) / (Math.PI / 4)) % 8) + 8) % 8;
+// dir = the way the ship sails (dir8); the hand-made sprites have a view for each of the 8 directions (shipView, sprites.js)
+function shipSprite(type, cx, y, w, col, fine, now, seed, moving, dir = 4) {
   w *= SHIP_SCALE;
   const hh = w * (type === 'longship' ? 0.2 : 0.3), hw = type === 'longship' ? w * 1.35 : w;
   y += fine ? Math.sin(now / 400 + seed) * w * 0.02 : 0;
-  if (moving) { ctx.fillStyle = 'rgba(255,255,255,0.45)'; ctx.fillRect(cx - hw * 0.65, y + hh, hw * 1.3, Math.max(1, w * 0.05)); } // wake
+  if (artOn) { // the hand-made pixel ship (sprites.js), deck row on the hull top; at mid zoom (fewer art pixels per tile) the same sprite, shrunk
+    const v = shipView(type === 'sloop' && w < cam.scale * 0.5 ? 'boat' : SPRITES[type] ? type : 'cog', dir), f = Math.min(1, cam.scale / ART);
+    let sp = spriteCanvas(v.name, col);
+    if (f < 0.97) sp = spriteScaled(sp, f);
+    if (moving) pixWake(cx - sp.w * PX / 2, y + (sp.h - sp.deck - 1) * PX, sp.w, now, seed);
+    drawSprite(sp, cx - sp.w * PX / 2, y - sp.deck * PX, PX, v.flip);
+    return;
+  }
+  // the simple drawn ship (mid zoom): mirrored when it sails east, narrower when seen from the bow or the stern
+  const d = ((dir | 0) % 8 + 8) % 8, flip = d === 0 || d === 1 || d === 7, narrow = d === 2 || d === 6 ? 0.6 : d % 2 ? 0.85 : 1;
+  if (!flip && narrow === 1) { shipShape(type, cx, y, w, col, fine, now, seed, moving, hh, hw); return; }
+  ctx.save(); ctx.translate(cx, 0); ctx.scale(flip ? -narrow : narrow, 1); ctx.translate(-cx, 0);
+  try { shipShape(type, cx, y, w, col, fine, now, seed, moving, hh, hw); } finally { ctx.restore(); }
+}
+function shipShape(type, cx, y, w, col, fine, now, seed, moving, hh, hw) {
+  if (moving) { // a short pale ripple on both sides of the hull
+    const t = (now / 1500 + seed * 0.37) % 1, d = hw * (0.05 + t * 0.12), len = hw * 0.16 * (1 - t * 0.6);
+    ctx.fillStyle = t < 0.5 ? '#d6ecf2' : '#a9d0dc';
+    ctx.fillRect(cx - hw * 0.45 - d - len, y + hh * 0.8, len, Math.max(PX, w * 0.04)); ctx.fillRect(cx + hw * 0.45 + d, y + hh * 0.8, len, Math.max(PX, w * 0.04));
+  }
   ctx.fillStyle = type === 'longship' ? '#6b4a2b' : type === 'galleon' ? '#3b2a1a' : '#7a5230';
   ctx.beginPath(); ctx.moveTo(cx - hw / 2, y); ctx.lineTo(cx + hw / 2, y); ctx.lineTo(cx + hw * 0.38, y + hh); ctx.lineTo(cx - hw * 0.38, y + hh); ctx.closePath(); ctx.fill();
-  ctx.fillStyle = col; ctx.fillRect(cx - hw / 2, y, hw, Math.max(1, hh * 0.18)); // nation stripe
-  const flag = (mx, top) => { ctx.fillStyle = col; ctx.fillRect(mx, top, w * 0.22, Math.max(1, w * 0.1)); };
-  const mast = (mx, top) => { ctx.fillStyle = '#4b3320'; ctx.fillRect(mx - w * 0.02, top, Math.max(1, w * 0.04), y - top); };
+  ctx.fillStyle = col; ctx.fillRect(cx - hw / 2, y, hw, Math.max(PX, hh * 0.18)); // nation stripe
+  const flag = (mx, top) => { ctx.fillStyle = col; ctx.fillRect(mx, top, w * 0.22, Math.max(PX, w * 0.1)); };
+  const mast = (mx, top) => { ctx.fillStyle = '#4b3320'; ctx.fillRect(mx - w * 0.02, top, Math.max(PX, w * 0.04), y - top); };
   if (type === 'cog') {
     mast(cx, y - w * 0.95);
     ctx.fillStyle = '#f5f0e1'; ctx.fillRect(cx - w * 0.32, y - w * 0.9, w * 0.64, w * 0.55);
@@ -1062,13 +1876,26 @@ function shipSprite(type, cx, y, w, col, fine, now, seed, moving) {
     for (let k = 0; k < 4; k++) { ctx.fillStyle = k % 2 ? '#f5f0e1' : col; ctx.fillRect(cx - w * 0.34 + k * w * 0.17, y - w * 0.75, w * 0.17, w * 0.5); }
     if (fine) {
       for (let k = 0; k < 5; k++) { ctx.fillStyle = k % 2 ? '#c9b78a' : '#a63d2f'; ctx.fillRect(cx - hw * 0.4 + k * hw * 0.2, y + hh * 0.1, w * 0.08, w * 0.08); }
-      ctx.strokeStyle = '#4b3320'; ctx.lineWidth = Math.max(1, w * 0.02);
+      ctx.strokeStyle = '#4b3320'; ctx.lineWidth = Math.max(PX, w * 0.02);
       for (let k = 0; k < 4; k++) { const ox = cx - hw * 0.3 + k * hw * 0.2, sw = Math.sin(now / 250 + k) * w * 0.05; ctx.beginPath(); ctx.moveTo(ox, y + hh * 0.4); ctx.lineTo(ox + sw, y + hh * 1.3); ctx.stroke(); }
     }
   }
   if (fine) { // a few crew members on deck
-    for (let k = 0; k < 2; k++) { ctx.fillStyle = '#f0d2a8'; ctx.fillRect(cx - hw * 0.2 + k * hw * 0.25 + Math.sin(now / 700 + seed + k) * w * 0.04, y - w * 0.12, Math.max(1, w * 0.05), Math.max(1, w * 0.1)); }
+    for (let k = 0; k < 2; k++) { ctx.fillStyle = '#f0d2a8'; ctx.fillRect(cx - hw * 0.2 + k * hw * 0.25 + Math.sin(now / 700 + seed + k) * w * 0.04, y - w * 0.12, Math.max(PX, w * 0.05), Math.max(PX, w * 0.1)); }
   }
+}
+
+// The wake of a moving pixel ship: short strokes of foam and ripple at the waterline that run out from bow and stern and
+// fade from white foam to pale blue, staggered so the water seems to move (solid colours, so they are not dithered into dots)
+function pixWake(x0, wy, sw, now, seed) {
+  const q = PX;
+  for (let k = 0; k < 3; k++) {
+    const ph = (now / 1700 + k / 3 + (seed % 7) / 7) % 1, d = Math.floor(ph * 5), len = Math.max(1, 3 - Math.floor(ph * 3)), yy = wy - (k === 1 ? q : 0);
+    ctx.fillStyle = ph < 0.35 ? 'rgba(238,248,250,' + SOFT + ')' : ph < 0.7 ? 'rgba(196,227,236,' + SOFT + ')' : 'rgba(156,201,216,' + SOFT + ')';
+    ctx.fillRect(x0 - (d + len) * q, yy, len * q, q);
+    ctx.fillRect(x0 + (sw + d) * q, yy, len * q, q);
+  }
+  if (((now / 260 + seed) | 0) % 3) { ctx.fillStyle = 'rgba(214,236,242,' + SOFT + ')'; ctx.fillRect(x0 + 3 * q, wy + q, (sw - 6) * q, q); } // foam under the hull, flickering
 }
 
 // Each ship on the map is shown as a small fleet: the ship itself plus 0-3 escorts of mixed types. The escorts are
@@ -1091,6 +1918,20 @@ function updateShipVisual(sh, now) {
   let tx = sh.x, ty = sh.y;
   const bt = sh.battle;
   if (bt) { const side = sh === bt.a ? -1 : 1; tx = bt.cx + side * 0.7; ty = bt.cy + side * 0.1; } // closing in on the enemy
+  // the way the ship faces (render-only sh.vdir, 0-7 as dir8): a smoothed heading of its movement, so a zigzag route over
+  // the tiles does not make it flicker; in a battle it turns its broadside to the enemy; at rest it keeps its last heading
+  const mvx = tx - sh.vx, mvy = ty - sh.vy, mv = Math.hypot(mvx, mvy);
+  if (bt) sh.vdir = sh === bt.a ? 0 : 4;
+  else if (mv > 0.04) {
+    const kh = 1 - Math.exp(-dt / 600);
+    if (sh.hx === undefined) { sh.hx = mvx / mv; sh.hy = mvy / mv; }
+    sh.hx += (mvx / mv - sh.hx) * kh; sh.hy += (mvy / mv - sh.hy) * kh;
+    const ang = Math.atan2(sh.hy, sh.hx), cur = sh.vdir;
+    let off = cur === undefined ? 9 : Math.abs(ang - cur * Math.PI / 4) % (2 * Math.PI);
+    if (off > Math.PI) off = 2 * Math.PI - off;
+    if (off > Math.PI / 8 + 0.12) sh.vdir = dir8(sh.hx, sh.hy); // a little past the half-way angle, so it does not flip back and forth
+  }
+  if (sh.vdir === undefined) sh.vdir = (id % 2) ? 4 : 0;
   const k = 1 - Math.exp(-dt / 350); // ships glide instead of jumping tile to tile, and settle as they slow down to fight
   sh.vx += (tx - sh.vx) * k; sh.vy += (ty - sh.vy) * k;
   for (const m of sh.mates) {
@@ -1210,14 +2051,54 @@ function keepFleetsOnWater() {
   }
 }
 
+// Render-only: a new ship fades in at its dock and a ship that leaves service without sinking (retired, laid up, broken up,
+// gone with its nation) fades out where it was, instead of popping in or out. Sunk and scuttled
+// ships are left to drawWrecks. Nothing here is stored in `state` (WeakMap and a module list), so saves are not touched.
+const SHIP_FADE = 1500, shipFirst = new WeakMap(), shipGhosts = [];
+let shipPrev = null, shipPrevState = null, shipPrevYear = -1;
+function trackShips(now) {
+  if (shipPrevState !== state) { // a new or loaded world: the ships that are there now were always there
+    shipPrevState = state; shipPrevYear = state.year; shipGhosts.length = 0; shipPrev = new Set(state.ships);
+    for (const sh of state.ships) shipFirst.set(sh, -Infinity);
+    return;
+  }
+  if (state.year === shipPrevYear) return; // ships only come and go in a tick
+  shipPrevYear = state.year;
+  const cur = new Set(state.ships), sunk = new Set(state.wrecks.map(w => w.ship));
+  for (const sh of shipPrev) if (!cur.has(sh) && !sunk.has(sh) && sh.vx !== undefined) shipGhosts.push({ sh, t0: now, col: (state.nations[sh.nation] || {}).color || '#888888' });
+  for (const sh of cur) if (!shipFirst.has(sh)) shipFirst.set(sh, now);
+  if (shipGhosts.length > 80) shipGhosts.splice(0, shipGhosts.length - 80);
+  shipPrev = cur;
+}
+const easeFade = (u) => u <= 0 ? 0 : u >= 1 ? 1 : u * u * (3 - 2 * u);
+
 function drawShips(lod, now) {
   const W = canvas.width, H = canvas.height, s = cam.scale;
+  trackShips(now);
   for (const sh of state.ships) updateShipVisual(sh, now);
   if (lod >= 3) { fluidShips(now); keepFleetsOnWater(); }
   for (const sh of state.ships) {
     const px = (sh.vx - cam.x) * s + W / 2, py = (sh.vy - cam.y) * s + H / 2;
     if (px < -s * 4 || py < -s * 4 || px > W + s * 4 || py > H + s * 4) continue;
-    const col = state.nations[sh.nation].color, trade = sh.kind === 'trade', bt = sh.battle;
+    drawShipNow(sh, state.nations[sh.nation].color, lod, now, px, py, easeFade((now - (shipFirst.get(sh) ?? -Infinity)) / SHIP_FADE), false);
+  }
+  for (let g = shipGhosts.length - 1; g >= 0; g--) { // ships leaving service
+    const G = shipGhosts[g], u = (now - G.t0) / SHIP_FADE;
+    if (u >= 1) { shipGhosts.splice(g, 1); continue; }
+    const px = (G.sh.vx - cam.x) * s + W / 2, py = (G.sh.vy - cam.y) * s + H / 2;
+    if (px < -s * 4 || py < -s * 4 || px > W + s * 4 || py > H + s * 4) continue;
+    drawShipNow(G.sh, G.col, lod, now, px, py, 1 - easeFade(u), true);
+  }
+}
+// One ship with its escorts. a = how far it is there (0..1): below 1 it is fading in (new) or out (ghost: leaving service)
+function drawShipNow(sh, col, lod, now, px, py, a, ghost) {
+  if (a <= 0.02) return;
+  const s = cam.scale, W = canvas.width, H = canvas.height, trade = sh.kind === 'trade', bt = ghost ? null : sh.battle;
+  if (a < 1) ctx.globalAlpha = a; // fading in or out (in the pixel-art layer this becomes an ordered dither)
+  try { drawShipBody(sh, col, lod, now, px, py, a, ghost, s, W, H, trade, bt); } finally { ctx.globalAlpha = 1; }
+}
+function drawShipBody(sh, col, lod, now, px, py, a, ghost, s, W, H, trade, bt) {
+  {
     if (lod < 3) {
       if (bt) { ctx.fillStyle = (now / 260) % 1 < 0.5 ? '#ff9a2a' : '#fff2b0'; ctx.fillRect(px - 5, py - 5, 11, 11); } // fighting: flashing
       if (trade) { ctx.fillStyle = col; ctx.fillRect(px - 2, py - 2, 4, 4); ctx.fillStyle = '#fff'; ctx.fillRect(px - 1, py - 1, 2, 2); }
@@ -1225,23 +2106,34 @@ function drawShips(lod, now) {
         if (sh.mission || sh.invasion) { ctx.fillStyle = sh.invasion ? '#ff4a4a' : '#fff'; ctx.fillRect(px - 4, py - 4, 9, 9); } // carrying settlers (white) or an army (red)
         ctx.fillStyle = '#000'; ctx.fillRect(px - 2, py - 2, 5, 5); ctx.fillStyle = col; ctx.fillRect(px - 1, py - 1, 3, 3);
       }
-      continue;
+      return;
     }
     const fine = lod === 4, w = s * (sh.river ? 0.75 : trade ? 1.3 : 1.2), id = sh.id || 0;
     const members = [{ x: sh.vx, y: sh.vy, type: sh.type, sc: 1, k: 0 }];
-    sh.mates.forEach((m, k) => members.push({ x: m.px, y: m.py, type: m.type, sc: 0.8, k: k + 1 }));
+    (sh.mates || []).forEach((m, k) => members.push({ x: m.px, y: m.py, type: m.type, sc: 0.8, k: k + 1 }));
     members.sort((a, b) => a.y - b.y);
     let p = 0, dir = 1;
     if (bt) { p = Math.min(1, (state.year - bt.start) / bt.dur); dir = sh === bt.a ? 1 : -1; } // the enemy is on the other side
     const dmg = bt ? (sh === bt.loser ? p : p * 0.4) : 0;
     for (const m of members) {
-      const mx = (m.x - cam.x) * s + W / 2 + s / 2, my = (m.y - cam.y) * s + H / 2 + s * 0.65;
-      shipSprite(m.type, mx, my, w * m.sc, col, fine, now, id + m.k * 3, !bt);
-      if (bt) fightFx(mx, my, w * m.sc, dmg * (m.k ? 0.8 : 1), now, id * 5 + m.k, dir, s);
+      const mx = (m.x - cam.x) * s + W / 2 + s / 2, my = (m.y - cam.y) * s + H / 2 + s * 0.65, mw = w * m.sc;
+      shipSprite(m.type, mx, my, mw, col, fine, now, id + m.k * 3, !bt && !ghost && a >= 1, sh.vdir); // escorts sail the same way as their leader
+      if (bt) fightFx(mx, my, mw, dmg * (m.k ? 0.8 : 1), now, id * 5 + m.k, dir, s);
     }
-    const cx = px + s / 2, base = py + s * 0.65;
-    if (sh.mission) { ctx.fillStyle = '#ffd9a0'; for (let k = 0; k < 3; k++) ctx.fillRect(cx - w * 0.3 + k * w * 0.25, base - Math.max(2, s * 0.2), Math.max(1.5, s * 0.12), Math.max(2, s * 0.2)); } // settlers on deck
-    if ((sh.troops || 0) >= 60) { ctx.fillStyle = '#cfd4da'; for (let k = 0; k < Math.min(5, Math.ceil(sh.troops / 80)); k++) ctx.fillRect(cx - w * 0.3 + k * w * 0.15, base - Math.max(2, s * 0.22), Math.max(1.5, s * 0.1), Math.max(2, s * 0.22)); } // soldiers on deck (they drown if the ship sinks)
+    if (ghost) return;
+    // people on deck stand along the deck as the ship is seen: in a row from bow to stern from the side, a shorter row on a
+    // diagonal, and two abreast (the ones further back a little higher) when the ship sails toward or away from the viewer
+    const cx = px + s / 2, base = py + s * 0.65, d = ((sh.vdir ?? 4) % 8 + 8) % 8, endOn = d === 2 || d === 6, span = endOn ? 0.2 : d % 2 ? 0.42 : 0.6;
+    const crew = (n, colr, wd, ht) => {
+      ctx.fillStyle = colr;
+      const m = endOn ? Math.min(n, 4) : n;
+      for (let k = 0; k < m; k++) {
+        const x = endOn ? cx + ((k % 2) - 0.5) * w * span : cx + (m > 1 ? k / (m - 1) - 0.5 : 0) * w * span, y = base - ht - (endOn ? ((k / 2) | 0) * s * 0.08 : 0);
+        ctx.fillRect(x - wd / 2, y, wd, ht);
+      }
+    };
+    if (sh.mission) crew(3, '#ffd9a0', Math.max(1.5 * PX, s * 0.12), Math.max(2, s * 0.2)); // settlers on deck
+    if ((sh.troops || 0) >= 60) crew(Math.min(5, Math.ceil(sh.troops / 80)), '#cfd4da', Math.max(1.5 * PX, s * 0.1), Math.max(2, s * 0.22)); // soldiers on deck (they drown if the ship sinks)
   }
 }
 
@@ -1257,13 +2149,13 @@ function drawWrecks(lod, now) {
     members.forEach((m, k) => {
       const mx = (m.x - cam.x) * s + W / 2 + s / 2, my = (m.y - cam.y) * s + H / 2 + s * 0.65;
       if (mx < -s * 4 || my < -s * 4 || mx > W + s * 4 || my > H + s * 4) return;
-      if (lod < 3) { drawBoom(mx, my, Math.min(1, t * 1.6), Math.max(4, s * 1.2), s); return; }
+      if (lod < 3) { drawBoom(mx, my, Math.min(1, t * 1.6), Math.max(4, s * 1.2), s, (sh.id || 0) + k); return; }
       ctx.save();
       ctx.translate(mx, my); ctx.rotate(t * 0.9 * w.dir * (k % 2 ? 0.8 : 1)); ctx.translate(0, t * s * 0.8);
       ctx.globalAlpha = Math.max(0, 1 - t * t * 0.9);
-      shipSprite(m.type, 0, 0, s * 1.0 * m.sc, col, lod === 4, now, 7 + k, false);
+      shipSprite(m.type, 0, 0, s * 1.0 * m.sc, col, lod === 4, now, 7 + k, false, sh.vdir);
       ctx.restore(); ctx.globalAlpha = 1;
-      if (t < 0.4) drawBoom(mx + (k - 1) * s * 0.1, my - s * 0.1, t / 0.4, s * 0.6, s);
+      if (t < 0.5) drawBoom(mx + (k - 1) * s * 0.1, my - s * 0.1, t / 0.5, s * 0.6, s, (sh.id || 0) * 7 + k);
       ctx.fillStyle = 'rgba(255,255,255,0.55)'; // bubbles
       for (let b = 0; b < 4; b++) disc(mx + Math.sin(now / 300 + b * 2 + k) * s * 0.3, my + s * 0.1 - ((t * 2 + b * 0.25) % 1) * s * 0.5, s * 0.05);
     });
@@ -1273,19 +2165,36 @@ function drawWrecks(lod, now) {
 // ---------- armies on the front ----------
 function drawSoldier(x, y, s, col, fx, fy, fine, leader, now, h) {
   const u = Math.max(3, s * 0.28);
+  if (fine && artOn) { // close-up: pixel soldier (sprites.js) with a spear toward the enemy, a shield and the leader's banner
+    const q = PX, side = fx >= 0 ? 1 : -1;
+    if (fy < 0) { ctx.strokeStyle = '#8a6a3f'; ctx.lineWidth = q; ctx.beginPath(); ctx.moveTo(x, y - 4 * q); ctx.lineTo(x + fx * 7 * q, y - 4 * q + fy * 7 * q); ctx.stroke(); } // spear behind him
+    drawSprite(spriteCanvas('soldier', col), x - 2.5 * q, y - 8 * q, q);
+    if (fy >= 0) { ctx.strokeStyle = '#8a6a3f'; ctx.lineWidth = q; ctx.beginPath(); ctx.moveTo(x, y - 4 * q); ctx.lineTo(x + fx * 7 * q, y - 4 * q + fy * 7 * q); ctx.stroke(); }
+    ctx.fillStyle = '#d9dde2'; ctx.fillRect(x + fx * 7 * q - q / 2, y - 4.5 * q + fy * 7 * q, q, q); // spear point
+    ctx.fillStyle = '#7a5230'; ctx.fillRect(x + side * 2 * q - (side > 0 ? 0 : 2 * q), y - 5 * q, 2 * q, 3 * q); // shield
+    ctx.fillStyle = '#b8bec6'; ctx.fillRect(x + side * 2 * q - (side > 0 ? 0 : 2 * q) + (side > 0 ? q : 0), y - 4 * q, q, q);
+    if (leader) { // banner on a pole behind him
+      ctx.fillStyle = '#4b3320'; ctx.fillRect(x - side * 4 * q, y - 13 * q, q, 12 * q);
+      ctx.fillStyle = col; ctx.fillRect(x - side * 4 * q + (side > 0 ? q : -4 * q), y - 13 * q, 4 * q, 3 * q);
+    }
+    return;
+  }
   ctx.fillStyle = col; ctx.fillRect(x - u * 0.3, y - u * 0.7, u * 0.6, u * 0.7);          // body
   ctx.fillStyle = '#f0d2a8'; ctx.fillRect(x - u * 0.22, y - u * 1.1, u * 0.44, u * 0.4);   // head
-  ctx.strokeStyle = '#d9d9d9'; ctx.lineWidth = Math.max(1, u * 0.1);                        // spear
+  ctx.strokeStyle = '#d9d9d9'; ctx.lineWidth = Math.max(PX, u * 0.1);                        // spear
   ctx.beginPath(); ctx.moveTo(x, y - u * 0.4); ctx.lineTo(x + fx * u * 1.3, y - u * 0.4 + fy * u * 1.3); ctx.stroke();
   if (fine) {
     ctx.fillStyle = '#9a9a9a'; ctx.fillRect(x - u * 0.28, y - u * 1.15, u * 0.56, u * 0.2);          // helmet
     ctx.fillStyle = '#7a5230'; ctx.fillRect(x + fx * u * 0.4 - u * 0.18, y - u * 0.55 + fy * u * 0.4, u * 0.36, u * 0.45); // shield
   }
   if (leader) { // banner
-    ctx.fillStyle = '#4b3320'; ctx.fillRect(x - u * 0.9, y - u * 1.9, Math.max(1, u * 0.1), u * 1.6);
+    ctx.fillStyle = '#4b3320'; ctx.fillRect(x - u * 0.9, y - u * 1.9, Math.max(PX, u * 0.1), u * 1.6);
     ctx.fillStyle = col; ctx.fillRect(x - u * 0.8, y - u * 1.9 + Math.sin(now / 250 + h) * u * 0.05, u * 0.7, u * 0.45);
   }
 }
+// Distance (in tiles) between two pixel soldiers standing along the direction (dx, dy), so their 5 x 8 pixel figures
+// (plus outline) never overlap on screen: 6 art pixels apart across, or 9 up and down
+function pixGap(dx, dy) { return 1.05 / Math.max(Math.abs(dx) * ART / 6, Math.abs(dy) * ART / 9, 0.01); }
 // Corps (field armies from corps.js): they march in a column, and two enemy corps that meet stand face to face and fight.
 // More troops show more soldiers. Positions glide between ticks (render-only fields vx, vy).
 function drawArmies(lod, now) {
@@ -1310,9 +2219,13 @@ function drawArmies(lod, now) {
     if (stranded) ctx.globalAlpha = 0.55 + 0.25 * Math.sin(now / 400 + a.id); // starving: pale and flickering
     if (lod === 2) {
       const d = Math.max(3, Math.min(s * 1.4, s * 0.5 + Math.sqrt(a.vtr) * s * 0.012));
-      const wide = a.front && a.mode === 'march' && !a.sortie && a.nx !== undefined ? Math.max(d, a.front * clamp(a.vtr / Math.max(a.vtr, a.peak || a.vtr), 0.15, 1) * s) : d; // in a battle line: stretched along the border
+      let wide = d, sh = 0;
+      if (a.front && a.mode === 'march' && !a.sortie && a.nx !== undefined) { // in a battle line: stretched along the border, but only over land
+        const half = a.front * clamp(a.vtr / Math.max(a.vtr, a.peak || a.vtr), 0.15, 1) / 2, rm = lineRoom(a.vx, a.vy, -a.vfy, a.vfx, half, a.nation, a.enemy ?? -1);
+        wide = Math.max(d, (rm[0] + rm[1]) * s); sh = (rm[1] - rm[0]) / 2 * s;
+      }
       if (wide > d) {
-        ctx.save(); ctx.translate(cx0, cy0); ctx.rotate(Math.atan2(a.vfx, -a.vfy)); // the bar lies across the way the corps faces, like the rows of soldiers when zoomed in
+        ctx.save(); ctx.translate(cx0, cy0); ctx.rotate(Math.atan2(a.vfx, -a.vfy)); ctx.translate(sh, 0); // the bar lies across the way the corps faces, like the rows of soldiers when zoomed in
         if (fighting) { ctx.fillStyle = (now / 200) % 1 < 0.5 ? '#ff9a2a' : '#fff2b0'; ctx.fillRect(-wide / 2 - 3, -d / 2 - 3, wide + 6, d + 6); } // the glow follows the shape of the line
         ctx.fillStyle = '#111'; ctx.fillRect(-wide / 2 - 1, -d / 2 - 1, wide + 2, d + 2);
         ctx.fillStyle = col; ctx.fillRect(-wide / 2, -d / 2, wide, d);
@@ -1326,28 +2239,37 @@ function drawArmies(lod, now) {
       continue;
     }
     const fx = a.vfx, fy = a.vfy, nx = -fy, ny = fx;
-    const fine = lod === 4, front = a.front && a.mode === 'march' && !a.sortie && a.nx !== undefined ? a.front : 0; // in a battle line the soldiers stand in long, close rows along the border
-    const shrink = clamp(a.vtr / Math.max(a.vtr, a.peak || a.vtr), 0.15, 1), fw = front * shrink; // a line that lost men is shorter
-    const count = front ? clamp(Math.round((6 + front * 5 + Math.sqrt(a.vtr) * 0.2) * shrink), 3, fine ? 44 : 30) : clamp(Math.round(3 + Math.sqrt(a.vtr) * (fine ? 0.5 : 0.3)), 3, fine ? 28 : 16);
+    const fine = lod === 4;
+    let front = a.front && a.mode === 'march' && !a.sortie && a.nx !== undefined ? a.front : 0; // in a battle line the soldiers stand in long, close rows along the border
+    const shrink = clamp(a.vtr / Math.max(a.vtr, a.peak || a.vtr), 0.15, 1);
+    let fw = front * shrink, shift = 0; // a line that lost men is shorter
+    if (front) { // the line keeps to the land: no soldiers in the sea, in an unbridged river or on a castle wall
+      const rm = lineRoom(a.vx, a.vy, nx, ny, fw / 2, a.nation, a.enemy ?? -1);
+      fw = rm[0] + rm[1]; shift = (rm[1] - rm[0]) / 2;
+      if (fw < 0.5) { front = 0; fw = 0; shift = 0; } // no room for a line here: the corps stands bunched up
+      else front = fw / shrink;
+    }
+    const pix = fine && artOn, gapL = pix ? pixGap(nx, ny) : 0.2, gapD = pix ? pixGap(fx, fy) : 0.2; // pixel soldiers stand apart, one pixel figure each
+    let count = front ? clamp(Math.round((6 + front * 5 + Math.sqrt(a.vtr) * 0.2) * shrink), 3, fine ? 44 : 30) : clamp(Math.round(3 + Math.sqrt(a.vtr) * (fine ? 0.5 : 0.3)), 3, fine ? 28 : 16);
+    if (pix) count = Math.min(count, front ? Math.max(3, (Math.floor(fw / gapL) + 1) * 2) : 16);
     const cols = front ? Math.ceil(count / (count > 14 ? (count > 26 ? 3 : 2) : 1)) : Math.ceil(Math.sqrt(count * 1.6));
     const h0 = hash(a.id * 977 + a.nation);
     for (let k2 = 0; k2 < count; k2++) {
       const hh = hash(h0 + k2), row = Math.floor(k2 / cols), col2 = k2 % cols, inRow = Math.min(cols, count - row * cols);
-      const lat = (col2 - (inRow - 1) / 2) * (front ? clamp(fw / Math.max(1, cols - 1), 0.16, 0.3) : 0.2) + ((hh & 7) - 3.5) * 0.01, depth = -row * 0.2 + ((hh >> 3 & 7) - 3.5) * 0.01;
+      const lat = shift + (col2 - (inRow - 1) / 2) * (front ? (pix ? Math.max(gapL, Math.min(gapL * 1.3, fw / Math.max(1, cols - 1))) : clamp(fw / Math.max(1, cols - 1), 0.16, 0.3)) : gapL) + ((hh & 7) - 3.5) * (pix ? 0.004 : 0.01), depth = -row * gapD + ((hh >> 3 & 7) - 3.5) * (pix ? 0.004 : 0.01);
       const lunge = fighting ? Math.max(0, Math.sin(now / 170 + hh)) * 0.12 : 0, bob = fighting ? 0 : Math.abs(Math.sin(now / 220 + hh)) * 0.025;
       const x = cx0 + (nx * lat + fx * (depth + lunge + (fighting ? 0.25 : 0))) * s, y = cy0 + (ny * lat + fy * (depth + lunge + (fighting ? 0.25 : 0)) - bob) * s;
       drawSoldier(x, y, s, col, fx, fy, fine, k2 === 0, now, hh);
       if (fighting && fine && (hh & 3) === 0) { // an arrow flying toward the enemy
         const t = ((now / 900) + (hh >> 4) / 255) % 1, ax = x + fx * s * 0.9 * t, ay = y + fy * s * 0.9 * t - Math.sin(Math.PI * t) * s * 0.25;
-        ctx.fillStyle = '#3b2a1a'; ctx.fillRect(ax, ay, Math.max(2, s * 0.06), Math.max(1, s * 0.015));
+        ctx.fillStyle = '#3b2a1a'; ctx.fillRect(ax, ay, Math.max(2, s * 0.06), Math.max(PX, s * 0.015));
       }
     }
     if (a.engines) drawEngines(a, cx0, cy0, fx, fy, s, now, fine);
     if (fighting && (now / 260 + a.id) % 1 < 0.35) { ctx.fillStyle = '#fff2b0'; disc(cx0 + fx * s * 0.55, cy0 + fy * s * 0.55 - s * 0.1, Math.max(2, s * 0.1)); } // clash
-    if (s >= 7) { // troop count
-      ctx.font = 'bold ' + clamp(s * 0.28, 9, 14) + 'px sans-serif'; ctx.textAlign = 'center'; ctx.lineWidth = 3; ctx.strokeStyle = '#000'; ctx.fillStyle = '#fff';
+    if (s >= 7 && SETTINGS.armyCounts) { // troop count
       const label = Math.round(a.vtr).toString(), ly = cy0 - s * (0.35 + Math.ceil(count / cols) * 0.1) - 4;
-      ctx.strokeText(label, cx0, ly); ctx.fillText(label, cx0, ly);
+      textJobs.push({ size: clamp(s * 0.28, 9, 14), text: label, x: cx0, y: ly }); // drawn by flushText after the pixel-art layer
     }
     ctx.globalAlpha = 1;
   }
@@ -1362,7 +2284,7 @@ function drawFades(lod, now) {
   state.fades = fades.filter(f => now - f.t0 < f.dur);
   for (const f of state.fades) {
     const t = (now - f.t0) / f.dur, col = state.nations[f.nation] ? state.nations[f.nation].color : '#888';
-    const moving = f.tx !== f.x || f.ty !== f.y;
+    const moving = !f.fell && (f.tx !== f.x || f.ty !== f.y);
     if (lod === 2) {
       const px = (f.x + (f.tx - f.x) * t - cam.x) * s + W / 2, py = (f.y + (f.ty - f.y) * t - cam.y) * s + H / 2, d = Math.max(3, s * 0.5);
       if (px < -s || py < -s || px > W + s || py > H + s) continue;
@@ -1376,7 +2298,7 @@ function drawFades(lod, now) {
     const h0 = hash(f.id * 977 + f.nation);
     for (let k = 0; k < count; k++) {
       const hh = hash(h0 + k), row = Math.floor(k / cols), c2 = k % cols, inRow = Math.min(cols, count - row * cols);
-      const lat = (c2 - (inRow - 1) / 2) * 0.2, depth = -row * 0.2;
+      const pix = fine && artOn, lat = (c2 - (inRow - 1) / 2) * (pix ? pixGap(nx, ny) : 0.2), depth = -row * (pix ? pixGap(fx, fy) : 0.2);
       let a, ox, oy, fall = -1; // each soldier has its own moment to vanish: the front rows go first, the rest follow
       if (moving) {
         const delay = (k / count) * 0.45, u = clamp((t - delay * 0.5) / 0.55, 0, 1); // walk toward the gate
@@ -1401,16 +2323,80 @@ function drawFades(lod, now) {
 }
 
 // ---------- explosions, fallen soldiers, naval battles ----------
-function drawBoom(x, y, t, r0, s) {
-  const r = r0 * (0.3 + 1.3 * Math.pow(t, 0.6));
-  ctx.globalAlpha = Math.max(0, 1 - t);
-  ctx.strokeStyle = '#ffd27a'; ctx.lineWidth = Math.max(1, s * 0.06); ctx.beginPath(); ctx.arc(x, y, r * 1.2, 0, 6.2832); ctx.stroke();
-  ctx.fillStyle = '#e8541c'; disc(x, y, r * 0.9);
-  ctx.fillStyle = '#ffa63a'; disc(x, y, r * 0.65);
-  ctx.fillStyle = '#fff2b0'; disc(x, y, r * 0.35 * (1 - t));
-  ctx.fillStyle = '#ffd24a'; for (let k = 0; k < 8; k++) { const a = k * 0.785 + t, d = r * (1 + t * 0.9); ctx.fillRect(x + Math.cos(a) * d, y + Math.sin(a) * d, 2, 2); } // sparks
-  if (t > 0.3) { ctx.fillStyle = 'rgba(70,70,70,0.6)'; disc(x + Math.sin(t * 8) * r * 0.2, y - r * (0.6 + t * 1.2), r * 0.7); } // smoke
-  ctx.globalAlpha = 1;
+// An explosion, t = 0..1 of its life: a white flash, a lumpy fireball that swells and burns down from white through yellow
+// and orange to dark red, a shock ring, burning debris thrown out in arcs that fall back, and smoke puffs that rise, grow and
+// thin out (see-through parts become a dither in the pixel-art layer). seed varies the shape.
+const BOOM_FIRE = ['#fff7d6', '#ffe08a', '#ffb340', '#f07a22', '#c9461a', '#7e2a14'];
+// In the pixel-art layer an explosion is not drawn shape by shape every frame (each disc became dozens of pixel rows, and a
+// battle with many shots made the near view lag): its look at BOOM_FRAMES moments is painted once into a small picture
+// per size and shape (6 shapes), cached (least recently used dropped) and stamped like a sprite.
+const BOOM_FRAMES = 24, boomCache = new Map();
+let boomBaking = false;
+function bakedBoom(x, y, t, r0, s, seed) {
+  const k = artK, ra = Math.max(2, Math.round(r0 * k)), sa = Math.max(1, Math.round(s * k)), fr = Math.min(BOOM_FRAMES - 1, Math.floor(t * BOOM_FRAMES)), sd = ((seed % 6) + 6) % 6;
+  const key = ra + '|' + sa + '|' + sd + '|' + fr;
+  let e = boomCache.get(key);
+  if (e) boomCache.delete(key);
+  else {
+    const R = Math.ceil(ra * 2.3) + 4, cv = document.createElement('canvas'); cv.width = cv.height = 2 * R;
+    const c2 = cv.getContext('2d', { willReadFrequently: true }); pixelizeContext(c2);
+    const keep = ctx, keepPX = PX; ctx = c2; PX = 1; boomBaking = true;
+    try { drawBoom(R, R, (fr + 0.5) / BOOM_FRAMES, ra, sa, sd * 7919 + 13); } finally { ctx = keep; PX = keepPX; boomBaking = false; }
+    e = { cv, R };
+    if (boomCache.size > 700) boomCache.delete(boomCache.keys().next().value);
+  }
+  boomCache.set(key, e);
+  const X = (Math.round((x - e.R / k) * k + artTx) - artTx) / k, Y = (Math.round((y - e.R / k) * k + artTy) - artTy) / k;
+  ctx.drawImage(e.cv, X, Y, e.cv.width / k, e.cv.height / k);
+}
+function drawBoom(x, y, t, r0, s, seed = 0) {
+  if (t >= 1) return;
+  if (artOn && !boomBaking) { bakedBoom(x, y, t, r0, s, seed | 0); return; }
+  const hs = (k) => hash((seed * 131 + k * 977) | 0) >>> 0, small = r0 < 6, q = Math.max(PX, s * 0.05);
+  // smoke first, so the fire is drawn over it
+  if (t > 0.12) {
+    const n = small ? 2 : 7;
+    for (let k = 0; k < n; k++) { // each puff: a body and a lighter top, rising, drifting, growing and thinning out
+      const h = hs(k), u = (t - 0.12 - k * 0.035) / 0.88;
+      if (u <= 0) continue;
+      const sx = x + ((h & 15) - 7.5) / 7.5 * r0 * 0.45 + Math.sin(u * 3 + k) * r0 * 0.12 + u * r0 * 0.25, sy = y - r0 * (0.15 + u * (0.9 + (h >>> 4 & 7) * 0.07));
+      const g = Math.round(70 + u * 60), pr = r0 * (0.16 + u * 0.3 + (h >>> 8 & 3) * 0.03);
+      ctx.globalAlpha = Math.max(0, 0.7 * (1 - u) * Math.min(1, u * 6));
+      ctx.fillStyle = 'rgb(' + g + ',' + (g - 5) + ',' + (g - 10) + ')'; disc(sx, sy, pr);
+      ctx.fillStyle = 'rgb(' + (g + 28) + ',' + (g + 24) + ',' + (g + 18) + ')'; disc(sx - pr * 0.25, sy - pr * 0.3, pr * 0.6);
+    }
+    ctx.globalAlpha = 1;
+  }
+  // shock ring
+  if (t < 0.3 && !small) {
+    ctx.globalAlpha = 1 - t / 0.3; ctx.strokeStyle = '#ffe3a3'; ctx.lineWidth = Math.max(PX, s * 0.04);
+    ctx.beginPath(); ctx.arc(x, y, r0 * (0.5 + t * 4), 0, 6.2832); ctx.stroke(); ctx.globalAlpha = 1;
+  }
+  // fireball: a few overlapping blobs that swell fast, then shrink and cool down
+  if (t < 0.6) {
+    const u = t / 0.6, grow = 1 - Math.pow(1 - Math.min(1, t / 0.18), 3), size = r0 * (0.25 + 0.75 * grow) * (1 - u * u * 0.7);
+    const heat = Math.min(BOOM_FIRE.length - 1, Math.floor(u * 4)); // 0 = white hot ... cooler as it burns down
+    for (let layer = 0; layer < 3; layer++) { // outer fringe, body, hot core: each a cluster of blobs, the hotter ones higher up
+      ctx.fillStyle = BOOM_FIRE[Math.min(BOOM_FIRE.length - 1, heat + 2 - layer)];
+      const lr = size * (1 - layer * 0.3), up = layer * size * 0.12 + u * r0 * 0.3;
+      if (small) { disc(x, y - up, lr); continue; }
+      for (let k = 0; k < 6; k++) {
+        const h = hs(10 + k + layer * 7), a = (h & 255) / 255 * 6.283, d = k ? lr * (0.3 + (h >>> 8 & 7) * 0.04) : 0;
+        disc(x + Math.cos(a) * d, y + Math.sin(a) * d * 0.8 - up, lr * (k ? 0.5 + (h >>> 12 & 3) * 0.06 : 0.8));
+      }
+    }
+  }
+  if (t < 0.08) { ctx.fillStyle = '#ffffff'; disc(x, y, r0 * 0.45 * (1 - t / 0.08)); } // the first flash
+  // debris and embers: thrown out on arcs, they fall back and cool from yellow to dark
+  if (!small) {
+    for (let k = 0; k < 9; k++) {
+      const h = hs(30 + k), a = -0.3 - (h & 255) / 255 * 2.55, v = r0 * (1.1 + (h >>> 8 & 7) * 0.12), u = Math.min(1, t * 1.4);
+      const dx = Math.cos(a) * v * u, dy = Math.sin(a) * v * u + r0 * 1.6 * u * u; // gravity
+      if (u >= 1) continue;
+      ctx.fillStyle = k % 3 === 0 ? '#2a1d14' : u < 0.35 ? '#ffd24a' : u < 0.7 ? '#e8742a' : '#7e2a14';
+      ctx.fillRect(x + dx, y + dy, q, q);
+    }
+  }
 }
 
 function drawNavalBattle(e, x, y, lod, t, now) {
@@ -1424,7 +2410,7 @@ function drawNavalBattle(e, x, y, lod, t, now) {
       ctx.save();
       ctx.translate(x + gx, y + gy);
       if (flagship) { ctx.rotate(sink * 0.9 * -dir); ctx.translate(0, sink * s * 0.5); ctx.globalAlpha = 1 - sink * 0.8; }
-      shipSprite(type, 0, 0, w, col, fine, now, hh, false);
+      shipSprite(type, 0, 0, w, col, fine, now, hh, false, dir > 0 ? 4 : 0); // broadside to the other fleet (it lies on the other side)
       ctx.restore(); ctx.globalAlpha = 1;
       // cannon flashes and splashes between the fleets
       const ph = (now / 420 + hh / 255) % 1;
@@ -1445,7 +2431,7 @@ function drawEffects(lod, now) {
     const x = (e.x - cam.x) * s + W / 2, y = (e.y - cam.y) * s + H / 2;
     if (x < -s * 6 || y < -s * 6 || x > W + s * 6 || y > H + s * 6) continue;
     const t = age / life;
-    if (e.kind === 'boom') drawBoom(x, y, t, Math.max(3, s * 0.9), s);
+    if (e.kind === 'boom') drawBoom(x, y, t, Math.max(3, s * 0.9), s, Math.floor(e.seed * 1e6));
     else if (e.kind === 'fallen') {
       if (lod < 3) continue;
       ctx.globalAlpha = t > 0.8 ? (1 - t) * 5 : 1;
@@ -1471,16 +2457,15 @@ function drawLabels() {
     for (const sp of g.spots || []) {
       const px = (sp.x + 0.5 - cam.x) * s + W / 2, py = (sp.y + 0.5 - cam.y) * s + H / 2;
       if (px < -80 || py < -80 || px > W + 80 || py > H + 80) continue;
-      const fw = clamp(s * 3, 20, 44), fh = fw * 0.66;
-      ctx.drawImage(g.canvas, px - fw / 2, py - fh - 2, fw, fh);
-      ctx.lineWidth = 3; ctx.strokeStyle = '#000'; ctx.strokeText(g.name, px, py + fs);
-      ctx.fillStyle = '#fff'; ctx.fillText(g.name, px, py + fs);
+      const z = clamp(Math.round(s * 3 / 15), 2, 3), fw = g.canvas.width * z, fh = g.canvas.height * z; // the pixel flag at a whole-number scale, with a dark frame
+      const fx = Math.round(px - fw / 2), fy = Math.round(py - fh - 2);
+      ctx.fillStyle = '#16110c'; ctx.fillRect(fx - z, fy - z, fw + 2 * z, fh + 2 * z);
+      ctx.imageSmoothingEnabled = false; ctx.drawImage(g.canvas, fx, fy, fw, fh); ctx.imageSmoothingEnabled = true;
+      pixText(g.name, px, py + fs, fs, '#fff', true);
       const lord = state.vassals.get(g.id);
       if (lord && s >= 1.6) {
         const txt = 'colony of ' + state.nations[lord.lord].name;
-        ctx.font = '11px sans-serif'; ctx.lineWidth = 3; ctx.strokeStyle = '#000'; ctx.strokeText(txt, px, py + fs + 13);
-        ctx.fillStyle = '#ffd88a'; ctx.fillText(txt, px, py + fs + 13);
-        ctx.font = `bold ${fs}px sans-serif`;
+        pixText(txt, px, py + fs + 13, 10, '#ffd88a');
       }
     }
   }
