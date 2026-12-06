@@ -20,7 +20,6 @@ const SETTING_DEFS = [ // labels come from i18n.js ('s_' + key)
   { key: 'ambienceVolume', label: 'Ambience volume', type: 'range', min: 0, max: 1, step: 0.05, def: 0.5, fmt: v => Math.round(v * 100) + '%' },
   { key: 'battleSounds', label: 'Explosions and battle sounds', type: 'check', def: true },
   { key: 'spatial', label: 'Sound follows camera (distance, zoom, left-right)', type: 'check', def: true },
-  { key: 'uiSounds', label: 'Button click sounds', type: 'check', def: true },
   { key: 'tooltips', label: 'Tooltips over ships and armies', type: 'check', def: true },
 ];
 const SETTINGS = {};
