@@ -81,12 +81,15 @@ const Farm = (() => {
     const e = Math.min(P.a, P.w - P.a, P.d, P.h - P.d), id = h2(P.i, P.j, b.sd);
     if (b.kind === PADDY) {
       let s = b.stage; if (id < 0.12) s = Math.max(0, s - 1); else if (id > 0.88) s = Math.min(5, s + 1);
-      if (far) return pack([0x8fb8c6, 0x86b096, 0x74ab4c, 0xa9b552, 0xd3b14c, 0xb79f68][s], (e < 5 ? 0.9 : 1.02));
+      if (far) return pack([0x84b28e, 0x7cae76, 0x74ab4c, 0xa9b552, 0xd3b14c, 0xb79f68][s], (e < 5 ? 0.9 : 1.02));
       if (e < 1.7) return pack(e < 0.7 ? 0xa3bf70 : 0x82a552, 0.93 + r * 0.1); // the bund
       if (P.d < 3.4) return pack(s < 2 ? 0x5f8fa2 : s < 4 ? 0x5c8f3e : 0x9c7f34, 0.95); // its shade: every row lies a step lower
       const k = Math.floor(P.a) % 4 === 1 && Math.floor(P.d) % 3 !== 0;
-      if (s === 0) return pack(id > 0.3 && Math.abs(P.a + P.d * 1.4 - P.w * (0.4 + id * 0.6)) < 2.2 && P.d > 7 && P.d < P.h * 0.62 ? 0xb4d6e0 : 0x86b5c6, 0.97 + (n1 - 0.5) * 0.14);
-      if (s === 1) return k ? pack(0x86bd58, 0.92 + r * 0.16) : pack(0x86b3bf, 0.95 + (n1 - 0.5) * 0.12);
+      if (s < 2) { // under water, but always planted: tufts of seedlings in rows (small at first), their dark image in the water
+        const q = Math.floor(P.a + (Math.floor(P.d / 4) & 1) * 2) % (s ? 4 : 5), z = Math.floor(P.d) % 4;
+        if (z < 2 && q === 1) return pack(z ? 0x79b04a : 0xa2d468, 0.94 + r * 0.14); if (s && z === 1 && (q === 0 || q === 2)) return pack(0x86bd58, 0.92 + r * 0.14);
+        if (z === 2 && q === 1) return pack(0x5b8a80, 1); return pack(0x86b3b4, 0.95 + (n1 - 0.5) * 0.12);
+      }
       if (s === 2) return pack(k ? 0x8cc654 : r < 0.12 ? 0x5e9638 : 0x71ad42, 0.92 + r * 0.12 + (id - 0.5) * 0.06);
       if (s === 3) return pack(k ? 0xc6c95c : 0xa2b04a, 0.93 + r * 0.13);
       if (s === 4) return pack(k ? 0xecd069 : r < 0.12 ? 0xb8943a : 0xd1ad45, 0.93 + r * 0.12);
