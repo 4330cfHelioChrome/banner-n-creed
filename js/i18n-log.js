@@ -20,7 +20,7 @@ const LOG_PATTERNS = [ // order matters only where two patterns could match the 
   ['beachClose', /^The beachhead camp of (?<n>.+) closes \((?<why>[^()]+)\) and its soldiers disband$/],
   ['strandSurr', /^A stranded army of (?<n>.+) surrenders to (?<m>.+)$/],
   ['strandStarve', /^A stranded army of (?<n>.+) starves in the wilderness$/],
-  ['battle', new RegExp(`^Battle near (?<c>.+?): (?<w>.+) defeats (?<l>.+) \\((?<k>${N_}) soldiers fall\\)$`)],
+  ['battle', new RegExp(`^Battle near (?<c>.+?): (?<w>.+) defeats (?<l>.+) \\((?<k>${N_}) soldiers fall\\)(?: \\[(?<how>[^\\]]+)\\])?$`)],
   ['road', /^A road now links (?<a>.+?) \((?<na>.+?)\) and (?<b>.+?) \((?<nb>.+)\)$/],
   ['riverTrade', /^(?<a>.+?) and (?<b>.+) open river trade on the river they share$/],
   ['revolt', new RegExp(`^Revolution in (?<n>.+?): (?<r>.+?) breaks away with (?<k>${N_}) tiles(?: \\((?<why>[^()]+)\\))?$`)],
@@ -61,7 +61,9 @@ const LOG_PATTERNS = [ // order matters only where two patterns could match the 
   ['wave', /^(?<a>.+?) sends a wave of (?<k>\d+) transports against (?<b>.+)$/],
   ['escort', /^(?<a>.+?) sends (?<k>\d+) escorts? with a transport toward (?<b>.+)$/],
   ['lone', new RegExp(`^(?<a>.+?) sends a warship with (?<k>${N_}) soldiers toward (?<b>.+)$`)],
-  ['naval', new RegExp(`^Naval battle: (?<w>.+?) sinks a (?<l>.+) (?<kind>merchant|war) ship(?<cargo> carrying settlers| carrying an army)?(?:; (?<d>${N_}) soldiers drown)?$`)],
+  ['naval', new RegExp(`^Naval battle: (?<w>.+?) sinks a (?<l>.+) (?<kind>merchant|war) ship(?<cargo> carrying settlers| carrying an army)?(?:; (?<d>${N_}) soldiers drown)?(?: \\[(?<how>[^\\]]+)\\])?$`)],
+  ['seaCapture', new RegExp(`^Naval battle: (?<w>.+?) boards and captures a war ship of (?<l>.+?)(?:; (?<d>${N_}) soldiers are taken prisoner)?$`)],
+  ['strategy', /^(?<n>.+?) chooses its strategy: (?<plan>.+)$/],
   ['devastated', /^A frontier town of (?<n>.+?) is devastated in the war with (?<e>.+)$/],
 ];
 // reasons in brackets (capital moves, camps closing, revolts), in the order of each language's `why` list
@@ -76,6 +78,7 @@ const LOG_TEXT = {
     metropolis: '{n}: 두 도시가 합쳐져 대도시가 됨', harbor: '{n}의 도시 {c}, 해안까지 커져 항구를 지음', lakeHarbor: '{n}의 도시 {c}, 호수에 어항을 지음',
     beachOverrun: '{n}의 상륙 거점이 함락됨', beachClose: '{n}의 상륙 진지가 해체되고 ({why}) 병사들이 흩어짐',
     strandSurr: '고립된 {n} 군대가 {m}에 항복', strandStarve: '고립된 {n} 군대가 황야에서 굶어 죽음',
+    seaCapture: '해전: {w}, 배에 올라타 {l}의 군함을 빼앗음{taken}', taken: '; 병사 {d}명 포로', strategy: '{n}의 전략: {plan}',
     burnVillage: '{a}, {c}({b}) 근처 마을을 불태움',
     battle: '{c} 근처 전투: {w}, {l}에 승리 (병사 {k}명 전사)', road: '{a} ({na}) ↔ {b} ({nb}) 도로 개통',
     riverTrade: '{a}·{b}, 함께 쓰는 강에서 강 무역 시작', revolt: '{n}에서 혁명: {r}, {k} 타일을 가지고 독립{why}',
@@ -104,6 +107,7 @@ const LOG_TEXT = {
     metropolis: '{n}: 二つの都市がつながり大都市になった', harbor: '{n}の都市{c}が海岸まで広がり、港を築いた', lakeHarbor: '{n}の都市{c}が湖に漁港を築いた',
     beachOverrun: '{n}の上陸拠点が制圧された', beachClose: '{n}の上陸陣地が閉鎖され({why})、兵は解散した',
     strandSurr: '孤立した{n}の軍が{m}に降伏', strandStarve: '孤立した{n}の軍が荒野で飢え死にした',
+    seaCapture: '海戦: {w}が{l}の軍艦に乗り移り、奪い取る{taken}', taken: '。兵{d}人が捕虜', strategy: '{n}の戦略: {plan}',
     burnVillage: '{a}が{c}({b})近くの村を焼き払う',
     battle: '{c}付近の戦い: {w}が{l}を破る(戦死 {k}人)', road: '{a}({na})と{b}({nb})を結ぶ道が開通',
     riverTrade: '{a}と{b}が共有する川で河川交易を開始', revolt: '{n}で革命: {r}が{k}タイルを率いて独立{why}',
@@ -132,6 +136,7 @@ const LOG_TEXT = {
     metropolis: '{n}: dos ciudades crecen juntas hasta formar una metrópoli', harbor: '{c}, ciudad de {n}, ha crecido hasta la costa y ha construido un puerto', lakeHarbor: '{c}, ciudad de {n}, ha construido un puerto pesquero en el lago',
     beachOverrun: 'La cabeza de playa de {n} ha sido arrasada', beachClose: 'El campamento de desembarco de {n} se cierra ({why}) y sus soldados se dispersan',
     strandSurr: 'Un ejército aislado de {n} se rinde ante {m}', strandStarve: 'Un ejército aislado de {n} muere de hambre en tierras salvajes',
+    seaCapture: 'Batalla naval: {w} aborda y captura un buque de guerra de {l}{taken}', taken: '; {d} soldados caen prisioneros', strategy: 'Estrategia de {n}: {plan}',
     burnVillage: '{a} incendia una aldea cerca de {c} ({b})',
     battle: 'Batalla cerca de {c}: {w} derrota a {l} (caen {k} soldados)', road: 'Un camino une ahora {a} ({na}) y {b} ({nb})',
     riverTrade: '{a} y {b} abren el comercio fluvial en el río que comparten', revolt: 'Revolución en {n}: {r} se separa con {k} casillas{why}',
@@ -160,6 +165,7 @@ const LOG_TEXT = {
     metropolis: '{n} : deux villes se rejoignent en une métropole', harbor: '{c}, ville de {n}, a grandi jusqu’à la côte et construit un port', lakeHarbor: '{c}, ville de {n}, a construit un port de pêche sur le lac',
     beachOverrun: 'La tête de pont de {n} est submergée', beachClose: 'Le camp de débarquement de {n} ferme ({why}) et ses soldats se dispersent',
     strandSurr: 'Une armée isolée de {n} se rend à {m}', strandStarve: 'Une armée isolée de {n} meurt de faim dans les terres sauvages',
+    seaCapture: 'Bataille navale : {w} aborde et capture un navire de guerre de {l}{taken}', taken: ' ; {d} soldats sont faits prisonniers', strategy: 'Stratégie de {n} : {plan}',
     burnVillage: '{a} incendie un village près de {c} ({b})',
     battle: 'Bataille près de {c} : {w} bat {l} ({k} soldats tombent)', road: 'Une route relie désormais {a} ({na}) et {b} ({nb})',
     riverTrade: '{a} et {b} ouvrent le commerce fluvial sur leur fleuve commun', revolt: 'Révolution en {n} : {r} fait sécession avec {k} cases{why}',
@@ -188,6 +194,7 @@ const LOG_TEXT = {
     metropolis: '{n}: Zwei Städte wachsen zu einer Metropole zusammen', harbor: '{c}, eine Stadt von {n}, ist bis an die Küste gewachsen und hat einen Hafen gebaut', lakeHarbor: '{c}, eine Stadt von {n}, hat einen Fischerhafen am See gebaut',
     beachOverrun: 'Der Brückenkopf von {n} wird überrannt', beachClose: 'Das Landungslager von {n} wird geschlossen ({why}), seine Soldaten werden entlassen',
     strandSurr: 'Eine abgeschnittene Armee von {n} ergibt sich {m}', strandStarve: 'Eine abgeschnittene Armee von {n} verhungert in der Wildnis',
+    seaCapture: 'Seeschlacht: {w} entert und erobert ein Kriegsschiff von {l}{taken}', taken: '; {d} Soldaten geraten in Gefangenschaft', strategy: 'Strategie von {n}: {plan}',
     burnVillage: '{a} brennt ein Dorf bei {c} ({b}) nieder',
     battle: 'Schlacht bei {c}: {w} besiegt {l} ({k} Soldaten fallen)', road: 'Eine Straße verbindet nun {a} ({na}) und {b} ({nb})',
     riverTrade: '{a} und {b} eröffnen den Flusshandel auf ihrem gemeinsamen Fluss', revolt: 'Revolution in {n}: {r} spaltet sich mit {k} Feldern ab{why}',
@@ -216,6 +223,7 @@ const LOG_TEXT = {
     metropolis: '{n}: duas cidades crescem juntas e formam uma metrópole', harbor: '{c}, cidade de {n}, cresceu até a costa e construiu um porto', lakeHarbor: '{c}, cidade de {n}, construiu um porto pesqueiro no lago',
     beachOverrun: 'A cabeça de praia de {n} foi tomada', beachClose: 'O acampamento de desembarque de {n} fecha ({why}) e seus soldados se dispersam',
     strandSurr: 'Um exército isolado de {n} se rende a {m}', strandStarve: 'Um exército isolado de {n} morre de fome no ermo',
+    seaCapture: 'Batalha naval: {w} aborda e captura um navio de guerra de {l}{taken}', taken: '; {d} soldados são feitos prisioneiros', strategy: 'Estratégia de {n}: {plan}',
     burnVillage: '{a} incendeia uma aldeia perto de {c} ({b})',
     battle: 'Batalha perto de {c}: {w} derrota {l} ({k} soldados caem)', road: 'Uma estrada agora liga {a} ({na}) e {b} ({nb})',
     riverTrade: '{a} e {b} abrem o comércio fluvial no rio que compartilham', revolt: 'Revolução em {n}: {r} se separa com {k} casas{why}',
@@ -244,6 +252,7 @@ const LOG_TEXT = {
     metropolis: '{n}:两座城市连成一座大都市', harbor: '{n}的城市{c}发展到海岸并建起港口', lakeHarbor: '{n}的城市{c}在湖边建起渔港',
     beachOverrun: '{n}的登陆据点被攻破', beachClose: '{n}的登陆营地关闭({why}),士兵解散',
     strandSurr: '{n}一支被困的军队向{m}投降', strandStarve: '{n}一支被困的军队饿死在荒野',
+    seaCapture: '海战:{w}登船夺取{l}的一艘战舰{taken}', taken: ';{d}名士兵被俘', strategy: '{n}的战略:{plan}',
     burnVillage: '{a}焚毁了{c}({b})附近的一座村庄',
     battle: '{c}附近之战:{w}击败{l}({k}名士兵阵亡)', road: '一条道路连通了{a}({na})与{b}({nb})',
     riverTrade: '{a}与{b}在共有的河流上开展河运贸易', revolt: '{n}爆发革命:{r}带着{k}格土地独立{why}',
@@ -282,12 +291,15 @@ function translateLog(text) {
       g.terms = pay ? fillLog(L.termsPay, { g: pay[1] }) : cede ? fillLog(L.termsCede, { k: cede[1] }) : g.terms;
     }
     if (id === 'tradeStart') g.what = g.both ? fillLog(L.tradeBoth, { x: term(g.both) }) : fillLog(L.tradeFor, { x: term(g.x), y: term(g.y) });
+    if (id === 'strategy') g.plan = t('p_' + (Object.keys(PLAN_TEXT).find(k => PLAN_TEXT[k] === g.plan) || 'broad'));
+    if (id === 'seaCapture') g.taken = g.d ? fillLog(L.taken, { d: g.d }) : '';
     if (id === 'naval') {
       g.ship = g.kind === 'merchant' ? L.shipMerchant : L.shipWar;
       g.cargo = g.cargo ? (g.cargo.includes('settlers') ? L.cargoSettlers : L.cargoArmy) : '';
       g.drown = g.d ? fillLog(L.drown, { d: g.d }) : '';
     }
-    return fillLog(L[id], g);
+    const how = g.how && Object.keys(TACTIC_NAMES).find(k => TACTIC_NAMES[k] === g.how);
+    return fillLog(L[id], g) + (how ? ` [${t((id === 'naval' ? 'st_' : 'lt_') + how)}]` : '');
   }
   return text;
 }
