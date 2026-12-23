@@ -210,11 +210,16 @@ const TownPlan = (() => {
   const INDUSTRY = { Timber: ['sawmill', 'sawmill', 'warehouse', 'kiln'], Fish: ['fishery', 'fishery', 'warehouse'], Cattle: ['ranch', 'ranch', 'stable', 'granary'], Iron: ['mine', 'smithy', 'smithy', 'kiln'], Gold: ['mine', 'mint', 'smithy'], Spice: ['greenhouse', 'greenhouse', 'warehouse'], Grain: ['granary', 'granary', 'windmill', 'windmill', 'granary'], Trade: ['warehouse', 'warehouse', 'customs', 'inn', 'warehouse'], Crafts: ['smithy', 'kiln', 'brewery', 'smithy'] };
 
   // ---- the plan ----
-  const FREE = 0, STREET = 1, SOLID = 2, BLOCK = 3, Q = 2; // occupancy grid cells of Q art pixels
+  const FREE = 0, STREET = 1, MAIN = 2, ROAD = 3, SOLID = 4, BLOCK = 5, Q = 2; // occupancy grid cells of Q art pixels (a lane may be closed for a big building, a main street only for the town hall, a country road and the square never)
+  let roadYear = -1, roadState = null, roadsAt = null; // which roads run over a town's ground (looked up once a year)
+  function roadsOf(c) {
+    if (roadYear !== state.year || roadState !== state) { roadYear = state.year; roadState = state; roadsAt = new Map(); for (const r of state.routes) for (const t of r.path) { let l = roadsAt.get(t); if (!l) roadsAt.set(t, l = []); if (!l.includes(r)) l.push(r); } }
+    const out = new Set(); for (const t of c.footprint) { const l = roadsAt.get(t); if (l) for (const r of l) out.add(r); } return out;
+  }
   function planKey(c) {
     let touch = 0;
-    for (const r of state.routes) if (r.a === c || r.b === c) touch = touch * 31 + r.path.length + r.path[r.path.length >> 1] | 0;
-    return c.x + ',' + c.y + ',' + c.footprint.length + ',' + c.footprint[c.footprint.length - 1] + ',' + c.streets.length + ',' + (c.castle ? c.castle.segs.length : 0) + ',' + touch + ',' + (c.capital ? 1 : 0) + ',' + c.industry + ',' + !!c.dock;
+    for (const r of roadsOf(c)) touch = touch + Math.imul(r.path[0] * 31 + r.path[r.path.length - 1], r.path.length + r.path[r.path.length >> 1]) | 0;
+    return c.x + ',' + c.y + ',' + c.footprint.length + ',' + c.footprint[c.footprint.length - 1] + ',' + c.streets.length + ',' + (c.castle ? c.castle.segs.length : 0) + ',' + touch + ',' + (c.capital ? 1 : 0) + ',' + c.industry + ',' + (c.dock ? c.dock.x + '/' + c.dock.y : c.lakeDock ? 'l' + c.lakeDock.x + '/' + c.lakeDock.y : '');
   }
   function get(c) {
     let p = plans.get(c);
@@ -237,7 +242,7 @@ const TownPlan = (() => {
     for (let gy = 0; gy < gh; gy++) for (let gx = 0; gx < gw; gx++) {
       const wx = ox + gx * Q + 1, wy = oy + gy * Q + 1, t = ((wy / A) | 0) * N + ((wx / A) | 0);
       if (!idx.has(t) || wallT.has(t) || (gx % 4 === 0 && gy % 4 === 0 ? false : occ[(gy - gy % 4) * gw + gx - gx % 4] === BLOCK)) { occ[gy * gw + gx] = BLOCK; continue; }
-      if (gx % 4 === 0 && gy % 4 === 0 && TownGround.wet(wx + 3, wy + 3)) occ[gy * gw + gx] = BLOCK;
+      if ((gx % 4 === 0 && gy % 4 === 0 && TownGround.wet(wx + 3, wy + 3)) || TownGround.river(wx, wy, 5)) occ[gy * gw + gx] = BLOCK;
     }
     // streets: the city's own street graph, with crossings moved off the tile grid and bent in between
     const P = fp.map((t, k) => {
@@ -253,34 +258,48 @@ const TownPlan = (() => {
     }
     streets.sort((a, b) => a.k - b.k || a.e - b.e);
     const disc = (x, y, r, v) => { const gx0 = Math.max(0, ((x - r - ox) / Q) | 0), gx1 = Math.min(gw - 1, ((x + r - ox) / Q) | 0), gy0 = Math.max(0, ((y - r - oy) / Q) | 0), gy1 = Math.min(gh - 1, ((y + r - oy) / Q) | 0); for (let gy = gy0; gy <= gy1; gy++) for (let gx = gx0; gx <= gx1; gx++) if (Math.hypot(ox + gx * Q + 1 - x, oy + gy * Q + 1 - y) <= r && occ[gy * gw + gx] !== BLOCK) occ[gy * gw + gx] = v; };
-    for (const s of streets) for (let k = 0; k < 8; k++) for (let j = 0; j < 4; j++) { const t = j / 4; disc(s.pts[k][0] + (s.pts[k + 1][0] - s.pts[k][0]) * t, s.pts[k][1] + (s.pts[k + 1][1] - s.pts[k][1]) * t, s.w / 2 + 1, STREET); }
-    for (const r of state.routes) { // country roads keep their way through the town
-      if (!r.path.some(t => idx.has(t))) continue;
-      const cv = routeCurve(r); for (let k = 0; k < cv.length - 1; k++) { if (!idx.has(r.path[k])) continue; for (let j = 0; j < 8; j++) { const q = routePoint(cv, k + j / 8); disc(q[0] * A, q[1] * A, 7, STREET); } }
+    for (const main of [false, true]) for (const s of streets) if (s.main === main) for (let k = 0; k < 8; k++) for (let j = 0; j < 4; j++) { const t = j / 4; disc(s.pts[k][0] + (s.pts[k + 1][0] - s.pts[k][0]) * t, s.pts[k][1] + (s.pts[k + 1][1] - s.pts[k][1]) * t, s.w / 2 + 1, s.main ? MAIN : STREET); }
+    for (const r of roadsOf(c)) { // country roads keep their way through the town
+      const cv = routeCurve(r); for (let k = 0; k < cv.length - 1; k++) { if (!idx.has(r.path[k])) continue; for (let j = 0; j < 8; j++) { const q = routePoint(cv, k + j / 8); disc(q[0] * A, q[1] * A, 7, ROAD); } }
     }
     // does a turned rectangle fit? (allow = highest cell value it may cover)
-    const cells = [];
+    const cells = []; let top = 0; // the cells of the last fit, and the last of the tiles under it to be built
     const fits = (x, y, a, w, d, allow) => {
       const cs = Math.cos(a), sn = Math.sin(a), hw = w / 2, hd = d / 2, ex = Math.abs(hw * cs) + Math.abs(hd * sn), ey = Math.abs(hw * sn) + Math.abs(hd * cs);
       const gx0 = Math.floor((x - ex - ox) / Q), gx1 = Math.floor((x + ex - ox) / Q), gy0 = Math.floor((y - ey - oy) / Q), gy1 = Math.floor((y + ey - oy) / Q);
-      cells.length = 0; if (gx0 < 0 || gy0 < 0 || gx1 >= gw || gy1 >= gh) return false;
+      cells.length = 0; top = 0; if (gx0 < 0 || gy0 < 0 || gx1 >= gw || gy1 >= gh) return false;
       for (let gy = gy0; gy <= gy1; gy++) for (let gx = gx0; gx <= gx1; gx++) {
         const px = ox + gx * Q + 1 - x, py = oy + gy * Q + 1 - y;
         if (Math.abs(px * cs + py * sn) > hw || Math.abs(-px * sn + py * cs) > hd) continue;
         if (occ[gy * gw + gx] > allow) return false; cells.push(gy * gw + gx);
       }
+      for (const [i, j] of [[-1, -1], [1, -1], [1, 1], [-1, 1], [0, 0]]) { const k = tileK(x + i * hw * cs - j * hd * sn, y + i * hw * sn + j * hd * cs); if (k > top) top = k; }
       return cells.length > 0;
+    };
+    // a big building may close back lanes: they are given up when every part of the town can still be reached without them
+    const closeLanes = (x, y, w, d, mains = false) => { // the building's middle and size (it stands straight)
+      const hw = w / 2 + 5, hd = d / 2 + 5, hit = streets.filter(s => (mains || !s.main) && !s.closed && s.pts.some((p, i) => { const q = s.pts[Math.min(8, i + 1)]; for (let j = 0; j < 3; j++) if (Math.abs(p[0] + (q[0] - p[0]) * j / 3 - x) < hw && Math.abs(p[1] + (q[1] - p[1]) * j / 3 - y) < hd) return true; return false; }));
+      if (!hit.length) return true;
+      const from = new Int32Array(n).map((_, i) => i), root = (i) => { while (from[i] !== i) i = from[i] = from[from[i]]; return i; };
+      for (const s of streets) if (!s.closed && !hit.includes(s)) from[root(s.a)] = root(s.b); if (hit.some(s => root(s.a) !== root(s.b))) return false;
+      for (const s of hit) s.closed = true; return true;
     };
     const take = (v = SOLID) => { for (const i of cells) occ[i] = v; };
     const items = [], tileK = (x, y) => idx.get(((y / A) | 0) * N + ((x / A) | 0));
     const cx = P[0][0], cy = P[0][1];
-    // the middle: town hall or palace on the north side of the main square, a fountain or monument on it
-    const plaza = { x: cx, y: cy + 8, rx: 34, ry: 26, k: 0 };
     const put = (kind, x, y, a, k) => { const m = MODELS[kind]; items.push({ t: 'lm', kind, x, y, a, w: m[0], d: m[1], h: m[3], k, min: m[2], big: Math.max(m[0], m[1]) }); };
-    const centre = c.capital || c.castle ? 'palace' : 'townhall', cm = MODELS[centre];
-    fits(cx, cy - 18 - cm[1] / 2 + 6, 0, cm[0] + 4, cm[1] + 2, STREET); take(); put(centre, cx, cy - 18 - cm[1] / 2 + 6, 0, 0);
-    fits(cx, plaza.y, 0, plaza.rx * 1.75, plaza.ry * 1.75, STREET); take(STREET + 0);
-    put(c.capital ? 'monument' : 'fountain', cx, cy + 14, 0, c.capital ? 0 : 1);
+    const harbor = TownHarbor.plan(c, seed, e, items, put); // first, so that no house stands on the quay
+    if (harbor) for (const q of harbor.quay) for (let u = 0; u <= 1; u += 0.05) disc(q.a[0] + (q.b[0] - q.a[0]) * u, q.a[1] + (q.b[1] - q.a[1]) * u, 10, SOLID);
+    // the middle: the main square with a fountain or monument, and the town hall or palace beside it (north of it when there is room)
+    const plaza = { x: cx, y: cy + 8, rx: 34, ry: 26, k: 0 };
+    for (let gy = Math.max(0, ((plaza.y - 26 - oy) / Q) | 0); gy < Math.min(gh, (plaza.y + 26 - oy) / Q); gy++) for (let gx = Math.max(0, ((cx - 34 - ox) / Q) | 0); gx < Math.min(gw, (cx + 34 - ox) / Q); gx++) if (Math.abs((ox + gx * Q - cx) / 34) ** 3 + Math.abs((oy + gy * Q - plaza.y) / 26) ** 3 <= 1 && occ[gy * gw + gx] < SOLID) occ[gy * gw + gx] = ROAD;
+    const centre = c.capital || c.castle ? 'palace' : 'townhall', cm = MODELS[centre]; let mid = null;
+    for (const [allow, from, to] of [[FREE, 0, 92], [STREET, 0, 92], [MAIN, 0, 92], [STREET, 92, 460]]) for (let q = from; q < to && !mid; q++) { // from the north side round the square, then further out
+      const r = 1 + (q / 23 | 0) * 0.16, j = q % 23, an = -Math.PI / 2 + (j & 1 ? 1 : -1) * ((j + 1) >> 1) * 0.273, x = cx + Math.cos(an) * (34 + cm[0] / 2) * r, y = plaza.y + Math.sin(an) * (22 + cm[1] / 2) * r;
+      if (fits(x, y, 0, cm[0] + 2, cm[1] + 2, allow) && (allow === FREE || closeLanes(x, y, cm[0] + 2, cm[1] + 2, allow === MAIN))) mid = [x, y];
+    }
+    if (mid) { take(); put(centre, mid[0], mid[1], 0, 0); }
+    if (fits(cx, cy + 14, 0, 18, 16, ROAD)) put(c.capital ? 'monument' : 'fountain', cx, cy + 14, 0, c.capital ? 0 : 1);
     // public buildings: each looks for the free site nearest to where it would like to stand
     const want = [[env === 'desert' ? 'mosque' : 'church', 60], ['market', 50], ['inn', 55], ['well', 70], ['smithy', 90], ['guildhall', 60]];
     want.push(...INDUSTRY[c.industry].map((k, q) => [k, 130 + q * 50]));
@@ -292,18 +311,19 @@ const TownPlan = (() => {
         const rr = 34 + ring * 26, an = a0 + j / 14 * 6.283 + ring * 0.3, x = cx + Math.cos(an) * rr, y = cy + Math.sin(an) * rr, tk = tileK(x, y);
         if (tk === undefined || tk >= Math.max(10, m[2] + 26)) continue;
         const v = Math.abs(rr - dist) + tk * 1.5 + h2(j, ring, seed + q) * 30; if (v >= bv) continue;
-        if (fits(x, y, 0, m[0] + 3, m[1] + 4, FREE)) { bv = v; best = [x, y, tk]; }
+        if (fits(x, y, 0, m[0] + 3, m[1] + 4, FREE)) { bv = v; best = [x, y, Math.max(tk, top)]; }
       }
       if (!best) for (let k = 1; k < Math.min(n, m[2] + 30) && !best; k++) for (let j = 0; j < 9; j++) { // tight town: big buildings may close a back lane
         const x = ((fp[k] % N) + 0.2 + (j % 3) * 0.3) * A, y = (((fp[k] / N) | 0) + 0.2 + ((j / 3) | 0) * 0.3) * A;
-        if (fits(x, y, 0, m[0] + 2, m[1] + 2, m[0] > 30 && k > 4 ? STREET : FREE)) { best = [x, y, k]; break; }
+        const lanes = m[0] > 26 && k > 4; if (fits(x, y, 0, m[0] + 2, m[1] + 2, lanes ? STREET : FREE) && (!lanes || closeLanes(x, y, m[0] + 2, m[1] + 2))) { best = [x, y, Math.max(k, top)]; break; }
       }
       if (!best) return;
-      fits(best[0], best[1], 0, m[0] + 3, m[1] + 4, STREET); take(); put(kind, best[0], best[1], 0, Math.max(best[2], 0));
+      fits(best[0], best[1], 0, m[0] + 2, m[1] + 2, STREET); take(); put(kind, best[0], best[1], 0, Math.max(best[2], 0));
     });
     // houses along both sides of every street, the front door to the street
     const house = (x, y, a, w, d, k, q, dist) => { const sd = (Math.imul(k + 1, 7919) + q * 131 + seed) | 0, r = [h2(sd, 1), h2(sd, 2), h2(sd, 3), h2(sd, 4), h2(sd, 5)]; items.push({ t: 'house', x, y, a, w, d, k, sd, r, sh: (h2(sd, 6) * SHAPES) | 0, dist, big: Math.max(w, d), h: 24 }); };
     for (const s of streets) {
+      if (s.closed) continue;
       const t = fp[s.k], dist = Math.hypot((t % N) - c.x, ((t / N) | 0) - c.y), core = dist < 3.2, gapM = core ? 1.2 : dist < 6 ? 4 : 11;
       for (const sg of [1, -1]) {
         let u = 5 + h2(s.e, sg, seed) * 5, q = 0;
@@ -311,7 +331,7 @@ const TownPlan = (() => {
           const w = (core ? 11 : 13) + ((h2(s.e, q, seed + sg) * 9) | 0), d = 13 + ((h2(s.e, q, seed + sg + 7) * 7) | 0), um = Math.min(0.999, (u + w / 2) / s.len) * 8, i = um | 0, ft = um - i, p = s.pts[i], r = s.pts[i + 1];
           const dx = r[0] - p[0], dy = r[1] - p[1], l = Math.hypot(dx, dy) || 1, off = s.w / 2 + d / 2 + 2, x = p[0] + dx * ft - dy / l * off * sg, y = p[1] + dy * ft + dx / l * off * sg;
           let a = Math.atan2(dy, dx) + (sg > 0 ? Math.PI : 0); a = Math.round(a / (Math.PI / 24)) * (Math.PI / 24);
-          if (fits(x, y, a, w + 1, d + 1, FREE)) { take(); house(x, y, a, w, d, Math.max(s.k, tileK(x, y) ?? s.k), s.e * 40 + q * 2 + (sg > 0 ? 1 : 0), dist); u += w + 1 + h2(s.e, q, seed + 9) * gapM; } else u += 4;
+          if (fits(x, y, a, w + 1, d + 1, FREE)) { take(); house(x, y, a, w, d, Math.max(s.k, top), s.e * 40 + q * 2 + (sg > 0 ? 1 : 0), dist); u += w + 1 + h2(s.e, q, seed + 9) * gapM; } else u += 4;
           if (++q > 14) break;
         }
       }
@@ -321,22 +341,21 @@ const TownPlan = (() => {
       const t = fp[k], tx = (t % N) * A, ty = ((t / N) | 0) * A, dist = Math.hypot((t % N) - c.x, ((t / N) | 0) - c.y);
       for (let q = 0; q < 46; q++) {
         const x = tx + h2(t, q, 11) * A, y = ty + h2(t, q, 12) * A, r = h2(t, q, 13);
-        if (q < 9) { if (dist < 7 && r < 0.75) { const w = 11 + (h2(t, q, 14) * 6 | 0), d = 11 + (h2(t, q, 15) * 4 | 0), a = (h2(t, q, 16) < 0.5 ? 0 : Math.PI) + (Math.round((h2(t, q, 17) - 0.5) * 6) * Math.PI / 24); if (fits(x, y, a, w + 2, d + 3, FREE)) { take(); house(x, y, a, w, d, k, 9000 + q, dist + 2); } } }
-        else if (q < 16) { const w = 9 + (r * 9 | 0), d = 8 + (h2(t, q, 14) * 8 | 0); if (fits(x, y, 0, w + 1, d + 1, FREE)) { take(); items.push({ t: 'plot', x, y, a: 0, w, d, k, sd: t * 7 + q, big: w, h: 2, v: (h2(t, q, 15) * 5) | 0 }); } }
-        else if (fits(x, y, 0, 5, 5, FREE)) { take(); items.push({ t: 'prop', x, y, a: 0, w: 5, d: 5, k, sd: t * 7 + q, big: 14, h: r < 0.55 ? 0 : 3, v: r }); }
+        if (q < 9) { if (dist < 7 && r < 0.75) { const w = 11 + (h2(t, q, 14) * 6 | 0), d = 11 + (h2(t, q, 15) * 4 | 0), a = (h2(t, q, 16) < 0.5 ? 0 : Math.PI) + (Math.round((h2(t, q, 17) - 0.5) * 6) * Math.PI / 24); if (fits(x, y, a, w + 2, d + 3, FREE)) { take(); house(x, y, a, w, d, Math.max(k, top), 9000 + q, dist + 2); } } }
+        else if (q < 16) { const w = 9 + (r * 9 | 0), d = 8 + (h2(t, q, 14) * 8 | 0); if (fits(x, y, 0, w + 1, d + 1, FREE)) { take(); items.push({ t: 'plot', x, y, a: 0, w, d, k: Math.max(k, top), sd: t * 7 + q, big: w, h: 2, v: (h2(t, q, 15) * 5) | 0 }); } }
+        else if (fits(x, y, 0, 5, 5, FREE)) { take(); items.push({ t: 'prop', x, y, a: 0, w: 5, d: 5, k: Math.max(k, top), sd: t * 7 + q, big: 14, h: r < 0.55 ? 0 : 3, v: r }); }
       }
     }
-    const harbor = TownHarbor.plan(c, seed, e, items, put);
     items.sort((a, b) => a.y - b.y);
     // walks through the streets for the townsfolk: each is a chain of street pieces
-    const adj = new Map(); for (const s of streets) { for (const [p, q] of [[s.a, s.b], [s.b, s.a]]) { if (!adj.has(p)) adj.set(p, []); adj.get(p).push([s, q]); } }
+    const adj = new Map(); for (const s of streets) if (!s.closed) { for (const [p, q] of [[s.a, s.b], [s.b, s.a]]) { if (!adj.has(p)) adj.set(p, []); adj.get(p).push([s, q]); } }
     const walks = [];
     for (let q = 0; q < 150; q++) {
       let at = Math.min(n - 1, (h2(q, 21, seed) ** 1.6 * n * 0.95) | 0), prev = -1, kmax = at, L = 0; const line2 = [];
       for (let j = 0; j < 9; j++) { const o = (adj.get(at) || []).filter(v => v[1] !== prev && v[0].k <= Math.max(kmax, 6 + q * 0.6)); if (!o.length) break; const [s, to] = o[(h2(q, j, seed + 5) * o.length) | 0], pp = s.a === at ? s.pts : s.pts.slice().reverse(); for (let k = line2.length ? 1 : 0; k < pp.length; k++) line2.push(pp[k]); L += s.len; prev = at; at = to; kmax = Math.max(kmax, s.k); }
       if (line2.length > 3) walks.push({ pts: line2, len: L, k: kmax, sd: q });
     }
-    return { c, env, e, seed, P, streets, items, plaza, walks, occ, gw, gh, ox, oy, harbor, pave: hex(S.pave), dirt: hex(S.dirt), box: [x0 * A, y0 * A, x1 * A, y1 * A] };
+    return { c, env, e, seed, P, streets: streets.filter(s => !s.closed), items, plaza, mid: mid && [mid[0], mid[1], cm[0] / 2 + 5, cm[1] / 2 + 5], walks, occ, gw, gh, ox, oy, harbor, pave: hex(S.pave), dirt: hex(S.dirt), box: [x0 * A, y0 * A, x1 * A, y1 * A] };
   }
   // Is this spot (art pixels) covered by a street or a building of the plan? (trees and animals keep off)
   function taken(p, x, y) { const gx = ((x - p.ox) / Q) | 0, gy = ((y - p.oy) / Q) | 0; if (x < p.ox || y < p.oy || gx >= p.gw || gy >= p.gh) return 0; const v = p.occ[gy * p.gw + gx]; return v === BLOCK ? 0 : v; }
