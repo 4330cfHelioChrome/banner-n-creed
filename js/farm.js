@@ -180,38 +180,54 @@ const Farm = (() => {
     if (qu < LANE + 2) { const q = qv - WAY, o = block(f, c - 1, r), jb = find(b.V, q), jo = find(o.V, q); return cellOk(f, b, 0, jb) || cellOk(f, o, o.U[jo].length - 2, jo); }
     return at(f, x, y) && P.yard;
   }
-  function net(rg) {
-    const N = world.size, f = rg.f, c = f.city, x0 = Math.max(1, Math.min(rg.x0, c.x) - 2), y0 = Math.max(1, Math.min(rg.y0, c.y) - 2), x1 = Math.min(N - 1, Math.max(rg.x1, c.x) + 3), y1 = Math.min(N - 1, Math.max(rg.y1, c.y) + 3), vil = !!c.village;
+  // The lanes of one stretch of farmland, worked out piece by piece (up to 500 ms in all). `netsIn` gives those that are there and has the others made
+  function netKey(rg) { if (rg.kb === forBuilt && rg.kf === forFarms && rg.kn === rg.f.city.size) return rg.key; const N = world.size, f = rg.f, c = f.city, [x0, y0, x1, y1] = area(rg);
     let key = rg.tiles.length * 7919 + c.size | 0; for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) { const i = y * N + x; if (forBuilt.has(i)) key = Math.imul(key ^ i, 16777619) | 0; const g = forFarms.get(i); if (g && g.seed === f.seed) key = Math.imul(key ^ i, 1540483477) + 1 | 0; }
-    const old = nets.get(f.seed); if (old && old.key === key && old.world === world) return old;
+    rg.kb = forBuilt; rg.kf = forFarms; rg.kn = c.size; return rg.key = key; }
+  const area = (rg) => { const N = world.size, c = rg.f.city; return [Math.max(1, Math.min(rg.x0, c.x) - 2), Math.max(1, Math.min(rg.y0, c.y) - 2), Math.min(N - 1, Math.max(rg.x1, c.x) + 3), Math.min(N - 1, Math.max(rg.y1, c.y) + 3)]; };
+  const netOk = (rg) => { const n = nets.get(rg.f.seed); return !!n && n.world === world && n.key === netKey(rg); };
+  const running = new Map(); // begun ones are gone on with, whoever asks
+  function* net(rg) {
+    for (let q = 0; q < 1e5 && !netOk(rg); q++) {
+      const key = netKey(rg), id = rg.f.seed; let j = running.get(id); if (!j || j.key !== key || j.world !== world) running.set(id, j = { key, world, run: makeNet(rg) });
+      let st; try { st = j.run.next(); } catch (e) { running.delete(id); throw e; } if (st.done) running.delete(id); else yield;
+    }
+  }
+  function* makeNet(rg) {
+    const N = world.size, f = rg.f, c = f.city, [x0, y0, x1, y1] = area(rg), vil = !!c.village, key = netKey(rg), forBuilt0 = forBuilt, forFarms0 = forFarms; if (vil) yield* TownPlan.need(c);
     const K = A / CELL, w = (x1 - x0) * K, h = (y1 - y0) * K, X0 = x0 * A, Y0 = y0 * A, cost = new Float32Array(w * h).fill(-1), lane = new Uint8Array(w * h), road = new Uint8Array(w * h), plan = vil ? TownPlan.get(c) : null, own = new Set(c.footprint.slice(0, c.size));
     const mark = (pts) => { for (let k = 0; k < pts.length - 1; k++) for (let j = 0; j < 8; j++) { const X = Math.floor((pts[k][0] + (pts[k + 1][0] - pts[k][0]) * j / 8 - X0) / CELL), Y = Math.floor((pts[k][1] + (pts[k + 1][1] - pts[k][1]) * j / 8 - Y0) / CELL); if (X >= 0 && Y >= 0 && X < w && Y < h) road[Y * w + X] = 1; } };
-    for (const r of roadLines()) { if (!r.path.some(t => { const x = t % N, y = (t / N) | 0; return x >= x0 && y >= y0 && x < x1 && y < y1; })) continue; const cv = routeCurve(r), n = roadDone(r) ? cv.length : r.rural ? Math.floor(r.laid) : 0, l = []; for (let u = 0; u <= n - 1; u += 0.25) { const q = routePoint(cv, u); l.push([q[0] * A, q[1] * A]); } if (l.length > 1) mark(l); }
+    for (const r of roadLines()) { if (r.old || !r.path.some(t => { const x = t % N, y = (t / N) | 0; return x >= x0 && y >= y0 && x < x1 && y < y1; })) continue; const cv = routeCurve(r), n = roadDone(r) ? cv.length : r.rural ? Math.floor(r.laid) : 0, l = []; for (let u = 0; u <= n - 1; u += 0.25) { const q = routePoint(cv, u); l.push([q[0] * A, q[1] * A]); } if (l.length > 1) mark(l); }
     if (plan) for (const l of plan.lanes) if (TownPlan.laneShown(c, l)) mark(l.pts);
     const D = new Float32Array(w * h).fill(1e9), from = new Int32Array(w * h).fill(-1), heap = new MinHeap(), start = (i) => { D[i] = 0; heap.push(0, i); };
-    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
-      const i = y * w + x, px = X0 + x * CELL + 4, py = Y0 + y * CELL + 4, t = Math.floor(py / A) * N + Math.floor(px / A), T0 = world.tiles[(t / N) | 0][t % N]; if (T0 <= T.SHALLOW) continue; const g = forFarms.get(t) || near(t % N, (t / N) | 0), mine = g && g.seed === f.seed;
+    for (let y = 0; y < h; y++) { if ((y & 3) === 3) yield; for (let x = 0; x < w; x++) {
+      const i = y * w + x, px = X0 + x * CELL + 4, py = Y0 + y * CELL + 4, t = Math.floor(py / A) * N + Math.floor(px / A), T0 = world.tiles[(t / N) | 0][t % N]; if (T0 <= T.SHALLOW) continue; const g = forFarms0.get(t) || near(t % N, (t / N) | 0), mine = g && g.seed === f.seed;
       if (road[i]) { cost[i] = 0.2; if (!vil) start(i); continue; }
-      if (own.has(t)) { if (vil) cost[i] = TownPlan.taken(plan, px, py) >= 4 ? 6 : 1; else { cost[i] = 1; start(i); } continue; } if (forBuilt.has(t) && !state.roadTiles.has(t)) continue;
+      if (own.has(t)) { if (vil) cost[i] = TownPlan.taken(plan, px, py) >= 4 ? 6 : 1; else { cost[i] = 1; start(i); } continue; } if (forBuilt0.has(t) && !state.roadTiles.has(t)) continue;
       if (mine && isLane(f, px, py)) { lane[i] = 1; cost[i] = 0.25; continue; }
       cost[i] = TownGround.river(px, py, 2) ? 9 : g && at(g, px, py) ? 5 : T0 === T.FOREST ? 1.4 : T0 === T.MOUNTAIN ? 2.5 : 1;
-    }
+    } }
     if (vil) { const m = Math.floor((plan.P[0][1] - Y0) / CELL) * w + Math.floor((plan.P[0][0] - X0) / CELL); cost[m] = Math.max(0.2, cost[m]); start(m); }
-    while (heap.size) { const i = heap.pop(), d = D[i], x = i % w, y = (i / w) | 0; if (from[i] === -2) continue; for (const [dx, dy] of DIRS8) { const X = x + dx, Y = y + dy, j = Y * w + X; if (X < 0 || Y < 0 || X >= w || Y >= h || cost[j] < 0) continue; const v = d + (cost[i] + cost[j]) / 2 * (dx && dy ? 1.414 : 1); if (v < D[j] - 1e-5) { D[j] = v; from[j] = i; heap.push(v, j); } } }
+    let nr = 0; while (heap.size) { if ((++nr & 1023) === 0) yield; const i = heap.pop(), d = D[i], x = i % w, y = (i / w) | 0; if (from[i] === -2) continue; for (const [dx, dy] of DIRS8) { const X = x + dx, Y = y + dy, j = Y * w + X; if (X < 0 || Y < 0 || X >= w || Y >= h || cost[j] < 0) continue; const v = d + (cost[i] + cost[j]) / 2 * (dx && dy ? 1.414 : 1); if (v < D[j] - 1e-5) { D[j] = v; from[j] = i; heap.push(v, j); } } }
     const pt = (i) => [X0 + (i % w) * CELL + 4, Y0 + ((i / w) | 0) * CELL + 4], soft = (l) => { let p = l.map(pt); for (let q = 0; q < 3; q++) p = p.map((a, k) => (k === 0 || k === p.length - 1 ? a : [(p[k - 1][0] + 2 * a[0] + p[k + 1][0]) / 4, (p[k - 1][1] + 2 * a[1] + p[k + 1][1]) / 4])); return p; };
+    yield;
     // groups of lanes, each tied in where it is nearest
     const links = [], tied = new Uint8Array(w * h), seen2 = new Uint8Array(w * h); let lost = 0, groups = 0;
     const tie = (i) => { let run = null, last = -1; for (let g = 0; i >= 0 && g < 4000; g++) { const free = !lane[i] && !road[i]; if (free && tied[i]) { if (run) { run.push(i); links.push(run); } return; } if (free) { if (!run) run = last >= 0 ? [last] : []; run.push(i); tied[i] = 1; } else if (run) { run.push(i); links.push(run); run = null; } last = i; i = from[i]; } if (run && run.length > 1) links.push(run); };
     for (let s = 0; s < w * h; s++) { if (!lane[s] || seen2[s]) continue; const q = [s]; seen2[s] = 1; let b = s; for (let k = 0; k < q.length; k++) { const i = q[k], x = i % w, y = (i / w) | 0; if (D[i] < D[b]) b = i; for (const [dx, dy] of DIRS8) { const X = x + dx, Y = y + dy, j = Y * w + X; if (X >= 0 && Y >= 0 && X < w && Y < h && lane[j] && !seen2[j]) { seen2[j] = 1; q.push(j); } } } if (q.length < 3) continue; groups++; if (D[b] > 1e8) { lost++; continue; } tie(b); }
+    yield;
     // the ways of the carts: from the farmyards (or, without any, the far end of the lanes) back to the village
     const ways = []; if (vil) { const ends = []; for (const [k, y] of yards) if (y && k.startsWith(f.seed + '_')) { const [, C, R] = k.slice(String(f.seed).length).split('_').map(Number), m = toMap(f.seed, C * BW + LANE - shift(f, R) + y.p + 39, R * BH + WAY + y.q + 30), X = Math.floor((m[0] - X0) / CELL), Y = Math.floor((m[1] - Y0) / CELL); if (X >= 0 && Y >= 0 && X < w && Y < h && lane[Y * w + X] && D[Y * w + X] < 1e8) ends.push(Y * w + X); }
       if (!ends.length) { let b = -1; for (let i = 0; i < w * h; i++) if (lane[i] && D[i] < 1e8 && (b < 0 || D[i] > D[b])) b = i; if (b >= 0) ends.push(b); }
       ends.sort((a, b) => D[a] - D[b]); for (const s of ends) { const l = []; for (let i = s, g = 0; i >= 0 && g < 4000; i = from[i], g++) l.push(i); if (l.length > 4) { const p = soft(l).filter((_, k) => k % 3 === 0 || k === l.length - 1); ways.push(p.reverse().map(q => [q[0] / A, q[1] / A])); } } }
     let hs = links.length; for (const l of links) for (const i of [l[0], l[l.length >> 1], l[l.length - 1]]) hs = Math.imul(hs ^ i, 16777619) + 5 | 0;
-    const out = { key, world, h: hs, links: links.filter(l => l.length > 1).map(soft), ways, lost, groups, box: [x0, y0, x1, y1] }; nets.set(f.seed, out); return out;
+    const out = { key, world, h: hs, links: links.filter(l => l.length > 1).map(soft), ways, lost, groups, box: [x0, y0, x1, y1] }; nets.set(f.seed, out);
   }
   // the nets of all farmland that reaches into this rectangle (tiles)
-  function netsIn(x0, y0, x1, y1) { fresh(); const out = []; for (const r of regions.values()) if (r.x1 >= x0 - 2 && r.x0 <= x1 + 2 && r.y1 >= y0 - 2 && r.y0 <= y1 + 2) out.push(net(r)); return out; }
-  const NOWAYS = []; function cartWays(v) { fresh(); const r = regions.get((v.x * 977 + v.y * 31) | 0); return r && r.f.city.village === v ? net(r).ways : NOWAYS; }
-  return { fresh, pixel, near, kindAt, covers, objects, nets: netsIn, cartWays };
+  function* regionsIn(x0, y0, x1, y1) { fresh(); for (const r of regions.values()) if (r.x1 >= x0 - 2 && r.x0 <= x1 + 2 && r.y1 >= y0 - 2 && r.y0 <= y1 + 2) yield r; }
+  function ready(rg) { if (!netOk(rg)) later('net' + rg.f.seed, () => net(rg)); const n = nets.get(rg.f.seed); return n && n.world === world ? n : null; } // (else the lanes of last year, or null)
+  function netsIn(x0, y0, x1, y1) { const out = []; for (const r of regionsIn(x0, y0, x1, y1)) { const n = ready(r); if (n) out.push(n); } return out; }
+  function* need(x0, y0, x1, y1) { for (const r of [...regionsIn(x0, y0, x1, y1)]) yield* net(r); }
+  const NOWAYS = []; function cartWays(v) { fresh(); const r = regions.get((v.x * 977 + v.y * 31) | 0); return r && r.f.city.village === v ? ready(r)?.ways || NOWAYS : NOWAYS; }
+  return { fresh, pixel, near, kindAt, covers, objects, nets: netsIn, need, cartWays };
 })();
