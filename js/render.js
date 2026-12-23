@@ -184,6 +184,7 @@ function buildFineStatic() {
     }
     if (near === 1) flag[p] = FG_SURF; else if (near === 2 && ((px + py) & 1)) flag[p] = FG_SURF2;
   }
+  finePeaks(fg, N, W, sd);
   for (const c of riverCourses()) { // rivers: bands along the smoothed course, wider downstream
     for (let k = 0; k < c.pts.length - 1; k++) {
       const steps = Math.max(2, Math.ceil(Math.hypot(c.pts[k + 1][0] - c.pts[k][0], c.pts[k + 1][1] - c.pts[k][1]) * K * 3));
@@ -195,7 +196,7 @@ function buildFineStatic() {
           if (grp[p] === 0) continue; // the river ends where the sea or lake begins
           const d = Math.hypot(X + 0.5 - pt[0] * K, Y + 0.5 - pt[1] * K);
           const cls = d < rad * 0.42 && rad > 2.2 ? FG_DEEP : d < rad - 0.9 ? FG_WATER : d < rad ? FG_EDGE : d < rad + 1.2 ? FG_BANK : 0;
-          if (cls > flag[p]) flag[p] = cls;
+          if (cls > (flag[p] >= FG_ROCK ? 0 : flag[p])) flag[p] = cls;
         }
       }
     }
@@ -250,9 +251,37 @@ function onRiver(x, y) {
   const f = fg.flag[Y * W + X];
   return f >= FG_BANK && f <= FG_DEEP;
 }
+// Mountains of the near views: bare rock with overlapping peaks, back to front (the town view paints the same kind of peaks in
+// more detail: TownGround). Flag values from FG_ROCK on are places in PEAK_PAL: 0-6 rock from dark to light, 7-13 snow,
+// 14 outline of rock, 15 outline of snow, 16-19 the ground between the peaks.
+const FG_ROCK = 10, PEAK_PAL = ['#453f3c', '#5a524c', '#71675d', '#8b8072', '#a69986', '#c0b39c', '#d8ccb4', '#8ba0b8', '#a6b9cc', '#c3d2e0', '#dfe8f0', '#f2f6fa', '#ffffff', '#ffffff', '#3b3532', '#7c90a8', '#746b61', '#7e756a', '#887e72', '#6b7c50'].map(c => { const v = parseInt(c.slice(1), 16); return (255 << 24) | ((v & 255) << 16) | (v & 0xff00) | (v >> 16); });
+function finePeaks(fg, N, W, sd) {
+  const K = FINE_K, flag = fg.flag, grp = fg.grp, rnd = (i, k) => (hash(Math.imul(i + 1, 40503) ^ Math.imul(k + 3, 92821) ^ sd) >>> 7 & 1023) / 1023, nz = noiseGrid(N, 0.6, sd + 23), nf = noiseGrid(N, 2.1, sd + 29);
+  for (let y = 0; y < W; y++) for (let x = 0; x < W; x++) { // rock, with patches of grass low down
+    const p = y * W + x; if (grp[p] !== T.MOUNTAIN) continue;
+    const by = BAYER4[(y & 3) * 4 + (x & 3)] / 16, a = gridNoise(nz, x / K, y / K), b = gridNoise(nf, x / K, y / K), h = world.height[((y / K) | 0) * N + ((x / K) | 0)], low = 1 - (h - mtnLo) / (mtnHi - mtnLo);
+    flag[p] = FG_ROCK + (a + b * 0.3 + low * 0.35 + by * 0.1 > 1.12 ? 19 : 16 + Math.max(0, Math.min(2, Math.floor((a * 0.5 + b * 0.5) * 3 + by - 0.5))));
+  }
+  for (let ty = 1; ty < N - 1; ty++) for (let tx = 1; tx < N - 1; tx++) {
+    const t = world.tiles[ty][tx], i = ty * N + tx; if (t < T.MOUNTAIN || rnd(i, 1) > 0.4) continue;
+    let k = 1; for (let b = -1; b <= 1; b++) for (let a = -1; a <= 1; a++) { const q = world.tiles[ty + b][tx + a]; if (q < T.MOUNTAIN) k = 0.55; if (world.river[(ty + b) * N + tx + a]) k = 0; } if (!k) continue;
+    const hg = Math.max(0, Math.min(1, (world.height[i] - mtnLo) / (mtnHi - mtnLo))), h = (7 + hg * 5 + rnd(i, 2) * 7) * k, w = h * (0.85 + rnd(i, 3) * 0.35), px = (tx + 0.5 + (rnd(i, 4) - 0.5) * 0.8) * K, py = (ty + 0.7 + (rnd(i, 5) - 0.5) * 0.25) * K, snow = t === T.SNOW ? 0.2 + rnd(i, 6) * 0.25 : 1.32 - hg * 0.72;
+    const bend = [0, 1, 2, 3].map(q => (rnd(i, 7 + q) - 0.5) * 0.7);
+    for (let x = Math.max(0, Math.floor(px - w)); x <= Math.min(W - 1, px + w); x++) {
+      const u = (x + 0.5 - px) / w, au = Math.abs(u); if (au >= 1) continue; const crest = Math.round(h * (1 - au) + (rnd(i * 31 + x, 11) - 0.5) * 1.1 * Math.min(1, au * 4));
+      for (let up = -1; up <= crest; up++) {
+        const y = Math.floor(py) - up; if (y < 0 || y >= W) continue; const p = y * W + x; if (grp[p] === 0) continue; if (up < 1 && ((x + y) & 1)) continue; // ragged foot
+        const f = Math.max(0, Math.min(1, up / h)), ridge = bend[Math.min(3, Math.floor(f * 4))] * (1 - f), lit = u < ridge, gully = rnd(i * 17 + Math.round(u / (1.08 - f) * 4), 12), sn = f > snow + (gully - 0.5) * 0.3;
+        const v = Math.max(0, Math.min(6, Math.floor((lit ? 4 : 1.5) + gully * 1.2 + (Math.abs(u - ridge) * w < 0.6 ? 1 : 0)))), dark = up === crest && !lit;
+        flag[p] = FG_ROCK + (dark ? (sn ? 15 : 14) : sn ? 7 + (lit ? Math.max(3, v) : v) : v);
+      }
+    }
+  }
+}
 // The colour of one pixel of the fine ground from its tile's colour (packed) and its shade and flag
 function finePixel(p, c) {
   const f = fineGround.flag[p];
+  if (f >= FG_ROCK) return PEAK_PAL[f - FG_ROCK];
   if (f === FG_WATER) return 0xffae7e3e; // #3e7eae
   if (f === FG_DEEP) return 0xff9a6c33; // #336c9a
   if (f === FG_EDGE) return 0xffc29b62; // #629bc2
