@@ -25,7 +25,7 @@ const TownGround = (() => {
     for (let k = 0; k < l.length; k += 3) { const dx = l[k] - x, dy = l[k + 1] - y, r = l[k + 2] + m; if (dx * dx + dy * dy < r * r) return true; }
     return false;
   }
-  function ready() { ensureTerrainCache(); landReady(); if (fineGround.world !== world) ensureFineGround(); if (gen.world !== world) { gen.world = world; const N = world.size, sd = world.seed | 0; gen.a = noiseGrid(N, 2.3, sd + 41); gen.b = noiseGrid(N, 8, sd + 43); gen.c = noiseGrid(N, 0.9, sd + 47); gen.d = noiseGrid(N, 19, sd + 53); chunks.clear(); } }
+  function ready() { ensureTerrainCache(); landReady(); if (fineGround.world !== world) ensureFineGround(); if (gen.world !== world) { gen.world = world; const N = world.size, sd = world.seed | 0; gen.a = noiseGrid(N, 2.3, sd + 41); gen.b = noiseGrid(N, 8, sd + 43); gen.c = noiseGrid(N, 0.9, sd + 47); gen.d = noiseGrid(N, 19, sd + 53); gen.stand = noiseGrid(N * 2, 0.2, sd + 59); gen.grove = noiseGrid(N * 2, 0.5, sd + 61); climate(); chunks.clear(); } }
   const gen = { world: null }, chunks = new Map();
   let G = null, O = null, OZ = null, shp = null; // buffers of the chunk being painted
 
@@ -232,23 +232,75 @@ const TownGround = (() => {
   const hexOf = (s) => { const c = rgbOfColor(s); return (c[0] << 16) | (c[1] << 8) | c[2]; };
   const ovalAt = (x, y, rx, ry) => { const p = []; for (let k = 0; k < 10; k++) p.push([x + Math.cos(k * 0.6283) * rx, y + Math.sin(k * 0.6283) * ry]); return p; };
 
+  // ---- what grows where ----
+  // How far each tile is from snow, desert, water (sea, lake or river) and the edge of its wood, in tiles. The terrain never changes.
+  let clim = null;
+  function climate() {
+    const N = world.size, t = world.tiles, field = (is, max) => { // distance to the nearest tile for which is(...) holds, spread out in rings
+      const d = new Float32Array(N * N).fill(max); let ring = []; for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) if (is(t[y][x], y * N + x)) { d[y * N + x] = 0; ring.push(y * N + x); }
+      for (let r = 1; r < max && ring.length; r++) { const next = []; for (const i of ring) { const x = i % N; for (const j of [x ? i - 1 : -1, x < N - 1 ? i + 1 : -1, i - N, i + N]) if (j >= 0 && j < N * N && d[j] > r) { d[j] = r; next.push(j); } } ring = next; } return d;
+    };
+    clim = { snow: field(v => v === T.SNOW, 14), hot: field(v => v === T.DESERT, 12), water: field((v, i) => v <= T.SHALLOW || world.river[i], 9), deep: field(v => v !== T.FOREST, 7), wood: field(v => v === T.FOREST, 6) };
+  }
+  function smooth(d, x, y) { const N = world.size, fx = clamp(x - 0.5, 0, N - 1.001), fy = clamp(y - 0.5, 0, N - 1.001), X = fx | 0, Y = fy | 0, u = fx - X, v = fy - Y, i = Y * N + X, r = X < N - 1 ? 1 : 0, b = Y < N - 1 ? N : 0; return (d[i] * (1 - u) + d[i + r] * u) * (1 - v) + (d[i + b] * (1 - u) + d[i + b + r] * u) * v; }
+  // The trees and what they like. temp 0 (snow line) - 1 (desert), wet 0-1: best value and how much they put up with. light: how much
+  // sun they need (1: only edges, gaps and burnt ground; 0: also deep under others). grow: how fast; life: how long they live and how
+  // big they get; common: how often a stand of them is met. A birch (light, quick, short-lived) comes first on burnt ground and is
+  // pushed out by beech and oak in old woods.
+  const TREES = {
+    snowspruce: { temp: 0.0, tt: 0.11, wet: 0.5, wt: 0.9, light: 0.2, grow: 0.35, life: 0.8, common: 1.4 },
+    spruce: { temp: 0.24, tt: 0.19, wet: 0.5, wt: 0.5, light: 0.15, grow: 0.5, life: 0.9, common: 1.2 },
+    pine: { temp: 0.42, tt: 0.22, wet: 0.12, wt: 0.3, light: 0.35, grow: 0.7, life: 0.8, common: 1.35 },
+    birch: { temp: 0.36, tt: 0.24, wet: 0.5, wt: 0.5, light: 0.8, grow: 1, life: 0.35, common: 0.95 },
+    beech: { temp: 0.56, tt: 0.17, wet: 0.5, wt: 0.25, light: 0, grow: 0.3, life: 1, common: 1.2 },
+    oak: { temp: 0.66, tt: 0.2, wet: 0.38, wt: 0.32, light: 0.5, grow: 0.25, life: 1, common: 1.1 },
+    maple: { temp: 0.5, tt: 0.12, wet: 0.62, wt: 0.2, light: 0.4, grow: 0.5, life: 0.6, common: 0.62 },
+    gold: { temp: 0.38, tt: 0.13, wet: 0.6, wt: 0.25, light: 0.9, grow: 0.9, life: 0.35, common: 0.5 },
+    willow: { temp: 0.6, tt: 0.26, wet: 1, wt: 0.16, light: 0.8, grow: 0.8, life: 0.6, common: 1.2 },
+    dry: { temp: 0.93, tt: 0.13, wet: 0.2, wt: 0.4, light: 0.8, grow: 0.4, life: 0.6, common: 1.3 },
+  }, NAMES = Object.keys(TREES), score = new Float32Array(NAMES.length);
+  const bell = (v, best, width) => { const q = (v - best) / width; return Math.exp(-q * q); };
+  // The kind of tree for a spot (tiles) and its age 0-3. shade 0 (open) - 1 (deep in the wood), fresh: how much of the wood is new
+  // growth after a fire (0-1), k and a: this tree's own luck
+  function treeFor(x, y, shade, fresh, k, a, high = 0) {
+    const N = world.size, sn = smooth(clim.snow, x, y), ho = smooth(clim.hot, x, y), wa = smooth(clim.water, x, y), n1 = gridNoise(gen.stand, x + 5, y + 5) - 0.5;
+    const temp = clamp(0.62 - Math.max(0, 1 - sn / 13) * 0.62 + Math.max(0, 1 - ho / 9) * 0.42 + n1 * 0.16 - high * 0.4), wet = clamp(0.36 + Math.max(0, 1 - wa / 4.5) * 0.7 - Math.max(0, 1 - ho / 9) * 0.3 + (gridNoise(gen.stand, x + N * 0.5, y + 9) - 0.5) * 0.8), sun = Math.max(1 - shade, fresh);
+    let sum = 0;
+    for (let q = 0; q < NAMES.length; q++) {
+      const t = TREES[NAMES[q]], ox = (q * 37.3) % N, oy = (q * 71.9) % N, stand = gridNoise(gen.stand, x + ox, y + oy) * 0.45 + gridNoise(gen.grove, x + oy, y + ox) * 0.55;
+      let v = t.common * bell(temp, t.temp, t.tt) * bell(wet, t.wet, t.wt) * Math.exp((stand - 0.5) * 5.5); // each kind has its own stands
+      v *= 1 - t.light * (1 - sun) * 0.85; if (fresh > 0) v *= 1 - fresh + fresh * t.grow * t.grow * 2.2; // the quick ones take burnt ground first
+      sum += score[q] = v * v * Math.sqrt(v); // the best suited kind rules the stand, the others are guests
+    }
+    let r = k * sum, q = 0; while (q < NAMES.length - 1 && (r -= score[q]) > 0) q++;
+    const t = TREES[NAMES[q]], old = (shade * 0.55 + 0.45) * (0.45 + t.life * 0.55), up = 1 - high * 0.55; let age = (old * 3.1 + (a - 0.5) * 1.5) * up; if (fresh > 0) age = Math.min(age, (1 - fresh) * (1.2 + t.grow * 3) + a * 0.6);
+    return NAMES[q] + clamp(Math.round(age), 0, 3);
+  }
   // What grows on spot (gx, gy) of tile i? null = it lies in water; kind null = nothing but grass
   function plant(i, tx, ty, t, gx, gy, step, cold, hot) {
-    const N = world.size, q = gy * A + gx, r = h2(i, q, 71), x = tx * A + gx + h2(i, q, 72) * step, y = ty * A + gy + h2(i, q, 73) * step, k = h2(i, q, 74), s = i * 131 + q;
+    const N = world.size, q = gy * A + gx, r = h2(i, q, 71), x = tx * A + gx + h2(i, q, 72) * step, y = ty * A + gy + h2(i, q, 73) * step, k = h2(i, q, 74), a = h2(i, q, 76), s = i * 131 + q;
     if (wetness(x, y) > 0.35 || river(x, y, 5)) return null;
-    let kind = null;
+    const X = x / A, Y = y / A; let kind = null;
     if (t === T.FOREST || t === T.PLAIN) {
-      const cover = treeCover(clamp(tx + (gx > 32 ? 1 : gx < 16 ? -1 : 0), 0, N - 1), clamp(ty + (gy > 32 ? 1 : gy < 16 ? -1 : 0), 0, N - 1)) * 0.4 + treeCover(tx, ty) * 0.6;
-      const mixn = clamp(gridNoise(gen.a, x / A, y / A) * 1.5 - 0.25 + (h2(i, q, 75) - 0.5) * 0.3), burnt = t === T.FOREST ? burntShare(i) : 0;
-      if (r < cover * 0.92) kind = cold ? (k < 0.75 ? 'snowspruce' : 'spruce') : hot ? (k < 0.5 ? 'dry' : k < 0.8 ? 'oak' : 'palm') : mixn < 0.36 ? (k < 0.5 ? 'pine' : k < 0.82 ? 'spruce' : k < 0.94 ? 'birch' : 'dead') : mixn < 0.62 ? (k < 0.42 ? 'oak' : k < 0.66 ? 'beech' : k < 0.78 ? 'birch' : k < 0.9 ? 'pine' : k < 0.95 ? 'gold' : 'dead') : (k < 0.34 ? 'beech' : k < 0.56 ? 'maple' : k < 0.72 ? 'gold' : k < 0.88 ? 'oak' : k < 0.95 ? 'cherry' : 'birch');
-      else if (burnt > 0.15 && r < 0.6) kind = k < 0.5 ? 'char' : k < 0.75 ? 'burnt' : null;
-      else if (t === T.FOREST) { if (k < 0.3) kind = 'fern'; else if (k < 0.45) kind = 'bush'; else if (k < 0.52) kind = 'shroom'; else if (k < 0.57) kind = 'log'; else if (k < 0.62) kind = 'rock'; else if (k < 0.65) kind = 'stump'; }
-      else if (r < 0.05) kind = k < 0.2 ? 'oak' : k < 0.36 ? 'birch' : k < 0.44 ? 'cherry' : k < 0.5 ? 'apple' : k < 0.8 ? 'bush' : 'rock';
-    } else if (t === T.DESERT) kind = r < 0.05 ? 'cactus' : r < 0.1 ? 'sandrock' : r < 0.115 ? 'dead' : null;
-    else if (t === T.BEACH) kind = r < 0.05 ? (cold ? 'spruce' : gridNoise(gen.d, tx, ty) > 0.5 ? 'palm' : k < 0.5 ? 'pine' : 'bush') : r < 0.09 ? 'rock' : null;
-    else if (t >= T.MOUNTAIN) { // woods at the foot, thinning out in clumps up to the tree line, bare rock above
-      const hg = (landHeight(x / A, y / A) - mtnLo) / (mtnHi - mtnLo), up = clamp((hg + (gridNoise(gen.a, x / A, y / A) - 0.5) * 0.35) / 0.62), wood = (t === T.SNOW ? 0.3 : 0.62) * (1 - up) ** 1.6, stone = 0.03 + up * 0.05;
-      if (r < wood) kind = t === T.SNOW ? 'snowspruce' : k < 0.06 + up * 0.25 ? 'dead' : k < 0.75 || up > 0.35 ? 'spruce' : 'pine';
+      const cover = treeCover(clamp(tx + (gx > 32 ? 1 : gx < 16 ? -1 : 0), 0, N - 1), clamp(ty + (gy > 32 ? 1 : gy < 16 ? -1 : 0), 0, N - 1)) * 0.4 + treeCover(tx, ty) * 0.6, burnt = t === T.FOREST ? burntShare(i) : 0;
+      const shade = t === T.FOREST ? clamp(smooth(clim.deep, X, Y) / 4) : 0, gap = gridNoise(gen.grove, X + 90, Y + 40), glade = gap < 0.2 && burnt < 0.02 ? 0.25 : 1; // clearings where an old giant fell
+      if (r < cover * glade * (0.94 - shade * 0.14)) {
+        kind = treeFor(X, Y, glade < 1 ? 0.2 : shade, burnt, k, a); const age = kind.charCodeAt(kind.length - 1) - 48, tr = TREES[kind.slice(0, -1)];
+        if (age > 1 && a > 0.985 - (1 - tr.life) * 0.03) kind = 'dead'; // the short-lived die sooner
+      } else if (burnt > 0.15 && r < 0.6) kind = k < 0.5 ? 'char' : k < 0.75 ? 'burnt' : null;
+      else if (t === T.FOREST) { // the floor: ferns and mushrooms in the shade, bushes and saplings where light falls in
+        const open = glade < 1 || shade < 0.35;
+        if (open) kind = k < 0.2 ? 'bush' : k < 0.36 ? 'fern' : k < 0.5 ? treeFor(X, Y, 0, Math.max(0.6, burnt), a, 0.2) : k < 0.55 ? 'stump' : k < 0.59 ? 'log' : null;
+        else kind = k < 0.36 ? 'fern' : k < 0.44 ? 'shroom' : k < 0.52 ? 'log' : k < 0.56 ? 'rock' : null;
+      } else { // meadow: a few old trees standing alone, bushes and young trees creeping out of the woods, willows by the water
+        const near = 1 - clamp(smooth(clim.wood, X, Y) / 2.6), bank = 1 - clamp(smooth(clim.water, X, Y) / 1.6), clump = gridNoise(gen.grove, X + 20, Y + 70), p = 0.012 + near * near * 0.12 + bank * 0.05 + Math.max(0, clump - 0.72) * 0.5;
+        if (r < p) kind = k < 0.62 - near * 0.2 ? (k < 0.03 ? 'cherry2' : k < 0.05 ? 'apple2' : treeFor(X, Y, near > 0.3 ? 0.1 : 0.75, near * 0.5, k * 1.6 % 1, a)) : 'bush'; else if (r > 0.992) kind = 'rock';
+      }
+    } else if (t === T.DESERT) { const oasis = 1 - clamp(smooth(clim.water, X, Y) / 1.8); kind = r < oasis * 0.22 ? 'palm' : r < 0.04 + (gridNoise(gen.grove, X, Y) > 0.6 ? 0.07 : 0) ? 'cactus' : r > 0.95 ? 'sandrock' : r > 0.94 ? 'dead' : null; }
+    else if (t === T.BEACH) { const temp = smooth(clim.snow, X, Y) < 6 ? 0 : smooth(clim.hot, X, Y) < 9 ? 2 : 1; kind = r < 0.05 ? (temp === 0 ? 'spruce1' : temp === 2 || gridNoise(gen.stand, X + 60, Y) > 0.6 ? 'palm' : k < 0.45 ? 'pine1' : 'bush') : r < 0.08 ? 'rock' : null; }
+    else if (t >= T.MOUNTAIN) { // woods at the foot, thinning out in clumps and growing smaller up to the tree line, bare rock above
+      const hg = (landHeight(X, Y) - mtnLo) / (mtnHi - mtnLo), up = clamp((hg + (gridNoise(gen.a, X, Y) - 0.5) * 0.35) / 0.62), wood = (t === T.SNOW ? 0.3 : 0.62) * (1 - up) ** 1.6 * (0.35 + gridNoise(gen.grove, X + 33, Y + 11) * 1.3), stone = 0.03 + up * 0.05;
+      if (r < wood) { if (k < 0.03 + up * 0.2) kind = 'dead'; else { kind = t === T.SNOW ? 'snowspruce' + clamp(Math.round((2.6 - up * 2.4) * (0.6 + a * 0.6)), 0, 3) : treeFor(X, Y, 0.6, 0, k, a, up * 0.8 + 0.2); if (up > 0.12 ? !/^(snow|spruce|pine)/.test(kind) : /^(willow|dry)/.test(kind)) kind = (gridNoise(gen.grove, X, Y + 60) > 0.6 ? 'pine' : 'spruce') + kind.slice(-1); if (kind.startsWith('snow') && smooth(clim.snow, X, Y) > 1.2 + a * 2) kind = kind.slice(4); } }
       else if (r > 1 - stone) kind = t === T.SNOW ? 'snowrock' : 'rock';
     }
     return { kind, s, x, y };
