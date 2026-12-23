@@ -311,7 +311,8 @@ function paintFine(cols, x0, y0, x1, y1) {
 }
 // A copy with 2 x 2 pixels a tile for the far views: the mean colours of tiles x0..x1, y0..y1
 function lowFine(x0, y0, x1, y1) {
-  const N = world.size, W = N * FINE_K, L = N * 2, px = fineGround.px, lo = fineGround.lo, rock = fineGround.rock;
+  const N = world.size, W = N * FINE_K, L = N * 2, px = fineGround.px, lo = fineGround.lo, rock = fineGround.rock, dirty = terrainCache.dirty;
+  if (dirty) for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) dirty[y * N + x] = 1; // the far picture takes it over next year
   for (let y = y0 * 2; y < (y1 + 1) * 2; y++) for (let x = x0 * 2; x < (x1 + 1) * 2; x++) { let r = 0, g = 0, b = 0; for (let j = 0; j < 4; j++) for (let i = 0; i < 4; i++) { const v = rock[((y * 4 + j) >> 1) * N * FAR_K + ((x * 4 + i) >> 1)] || px[(y * 4 + j) * W + x * 4 + i]; r += v & 255; g += (v >>> 8) & 255; b += (v >>> 16) & 255; } lo[y * L + x] = packRgb(r >> 4, g >> 4, b >> 4); }
 }
 // The fields: tiles that became farmland or stopped being it are painted again, a few milliseconds per call
@@ -323,12 +324,12 @@ function fineFarms(ms) {
     fg.farm.fill(0); for (const i of farms.keys()) for (let b = -1; b <= 1; b++) for (let a = -1; a <= 1; a++) fg.farm[i + b * N + a] = 1;
   }
   if (!fg.todo.size) return true;
-  Farm.fresh(); const X0 = cam.x - canvas.width / 2 / cam.scale, X1 = cam.x + canvas.width / 2 / cam.scale, Y0 = cam.y - canvas.height / 2 / cam.scale, Y1 = cam.y + canvas.height / 2 / cam.scale; let x0 = N, y0 = N, x1 = -1, y1 = -1;
+  Farm.fresh(); const X0 = cam.x - canvas.width / 2 / cam.scale, X1 = cam.x + canvas.width / 2 / cam.scale, Y0 = cam.y - canvas.height / 2 / cam.scale, Y1 = cam.y + canvas.height / 2 / cam.scale, done = [];
   for (const seen of [true, false]) for (const i of fg.todo) { // what is on screen first
     const x = i % N, y = (i / N) | 0; if (seen && (x < X0 - 1 || x > X1 || y < Y0 - 1 || y > Y1)) continue; if (performance.now() - t0 > ms) break;
-    fg.todo.delete(i); paintFine(fg.cols, x, y, x, y); lowFine(x, y, x, y); x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y);
+    fg.todo.delete(i); paintFine(fg.cols, x, y, x, y); lowFine(x, y, x, y); done.push(i);
   }
-  if (x1 >= 0) fg.ctx.putImageData(fg.img, 0, 0, x0 * FINE_K, y0 * FINE_K, (x1 - x0 + 1) * FINE_K, (y1 - y0 + 1) * FINE_K);
+  showFine(done);
   return !fg.todo.size;
 }
 // Keep the fine ground up to date: built once per map, then only tiles whose colour changed (and their neighbours) repainted
@@ -337,19 +338,17 @@ function ensureFineGround() {
   if (fg.world !== world) { buildFineStatic(); buildFarRock(); fg.farm = new Uint8Array(N * N); fg.lo = new Int32Array(N * N * 4); fg.farms = null; fg.todo = new Set(); }
   Farm.fresh();
   if (fg.cols === cols) return;
-  if (!fg.cols || fg.cols.length !== cols.length) { paintFine(cols, 0, 0, N - 1, N - 1); lowFine(0, 0, N - 1, N - 1); fg.ctx.putImageData(fg.img, 0, 0); fg.cols = cols; return; }
-  let x0 = N, y0 = N, x1 = -1, y1 = -1;
-  for (let i = 0; i < cols.length; i++) {
-    if (cols[i] === fg.cols[i]) continue;
-    const x = i % N, y = (i / N) | 0;
-    paintFine(cols, Math.max(0, x - 1), Math.max(0, y - 1), Math.min(N - 1, x + 1), Math.min(N - 1, y + 1));
-    x0 = Math.min(x0, x - 1); y0 = Math.min(y0, y - 1); x1 = Math.max(x1, x + 1); y1 = Math.max(y1, y + 1);
-  }
-  fg.cols = cols;
-  if (x1 < 0) return;
-  x0 = Math.max(0, x0); y0 = Math.max(0, y0); x1 = Math.min(N - 1, x1); y1 = Math.min(N - 1, y1);
-  lowFine(x0, y0, x1, y1);
-  fg.ctx.putImageData(fg.img, 0, 0, x0 * FINE_K, y0 * FINE_K, (x1 - x0 + 1) * FINE_K, (y1 - y0 + 1) * FINE_K);
+  if (!fg.cols || fg.cols.length !== cols.length) { paintFine(cols, 0, 0, N - 1, N - 1); lowFine(0, 0, N - 1, N - 1); fg.ctx.putImageData(fg.img, 0, 0); fg.cols = cols; fg.ver = (fg.ver || 0) + 1; return; }
+  const todo = new Set(); // changed tiles and their neighbours, each painted once
+  for (let i = 0; i < cols.length; i++) if (cols[i] !== fg.cols[i]) { const x = i % N, y = (i / N) | 0; for (let b = -1; b <= 1; b++) for (let a = -1; a <= 1; a++) { const X = x + a, Y = y + b; if (X >= 0 && Y >= 0 && X < N && Y < N) todo.add(Y * N + X); } }
+  fg.cols = cols; for (const i of todo) { const x = i % N, y = (i / N) | 0; paintFine(cols, x, y, x, y); lowFine(x, y, x, y); }
+  showFine(todo);
+}
+// Put repainted tiles into the ground picture, gathered in blocks of 16 x 16 tiles so far apart changes do not upload the whole map
+function showFine(tiles) {
+  const N = world.size, fg = fineGround, K = FINE_K, B = new Map(); if (!tiles.size && !tiles.length) return; fg.ver = (fg.ver || 0) + 1;
+  for (const i of tiles) { const x = i % N, y = (i / N) | 0, k = (y >> 4) * 256 + (x >> 4), b = B.get(k); if (!b) B.set(k, [x, y, x, y]); else { if (x < b[0]) b[0] = x; if (y < b[1]) b[1] = y; if (x > b[2]) b[2] = x; if (y > b[3]) b[3] = y; } }
+  for (const [x0, y0, x1, y1] of B.values()) fg.ctx.putImageData(fg.img, 0, 0, x0 * K, y0 * K, (x1 - x0 + 1) * K, (y1 - y0 + 1) * K);
 }
 
 function treeCover(x, y) { // 0..1: how many trees a tile carries (dense forest = 1), less where it burnt
@@ -373,32 +372,34 @@ function forestChunkSig(cx, cy, built) {
 }
 // Trees, orchards and farmsteads of the near views: the very plants of the town view (TownGround.plant, Farm.objects), shrunk
 // (TownMini.tree) and stamped into pictures of TREE_CHUNK x TREE_CHUNK tiles, painted a few milliseconds per frame.
-function drawForest(x0, x1, y0, y1, s, lod, built) {
+let forestVer = 0;
+function drawForest(x0, x1, y0, y1, s, lod, built, prepare) { // prepare: only bring the pictures up to date
   const tc = treeChunks, size = world.size, CH = TREE_CHUNK, R = lod === 4 ? 32 : 16, dim = (CH + 2) * R, W = canvas.width, H = canvas.height, t0 = performance.now();
   TownGround.ready(); Farm.fresh(); if (tc.world !== world) { tc.map.clear(); tc.world = world; }
   if (!tc.scratch || tc.scratch.width !== dim) { tc.scratch = document.createElement('canvas'); tc.scratch.width = tc.scratch.height = dim; tc.sctx = tc.scratch.getContext('2d', { willReadFrequently: true }); }
   const last = Math.ceil(size / CH) - 1; let late = false, seen = 0;
-  ctx.imageSmoothingEnabled = s !== R; ctx.imageSmoothingQuality = 'medium';
+  if (!prepare) ctx.imageSmoothingEnabled = s !== R; ctx.imageSmoothingQuality = 'medium';
   for (let cy = Math.max(0, Math.floor(y0 / CH)); cy <= Math.min(last, Math.floor((y1 + 1) / CH)); cy++)
     for (let cx = Math.max(0, Math.floor((x0 - 1) / CH)); cx <= Math.min(last, Math.floor((x1 + 1) / CH)); cx++) {
       const key = lod * 1000000 + cy * 1000 + cx, busy = performance.now() - t0 > 12; let ch = tc.map.get(key); seen++;
-      if ((!ch || ch.year !== state.year) && busy) late = true;
+      if (!prepare || (ch && t0 < ch.next)) { /* drawn as they are; a picture is looked at again after a while, so a burning wood is not repainted every year */ } else if ((!ch || ch.year !== state.year) && busy) late = true;
       else if (!ch || ch.year !== state.year) {
         const sig = forestChunkSig(cx, cy, built);
         if (!ch || ch.sig !== sig) {
           tc.sctx.clearRect(0, 0, dim, dim); const n = treesInto(tc.sctx, cx, cy, R, built);
           if (!ch) { const cv = document.createElement('canvas'); cv.width = cv.height = dim; ch = { cv, c: cv.getContext('2d') }; }
           ch.c.clearRect(0, 0, dim, dim); if (n) ch.c.drawImage(tc.scratch, 0, 0); // copied once into a normal canvas, so stamping it is cheap
-          ch.sig = sig; ch.n = n;
+          ch.sig = sig; ch.n = n; forestVer++; tc.map.set(key, ch);
         }
-        ch.year = state.year;
+        ch.year = state.year; ch.next = t0 + 4000 + (cx * 7 + cy * 13) % 10 * 300;
       }
-      if (!ch) continue;
+      if (!ch || prepare) continue;
       tc.map.delete(key); tc.map.set(key, ch); // most recently used last
       if (ch.n) ctx.drawImage(ch.cv, (cx * CH - 1 - cam.x) * s + W / 2, (cy * CH - 1 - cam.y) * s + H / 2, dim * s / R, dim * s / R);
     }
-  while (tc.map.size > Math.max(60, seen)) tc.map.delete(tc.map.keys().next().value);
-  ctx.imageSmoothingEnabled = false; if (late) requestDraw();
+  if (prepare) { if (late) requestDraw(); return; }
+  while (tc.map.size > Math.max(60, seen)) tc.map.delete(tc.map.keys().next().value); // (the ones just drawn are the last)
+  ctx.imageSmoothingEnabled = false;
 }
 // Paint what grows in chunk (cx, cy) into c2 at R pixels per tile (one tile of margin); returns how many. In the 16-pixel
 // pictures only some of the trees stand, a little bigger, so woods stay readable.
@@ -734,45 +735,53 @@ function layer(tc, name, W) {
   }
   return tc[name];
 }
+// Built once in full, then each year only the tiles that look different (owner, border, war, burnt wood, a repainted field) are done
+// again. `cols` keeps the plain ground colour per tile; it is a new array only when a colour changed (ensureFineGround relies on it).
 function buildTerrainCache() {
-  const N = world.size, K = TERRAIN_K, W = N * K, tc = terrainCache;
-  const all = layer(tc, 'all', W), tint = layer(tc, 'tint', W), cols = new Uint32Array(N * N); // cols: plain ground colour per tile (fineGround)
-  const px = all.px, tp = tint.px, owner = state.owner, nat = state.nations, wars = state.wars;
-  const WAR = packRgb(255, 42, 42), VASSAL = packRgb(224, 180, 60), PLAIN = packRgb(17, 17, 17), borders = [], mix = Math.min(1, 0.45 * SETTINGS.tint), lo = fineGround.world === world ? fineGround.lo : null;
-  tp.fill(0);
-  for (let y = 0; y < N; y++) {
-    for (let x = 0; x < N; x++) {
-      const i = y * N + x, o = owner[i], c0 = rgbOfColor(tileColorAt(x, y)), p = y * K * W + x * K;
-      const g = packRgb(c0[0] | 0, c0[1] | 0, c0[2] | 0);
-      cols[i] = g;
-      const at = [p, p + 1, p + W, p + W + 1]; for (const q of at) px[q] = lo ? lo[q] : g; // the far views show the fine ground, shrunk
-      if (o >= 0) {
-        const t = rgbOfColor(nat[o].color), tc2 = packRgb(t[0] | 0, t[1] | 0, t[2] | 0);
-        tp[p] = tc2; tp[p + 1] = tc2; tp[p + W] = tc2; tp[p + W + 1] = tc2;
-        for (const q of at) { const v = px[q], r = v & 255, k = (v >>> 8) & 255, b = (v >>> 16) & 255; px[q] = packRgb((r + (t[0] - r) * mix) | 0, (k + (t[1] - k) * mix) | 0, (b + (t[2] - b) * mix) | 0); }
-      }
-      if (x + 1 < N) { const r = owner[i + 1]; if (r !== o && (o >= 0 || r >= 0)) { const k = o >= 0 && r >= 0 && wars.has(pairKey(o, r)) ? 1 : vassalPair(o, r) ? 2 : 0, bc = k === 1 ? WAR : k === 2 ? VASSAL : PLAIN; px[p + 1] = bc; px[p + W + 1] = bc; borders.push(i, 0, k); } }
-      if (y + 1 < N) { const d = owner[i + N]; if (d !== o && (o >= 0 || d >= 0)) { const k = o >= 0 && d >= 0 && wars.has(pairKey(o, d)) ? 1 : vassalPair(o, d) ? 2 : 0, bc = k === 1 ? WAR : k === 2 ? VASSAL : PLAIN; px[p + W] = bc; px[p + W + 1] = bc; borders.push(i, 1, k); } }
-    }
+  const N = world.size, K = TERRAIN_K, W = N * K, tc = terrainCache, owner = state.owner, nat = state.nations, wars = state.wars;
+  const all = layer(tc, 'all', W), tint = layer(tc, 'tint', W), px = all.px, tp = tint.px, mix = Math.min(1, 0.45 * SETTINGS.tint), lo = fineGround.world === world ? fineGround.lo : null;
+  const WAR = packRgb(255, 42, 42), VASSAL = packRgb(224, 180, 60), PLAIN = packRgb(17, 17, 17), LINE = [0, PLAIN, WAR, VASSAL], borders = [], nc = nat.map(n => (n ? rgbOfColor(n.color) : [0, 0, 0])), look = nat.map(n => (n ? n.color : '')).join() + '|' + SETTINGS.tint;
+  let full = tc.world !== world || tc.state !== state || tc.look !== look || tc.lo !== lo || !tc.code;
+  if (tc.world !== world || !tc.cols) { // the colours of the untouched land
+    tc.base = new Uint32Array(N * N); tc.lost = new Set(); for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) { const i = y * N + x, t = world.tiles[y][x], c = rgbOfColor(t === T.FOREST ? FOREST_SHADE[world.dens[i] >> 5] : tileColorAt(x, y)); tc.base[i] = packRgb(c[0] | 0, c[1] | 0, c[2] | 0); }
+    tc.cols = tc.base.slice(); full = true;
   }
-  for (const l of [all, tint]) l.ctx.putImageData(l.img, 0, 0);
-  tc.cv = all.cv; tc.borders = borders; tc.cols = cols;
+  if (!tc.code || tc.code.length !== N * N) { tc.code = new Int32Array(N * N); tc.dirty = new Uint8Array(N * N); }
+  const dirty = tc.dirty; let cols = tc.cols; const paint = (i, v) => { if (cols[i] === v) return; if (cols === tc.cols) cols = cols.slice(); cols[i] = v; dirty[i] = 1; }, lost = new Set(state.loss.keys());
+  for (const i of tc.lost) if (!lost.has(i)) paint(i, tc.base[i]);
+  for (const i of lost) { const c = rgbOfColor(tileColorAt(i % N, (i / N) | 0)); paint(i, packRgb(c[0] | 0, c[1] | 0, c[2] | 0)); }
+  const kind = new Uint8Array(129 * 129).fill(1); for (const k of wars) { const [p, q] = pairIds(k); kind[(p + 1) * 129 + q + 1] = kind[(q + 1) * 129 + p + 1] = 2; } // border between two owners: 1 plain, 2 war, 3 vassal
+  for (const [v, l] of state.vassals) for (const [p, q] of [[v, l.lord], [l.lord, v]]) if (kind[(p + 1) * 129 + q + 1] !== 2) kind[(p + 1) * 129 + q + 1] = 3;
+  let x0 = N, y0 = N, x1 = -1, y1 = -1; const code = tc.code;
+  for (let y = 0, i = 0; y < N; y++) for (let x = 0; x < N; x++, i++) {
+    const o = owner[i], r = x + 1 < N ? owner[i + 1] : o, d = y + 1 < N ? owner[i + N] : o; let cd = o + 1;
+    if (r !== o) { const k = kind[(o + 1) * 129 + r + 1]; cd |= k << 8; borders.push(i, 0, k - 1); } if (d !== o) { const k = kind[(o + 1) * 129 + d + 1]; cd |= k << 10; borders.push(i, 1, k - 1); }
+    if (!full && cd === code[i] && !dirty[i]) continue;
+    code[i] = cd; dirty[i] = 0; if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
+    const p = y * K * W + x * K, g = cols[i], t = o >= 0 ? nc[o] : null, tv = t ? packRgb(t[0] | 0, t[1] | 0, t[2] | 0) : 0;
+    for (let e = 0; e < 4; e++) { // the far views show the fine ground, shrunk
+      const q = p + (e & 1) + (e >> 1) * W; let v = lo ? lo[q] : g; tp[q] = tv;
+      if (t) { const R = v & 255, G = (v >>> 8) & 255, B = (v >>> 16) & 255; v = packRgb((R + (t[0] - R) * mix) | 0, (G + (t[1] - G) * mix) | 0, (B + (t[2] - B) * mix) | 0); } px[q] = v;
+    }
+    if (r !== o) px[p + 1] = px[p + W + 1] = LINE[(cd >> 8) & 3]; if (d !== o) px[p + W] = px[p + W + 1] = LINE[(cd >> 10) & 3];
+  }
+  if (x1 >= 0) for (const l of [all, tint]) l.ctx.putImageData(l.img, 0, 0, x0 * K, y0 * K, (x1 - x0 + 1) * K, (y1 - y0 + 1) * K);
+  tc.cv = all.cv; tc.borders = borders; tc.cols = cols; tc.lost = lost; tc.look = look; tc.lo = lo; tc.world = world;
   tc.state = state; tc.year = state.year; tc.tintSet = SETTINGS.tint;
 }
 function ensureTerrainCache() { if (terrainCache.state !== state || terrainCache.year !== state.year || terrainCache.tintSet !== SETTINGS.tint) buildTerrainCache(); }
 const BORDER_COLORS = ['#111', '#ff2a2a', '#e0b43c'];
 // Near and close-up views: the fine ground picture (rivers included) and the nation tint from the cache, so the tile loop
 // only paints details. Only the part of the ground picture on screen is drawn.
-function drawGroundCache(tintAlpha) {
-  const tc = terrainCache, s = cam.scale, N = world.size, x = (0 - cam.x) * s + canvas.width / 2, y = (0 - cam.y) * s + canvas.height / 2, K = FINE_K;
-  ensureFineGround(); if (!fineFarms(12)) requestDraw();
-  ctx.imageSmoothingEnabled = s < K; ctx.imageSmoothingQuality = 'medium';
+function drawGroundCache(only) { // only < 0: just bring the picture up to date
+  const s = cam.scale, N = world.size, x = (0 - cam.x) * s + canvas.width / 2, y = (0 - cam.y) * s + canvas.height / 2, K = FINE_K;
+  ensureFineGround(); if (!fineFarms(12)) requestDraw(); if (only < 0) return;
+  ctx.imageSmoothingEnabled = s < K; ctx.imageSmoothingQuality = s < 4 ? 'medium' : 'low'; // (medium makes a set of smaller copies of the whole picture first)
   const sx0 = Math.max(0, Math.floor((cam.x - canvas.width / 2 / s) * K) - 1), sy0 = Math.max(0, Math.floor((cam.y - canvas.height / 2 / s) * K) - 1);
   const sx1 = Math.min(N * K, Math.ceil((cam.x + canvas.width / 2 / s) * K) + 1), sy1 = Math.min(N * K, Math.ceil((cam.y + canvas.height / 2 / s) * K) + 1);
   if (sx1 > sx0 && sy1 > sy0) ctx.drawImage(fineGround.cv, sx0, sy0, sx1 - sx0, sy1 - sy0, x + sx0 * s / K, y + sy0 * s / K, (sx1 - sx0) * s / K, (sy1 - sy0) * s / K);
   const far = farRockAlpha(s); if (far > 0) { ctx.imageSmoothingEnabled = true; ctx.globalAlpha = far; ctx.drawImage(fineGround.rockCv, x, y, N * s, N * s); ctx.globalAlpha = 1; }
   ctx.imageSmoothingEnabled = false;
-  return () => { ctx.globalAlpha = tintAlpha; ctx.drawImage(tc.tint.cv, x, y, N * s, N * s); ctx.globalAlpha = 1; };
 }
 function drawBorderPieces(bs, bt) {
   const tc = terrainCache, W = canvas.width, H = canvas.height, s = cam.scale, N = world.size, b = tc.borders;
@@ -783,6 +792,24 @@ function drawBorderPieces(bs, bt) {
     ctx.fillStyle = BORDER_COLORS[b[k + 2]];
     if (b[k + 1] === 0) ctx.fillRect(px + bs - bt, py, bt, bs); else ctx.fillRect(px, py + bs - bt, bs, bt);
   }
+}
+// Layers that stand still (ground, woods, towns): as long as the camera and the content are the same they are painted once into a
+// picture of the size of the screen, which is then only copied. While the camera moves they are drawn straight to the screen.
+const stillLayers = new Map(); let stillCam = '', stillFor = 0;
+function stillFrame() { // once per frame, before the layers
+  const k = [cam.x, cam.y, cam.scale, canvas.width, canvas.height].join(); stillFor = k === stillCam ? stillFor + 1 : 0; stillCam = k;
+}
+let stillTimer = 0;
+function drawStill(name, key, paint, wait = 0) { // wait: ms a picture is kept at least when only its content changed
+  if (stillFor < 1) { paint(); return; }
+  let l = stillLayers.get(name); if (!l) { const cv = document.createElement('canvas'); stillLayers.set(name, l = { cv, c: cv.getContext('2d'), key: '' }); }
+  key = stillCam + '|' + key; const main = ctx, now = performance.now(), keep = l.key !== key && l.cam === stillCam && l.key && now - l.at < wait;
+  if (keep) { if (!stillTimer) stillTimer = setTimeout(() => { stillTimer = 0; requestDraw(); }, wait); }
+  else if (l.key !== key) {
+    if (l.cv.width !== canvas.width || l.cv.height !== canvas.height) { l.cv.width = canvas.width; l.cv.height = canvas.height; } else l.c.clearRect(0, 0, canvas.width, canvas.height);
+    l.key = ''; l.c.setTransform(1, 0, 0, 1, 0, 0); l.c.globalAlpha = 1; ctx = l.c; try { paint(); } finally { ctx = main; } l.key = key; l.cam = stillCam; l.at = now;
+  }
+  const sm = ctx.imageSmoothingEnabled; ctx.imageSmoothingEnabled = false; ctx.drawImage(l.cv, 0, 0); ctx.imageSmoothingEnabled = sm;
 }
 function drawTerrainCache() {
   const tc = terrainCache, s = cam.scale, N = world.size;
@@ -982,6 +1009,7 @@ function draw() {
   const W = canvas.width, H = canvas.height, s = cam.scale, size = world.size, now = performance.now();
   ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = 1; // start clean even if an earlier frame failed half-way
   ctx.fillStyle = '#0f1316'; ctx.fillRect(0, 0, W, H);
+  stillFrame();
   const lod = lodOf(s), step = lod === 1 ? 4 : s < 3 ? 2 : 1, bs = step * s, half = step >> 1, bt = bs < 5 ? 1 : 2;
   const x0 = Math.max(0, Math.floor(cam.x - W / 2 / s)), x1 = Math.min(size, Math.ceil(cam.x + W / 2 / s));
   const y0 = Math.max(0, Math.floor(cam.y - H / 2 / s)), y1 = Math.min(size, Math.ceil(cam.y + H / 2 / s));
@@ -1011,18 +1039,19 @@ function draw() {
   if (!fine) drawTerrainCache(); // far view: the whole map is one cached picture, redrawn only when a year passes
   else {
     ensureTerrainCache();
-    const tintLayer = drawGroundCache(Math.min(1, [0, 0, 0.36, 0.3, 0.16][lod] * SETTINGS.tint)); // ground and fields come from the cache; the nation tint goes over them and the trees alike
-    if (lod === 3 && s >= SETTINGS.treeZoom) safeDraw(drawForest, x0, x1, y0, y1, s, lod, builtTiles());
-    tintLayer(); drawBorderPieces(s, bt);
+    drawGroundCache(-1); const trees = lod >= 3 && s >= SETTINGS.treeZoom; if (trees) safeDraw(drawForest, x0, x1, y0, y1, s, lod, builtTiles(), true); // bring the pictures up to date
+    // ground and fields come from the cache; the nation tint goes over them and the trees alike
+    drawStill('ground', fineGround.ver + '|' + (lod === 3 && trees ? forestVer : ''), () => { drawGroundCache(0); if (lod === 3 && trees) safeDraw(drawForest, x0, x1, y0, y1, s, lod); }, 400);
+    const N = world.size; ctx.imageSmoothingEnabled = false; ctx.globalAlpha = Math.min(1, [0, 0, 0.36, 0.3, 0.16][lod] * SETTINGS.tint); ctx.drawImage(terrainCache.tint.cv, W / 2 - cam.x * s, H / 2 - cam.y * s, N * s, N * s); ctx.globalAlpha = 1; drawBorderPieces(s, bt);
   }
   ctx.imageSmoothingEnabled = true;
   if (!fine || lod >= 4) drawRivers(lod, now); drawRoutes(lod, now);
   if (lod === 4) { // close-up: the town view's own people, armies and ships, small, with the shrunk towns and trees
     safeDraw(TownMini.update, 32); safeDraw(TownMini.draw, 'g', 32); PX = s / ART; safeDraw(drawRoadBridges, lod, now); PX = 1;
-    safeDraw(TownLife.under, now); if (s >= SETTINGS.treeZoom) safeDraw(drawForest, x0, x1, y0, y1, s, lod, builtTiles());
-    safeDraw(TownMini.draw, 'o', 32); safeDraw(TownLife.over, now); ctx.globalAlpha = 1; ctx.imageSmoothingEnabled = true;
+    safeDraw(TownLife.under, now);
+    safeDraw(drawStill, 'tall', forestVer + '|' + SETTINGS.treeZoom + '|' + TownMini.version(), () => { if (s >= SETTINGS.treeZoom) safeDraw(drawForest, x0, x1, y0, y1, s, lod); safeDraw(TownMini.draw, 'o', 32); }, 400); safeDraw(TownLife.over, now); ctx.globalAlpha = 1; ctx.imageSmoothingEnabled = true;
   } else {
-    if (lod === 1) safeDraw(drawCities, lod, now); else { safeDraw(TownMini.update, 16); safeDraw(TownMini.draw, 'm', 16); ctx.imageSmoothingEnabled = true; }
+    if (lod === 1) safeDraw(drawCities, lod, now); else { safeDraw(TownMini.update, 16); safeDraw(drawStill, 'towns', TownMini.version(), () => TownMini.draw('m', 16)); ctx.imageSmoothingEnabled = true; }
     if (lod === 3) safeDraw(TownLife.far, now);
     const art = lod === 3; if (art) beginArt(s); // small things go through the pixel-art layer in the near view
     // Every object pass is guarded: a bug in one of them must never leave `ctx` pointing at the pixel-art layer (that froze
@@ -1917,49 +1946,97 @@ function pixWake(x0, wy, sw, now, seed) {
   if (((now / 260 + seed) | 0) % 3) { ctx.fillStyle = 'rgba(214,236,242,' + SOFT + ')'; ctx.fillRect(x0 + 3 * q, wy + q, (sw - 6) * q, q); } // foam under the hull, flickering
 }
 
-// Each ship on the map is shown as a small fleet: the ship itself plus 0-3 escorts of mixed types. The escorts are
-// decoration (the simulation still has one ship). They are not fixed to the leader: each drifts around its slot on
-// its own slow wobble and follows with its own lag, so the group keeps changing shape.
-const FLEET_SLOTS = [[-2.1, 0.9], [2.3, 1.0], [-0.7, -1.8], [1.9, -1.6]]; // each fleet uses a wide patch of sea
+// Each ship on the map is shown as a small fleet: the ship itself plus 0-3 escorts of mixed types (decoration, the simulation has one ship).
+// How they move is render-only and meant to look heavy. A ship keeps the trail of tiles the simulation took it over and runs along a
+// smooth curve through them like a mass on a soft spring: it gathers way, carries it and loses it slowly, and its bow swings round at
+// a limited rate. Under way the escorts sail in line astern on the same curve; at rest they drift to their own places round the leader.
+// In a battle both sides form a line and trade broadsides. Everything is kept in `shipMoves` (a WeakMap), so saves stay clean.
+const FLEET_SLOTS = [[-2.1, 0.9], [2.3, 1.0], [-0.7, -1.8], [1.9, -1.6]]; // places at rest, tiles from the leader
+const BATTLE_SLOTS = [[0.15, 2.1], [0.2, -2.1], [1.7, 1.1], [1.7, -1.1]];  // places in the line of battle: away from the enemy, along the line
+const SHIP_WAY = 3.2, SHIP_TURN = 1.9, shipMoves = new WeakMap();         // stiffness of the spring (1/s), quickest turn (rad/s)
+const shipSpeed = (o) => (shipMoves.get(o) || { v: 0 }).v;                 // tiles per second a ship or an escort is making on screen
+const shipOnView = (sh, m) => Math.abs(sh.x - cam.x) * cam.scale < canvas.width / 2 + m * cam.scale && Math.abs(sh.y - cam.y) * cam.scale < canvas.height / 2 + m * cam.scale;
+const angleOff = (a, b) => { const d = (a - b) % (2 * Math.PI); return d > Math.PI ? d - 2 * Math.PI : d < -Math.PI ? d + 2 * Math.PI : d; };
 
+function newShipMove(o, x, y, a) { const m = { tr: [x, y, 0], u: 0, v: 0, a, w: 0, x, y, ox: 0, oy: 0, fx: 0, fy: 0, cx: 0, cy: 0, st: 0, bt: 0, seen: -1e9 }; shipMoves.set(o, m); return m; }
+function trailAt(tr, u, out) { // the point u tiles along the trail
+  let i = tr.length - 6; if (i < 0 || u >= tr[tr.length - 1]) { out[0] = tr[tr.length - 3]; out[1] = tr[tr.length - 2]; return; }
+  while (i > 0 && tr[i + 2] > u) i -= 3;
+  const f = Math.max(0, Math.min(1, (u - tr[i + 2]) / (tr[i + 5] - tr[i + 2]))); out[0] = tr[i] + (tr[i + 3] - tr[i]) * f; out[1] = tr[i + 1] + (tr[i + 4] - tr[i + 1]) * f;
+}
+const trailP = [0, 0];
+function trailSmooth(tr, u, out) { // the same, on a curve that rounds off the zigzag of the tiles
+  let x = 0, y = 0; for (let k = -3; k <= 3; k++) { const w = 4 - Math.abs(k); trailAt(tr, u + k * 0.55, trailP); x += trailP[0] * w; y += trailP[1] * w; }
+  out[0] = x / 16; out[1] = y / 16;
+}
+function steer(m, to, dt, max) { // the bow swings toward an angle: it starts and stops turning gently
+  m.w += (Math.max(-max, Math.min(max, angleOff(to, m.a) * 2.6)) - m.w) * (1 - Math.exp(-dt * 5)); m.a += m.w * dt;
+}
+
+const shipQ = [0, 0], shipR = [0, 0];
 function updateShipVisual(sh, now) {
-  const dt = Math.min(250, now - (sh.vt || now)); sh.vt = now;
-  const trade = sh.kind === 'trade', id = sh.id || 0;
-  if (sh.vx === undefined) {
+  const dt = Math.min(0.25, Math.max(0, (now - (sh.vt || now)) / 1000)); sh.vt = now;
+  const trade = sh.kind === 'trade', id = sh.id || 0, bt = sh.battle;
+  if (!sh.mates) {
     sh.vx = sh.x; sh.vy = sh.y; sh.mates = [];
     const types = trade ? TRADE_TYPES : WAR_TYPES, n = sh.river ? 1 : (trade ? 1 : 2) + (id % 3);
-    for (let k = 1; k < n && k <= FLEET_SLOTS.length; k++) {
-      const h = hash(id * 7 + k), slot = FLEET_SLOTS[k - 1];
-      sh.mates.push({ slot, type: types[h % 3], px: sh.x + slot[0], py: sh.y + slot[1], ph1: (h & 255) / 40, ph2: ((h >> 8) & 255) / 40,
-        f1: 1700 + (h >>> 4) % 900, f2: 2100 + (h >>> 12) % 1100, amp: 0.18 + ((h >> 20) & 7) * 0.03, lag: 250 + (h >>> 6) % 500 });
+    for (let k = 1; k < n && k <= FLEET_SLOTS.length; k++) { const slot = FLEET_SLOTS[k - 1]; sh.mates.push({ slot, type: types[hash(id * 7 + k) % 3], px: sh.x + slot[0], py: sh.y + slot[1] }); }
+  }
+  const m = shipMoves.get(sh) || newShipMove(sh, sh.x, sh.y, sh.hx === undefined ? (id % 2 ? Math.PI : 0) : Math.atan2(sh.hy, sh.hx)), tr = m.tr;
+  // the trail: every tile the ship has been on (several years between two pictures: also the tiles of its route in between)
+  let lx = tr[tr.length - 3], ly = tr[tr.length - 2];
+  const go = (x, y) => { const d = Math.hypot(x - lx, y - ly); if (d) { tr.push(x, y, tr[tr.length - 1] + d); lx = x; ly = y; } };
+  if (sh.x !== lx || sh.y !== ly) {
+    if (Math.hypot(sh.x - lx, sh.y - ly) > 1.5 && sh.path) { let i = -1, j = -1; for (let q = Math.max(0, sh.i - 12); q <= Math.min(sh.path.length - 1, sh.i + 1); q++) { const c = sh.path[q]; if (c.x === lx && c.y === ly) i = q; if (c.x === sh.x && c.y === sh.y) j = q; } if (i >= 0) for (let q = i + 1; q < j; q++) go(sh.path[q].x, sh.path[q].y); }
+    go(sh.x, sh.y);
+    if (tr.length > 120) tr.splice(0, 45);
+  }
+  // way along it
+  const L = tr[tr.length - 1];
+  for (let left = dt; left > 0; left -= 0.05) { const h = Math.min(0.05, left); m.v += (SHIP_WAY * SHIP_WAY * (L - m.u) - 2 * SHIP_WAY * m.v) * h; m.u += m.v * h; }
+  if (m.u > L) { m.u = L; m.v = 0; } if (m.u < L - 14) m.u = L - 14;
+  const near = shipOnView(sh, 16);
+  m.bt += ((bt ? 1 : 0) - m.bt) * (1 - Math.exp(-dt * 1.6));
+  if (!near || cam.scale < 6) { // out of sight or a dot on the far map: only the place
+    trailAt(tr, m.u, shipQ); sh.vx = shipQ[0]; sh.vy = shipQ[1]; if (bt) { sh.vx += (bt.cx + (sh === bt.a ? -0.8 : 0.8) - sh.vx) * m.bt; sh.vy += (bt.cy - sh.vy) * m.bt; }
+    trailAt(tr, m.u - 1.5, shipR); if (Math.hypot(shipQ[0] - shipR[0], shipQ[1] - shipR[1]) > 0.2) { m.a = Math.atan2(shipQ[1] - shipR[1], shipQ[0] - shipR[0]); m.w = 0; }
+    m.x = sh.vx; m.y = sh.vy; sh.hx = Math.cos(m.a); sh.hy = Math.sin(m.a); return;
+  }
+  const fresh = now - m.seen > 1000; m.seen = now;
+  trailSmooth(tr, m.u, shipQ); let x = shipQ[0], y = shipQ[1];
+  const side = bt ? (sh === bt.a ? -1 : 1) : 0;
+  if (bt && !m.along) m.along = Math.sin(m.a) >= 0 ? 1 : -1; else if (!bt) m.along = 0; // sails up or down the line, whichever is nearer to its course
+  if (bt) { m.sx = bt.cx + side * (0.85 + 0.12 * Math.sin(now / 2900 + id)); m.sy = bt.cy + 0.45 * Math.sin(now / 4300 + id) * m.along; }
+  if (m.bt > 0.01 && m.sx !== undefined) { x += (m.sx - x) * m.bt; y += (m.sy - y) * m.bt; }
+  // the hull stays off the shore: the pull away from it comes and goes softly
+  const shore = (r, bx, by, dx, dy, sc) => {
+    let t = 1; if (!hullOnWater(sh, dx, dy, sc)) { let lo = 0, hi = 1; for (let k = 0; k < 6; k++) { const q = (lo + hi) / 2; if (hullOnWater(sh, bx + (dx - bx) * q, by + (dy - by) * q, sc)) lo = q; else hi = q; } t = lo; }
+    const k = fresh ? 1 : 1 - Math.exp(-dt * 5); r.cx += ((bx - dx) * (1 - t) - r.cx) * k; r.cy += ((by - dy) * (1 - t) - r.cy) * k; return [dx + r.cx, dy + r.cy];
+  };
+  [x, y] = shore(m, sh.x, sh.y, x + m.ox, y + m.oy, 1);
+  if (bt) steer(m, m.along * Math.PI / 2 + 0.2 * Math.sin(now / 3100 + id * 2), dt, 1.1);
+  else if (m.v > 0.35) { trailSmooth(tr, m.u + 0.5, shipQ); trailSmooth(tr, m.u - 0.5, shipR); const dx = shipQ[0] - shipR[0], dy = shipQ[1] - shipR[1]; if (Math.hypot(dx, dy) > 0.15) steer(m, Math.atan2(dy, dx), dt, SHIP_TURN); }
+  else steer(m, m.a, dt, 1);
+  if (fresh && m.v > 0.35) { m.a = Math.atan2(shipQ[1] - shipR[1], shipQ[0] - shipR[0]); m.w = 0; }
+  sh.vx = m.x = x; sh.vy = m.y = y; sh.hx = Math.cos(m.a); sh.hy = Math.sin(m.a);
+  const ang = m.a, cur = sh.vdir; if (cur === undefined || Math.abs(angleOff(ang, cur * Math.PI / 4)) > Math.PI / 8 + 0.12) sh.vdir = dir8(sh.hx, sh.hy); // a little past the half-way angle, so it does not flip back and forth
+  // escorts: st = 1 in line astern, 0 at their places round the leader
+  const st = bt ? 0 : Math.min(1, m.v / 1.6); m.st = fresh ? st : m.st + (st - m.st) * (1 - Math.exp(-dt * (st > m.st ? 1.3 : 0.5)));
+  const f = m.st * m.st * (3 - 2 * m.st);
+  sh.mates.forEach((e, k) => {
+    const r = shipMoves.get(e) || newShipMove(e, e.px, e.py, m.a), ph = id * 1.7 + k * 2.3, B = BATTLE_SLOTS[k];
+    const gx = e.slot[0] + 0.14 * Math.sin(now / 5300 + ph), gy = e.slot[1] + 0.14 * Math.sin(now / 6100 + ph * 1.3), q = m.bt;
+    let tx = x + gx + ((side || (m.sx > x ? -1 : 1)) * B[0] - gx) * q, ty = y + gy + (B[1] - gy) * q;
+    if (f > 0.001) {
+      const d = 1.9 + k * 1.75 + 0.25 * Math.sin(now / 7000 + ph), u = m.u - d; trailSmooth(tr, u, shipQ); trailSmooth(tr, u - 0.6, shipR);
+      const dx = shipQ[0] - shipR[0], dy = shipQ[1] - shipR[1], l = Math.hypot(dx, dy) || 1, lat = (k & 1 ? 0.5 : -0.5) * Math.min(1, l * 2); tx += (shipQ[0] - dy / l * lat - tx) * f; ty += (shipQ[1] + dx / l * lat - ty) * f;
     }
-  }
-  let tx = sh.x, ty = sh.y;
-  const bt = sh.battle;
-  if (bt) { const side = sh === bt.a ? -1 : 1; tx = bt.cx + side * 0.7; ty = bt.cy + side * 0.1; } // closing in on the enemy
-  // the way the ship faces (render-only sh.vdir, 0-7 as dir8): a smoothed heading of its movement, so a zigzag route over
-  // the tiles does not make it flicker; in a battle it turns its broadside to the enemy; at rest it keeps its last heading
-  const mvx = tx - sh.vx, mvy = ty - sh.vy, mv = Math.hypot(mvx, mvy);
-  if (bt) sh.vdir = sh === bt.a ? 0 : 4;
-  else if (mv > 0.04) {
-    const kh = 1 - Math.exp(-dt / 600);
-    if (sh.hx === undefined) { sh.hx = mvx / mv; sh.hy = mvy / mv; }
-    sh.hx += (mvx / mv - sh.hx) * kh; sh.hy += (mvy / mv - sh.hy) * kh;
-    const ang = Math.atan2(sh.hy, sh.hx), cur = sh.vdir;
-    let off = cur === undefined ? 9 : Math.abs(ang - cur * Math.PI / 4) % (2 * Math.PI);
-    if (off > Math.PI) off = 2 * Math.PI - off;
-    if (off > Math.PI / 8 + 0.12) sh.vdir = dir8(sh.hx, sh.hy); // a little past the half-way angle, so it does not flip back and forth
-  }
-  if (sh.vdir === undefined) sh.vdir = (id % 2) ? 4 : 0;
-  const k = 1 - Math.exp(-dt / 350); // ships glide instead of jumping tile to tile, and settle as they slow down to fight
-  sh.vx += (tx - sh.vx) * k; sh.vy += (ty - sh.vy) * k;
-  for (const m of sh.mates) {
-    const wob = bt ? 1.6 : 1, sp = bt ? 0.75 : 1;
-    const gx = sh.vx + m.slot[0] * sp + Math.sin(now / m.f1 + m.ph1) * m.amp * wob + Math.sin(now / 777 + m.ph2) * 0.06;
-    const gy = sh.vy + m.slot[1] * sp + Math.sin(now / m.f2 + m.ph2) * m.amp * wob;
-    const kk = 1 - Math.exp(-dt / m.lag);
-    m.px += (gx - m.px) * kk; m.py += (gy - m.py) * kk;
-  }
+    const ox = e.px, oy = e.py; [tx, ty] = shore(r, x, y, tx + r.ox, ty + r.oy, 0.8);
+    if (fresh || Math.hypot(tx - ox, ty - oy) > 9) { e.px = tx; e.py = ty; r.vx = r.vy = 0; r.a = m.a; r.v = m.v; return; }
+    const w = 3.5, ex = Math.exp(-w * dt); for (const [K, V, T] of [['px', 'vx', tx], ['py', 'vy', ty]]) { const D = e[K] - T, g = ((r[V] || 0) + w * D) * dt; r[V] = ((r[V] || 0) - w * g) * ex; e[K] = T + (D + g) * ex; } // weight of its own
+    r.v = Math.hypot(r.vx, r.vy); steer(r, bt ? m.a : r.v > 0.45 ? Math.atan2(r.vy, r.vx) : m.a, dt, bt || r.v > 0.45 ? SHIP_TURN : 0.35);
+    e.hx = Math.cos(r.a); e.hy = Math.sin(r.a);
+  });
 }
 
 // Cannon fire, hits and fire on a ship that is fighting. dir = side the enemy is on, dmg = damage so far (0-1).
@@ -1980,94 +2057,38 @@ function fightFx(cx, y, w, dmg, now, seed, dir, s) {
   if (sp < 0.3) { ctx.fillStyle = 'rgba(255,255,255,0.7)'; ctx.fillRect(cx + dir * w * 0.1 + ((seed % 9) - 4) * w * 0.12, y + w * 0.25 - sp * s * 0.5, Math.max(2, s * 0.06), s * 0.2 * (1 - sp * 2)); }
 }
 
-// Crowded ships move like a fluid. Every sprite (a ship or an escort) is a particle of a weakly compressible fluid and the
-// Navier-Stokes equations are solved for it in their particle form (smoothed-particle hydrodynamics):
-//   dv/dt = -(1/rho) grad p + nu laplacian v     (pressure pushes crowded particles apart, viscosity makes neighbours move alike)
-// Density rho comes from the neighbours, pressure p = K (rho - rho0) only where it is crowded (no suction). The gliding of
-// updateShipVisual acts as the body force that pulls each sprite toward its place. The flow only shifts the sprites a little,
-// so ships squeeze past each other and slide smoothly instead of jumping apart. Render-only: the simulation never sees it.
-const FLUID = { hSame: 1.7, hOther: 3.1, rho0: 0.05, K: 600, nu: 5, drag: 2.2, vmax: 3 };
-let fluidT = 0, fluidList = [], fluidHead = new Int32Array(0), fluidNext = new Int32Array(0), fluidW = 0;
-function fluidShips(now) {
-  const dt = Math.min(0.05, Math.max(0.001, (now - fluidT) / 1000)); fluidT = now;
-  const list = fluidList; list.length = 0;
-  for (const sh of state.ships) {
-    if (sh.vx === undefined) continue;
-    list.push({ o: sh, kx: 'vx', ky: 'vy', fixed: !!sh.battle, f: sh });
-    for (const m of sh.mates) list.push({ o: m, kx: 'px', ky: 'py', fixed: false, f: sh });
+// Ships that crowd together make room for each other: every hull in view is a particle of a thick, slow fluid (pressure where it is
+// crowded, viscosity that makes neighbours move alike). The flow only builds up a small, slowly changing shift (ox, oy) that
+// updateShipVisual adds to a ship's own course, so nothing is ever bounced away. Render-only: the simulation never sees it.
+const CROWD = { hSame: 1.5, hOther: 2.6, rho0: 0.05, K: 110, nu: 6, drag: 2.5, vmax: 0.9, back: 0.25, most: 2.4 };
+let crowdT = 0;
+function crowdShips(now) {
+  const dt = Math.min(0.1, Math.max(0.001, (now - crowdT) / 1000)), L = [], cells = new Map(), C = CROWD; crowdT = now;
+  const add = (o, x, y, fixed, f) => { const m = shipMoves.get(o); if (!m) return; const p = { m, x, y, fixed, f, rho: 0, ax: 0, ay: 0, c: Math.floor(x / C.hOther) + Math.floor(y / C.hOther) * 512 }; const l = cells.get(p.c); if (l) l.push(p); else cells.set(p.c, [p]); L.push(p); };
+  for (const sh of state.ships) if (shipOnView(sh, 6)) { add(sh, sh.vx, sh.vy, !!sh.battle, sh); for (const e of sh.mates) add(e, e.px, e.py, !!sh.battle, sh); }
+  const pairs = []; for (const a of L) for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++) for (const b of cells.get(a.c + i + j * 512) || []) { if (b === a || (b.c === a.c ? L.indexOf(b) < L.indexOf(a) : b.c < a.c)) continue; const h = a.f === b.f ? C.hSame : C.hOther, dx = b.x - a.x, dy = b.y - a.y, r = Math.hypot(dx, dy); if (r >= h) continue; const q = 1 - r / h; a.rho += q * q; b.rho += q * q; pairs.push([a, b, r > 0.01 ? dx / r : Math.cos(pairs.length), r > 0.01 ? dy / r : Math.sin(pairs.length), q, h]); }
+  for (const [a, b, ux, uy, q, h] of pairs) {
+    const f = C.K * (a.fixed !== b.fixed ? 2.5 : 1) * (Math.max(0, a.rho - C.rho0) + Math.max(0, b.rho - C.rho0)) * q / h, n = C.nu * q, vx = (b.m.fx - a.m.fx) * n, vy = (b.m.fy - a.m.fy) * n;
+    a.ax += vx - ux * f; a.ay += vy - uy * f; b.ax += ux * f - vx; b.ay += uy * f - vy;
   }
-  const n = list.length, cell = FLUID.hOther, W = Math.ceil(world.size / cell) + 2;
-  if (fluidHead.length < W * W) { fluidHead = new Int32Array(W * W); fluidW = W; }
-  if (fluidNext.length < n) fluidNext = new Int32Array(n * 2);
-  const head = fluidHead, next = fluidNext; head.fill(-1, 0, W * W);
-  for (let i = 0; i < n; i++) {
-    const p = list[i]; p.x = p.o[p.kx]; p.y = p.o[p.ky]; p.rho = 0; p.fx = 0; p.fy = 0;
-    if (p.o.fvx === undefined) { p.o.fvx = 0; p.o.fvy = 0; }
-    const c = Math.max(0, Math.min(W - 1, Math.floor(p.x / cell) + 1)) + Math.max(0, Math.min(W - 1, Math.floor(p.y / cell) + 1)) * W;
-    p.cell = c; next[i] = head[c]; head[c] = i;
-  }
-  const pairs = (fn) => {
-    for (let i = 0; i < n; i++) {
-      const a = list[i], cx = a.cell % W, cy = (a.cell / W) | 0;
-      for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
-        const X = cx + dx, Y = cy + dy; if (X < 0 || Y < 0 || X >= W || Y >= W) continue;
-        for (let j = head[X + Y * W]; j >= 0; j = next[j]) if (j > i) fn(a, list[j]);
-      }
-    }
-  };
-  pairs((a, b) => { // density
-    const dx = b.x - a.x, dy = b.y - a.y, h = a.f === b.f ? FLUID.hSame : FLUID.hOther, r2 = dx * dx + dy * dy;
-    if (r2 >= h * h) return;
-    const q = 1 - Math.sqrt(r2) / h, w = q * q; a.rho += w; b.rho += w;
-  });
-  for (let i = 0; i < n; i++) list[i].p = FLUID.K * Math.max(0, list[i].rho - FLUID.rho0);
-  pairs((a, b) => { // pressure gradient and viscosity
-    let dx = b.x - a.x, dy = b.y - a.y; const h = a.f === b.f ? FLUID.hSame : FLUID.hOther, r2 = dx * dx + dy * dy;
-    if (r2 >= h * h) return;
-    let r = Math.sqrt(r2);
-    if (r < 0.001) { const ang = (hash((a.o.id || 0) * 31 + (b.o.id || 0) + i0(a) + i0(b)) % 628) / 100; dx = Math.cos(ang) * 0.001; dy = Math.sin(ang) * 0.001; r = 0.001; }
-    const ux = dx / r, uy = dy / r, q = 1 - r / h;
-    const f = (a.p + b.p) * 2 * q / h;                       // magnitude of the pressure force, along the line between the two
-    const visc = FLUID.nu * q;                                // viscosity: the relative velocity is damped
-    const dvx = b.o.fvx - a.o.fvx, dvy = b.o.fvy - a.o.fvy;
-    a.fx += -ux * f + dvx * visc; a.fy += -uy * f + dvy * visc;
-    b.fx += ux * f - dvx * visc; b.fy += uy * f - dvy * visc;
-  });
-  const damp = Math.exp(-FLUID.drag * dt);
-  for (const p of list) {
-    if (p.fixed) { p.o.fvx = 0; p.o.fvy = 0; continue; }       // ships in a naval battle hold their place; the others flow round them
-    let vx = (p.o.fvx + p.fx * dt) * damp, vy = (p.o.fvy + p.fy * dt) * damp;
-    const sp = Math.hypot(vx, vy); if (sp > FLUID.vmax) { vx *= FLUID.vmax / sp; vy *= FLUID.vmax / sp; }
-    p.o.fvx = vx; p.o.fvy = vy; p.o[p.kx] += vx * dt; p.o[p.ky] += vy * dt;
+  const damp = Math.exp(-C.drag * dt), back = Math.exp(-C.back * dt);
+  for (const { m, ax, ay, fixed } of L) {
+    let vx = fixed ? 0 : (m.fx + ax * dt) * damp, vy = fixed ? 0 : (m.fy + ay * dt) * damp; const v = Math.hypot(vx, vy); if (v > C.vmax) { vx *= C.vmax / v; vy *= C.vmax / v; }
+    m.fx = vx; m.fy = vy; m.ox = (m.ox + vx * dt) * back; m.oy = (m.oy + vy * dt) * back; const o = Math.hypot(m.ox, m.oy); if (o > C.most) { m.ox *= C.most / o; m.oy *= C.most / o; }
   }
 }
-const i0 = (p) => (p.kx === 'vx' ? 0 : 7);
 
-// A ship (and each escort) is drawn at the middle of its tile, so the tile under it is floor(position + 0.5). Escorts drift
-// round their slot and get pushed apart, which can put them over land: pull such a ship back toward its leader (or the
-// leader toward the real tile the simulation has it on) until it floats on water again. Render-only.
+// The tile under a hull is floor(position + 0.5)
 function waterAt(sh, x, y) {
   const ix = Math.floor(x + 0.5), iy = Math.floor(y + 0.5), size = world.size;
   if (ix < 0 || iy < 0 || ix >= size || iy >= size) return false;
   return sh.river ? !!world.river[iy * size + ix] : isWater(world, ix, iy);
 }
 // The whole hull must float, not just its middle: the sprite is about 0.9 tiles wide (0.7 for escorts) and sits a little below
-// the tile's middle, so test its two ends and its middle. Ships that would overlap the shore are pulled back.
+// the tile's middle, so test its two ends and its middle
 function hullOnWater(sh, x, y, sc) {
   const hw = 0.42 * sc;
   return waterAt(sh, x, y + 0.15) && waterAt(sh, x - hw, y + 0.15) && waterAt(sh, x + hw, y + 0.15) && waterAt(sh, x, y - 0.1);
-}
-function keepFleetsOnWater() {
-  for (const sh of state.ships) {
-    if (sh.vx === undefined) continue;
-    if (!hullOnWater(sh, sh.vx, sh.vy, 1)) { // the leader: back toward the tile the simulation has it on
-      for (const t of [0.75, 0.5, 0.25, 0]) { const x = sh.x + (sh.vx - sh.x) * t, y = sh.y + (sh.vy - sh.y) * t; if (t === 0 || hullOnWater(sh, x, y, 1)) { sh.vx = x; sh.vy = y; sh.fvx = 0; sh.fvy = 0; break; } }
-    }
-    for (const m of sh.mates) {
-      if (hullOnWater(sh, m.px, m.py, 0.8)) continue;
-      for (const t of [0.8, 0.6, 0.4, 0.25, 0.1, 0]) { const x = sh.vx + (m.px - sh.vx) * t, y = sh.vy + (m.py - sh.vy) * t; if (t === 0 || hullOnWater(sh, x, y, 0.8)) { m.px = x; m.py = y; m.fvx = 0; m.fvy = 0; break; } }
-    }
-  }
 }
 
 // Render-only: a new ship fades in at its dock and a ship that leaves service without sinking (retired, laid up, broken up,
@@ -2095,7 +2116,7 @@ function drawShips(lod, now) {
   const W = canvas.width, H = canvas.height, s = cam.scale;
   trackShips(now);
   for (const sh of state.ships) updateShipVisual(sh, now);
-  if (lod >= 3) { fluidShips(now); keepFleetsOnWater(); }
+  if (lod >= 3) crowdShips(now);
   for (const sh of state.ships) {
     const px = (sh.vx - cam.x) * s + W / 2, py = (sh.vy - cam.y) * s + H / 2;
     if (px < -s * 4 || py < -s * 4 || px > W + s * 4 || py > H + s * 4) continue;
@@ -2159,10 +2180,10 @@ function drawShipBody(sh, col, lod, now, px, py, a, ghost, s, W, H, trade, bt) {
 // A ship that lost its fight goes down with its escorts: explosions first, then tilting and sinking (real time, ~3 s)
 function drawWrecks(lod, now) {
   const W = canvas.width, H = canvas.height, s = cam.scale;
-  state.wrecks = state.wrecks.filter(w => now - w.t0 < 3200);
+  state.wrecks = state.wrecks.filter(w => now - w.t0 < WRECK_LIFE);
   for (const w of state.wrecks) {
     const sh = w.ship, t = (now - w.t0) / 3200;
-    if (sh.vx === undefined) continue;
+    if (sh.vx === undefined || t >= 1) continue;
     const col = state.nations[sh.nation].color;
     const members = [{ x: sh.vx, y: sh.vy, type: sh.type, sc: 1 }].concat((sh.mates || []).map(m => ({ x: m.px, y: m.py, type: m.type, sc: 0.8 })));
     members.forEach((m, k) => {
