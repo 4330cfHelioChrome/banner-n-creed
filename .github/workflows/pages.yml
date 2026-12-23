@@ -46,6 +46,14 @@ jobs:
             mkdir -p site/dev
             (cd dev && cp -r $files ../site/dev/)
           fi
+      - name: Stamp the files with their version # js/x.js -> js/x.js?v=<commit>, so a browser never mixes in old copies from its cache
+        run: |
+          for b in main:site dev:site/dev; do
+            page="${b#*:}/index.html"
+            [ -f "$page" ] || continue
+            v=$(git -C "${b%%:*}" rev-parse --short HEAD)
+            sed -i -E "s#(src|href)=\"((js|css)/[^\"?]+)\"#\1=\"\2?v=$v\"#g" "$page"
+          done
       - uses: actions/upload-pages-artifact@v5
         with:
           path: site
