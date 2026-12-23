@@ -4,6 +4,7 @@
 // there: the winner of a battle presses on and takes land, the loser's land falls.
 // Troops are real: they leave the city's army, die in battle, and walk home (and rejoin the city) when the war ends.
 // A nation fighting on several fronts shares its troops between them by need (see stepCorps).
+const GOAL_HOLD = 30;         // years a corps keeps the front it was sent to before it may be sent to another
 const CORPS_SPEED = 1;        // tiles per year (faster armies seem to jump over the map)
 const MARCH_TOLL = 0.65;      // deaths by ground and hunger per year, matched to that speed, so a march of the same length costs the same
 const CORPS_MIN = 25;         // smallest corps worth sending
@@ -102,10 +103,11 @@ function walkHome(world, state, c, fld, budget) {
   c.route = null; // (a march route is of no use on the way home)
   for (let guard = 0; guard < 12 && budget > 0.05; guard++) {
     const x = Math.floor(c.x), y = Math.floor(c.y), i = y * size + x, here = fld.dist[i];
-    if (here < 0) return null;
+    if (here < 0 && !c.hroute) return null;
     if (here === 0) return fld.cityAt.get(i) || null;
     let tx, ty;
     if (c.hroute) { // following the detour to the city
+      if (routeCut(world, state, c, c.hroute, c.hi)) { c.hroute = null; continue; }
       const h = routeHead(world, state, c, c.hroute, c.hi);
       c.hi = h[2]; tx = h[0]; ty = h[1];
       const last = c.hroute[c.hroute.length - 1];
@@ -117,9 +119,14 @@ function walkHome(world, state, c, fld, budget) {
         if (nx < 0 || ny < 0 || nx >= size || ny >= size) continue;
         const d = fld.dist[ny * size + nx];
         if (d < 0 || d >= bd) continue;
-        if (dx && dy && (isWater(world, x + dx, y) || isWater(world, x, y + dy))) continue; // a diagonal step would cut a water corner
         if ((riverBlocked(world, state, c, nx, ny) && !world.river[i]) || corpsBlocked(state, c, nx, ny)) { riverStep = true; continue; }
-        bd = d; bx = nx; by = ny;
+        let vx = nx, vy = ny; // a diagonal step past the corner of a water or a wall goes round it, over the open tile beside it (never just stop there: the army would stand for ever)
+        if (dx && dy) {
+          const wa = corpsBlocked(state, c, x + dx, y), wb = corpsBlocked(state, c, x, y + dy), a = wa || isWater(world, x + dx, y), b = wb || isWater(world, x, y + dy);
+          if (a && b) { if (wa || wb) { riverStep = true; continue; } } // (two waters that touch at a corner: straight over the neck of land between them)
+          else if (a) { if (!world.river[i] && riverBlocked(world, state, c, x, y + dy)) { riverStep = true; continue; } vx = x; } else if (b) { if (!world.river[i] && riverBlocked(world, state, c, x + dx, y)) { riverStep = true; continue; } vy = y; }
+        }
+        bd = d; bx = vx; by = vy;
       }
       if (bx >= 0) { tx = bx + 0.5; ty = by + 0.5; }
       else if (riverStep) { // a river without a bridge or a castle wall is in the way: find a route to the nearest city over bridges
@@ -248,7 +255,7 @@ function corpsBlocked(state, c, ix, iy) {
   const city = state.castleZone && state.castleZone.get(i);
   if (!city) return false;
   const id = state.owner[city.y * state.size + city.x];
-  if (id === c.nation || !state.wars.has(pairKey(id, c.nation)) || castleHealth(city).wall <= 0.25) return false;
+  if (id === c.nation || !state.wars.has(pairKey(id, c.nation)) || (c.mode !== 'home' && castleHealth(city).wall <= 0.25)) return false; // (an army on its way home keeps out of an enemy castle, fallen walls or not)
   return c.x === undefined || state.castleZone.get(Math.floor(c.y) * state.size + Math.floor(c.x)) !== city;
 }
 // Does a standing wall lie between two points? (armies do not fight through walls)
@@ -314,6 +321,10 @@ function corpsRoute(world, state, c, goal, fld) {
 }
 // The next point to walk to along a route: it skips the waypoints already reached and aims at the furthest one (of the next 12)
 // that is in a clear straight line. Returns [x, y, index of the first waypoint still ahead].
+function routeCut(world, state, c, r, i) { // has a wall risen on the next tiles of this route (or its bridge gone) since it was found?
+  for (let k = i; k < Math.min(r.length, i + 4); k++) { const x = r[k] % world.size, y = (r[k] / world.size) | 0; if (corpsBlocked(state, c, x, y) || (riverBlocked(world, state, c, x, y) && !world.river[Math.floor(c.y) * world.size + Math.floor(c.x)])) return true; }
+  return false;
+}
 function routeHead(world, state, c, r, i0) {
   const size = world.size, wx = (k) => (r[k] % size) + 0.5, wy = (k) => ((r[k] / size) | 0) + 0.5;
   let i = i0;
@@ -322,7 +333,8 @@ function routeHead(world, state, c, r, i0) {
   for (let k = i; k < Math.min(r.length, i + 12); k++) if (lineClear(world, state, c, c.x, c.y, wx(k), wy(k))) pick = k;
   if (pick < 0) { // the corner of a wall or a river is in the way: step to the middle of its own tile first, from there the next tile is open
     const mx = Math.floor(c.x) + 0.5, my = Math.floor(c.y) + 0.5;
-    if (Math.hypot(mx - c.x, my - c.y) > 0.06) return [mx, my, i];
+    const nx = wx(i) - c.x, ny = wy(i) - c.y, l = Math.hypot(nx, ny) || 1, aside = Math.abs((mx - c.x) * ny - (my - c.y) * nx) / l;
+    if (Math.hypot(mx - c.x, my - c.y) > 0.06 && (aside > 0.06 || l > 1.5)) return [mx, my, i]; // (already on the line from the middle to the next tile: go on)
     pick = i;
   }
   return [wx(pick), wy(pick), i];
@@ -332,7 +344,7 @@ function headingTo(world, state, c, tx, ty, fld) {
   const size = world.size;
   if (lineClear(world, state, c, c.x, c.y, tx, ty)) { c.route = null; return [tx, ty]; }
   const goal = clamp(Math.floor(ty), 0, size - 1) * size + clamp(Math.floor(tx), 0, size - 1);
-  if (!c.route || c.routeGoal !== goal) {
+  if (!c.route || c.routeGoal !== goal || routeCut(world, state, c, c.route, c.routeI)) {
     if (c.noRoute === goal && state.year - c.noRouteYear < 6) return [tx, ty]; // no way found lately: do not search again every year
     c.route = corpsRoute(world, state, c, goal, fld); c.routeGoal = goal; c.routeI = 0;
     if (!c.route) { c.noRoute = goal; c.noRouteYear = state.year; return [tx, ty]; }
@@ -645,19 +657,19 @@ function stepCorps(world, state, edges) {
       let [s, d] = nearest(c.tx, c.ty, c.enemy);
       if (!s || d > SECTOR * 1.8) { // its front moved away or the war with that enemy is over: take the sector that needs most
         let best = null, bv = -Infinity;
-        for (const q of sectors) { const v = (q.want - q.have) / (1 + Math.hypot(q.x - c.x, q.y - c.y) / 25); if (v > bv && reachable(n.id, q)) { bv = v; best = q; } }
-        if (best) { c.enemy = best.enemy; c.tx = best.x; c.ty = best.y; s = best; }
+        for (const q of sectors) { let v = (q.want - q.have) / (1 + Math.hypot(q.x - c.x, q.y - c.y) / 25); if (c.goalYear !== undefined && v > 0 && Math.hypot(q.x - c.tx, q.y - c.ty) < SECTOR * 3) v *= 2.5; if (v > bv && reachable(n.id, q)) { bv = v; best = q; } }
+        if (best) { c.enemy = best.enemy; c.tx = best.x; c.ty = best.y; c.goalYear = state.year; s = best; }
       }
       if (s) s.have += c.troops;
     }
     // too many troops in one sector and too few in another: the free corps there marches over
     for (const c of mine) {
-      if (c.fight) continue;
+      if (c.fight || state.year - (c.goalYear ?? -99) < GOAL_HOLD) continue; // (it was sent somewhere lately: it goes there first, else it walks to and fro between two fronts)
       const [s] = nearest(c.tx, c.ty, c.enemy);
       if (!s || s.have <= s.want * 1.4 + CORPS_MIN) continue;
       let best = null, bv = CORPS_MIN;
       for (const q of sectors) { const v = q.want - q.have; if (q !== s && v > bv && reachable(n.id, q)) { bv = v; best = q; } }
-      if (best) { s.have -= c.troops; best.have += c.troops; c.enemy = best.enemy; c.tx = best.x; c.ty = best.y; }
+      if (best) { s.have -= c.troops; best.have += c.troops; c.enemy = best.enemy; c.tx = best.x; c.ty = best.y; c.goalYear = state.year; }
     }
     // cities send new corps where the deficit is largest (near sectors first)
     let count = mine.length;
@@ -698,7 +710,7 @@ function stepCorps(world, state, edges) {
     c.peak = Math.max(c.peak || 0, c.troops);
     const fld = fieldOf(c.nation), idx = Math.floor(c.y) * size + Math.floor(c.x), g = groundAt(world, c.x, c.y);
     let rate = g.death * MARCH_TOLL;
-    if (fld.dist[idx] < 0) { if (c.mode !== 'stranded') { c.mode = 'stranded'; c.since = state.year; } }
+    if (fld.dist[idx] < 0 && !(c.mode === 'home' && c.hroute)) { if (c.mode !== 'stranded') { c.mode = 'stranded'; c.since = state.year; } }
     else if (c.mode === 'stranded') c.mode = corpsWar(state, c) ? 'march' : 'home';
     let extra = 0;
     let retreat = null; // a stranded corps does not stand still: it walks to the nearest ground from which friendly land can be reached
@@ -741,7 +753,7 @@ function stepCorps(world, state, edges) {
       }
     }
     if (c.sortie) { // a sortie hunts the nearest besieger and goes home when there is none (or the war is over)
-      let tgt = null, bd = 14;
+      let tgt = null, bd = c.mode === 'home' ? 7 : 14; // (on its way home only a besieger close by draws it out again, else it would turn round every year)
       for (const k of state.corps) if (k.nation === c.enemy && !k.sortie && k.mode !== 'home') { const d = Math.hypot(k.x - c.x, k.y - c.y); if (d < bd) { bd = d; tgt = k; } }
       if (tgt && corpsWar(state, c)) { c.tx = tgt.x; c.ty = tgt.y; c.mode = 'march'; } else c.mode = 'home';
     } else if (c.mode !== 'home' && !corpsWar(state, c)) {
@@ -756,9 +768,9 @@ function stepCorps(world, state, edges) {
       if (sec) { c.enemy = sec.enemy; c.tx = sec.x; c.ty = sec.y; c.front = undefined; }
       else c.mode = 'home';
     }
-    if (corpsBlocked(state, { nation: c.nation }, Math.floor(c.x), Math.floor(c.y)) && !c.sortie) { // caught behind the walls of a castle that is an enemy's now: out through a gate first
+    if (corpsBlocked(state, { nation: c.nation, mode: c.mode }, Math.floor(c.x), Math.floor(c.y)) && !c.sortie) { // caught behind the walls of a castle that is an enemy's now: out through a gate first
       const [ox, oy] = openSpot(world, state, c.nation, c.x, c.y), [hx, hy] = headingTo(world, state, c, ox, oy, null);
-      c.fx = ox - c.x; c.fy = oy - c.y; marchCorps(world, state, c, hx, hy);
+      c.hroute = null; c.fx = ox - c.x; c.fy = oy - c.y; marchCorps(world, state, c, hx, hy); // (a way home found from in here leads back through the castle)
       continue;
     }
     if (c.mode === 'home') {
