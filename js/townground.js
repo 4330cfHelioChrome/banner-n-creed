@@ -39,9 +39,9 @@ const TownGround = (() => {
   // which town plans reach into this rectangle (art pixels)?
   function plansIn(x0, y0, x1, y1) {
     const out = [];
-    for (const c of state.cities) {
+    for (const c of TownPlan.towns()) {
       if (state.owner[c.y * world.size + c.x] < 0) continue;
-      const r = 17 * A; if (c.x * A + r < x0 || c.x * A - r > x1 || c.y * A + r < y0 || c.y * A - r > y1) continue;
+      const r = (c.village ? 5 : 17) * A; if (c.x * A + r < x0 || c.x * A - r > x1 || c.y * A + r < y0 || c.y * A - r > y1) continue;
       const p = TownPlan.get(c); if (p.box[0] > x1 + 90 || p.box[2] < x0 - 90 || p.box[1] > y1 + 90 || p.box[3] < y0 - 90) { if (!c.castle && !p.harbor) continue; }
       out.push(p);
     }
@@ -54,7 +54,7 @@ const TownGround = (() => {
       const put = (x, y, m, need, id, e) => { for (let Y = Math.floor((y - m) / S); Y <= (y + m) / S; Y++) for (let X = Math.floor((x - m) / S); X <= (x + m) / S; X++) { const k = Y * 1024 + X; if (!g.has(k)) g.set(k, []); g.get(k).push([need, id, e]); } };
       for (const i of p.items) put(i.x, i.y - i.h / 2, i.big + i.h / 2 + 4, i.sub ? 1000 + i.sub : Math.max(i.k + 1, i.k > 0 && i.min ? i.min : 0), (i.x * 31 + i.y * 1009 + i.w * 7) | 0, -1);
       for (const s of p.streets) put((s.pts[0][0] + s.pts[8][0]) / 2, (s.pts[0][1] + s.pts[8][1]) / 2, s.len / 2 + 12, s.k + 1, (s.pts[4][0] * 31 + s.pts[4][1] * 1009) | 0, s.e * 3);
-      for (const l of p.lanes) put(l.pts[4][0], l.pts[4][1], l.len / 2 + 12, 1000 + l.sub, (l.pts[4][0] * 31 + l.pts[4][1] * 1009) | 0, -1);
+      for (const l of p.lanes) put(l.pts[4][0], l.pts[4][1], l.len / 2 + 12, l.sub === undefined ? l.k + 1 : 1000 + l.sub, (l.pts[4][0] * 31 + l.pts[4][1] * 1009) | 0, -1);
       if (p.harbor) for (const q of p.harbor.piers) put(q.x, q.y, q.l + 20, q.min, (q.x * 31 + q.y * 1009) | 0, -1);
     }
     let h = 1; const l = g.get(cy * 1024 + cx), lv = 1000 + TownPlan.level(p.c); if (l) for (const [need, id, e] of l) if (need <= (need > 1000 ? lv : p.c.size) && (e < 0 || laneLaid(p.c, e) > 0.05)) h = Math.imul(h ^ id, 16777619) | 0;
@@ -74,6 +74,7 @@ const TownGround = (() => {
       if (c.castle) for (const g of c.castle.segs) if (g.x >= x0 - 1 && g.y >= y0 - 1 && g.x <= x0 + CH && g.y <= y0 + CH + 1) add(g.i * 9 + (g.on ? 1 + (g.hp <= 0 ? 0 : Math.ceil(g.hp / g.max * 4)) : 0));
     }
     const f = TownPlan.farmland(); for (let y = y0 - 1; y <= y0 + CH; y++) for (let x = x0 - 1; x <= x0 + CH; x++) if (f.has(y * N + x)) add(y * N + x);
+    for (const net of Farm.nets(x0 - 1, y0 - 1, x0 + CH + 1, y0 + CH + 1)) add(net.h);
     return h;
   }
 
@@ -188,20 +189,21 @@ const TownGround = (() => {
       }
     };
     const way = []; // points of the roads, so that nothing grows on them
-    for (const r of state.routes) {
+    if (anyFarm) for (const net of Farm.nets(ctw - 1, cth - 1, ctw + CH + 1, cth + CH + 1)) for (const l of net.links) { seg(l, 5, 0xb09a68, false); for (const q of l) way.push(q); } // tracks from the fields
+    for (const r of roadLines()) {
       if (!r.path.some(t => { const x = t % N, y = (t / N) | 0; return x >= ctw - 1 && y >= cth - 1 && x <= ctw + CH && y <= cth + CH; })) continue;
       const cv = routeCurve(r), t0 = r.path[0]; let run = [];
-      const flush = () => { for (const q of run) way.push(q); if (run.length > 1) seg(run, 9, world.tiles[(t0 / N) | 0][t0 % N] === T.DESERT ? 0xcfae72 : 0xb59d6e, false); run = []; };
+      const flush = () => { for (const q of run) way.push(q); if (run.length > 1) seg(run, r.rural ? 7 : 9, world.tiles[(t0 / N) | 0][t0 % N] === T.DESERT ? 0xcfae72 : 0xb59d6e, false); run = []; };
       for (let k = 0; k < cv.length; k++) { const x = r.path[k] % N, y = (r.path[k] / N) | 0; if (!roadTileLaid(r, k) || x < ctw - 2 || y < cth - 2 || x > ctw + CH + 1 || y > cth + CH + 1) { flush(); continue; } if (run.length) for (const u of [0.25, 0.5, 0.75]) { const q = routePoint(cv, k - 1 + u); run.push([q[0] * A, q[1] * A]); } run.push([cv[k][0] * A, cv[k][1] * A]); }
       flush();
     }
     // streets, squares and shadows of the towns
     for (const p of plans) {
       const c = p.c, list = p.streets.filter(s => s.k < c.size && laneLaid(c, s.e * 3) > 0.05);
-      for (const l of p.lanes) if (l.sub <= TownPlan.level(c)) seg(l.pts, l.w, 0x9a8156, false);
+      for (const l of p.lanes) if (TownPlan.laneShown(c, l)) seg(l.pts, l.w, 0x9a8156, false);
       for (const s of list) if (!s.main) seg(s.pts, s.w, mul(p.dirt, 1.06), false);
       for (const s of list) if (s.main) seg(s.pts, s.w, p.pave, true);
-      const z = p.plaza;
+      const z = p.plaza; if (!z) continue;
       for (let y = Math.max(0, Math.floor(z.y - z.ry - oy)); y <= Math.min(S - 1, z.y + z.ry - oy); y++) for (let x = Math.max(0, Math.floor(z.x - z.rx - ox)); x <= Math.min(S - 1, z.x + z.rx - ox); x++) {
         const X = x + ox, Y = y + oy, a = (X - z.x) / z.rx, b = (Y - z.y) / z.ry, d = Math.abs(a) ** 3 + Math.abs(b) ** 3; if (d > 1 || !land[y * S + x] || land[y * S + x] === 2) continue;
         const ring = Math.hypot(X - z.x, (Y - z.y) * 1.2), tile = (((X >> 2) + (Y >> 2)) & 1); G[y * S + x] = pack(p.pave, d > 0.86 ? 0.78 : Math.abs(ring - 20) < 1.5 ? 1.16 : (X & 3) === 0 || (Y & 3) === 0 ? 0.95 : tile ? 1.08 : 1.02 + h2(X >> 2, Y >> 2) * 0.05);
@@ -340,7 +342,7 @@ const TownGround = (() => {
       }
     }
     spots.sort((a, b) => a[3] - b[3]);
-    for (const [kind, s, x, y] of spots) { let ok = true; for (const p of plans) if ((p.harbor && TownHarbor.near(p, x, y)) || (p.c.castle && TownCastle.close(p.c, x, y, 24)) || (p.mid && Math.abs(x - p.mid[0]) < p.mid[2] && Math.abs(y - p.mid[1]) < p.mid[3]) || (Math.abs(x - p.plaza.x) < 36 && Math.abs(y - p.plaza.y) < 28)) { ok = false; break; } if (!ok || way.some(q => Math.abs(q[0] - x) < 9 && Math.abs(q[1] - y) < 9)) continue; const sp = Flora.put(kind, s, x, y); if (sp.h > 8) fillShadow(ovalAt(x + sp.shadow * 0.8, y - 1, sp.shadow, sp.shadow * 0.45), ox, oy); }
+    for (const [kind, s, x, y] of spots) { let ok = true; for (const p of plans) if ((p.harbor && TownHarbor.near(p, x, y)) || (p.c.castle && TownCastle.close(p.c, x, y, 24)) || (p.mid && Math.abs(x - p.mid[0]) < p.mid[2] && Math.abs(y - p.mid[1]) < p.mid[3]) || (p.plaza && Math.abs(x - p.plaza.x) < 36 && Math.abs(y - p.plaza.y) < 28)) { ok = false; break; } if (!ok || way.some(q => Math.abs(q[0] - x) < 9 && Math.abs(q[1] - y) < 9)) continue; const sp = Flora.put(kind, s, x, y); if (sp.h > 8) fillShadow(ovalAt(x + sp.shadow * 0.8, y - 1, sp.shadow, sp.shadow * 0.45), ox, oy); }
   }
   const near = (x, y, f) => { const N = world.size; for (let dy = -2; dy <= 2; dy += 2) for (let dx = -2; dx <= 2; dx += 2) { const X = x + dx, Y = y + dy; if (X >= 0 && Y >= 0 && X < N && Y < N && f(world.tiles[Y][X])) return true; } return false; };
   const snowNear = (x, y) => near(x, y, t => t === T.SNOW), hotNear = (x, y) => near(x, y, t => t === T.DESERT);
