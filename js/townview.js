@@ -9,15 +9,15 @@ const TownView = (() => {
     const s = cam.scale;
     ctx.imageSmoothingEnabled = false;
     ensureTerrainCache();
-    drawGroundCache(0); // the coarser ground shows wherever a chunk is not ready yet
-    ready = TownGround.update(ready ? 10 : 24);
-    if (!ready) { safeDraw(TownMini.draw, 'm', 16); } // and the small towns
-    TownGround.draw('g', now); TownGround.draw('surf', now);
+    drawGroundCache(-1); ready = TownGround.update(ready ? 10 : 24);
+    if (!TownGround.whole) { drawGroundCache(0); safeDraw(TownMini.draw, 'm', 16); } // the coarser ground and small towns show wherever a chunk is not ready yet
+    if (TownGround.whole) drawStill('ground', TownGround.version(), () => TownGround.draw('g', now)); else TownGround.draw('g', now);
+    TownGround.draw('surf', now);
     const N = world.size, x = -cam.x * s + canvas.width / 2, y = -cam.y * s + canvas.height / 2;
     ctx.globalAlpha = Math.min(1, 0.07 * SETTINGS.tint); ctx.drawImage(terrainCache.tint.cv, x, y, N * s, N * s); ctx.globalAlpha = 1;
     borders(s);
     safeDraw(TownLife.under, now);
-    TownGround.draw('o', now);
+    if (TownGround.whole) drawStill('tall', TownGround.version(), () => TownGround.draw('o', now)); else TownGround.draw('o', now);
     safeDraw(TownLife.over, now);
     if (!ready) requestDraw();
   }
