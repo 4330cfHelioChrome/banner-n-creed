@@ -7,14 +7,17 @@ const TownLife = (() => {
   const A = TOWN_ART, { h2, mul, mix, hex, box, gable, hip, drum, dome, frame, pt, line, dot, poly, target, outline, MAT } = Pix3D;
   const pics = new Map(), TAU = Math.PI * 2;
   let S = 64, Q = 1, CX = 0, CY = 0, W = 0, H = 0, X0 = 0, Y0 = 0, X1 = 0, Y1 = 0; // this frame's view, in tiles
-  function view() { S = cam.scale; Q = S / A; W = canvas.width; H = canvas.height; CX = W / 2 - cam.x * S; CY = H / 2 - cam.y * S; X0 = cam.x - W / 2 / S; X1 = cam.x + W / 2 / S; Y0 = cam.y - H / 2 / S; Y1 = cam.y + H / 2 / S; ctx.imageSmoothingEnabled = false; if (pics.size > 1200) pics.clear(); }
+  function view() { S = cam.scale; Q = S / A; W = canvas.width; H = canvas.height; CX = W / 2 - cam.x * S; CY = H / 2 - cam.y * S; X0 = cam.x - W / 2 / S; X1 = cam.x + W / 2 / S; Y0 = cam.y - H / 2 / S; Y1 = cam.y + H / 2 / S; ctx.imageSmoothingEnabled = S < 50; ctx.imageSmoothingQuality = 'medium'; if (pics.size > 1200) pics.clear(); }
   const seen = (x, y, m = 1) => x > X0 - m && x < X1 + m && y > Y0 - m && y < Y1 + m;
   const colOf = (n) => (state.nations[n] ? TownGround.hexOf(state.nations[n].color) : 0x888888);
   function toCanvas(w, h, c) { const cv = document.createElement('canvas'); cv.width = w; cv.height = h; cv.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(c.buffer), w, h), 0, 0); return cv; }
   // A picture made once: paint(set, pic) with set(x, y, 0xRRGGBB); ax, ay = its foot; line = dark outline
-  function pic(key, w, h, ax, ay, paint, edge = true) {
+  // k = its size: people and beasts are drawn on a bigger grid and set down smaller, so they fit the doors of the houses
+  const MAN = 0.7, BEAST = 0.8;
+  function pic(key, w, h, ax, ay, paint, edge = true, k = 1) {
     let p = pics.get(key); if (p) return p;
-    const c = new Uint32Array(w * h), set = (x, y, v, a = 255) => { x = Math.round(x); y = Math.round(y); if (x >= 0 && y >= 0 && x < w && y < h) c[y * w + x] = ((a << 24) | ((v & 255) << 16) | (v & 0xff00) | (v >> 16)) >>> 0; };
+    if (k !== 1) { w = Math.ceil(w * k) + 1; h = Math.ceil(h * k) + 1; ax = Math.floor(ax * k); ay = Math.floor(ay * k); }
+    const c = new Uint32Array(w * h), set = (x, y, v, a = 255) => { x = Math.floor(Math.round(x) * k); y = Math.floor(Math.round(y) * k); if (x >= 0 && y >= 0 && x < w && y < h) c[y * w + x] = ((a << 24) | ((v & 255) << 16) | (v & 0xff00) | (v >> 16)) >>> 0; };
     paint(set); if (edge) outline(w, h, c, new Float32Array(w * h));
     p = { cv: toCanvas(w, h, c), w, h, ax, ay }; pics.set(key, p); return p;
   }
@@ -43,9 +46,9 @@ const TownLife = (() => {
       if (k === 3) { rect(set, 3, 1, 5, 1, 0x6b4a2a); rect(set, 4, 0, 3, 1, 0x7d5a34); }
       if (k === 5) { rect(set, 1, 2, 4, 3, 0xc8b48a); } if (k === 6) { rect(set, 7, 6, 3, 2, 0x9b7443); set(8, 5, 0xc8503a); }
       if (k === 7) { rect(set, 4, 1, 3, 2, 0xb8c0c8); ln(set, 8, 0, 8, 10, 0x7a5a38); set(8, 0, 0xe0e4e8); }
-    });
+    }, true, MAN);
   }
-  const worker = (step) => pic('work' + step, 14, 14, 6, 12, (set) => { rect(set, 5, 6, 3, 4, 0x7a6a48); set(5, 10, 0x3a2a1c); set(7, 10, 0x3a2a1c); set(5, 11, 0x3a2a1c); set(7, 11, 0x3a2a1c); rect(set, 5, 3, 3, 3, 0xe8c79a); rect(set, 5, 2, 3, 1, 0xb08a4a); if (step) { ln(set, 8, 7, 11, 10, 0x7a5a38); ln(set, 10, 11, 12, 9, 0x9aa2aa); } else { ln(set, 7, 6, 9, 1, 0x7a5a38); ln(set, 7, 0, 11, 1, 0x9aa2aa); } });
+  const worker = (step) => pic('work' + step, 14, 14, 6, 12, (set) => { rect(set, 5, 6, 3, 4, 0x7a6a48); set(5, 10, 0x3a2a1c); set(7, 10, 0x3a2a1c); set(5, 11, 0x3a2a1c); set(7, 11, 0x3a2a1c); rect(set, 5, 3, 3, 3, 0xe8c79a); rect(set, 5, 2, 3, 1, 0xb08a4a); if (step) { ln(set, 8, 7, 11, 10, 0x7a5a38); ln(set, 10, 11, 12, 9, 0x9aa2aa); } else { ln(set, 7, 6, 9, 1, 0x7a5a38); ln(set, 7, 0, 11, 1, 0x9aa2aa); } }, true, MAN);
   const cart = (cargo, vw) => { const key = 'car' + cargo + vw; let p = pics.get(key); if (p) return p; const sp = spriteCanvas('car_' + cargo + '_' + vw), cv = document.createElement('canvas'); cv.width = sp.w; cv.height = sp.h; cv.getContext('2d').drawImage(sp.cv, 0, 0); p = { cv, w: sp.w, h: sp.h, ax: sp.w >> 1, ay: sp.h - 3 }; pics.set(key, p); return p; };
 
   // ---- animals ----
@@ -66,7 +69,7 @@ const TownLife = (() => {
     dog: [['bb....b', 'nbbbbb.', '.bbbbb.', '.b.b.b.'], { b: 0x7a5636, n: 0x241812 }],
     wolf: [['.g........', 'gggg....gg', 'nggggggggg', '..wgggggg.', '..g.g.g.g.'], { g: 0x7d7f84, w: 0xc8c8c8, n: 0x1c1c20 }],
   };
-  function beast(kind, step) { const [r, pal] = PETS[kind], w = r[0].length + 3, h = r.length + 2; return pic('a' + kind + step, w, h, w >> 1, h - 2, (set) => rows(set, 1, 1, step ? r.slice(0, -2).concat(r.slice(-2).map(l => '.' + l.slice(0, -1))) : r, pal)); }
+  function beast(kind, step) { const [r, pal] = PETS[kind], w = r[0].length + 3, h = r.length + 2; return pic('a' + kind + step, w, h, w >> 1, h - 2, (set) => rows(set, 1, 1, step ? r.slice(0, -2).concat(r.slice(-2).map(l => '.' + l.slice(0, -1))) : r, pal), true, BEAST); }
   // where a roaming thing is now: it walks from spot to spot and rests (spots from its own hash)
   function roam(seed, now, r, rest = 0.55) { const T = 9000 + h2(seed, 1) * 9000, u = now / T + h2(seed, 2) * 50, k = Math.floor(u), f = Math.min(1, (u - k) / (1 - rest)), a = [h2(seed, k, 5) - 0.5, h2(seed, k, 6) - 0.5], b = [h2(seed, k + 1, 5) - 0.5, h2(seed, k + 1, 6) - 0.5]; return { x: (a[0] + (b[0] - a[0]) * f) * r, y: (a[1] + (b[1] - a[1]) * f) * r, go: f < 1, left: b[0] < a[0] }; }
 
@@ -75,12 +78,12 @@ const TownLife = (() => {
     for (let y = Math.max(0, Math.floor(Y0) - 1); y <= Math.min(N - 1, Y1 + 1); y++) for (let x = Math.max(0, Math.floor(X0) - 1); x <= Math.min(N - 1, X1 + 1); x++) {
       const i = y * N + x, t = world.tiles[y][x], r = h2(i, 31); if (t <= T.SHALLOW || built.has(i) || world.river[i]) continue;
       let kind = null, n = 1; const f = farms.get(i);
-      if (f) { if (f.ind === 'Cattle' && r < 0.7) { kind = ['cow', 'sheep', 'ox', 'horse', 'sheep', 'goat'][(r * 8.5) | 0] || 'cow'; n = kind === 'sheep' ? 6 : 3; } else if (r < 0.3) { for (let q = 0; q < 2; q++) { const m = roam(i * 7 + q, now, 0.8, 0.8), X = x + 0.5 + m.x, Y = y + 0.5 + m.y; put(m.go ? person((i + q) % 8 === 7 ? 3 : (i + q) % 40, st & 1) : worker(st >> 2 & 1), X, Y, 0, m.left); } continue; } else if (r < 0.34) { kind = 'ox'; } }
+      if (f) { const field = Farm.kindAt((x + 0.5) * A, (y + 0.5) * A); if (field === 'pasture') { if (r < 0.8) { kind = ['cow', 'sheep', 'cow', 'horse', 'sheep', 'goat'][(r * 7.5) | 0] || 'cow'; n = kind === 'sheep' ? 6 : 3; } } else if (field && r < 0.3) { for (let q = 0; q < 2; q++) { const m = roam(i * 7 + q, now, 0.8, 0.8), X = x + 0.5 + m.x, Y = y + 0.5 + m.y; if (TownGround.river(X * A, Y * A, 4)) continue; put(m.go ? person((i + q) % 8 === 7 ? 3 : (i + q) % 40, st & 1) : worker(st >> 2 & 1), X, Y, 0, m.left); } continue; } else if (field === 'strip' && r < 0.36) kind = 'ox'; }
       else if (t === T.FOREST) { if (r < 0.1) { kind = 'deer'; n = 3; } else if (r < 0.15) kind = 'rabbit', n = 2; else if (r < 0.18) kind = 'fox'; else if (r < 0.215) kind = 'boar', n = 2; else if (r < 0.225) kind = 'bear'; else if (r < 0.24) kind = 'wolf', n = 3; }
       else if (t === T.PLAIN) { if (r < 0.03) kind = 'horse', n = 3; else if (r < 0.05) kind = 'sheep', n = 5; else if (r < 0.09) kind = 'rabbit', n = 2; else if (r < 0.1) kind = 'deer', n = 2; }
       else if (t === T.DESERT) { if (r < 0.02) kind = 'camel', n = 3; } else if (t === T.MOUNTAIN) { if (r < 0.05) kind = 'goat', n = 3; } else if (t === T.SNOW && r < 0.02) kind = 'wolf', n = 3;
       if (!kind) continue;
-      for (let q = 0; q < n; q++) { const m = roam(i * 7 + q, now, 1.3), X = x + 0.5 + (h2(i, q, 8) - 0.5) * 0.9 + m.x * 0.6, Y = y + 0.5 + (h2(i, q, 9) - 0.5) * 0.9 + m.y * 0.6; if (TownGround.wetness(X * A, Y * A) > 0.2 || TownGround.river(X * A, Y * A, 4)) continue; const hop = kind === 'rabbit' && m.go ? Math.abs(Math.sin(now / 120 + q)) * 3 : 0; put(beast(kind, m.go ? st & 1 : 0), X, Y, hop, !m.left); }
+      for (let q = 0; q < n; q++) { const m = roam(i * 7 + q, now, 1.3), X = x + 0.5 + (h2(i, q, 8) - 0.5) * 0.9 + m.x * 0.6, Y = y + 0.5 + (h2(i, q, 9) - 0.5) * 0.9 + m.y * 0.6; if (TownGround.wetness(X * A, Y * A) > 0.2 || TownGround.river(X * A, Y * A, 4) || (f && kind !== 'ox' && Farm.kindAt(X * A, Y * A) !== 'pasture')) continue; const hop = kind === 'rabbit' && m.go ? Math.abs(Math.sin(now / 120 + q)) * 3 : 0; put(beast(kind, m.go ? st & 1 : 0), X, Y, hop, !m.left); }
     }
   }
 
@@ -120,7 +123,7 @@ const TownLife = (() => {
       const b = [0x7a4e2c, 0x4a3626, 0xa89a88][col % 3], d = mul(b, 0.7), g = pose & 1; if (pose === 4) { rect(set, 6, 23, 14, 4, b); ln(set, 20, 23, 24, 26, b); rect(set, 9, 21, 5, 3, col); return; }
       rect(set, 8, 15, 12, 5, b); rect(set, 8, 15, 9, 4, mul(col, 0.85)); rect(set, 18, 12, 3, 5, b); rect(set, 20, 10, 4, 3, b); set(23, 12, d); set(19, 11, d); ln(set, 7, 15, 5, 20, d); for (const [x, o] of [[8, g ? -1 : 1], [11, g ? 1 : 0], [16, g ? 2 : -1], [19, g ? 1 : 2]]) ln(set, x, 20, x + o, 26, d);
       rect(set, 12, 8, 4, 7, col); rect(set, 12, 4, 4, 4, STEEL); set(15, 6, 0x2a2420); set(13, 3, col); set(12, 2, col); rect(set, 15, 14, 2, 4, 0x4a3a2a); if (pose > 1) ln(set, 11, 12, 31, 11 + g, WOOD); else ln(set, 17, 14, 21, 0, WOOD); if (pose > 1) set(31, 11 + g, 0xf0f4f8); else set(21, 0, 0xf0f4f8);
-    });
+    }, true, MAN + 0.04);
     return pic(key, 27, 28, 11, 25, (set) => {
       const g = pose & 1, f = pose === 2 || pose === 3, d = mul(col, 0.72), sk = 0xe8c79a, X = f && g ? 11 : 10;
       if (pose === 4) { rect(set, 6, 23, 5, 3, col); rect(set, 11, 23, 3, 2, sk); rect(set, 3, 24, 3, 2, 0x3a2e24); rect(set, 13, 22, 2, 3, STEEL); ln(set, 5, 21, 17, 20, WOOD); rect(set, 7, 26, 4, 1, 0x7a1f1f); return; }
@@ -135,7 +138,7 @@ const TownLife = (() => {
       else if (kind === 'officer') { helm(); set(X, 9, 0xe04a3a); set(X - 1, 8, 0xe04a3a); set(X - 2, 9, 0xe04a3a); rect(set, X - 3, 16, 2, 6, d); if (f) ln(set, X + 3, 16, X + 9, 9, 0xe4ebf2); else ln(set, X + 4, 18, X + 7, 14, 0xe4ebf2); rect(set, X, 17, 3, 1, 0xe8c04a); }
       else if (kind === 'drum') { rect(set, X, 11, 3, 1, 0x2e2822); rect(set, X + 2, 17, 5, 4, 0xe8dcc0); rect(set, X + 2, 18, 5, 2, col); ln(set, X + 3, 15 + g, X + 5, 16, WOOD); }
       else if (kind === 'banner') { helm(); ln(set, X + 4, 22, X + 4, 0, 0x5a4028); for (let j = 0; j < 8; j++) for (let k = 0; k < 11; k++) set(X + 5 + k, 1 + j + (k > 4 + g * 2 ? 1 : 0), k === 5 || j === 3 ? 0xf4ecd4 : col); set(X + 4, 0, 0xe8c04a); }
-    });
+    }, true, MAN);
   }
   const cannon = (k) => solid('can' + k, 46, 40, 23, 24, (x, y) => { const f = frame(x, y, k * TAU / 16); for (const s of [-4.5, 4.5]) { drumY(f, s, 4.2); } box(f, -11, -2, 2, 2, 1.5, 4, 0x7a5a38, 0x8d6a44); line(pt(f, -4, 0, 5), pt(f, 11, 0, 7), 0x3a3e44, 4); line(pt(f, 9, 0, 7), pt(f, 11, 0, 7.4), 0x5a6068, 4); });
   const drumY = (f, s, r) => { for (let a = 0; a < 6.28; a += 0.3) dot(...pt(f, Math.cos(a) * r, s, r + Math.sin(a) * r).slice(0, 3), 0x5a4028, 2); for (let a = 0; a < 3.1; a += 0.785) line(pt(f, Math.cos(a) * r, s, r + Math.sin(a) * r), pt(f, -Math.cos(a) * r, s, r - Math.sin(a) * r), 0x8a6a45); };
@@ -166,15 +169,15 @@ const TownLife = (() => {
     for (const a of state.corps) {
       if (a.vx === undefined) { a.vx = a.x; a.vy = a.y; a.vt = now; } const k = 1 - Math.exp(-Math.min(250, now - a.vt) / 400); a.vt = now;
       a.vx += (a.x - a.vx) * k; a.vy += (a.y - a.vy) * k; const l0 = Math.hypot(a.fx, a.fy) || 1, tx = a.fx / l0, ty = a.fy / l0; if (a.vfx === undefined) { a.vfx = tx; a.vfy = ty; } a.vfx += (tx - a.vfx) * k; a.vfy += (ty - a.vfy) * k; const lf = Math.hypot(a.vfx, a.vfy); if (lf < 0.2) { a.vfx = tx; a.vfy = ty; } else { a.vfx /= lf; a.vfy /= lf; }
-      if (a.vtr === undefined) a.vtr = a.troops; a.vtr += (a.troops - a.vtr) * k; if (!seen(a.vx, a.vy, 5)) continue; list.push(a); vis += Math.min(420, Math.sqrt(a.vtr) * 10);
+      if (a.vtr === undefined) a.vtr = a.troops; a.vtr += (a.troops - a.vtr) * k; if (!seen(a.vx, a.vy, 5)) continue; list.push(a); vis += Math.min(500, Math.sqrt(a.vtr) * 12);
     }
-    crowd = Math.min(1, 2600 / Math.max(1, vis));
+    crowd = Math.min(1, (S < TOWN_ZOOM ? 1800 : 2800) / Math.max(1, vis));
     for (const a of list.sort((p, q) => p.vy - q.vy)) army(a, now, jobs);
     return jobs;
   }
   function army(a, now, late) {
     const col = colOf(a.nation), fx = a.vfx, fy = a.vfy, nx = -fy, ny = fx, st = Math.floor(now / 190), fight = a.fight, moving = Math.hypot(a.x - a.vx, a.y - a.vy) > 0.05, line = a.front && a.mode === 'march' && !a.sortie && a.nx !== undefined, mixr = MIXES[a.nation % 3], left = fx < -0.05 || (Math.abs(fx) <= 0.05 && a.id & 1);
-    const total = Math.round(clamp(Math.sqrt(a.vtr) * 10, 14, 420) * crowd), G = 7 / A, D = 8.5 / A; let width = 11 * G, shift = 0;
+    const total = Math.round(clamp(Math.sqrt(a.vtr) * 12, 14, 500) * crowd), G = 5.2 / A, D = 6.4 / A; let width = 11 * G, shift = 0;
     if (line || fight) { const want = line ? a.front * clamp(a.vtr / Math.max(a.vtr, a.peak || a.vtr), 0.15, 1) : 2.2, rm = lineRoom(a.vx, a.vy, nx, ny, want / 2, a.nation, a.enemy ?? -1); width = Math.max(1, rm[0] + rm[1]); shift = (rm[1] - rm[0]) / 2; }
     const cols = Math.max(4, Math.min(Math.round(width / G), Math.ceil(total / 3))), gl = line || fight ? Math.min(G * 1.6, width / cols) : G; let ahead = 0;
     if (fight) { const e = fight.a === a ? fight.b : fight.a; ahead = Math.max(0, Math.hypot((e.vx ?? e.x) - a.vx, (e.vy ?? e.y) - a.vy) / 2 - 0.1); fallenField(fight, a, cols * gl, now); }
@@ -341,8 +344,9 @@ const TownLife = (() => {
   let late = [];
   function under(now) {
     view(); plans.length = 0; const N = world.size; for (const c of state.cities) if (state.owner[c.y * N + c.x] >= 0 && seen(c.x, c.y, 18)) plans.push(TownPlan.get(c));
-    safeDraw(sea, now); safeDraw(animals, now); safeDraw(townsfolk, now); safeDraw(caravans, now); safeDraw(camps, now); safeDraw(fallen, now); late = []; const r = armies(now); late = r;
+    if (S >= TOWN_ZOOM) { safeDraw(sea, now); safeDraw(animals, now); } safeDraw(townsfolk, now); safeDraw(caravans, now); safeDraw(camps, now); safeDraw(fallen, now); late = []; const r = armies(now); late = r;
   }
-  function over(now) { view(); safeDraw(roofs, now); safeDraw(ships, now); safeDraw(garrisons, now); for (const f of late) f(); late = []; ctx.globalAlpha = 1; safeDraw(fires, now); safeDraw(effects, now); safeDraw(birds, now); }
-  return { under, over, pics };
+  function over(now) { view(); safeDraw(roofs, now); safeDraw(ships, now); safeDraw(garrisons, now); for (const f of late) f(); late = []; ctx.globalAlpha = 1; safeDraw(fires, now); safeDraw(effects, now); if (S >= TOWN_ZOOM) safeDraw(birds, now); }
+  function far(now) { view(); plans.length = 0; for (const c of state.cities) if (state.owner[c.y * world.size + c.x] >= 0 && seen(c.x, c.y, 18) && TownMini.get(c, 16)) plans.push(TownPlan.get(c)); safeDraw(ships, now); ctx.globalAlpha = 1; ctx.imageSmoothingEnabled = true; } // LOD 3: ships only
+  return { under, over, far, sails, pics };
 })();
