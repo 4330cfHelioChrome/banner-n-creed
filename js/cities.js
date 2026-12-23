@@ -447,7 +447,7 @@ function mergeCityPair(world, state, a, b) {
   }
   keep.footprint = fp; keep.parents = par; keep.size = fp.length;
   if (keep.castle && keep.kinds && fp.some((t, k) => !castleHolds(keep, k))) keep.castle.full = true; // the merged city is bigger than its walls
-  keep.pop += gone.pop; keep.army += gone.army; keep.gold += gone.gold;
+  keep.pop += gone.pop; keep.army += gone.army; keep.recruits = (keep.recruits || 0) + (gone.recruits || 0); keep.gold += gone.gold;
   for (let r = 1; r < 8; r++) { keep.stock[r] += gone.stock[r]; keep.resCount[r] += gone.resCount[r]; }
   if (gone.capital) { const own = state.nations[state.owner[keep.y * size + keep.x]]; if (own && own.capitalCity === gone) { own.capitalCity = keep; keep.capital = true; } }
   state.cityNames.delete(gone.name);
@@ -467,6 +467,22 @@ function mergeCityPair(world, state, a, b) {
   logEvent(state, `${state.nations[state.owner[keep.y * size + keep.x]].name}: two cities grow together into a metropolis`);
 }
 
+// Soldiers are made on training grounds. A city calls up recruits as long as its army is short; they drill there for some years
+// (half of them pass out every 4 years, so about 6 on average) and only then join the army. How many can drill at once depends on
+// the number of grounds; a town without one only raises a small militia. A nation at war calls up more. A siege stops the drill.
+const YARD_SIZES = [8, 26, 60]; // city sizes at which the first, second and third training ground open
+const trainingYards = (c) => { let k = 0; while (k < YARD_SIZES.length && c.size >= YARD_SIZES[k]) k++; return k; };
+const trainingRoom = (c) => 8 + c.pop * (0.0025 + 0.0045 * trainingYards(c)); // recruits it can drill at once
+function trainRecruits(state, c, n, goal) {
+  if (c.drillOf !== n.name) { c.recruits = 0; c.drillOf = n.name; } // the city fell to another nation: its recruits ran home
+  if (typeof castleBesieged === 'function' && castleBesieged(state, c)) { c.army += c.recruits * 0.5; c.recruits *= 0.5; return; } // to the walls, trained or not
+  const passed = c.recruits * 0.5;
+  c.recruits -= passed; c.army += passed;
+  const gap = goal - c.army - c.recruits;
+  if (goal < c.army) c.army += (goal - c.army) * 0.07; // extra soldiers (a returned army, reinforcements) are only slowly sent home
+  if (gap > 0) c.recruits += Math.min(gap * (atWar(state, n.id) ? 0.7 : 0.45), Math.max(0, trainingRoom(c) - c.recruits));
+}
+
 // Every few years each city grows or shrinks. A city's people, army and wealth are its own: its population
 // grows toward what the land around it can feed (food stocks and war matter), its army is recruited from its people,
 // and its economy (goods, income) follows the resources around it. Nations are the sum of their cities.
@@ -476,6 +492,8 @@ function updateCities(world, state) {
   const byNation = indexCities(state);
   const away = new Map(); // soldiers of each city that are out in the field: they count toward its army, so no double recruiting
   for (const k of state.corps || []) away.set(k.home, (away.get(k.home) || 0) + k.troops);
+  const rural = new Map(); // people of the villages around each city: they send their young men to its training grounds
+  for (const v of state.villages || []) if (v.city) rural.set(v.city, (rural.get(v.city) || 0) + v.pop);
   for (const [id, list] of byNation) {
     const n = nations[id];
     for (const c of list) {
@@ -484,8 +502,8 @@ function updateCities(world, state) {
       const food = foodSatisfaction(c);
       c.pop += c.pop * 0.03 * dt * (1 - c.pop / K) * (0.5 + 0.5 * food) * (1 - 0.5 * (c.damage || 0)) + c.pop * (Math.random() - 0.5) * 0.02;
       c.pop = Math.max(50, c.pop);
-      const armyGoal = Math.max(0, c.pop * 0.02 * (c.capital ? 1.5 : 1) * (1 - 0.7 * (c.damage || 0)) - (away.get(c) || 0));
-      c.army += (armyGoal - c.army) * (armyGoal < c.army ? 0.07 : 0.3); // recruitment is quick; extra soldiers (a returned army, reinforcements) are only slowly sent home
+      const armyGoal = Math.max(0, (c.pop * 0.02 * (c.capital ? 1.5 : 1) + (rural.get(c) || 0) * 0.02) * (1 - 0.7 * (c.damage || 0)) - (away.get(c) || 0));
+      trainRecruits(state, c, n, armyGoal);
       updateCityEconomy(world, state, c, dt);
       let want = Math.max(3, Math.min(c.footprint.length, Math.round(Math.sqrt(c.pop / 60)), room));
       if (c.castle && want > c.size) { // a castle city does not build outside its walls: it asks for bigger walls instead
