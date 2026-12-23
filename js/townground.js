@@ -66,7 +66,7 @@ const TownGround = (() => {
       for (const t of c.ruins.keys()) { const x = t % N, y = (t / N) | 0; if (x >= x0 - 1 && y >= y0 - 1 && x <= x0 + CH && y <= y0 + CH) add(t); }
       if (c.castle) for (const g of c.castle.segs) if (g.x >= x0 - 1 && g.y >= y0 - 1 && g.x <= x0 + CH && g.y <= y0 + CH + 1) add(g.i * 9 + (g.on ? 1 + (g.hp <= 0 ? 0 : Math.ceil(g.hp / g.max * 4)) : 0));
     }
-    const f = TownPlan.farmland(); for (let y = y0; y < y0 + CH; y++) for (let x = x0; x < x0 + CH; x++) if (f.has(y * N + x)) add(y * N + x);
+    const f = TownPlan.farmland(); for (let y = y0 - 1; y <= y0 + CH; y++) for (let x = x0 - 1; x <= x0 + CH; x++) if (f.has(y * N + x)) add(y * N + x);
     return h;
   }
 
@@ -95,8 +95,10 @@ const TownGround = (() => {
     for (let y = 0; y < D; y++) for (let x = 0; x < D; x++) {
       const X = clamp(ctw + x - 2, 0, N - 1), Y = clamp(cth + y - 2, 0, N - 1), i = Y * N + X, t = world.tiles[Y][X], q = y * D + x;
       kind[q] = t; hgt[q] = world.height[i]; if (t <= T.SHALLOW) anyWet = true; else anyLand = true; if (t === T.MOUNTAIN || t === T.SNOW) anyMtn = true;
-      if (townSet.has(i)) { town[q] = 1; anyTown = true; } const f = farms.get(i); if (f && !town[q]) { farm[q] = f; anyFarm = true; }
+      if (townSet.has(i)) { town[q] = 1; anyTown = true; } const f = farms.get(i); if (f) farm[q] = f;
     }
+    for (let y = 1; y < D - 1; y++) for (let x = 1; x < D - 1; x++) { const q = y * D + x; if (farm[q] || !anyLand) continue; for (const o of [1, -1, D, -D, D + 1, D - 1, 1 - D, -1 - D]) if (farm[q + o] && farm[q + o].own === undefined) { farm[q] = Object.assign(Object.create(farm[q + o]), { own: 1 }); break; } }
+    for (const f of farm) if (f) { anyFarm = true; Farm.fresh(); break; }
     const lerp4 = (f, x, y) => { const fx = (x - ox) / A + 1.5, fy = (y - oy) / A + 1.5, X = fx | 0, Y = fy | 0, u = fx - X, v = fy - Y, q = Y * D + X; return (f(q) * (1 - u) + f(q + 1) * u) * (1 - v) + (f(q + D) * (1 - u) + f(q + D + 1) * u) * v; };
     // smooth fields on a grid of 8 px, blended in between
     const L = 8, LW = S / L + 1, F = 7, fld = new Float32Array(LW * LW * F);
@@ -106,7 +108,7 @@ const TownGround = (() => {
       const x = inN(ox + i * L), y = inN(oy + j * L), o = (j * LW + i) * F, tx = x / A, ty = y / A;
       fld[o] = gridNoise(gen.a, tx, ty); fld[o + 1] = gridNoise(gen.b, tx, ty);
       fld[o + 2] = anyWet ? lerp4(q => (kind[q] === T.DEEP ? 0 : kind[q] === T.SHALLOW ? 0.6 : 1), x, y) : 1;
-      fld[o + 3] = anyTown ? lerp4(q => town[q], x, y) : 0; fld[o + 4] = anyFarm ? lerp4(q => (farm[q] ? 1 : 0), x, y) : 0;
+      fld[o + 3] = anyTown ? lerp4(q => town[q], x, y) : 0;
       if (anyMtn) { const e = 6, hh = (a, b) => mt(inN(a), inN(b)) * 1.0; fld[o + 5] = (hh(x + e, y) - hh(x - e, y)) + (hh(x, y + e) - hh(x, y - e)); fld[o + 6] = lerp4(q => (kind[q] === T.SNOW ? 1 : kind[q] === T.MOUNTAIN ? clamp((hgt[q] - mtnLo) / (mtnHi - mtnLo)) * 0.62 : 0), x, y); }
     }
     // rivers of the chunk: distance to the middle as a share of the width (0 = middle, 1 = bank)
@@ -151,7 +153,7 @@ const TownGround = (() => {
           if (d < 1.22) { col = 0xff5c84a0; m = 0.95 - (d < 1.08 ? 0.15 : 0); }
         }
         const tw = anyTown ? f(3) + (n2 - 0.5) * 0.45 : 0;
-        if (anyFarm && t === T.PLAIN && tw < 0.55 && f(4) + (n2 - 0.5) * 0.3 > 0.5) { const q = farm[tq] || farm[((y / A | 0) + 2) * D + (x / A | 0) + 2] || nearFarm(farm, D, tq); if (q) { G[p] = fieldPixel(q, wx, wy, r, n1, by); land[p] = 3; continue; } }
+        if (anyFarm) { const q = farm[((y / A | 0) + 2) * D + (x / A | 0) + 2], v = q ? Farm.pixel(q, wx, wy, r, n1, false) : 0; if (v) { G[p] = v; land[p] = 3; continue; } }
         if (tw > 0.5) { // trodden town ground
           const pl = plans.length === 1 ? plans[0] : townSet.get(clamp((wy / A) | 0, 0, N - 1) * N + clamp((wx / A) | 0, 0, N - 1)) || plans[0], g = tw > 0.72 || h2(wx >> 1, wy >> 1, 3) < (tw - 0.5) * 4 ? 1 : 0;
           if (g) { const green = n1 + n2 * 0.5 > 0.86; G[p] = green ? shade(col, m * 0.97) : pack(pl.dirt, 0.94 + lv * 0.025 + (r < 0.05 ? -0.1 : r > 0.96 ? 0.08 : 0)); continue; }
@@ -214,6 +216,10 @@ const TownGround = (() => {
       if (p.harbor) TownHarbor.draw(p, ox, oy, S);
       if (c.castle) TownCastle.draw(p, ox, oy, S, castBox, na);
     }
+    for (const t of anyFarm ? Farm.objects(ox - 40, oy - 40, ox + S + 40, oy + S + 60) : []) { // farmsteads, orchards, avenues, hay
+      if (t.it) { const c = t.f.city, p = TownPlan.get(c), it = Object.assign({ x: t.x, y: t.y }, t.it); castBox(t.x, t.y, it.a, it.w, it.d, 14, ox, oy); TownPlan.drawItem(p, it, { size: 1 }, null, false); }
+      else { const sp = Flora.put(t.kind, t.sd, t.x, t.y); if (sp.h > 8) fillShadow(ovalAt(t.x + sp.shadow * 0.8, t.y - 1, sp.shadow, sp.shadow * 0.45), ox, oy); }
+    }
     wild(ctw, cth, plans, farms, ox, oy, dab, way, onPeak);
     for (let p = 0; p < S * S; p++) if (shp[p] && land[p]) G[p] = shade(G[p], 0.68);
     Pix3D.outline(S, S, O, OZ);
@@ -225,27 +231,6 @@ const TownGround = (() => {
   }
   const hexOf = (s) => { const c = rgbOfColor(s); return (c[0] << 16) | (c[1] << 8) | c[2]; };
   const ovalAt = (x, y, rx, ry) => { const p = []; for (let k = 0; k < 10; k++) p.push([x + Math.cos(k * 0.6283) * rx, y + Math.sin(k * 0.6283) * ry]); return p; };
-  const nearFarm = (farm, D, q) => farm[q + 1] || farm[q - 1] || farm[q + D] || farm[q - D];
-
-  // One pixel of farmland. Rice paddies: flooded, banked cells with rows of seedlings; else strips of different crops
-  const CROPS = [[0xd9b64a, 0xc49d38, 0xefd275], [0xc9a13c, 0xb0882e, 0xe2c05c], [0x7fae48, 0x6a983a, 0x98c25c], [0x8a6844, 0x745538, 0x9d7a52], [0x5f9a44, 0x8a6844, 0x7cb65a], [0xa8bf58, 0x93a948, 0xc2d574], [0x6f8fc0, 0x6a983a, 0x8aa8d4], [0x9c6a90, 0x5f8a44, 0xb584a8]];
-  function fieldPixel(f, x, y, r, n1, by) {
-    const an = (h2(f.seed, 1) - 0.5) * 0.7, cs = Math.cos(an), sn = Math.sin(an), wob = Math.sin(x * 0.021 + f.seed) * 7 + Math.sin(y * 0.017) * 6, u = x * cs + y * sn + wob, v = -x * sn + y * cs + Math.sin(x * 0.03) * 5;
-    const big = Math.floor(u / 192) * 7 + Math.floor(v / 160) * 13, paddy = f.wet && h2(big, f.seed, 2) < (f.ind === 'Grain' ? 0.72 : 0.4);
-    if (paddy) {
-      const cw = 46, hh = 30, row = Math.floor(v / hh), uu = u + h2(row, f.seed, 3) * cw, c = Math.floor(uu / cw), a = uu - c * cw, b = v - row * hh, id = h2(c, row, f.seed), e = Math.min(a, cw - a, b, hh - b);
-      if (e < 1.8) return pack(r < 0.3 ? 0x6f9a45 : 0x86ad54, e < 0.8 ? 0.95 : 0.82);
-      const ripe = id > 0.84, wat = id < 0.14, k = Math.floor(a) % 4 === 1 && Math.floor(b) % 3 !== 0;
-      if (ripe) return pack(k ? 0xe3c558 : 0xc4a23e, 0.95 + r * 0.1);
-      if (!wat && (k || (id > 0.42 && r < 0.62))) return pack(id > 0.6 ? 0x74b040 : id > 0.42 ? 0x8cc452 : 0x9acb5c, 0.9 + r * 0.16);
-      return pack(b < 6 && a > 8 && a < cw - 14 ? 0xb9dce4 : 0x7fb2c4, 0.95 + (e < 3 ? -0.14 : 0) + n1 * 0.08);
-    }
-    const pw = 74, ph = 52, row = Math.floor(v / ph), uu = u + h2(row, f.seed, 4) * pw, c = Math.floor(uu / pw), a = uu - c * pw, b = v - row * ph, id = h2(c, row, f.seed + 9), e = Math.min(a, pw - a, b, ph - b);
-    if (e < 2) return pack(e < 1 ? 0x5f8a44 : 0x8db45e, 0.95 + r * 0.1);
-    if (f.ind === 'Cattle' && id < 0.7) return pack(0x86b558, 0.94 + (n1 - 0.5) * 0.25 + (r < 0.06 ? 0.1 : 0)); // pasture
-    const cr = CROPS[f.ind === 'Spice' ? [6, 7, 5, 4][(id * 4) | 0] : (id * 6) | 0], along = id * 7 % 1 < 0.5 ? a : b, q = Math.floor(along) % 4;
-    return pack(q === 0 ? cr[1] : r < 0.22 ? cr[2] : cr[0], 0.95 + r * 0.08);
-  }
 
   // Mountains: overlapping peaks painted onto the ground (so armies and caravans walk over them), back to front. Each peak has a lit
   // west face and a dark east face along a crooked ridge, gullies running down from the summit, scree at the foot and snow on top
@@ -284,38 +269,42 @@ const TownGround = (() => {
     return (x, y) => list.some(p => { const u = Math.abs(x - p.x) / p.w, up = p.y - y; return u < 1 && up > p.h * 0.16 && up < p.h * (1 - u) + 2; }); // is this spot on the steep part of a peak?
   }
 
+  // What grows on spot (gx, gy) of tile i? null = it lies in water; kind null = nothing but grass
+  function plant(i, tx, ty, t, gx, gy, step, cold, hot) {
+    const N = world.size, q = gy * A + gx, r = h2(i, q, 71), x = tx * A + gx + h2(i, q, 72) * step, y = ty * A + gy + h2(i, q, 73) * step, k = h2(i, q, 74), s = i * 131 + q;
+    if (wetness(x, y) > 0.35 || river(x, y, 5)) return null;
+    let kind = null;
+    if (t === T.FOREST || t === T.PLAIN) {
+      const cover = treeCover(clamp(tx + (gx > 32 ? 1 : gx < 16 ? -1 : 0), 0, N - 1), clamp(ty + (gy > 32 ? 1 : gy < 16 ? -1 : 0), 0, N - 1)) * 0.4 + treeCover(tx, ty) * 0.6;
+      const mixn = clamp(gridNoise(gen.a, x / A, y / A) * 1.5 - 0.25 + (h2(i, q, 75) - 0.5) * 0.3), burnt = t === T.FOREST ? burntShare(i) : 0;
+      if (r < cover * 0.92) kind = cold ? (k < 0.75 ? 'snowspruce' : 'spruce') : hot ? (k < 0.5 ? 'dry' : k < 0.8 ? 'oak' : 'palm') : mixn < 0.36 ? (k < 0.5 ? 'pine' : k < 0.82 ? 'spruce' : k < 0.94 ? 'birch' : 'dead') : mixn < 0.62 ? (k < 0.42 ? 'oak' : k < 0.66 ? 'beech' : k < 0.78 ? 'birch' : k < 0.9 ? 'pine' : k < 0.95 ? 'gold' : 'dead') : (k < 0.34 ? 'beech' : k < 0.56 ? 'maple' : k < 0.72 ? 'gold' : k < 0.88 ? 'oak' : k < 0.95 ? 'cherry' : 'birch');
+      else if (burnt > 0.15 && r < 0.6) kind = k < 0.5 ? 'char' : k < 0.75 ? 'burnt' : null;
+      else if (t === T.FOREST) { if (k < 0.3) kind = 'fern'; else if (k < 0.45) kind = 'bush'; else if (k < 0.52) kind = 'shroom'; else if (k < 0.57) kind = 'log'; else if (k < 0.62) kind = 'rock'; else if (k < 0.65) kind = 'stump'; }
+      else if (r < 0.05) kind = k < 0.2 ? 'oak' : k < 0.36 ? 'birch' : k < 0.44 ? 'cherry' : k < 0.5 ? 'apple' : k < 0.8 ? 'bush' : 'rock';
+    } else if (t === T.DESERT) kind = r < 0.05 ? 'cactus' : r < 0.1 ? 'sandrock' : r < 0.115 ? 'dead' : null;
+    else if (t === T.BEACH) kind = r < 0.05 ? (cold ? 'spruce' : gridNoise(gen.d, tx, ty) > 0.5 ? 'palm' : k < 0.5 ? 'pine' : 'bush') : r < 0.09 ? 'rock' : null;
+    else if (t === T.SNOW) kind = r < 0.14 ? 'snowspruce' : r < 0.2 ? 'snowrock' : null;
+    else if (t === T.MOUNTAIN) kind = r < 0.09 ? 'rock' : r < 0.25 ? (k < 0.85 ? 'spruce' : 'dead') : null;
+    return { kind, s, x, y };
+  }
   // Trees, bushes, rocks, haystacks... outside the towns; every spot is decided by its own tile, so chunks agree
+  const STEP = (t) => (t === T.FOREST ? 11 : t === T.PLAIN ? 14 : 18);
   function wild(tx0, ty0, plans, farms, ox, oy, dab, way, onPeak) {
     const N = world.size, built = builtTiles();
     const spots = [];
     for (let ty = ty0 - 1; ty <= ty0 + CH + 1; ty++) for (let tx = tx0 - 1; tx <= tx0 + CH; tx++) {
       if (tx < 0 || ty < 0 || tx >= N || ty >= N) continue;
       const i = ty * N + tx, t = world.tiles[ty][tx]; if (t <= T.SHALLOW || built.has(i)) continue;
-      const farm = farms.get(i), cold = snowNear(tx, ty), hot = hotNear(tx, ty);
-      const step = t === T.FOREST ? 11 : t === T.PLAIN ? 14 : 18;
+      const cold = snowNear(tx, ty), hot = hotNear(tx, ty), step = STEP(t);
       for (let gy = 0; gy < A; gy += step) for (let gx = 0; gx < A; gx += step) {
-        const q = gy * A + gx, r = h2(i, q, 71), x = tx * A + gx + h2(i, q, 72) * step, y = ty * A + gy + h2(i, q, 73) * step, k = h2(i, q, 74), s = i * 131 + q;
-        if (wetness(x, y) > 0.35) continue;
-        if (river(x, y, 5) || onPeak(x, y)) continue;
-        let kind = null;
-        if (farm) { if (r < 0.012) kind = 'hay'; else if (r < 0.018) kind = 'scare'; else if (r < 0.03) kind = 'poplar'; }
-        else if (t === T.FOREST || t === T.PLAIN) {
-          const cover = treeCover(clamp(tx + (gx > 32 ? 1 : gx < 16 ? -1 : 0), 0, N - 1), clamp(ty + (gy > 32 ? 1 : gy < 16 ? -1 : 0), 0, N - 1)) * 0.4 + treeCover(tx, ty) * 0.6;
-          const mixn = gridNoise(gen.c, tx + 0.5, ty + 0.5), burnt = t === T.FOREST ? burntShare(i) : 0;
-          if (r < cover * 0.92) kind = cold ? (k < 0.75 ? 'snowspruce' : 'spruce') : hot ? (k < 0.5 ? 'dry' : k < 0.8 ? 'oak' : 'palm') : mixn < 0.36 ? (k < 0.5 ? 'pine' : k < 0.82 ? 'spruce' : k < 0.94 ? 'birch' : 'dead') : mixn < 0.62 ? (k < 0.42 ? 'oak' : k < 0.66 ? 'beech' : k < 0.78 ? 'birch' : k < 0.9 ? 'pine' : k < 0.95 ? 'gold' : 'dead') : (k < 0.34 ? 'beech' : k < 0.56 ? 'maple' : k < 0.72 ? 'gold' : k < 0.88 ? 'oak' : k < 0.95 ? 'cherry' : 'birch');
-          else if (burnt > 0.15 && r < 0.6) kind = k < 0.5 ? 'char' : k < 0.75 ? 'burnt' : null;
-          else if (t === T.FOREST) { if (k < 0.3) kind = 'fern'; else if (k < 0.45) kind = 'bush'; else if (k < 0.52) kind = 'shroom'; else if (k < 0.57) kind = 'log'; else if (k < 0.62) kind = 'rock'; else if (k < 0.65) kind = 'stump'; }
-          else if (r < 0.05) kind = k < 0.2 ? 'oak' : k < 0.36 ? 'birch' : k < 0.44 ? 'cherry' : k < 0.5 ? 'apple' : k < 0.8 ? 'bush' : 'rock';
-          if (!kind || kind === 'fern') for (let j = 0; j < (t === T.PLAIN ? 3 : 1); j++) { // tufts and flowers right on the ground
-            const X = x + (h2(s, j, 81) - 0.5) * 12, Y = y + (h2(s, j, 82) - 0.5) * 12, m = h2(s >> 4, j, 83), fl = h2(i, j, 84) < 0.4 && m < 0.55;
-            if (wetness(X, Y) > 0.4) continue;
-            if (fl) { const c = [0xf4f0e4, 0xf0cf4a, 0xd85a6a, 0x9a74c8, 0x6a9ae0][(h2(i, 3, 85) * 5) | 0]; dab(X, Y, c, 1); dab(X + 3, Y + 1, c, 0.95); dab(X + 1, Y + 3, c, 1); dab(X, Y + 1, 0x4f8a3e, 1); }
-            else { dab(X, Y, 0x4f8238, 1); dab(X, Y - 1, 0x86b456, 1); dab(X + 2, Y, 0x5a8f40, 1); dab(X + 2, Y - 1, 0x9ac268, 1); dab(X + 1, Y - 2, 0x9ac268, 1); }
-          }
-        } else if (t === T.DESERT) kind = r < 0.05 ? 'cactus' : r < 0.1 ? 'sandrock' : r < 0.115 ? 'dead' : null;
-        else if (t === T.BEACH) kind = r < 0.05 ? (cold ? 'spruce' : gridNoise(gen.d, tx, ty) > 0.5 ? 'palm' : k < 0.5 ? 'pine' : 'bush') : r < 0.09 ? 'rock' : null;
-        else if (t === T.SNOW) kind = r < 0.14 ? 'snowspruce' : r < 0.2 ? 'snowrock' : null;
-        else if (t === T.MOUNTAIN) kind = r < 0.09 ? 'rock' : r < 0.25 ? (k < 0.85 ? 'spruce' : 'dead') : null;
+        const v = plant(i, tx, ty, t, gx, gy, step, cold, hot); if (!v) continue;
+        const { kind, s, x, y } = v; if (onPeak(x, y) || (t === T.PLAIN && Farm.covers(x, y))) continue;
+        if ((t === T.FOREST || t === T.PLAIN) && (!kind || kind === 'fern')) for (let j = 0; j < (t === T.PLAIN ? 3 : 1); j++) { // tufts and flowers right on the ground
+          const X = x + (h2(s, j, 81) - 0.5) * 12, Y = y + (h2(s, j, 82) - 0.5) * 12, m = h2(s >> 4, j, 83), fl = h2(i, j, 84) < 0.4 && m < 0.55;
+          if (wetness(X, Y) > 0.4) continue;
+          if (fl) { const c = [0xf4f0e4, 0xf0cf4a, 0xd85a6a, 0x9a74c8, 0x6a9ae0][(h2(i, 3, 85) * 5) | 0]; dab(X, Y, c, 1); dab(X + 3, Y + 1, c, 0.95); dab(X + 1, Y + 3, c, 1); dab(X, Y + 1, 0x4f8a3e, 1); }
+          else { dab(X, Y, 0x4f8238, 1); dab(X, Y - 1, 0x86b456, 1); dab(X + 2, Y, 0x5a8f40, 1); dab(X + 2, Y - 1, 0x9ac268, 1); dab(X + 1, Y - 2, 0x9ac268, 1); }
+        }
         if (kind) spots.push([kind, s, x, y]);
       }
     }
@@ -359,15 +348,15 @@ const TownGround = (() => {
       let ch = chunks.get(key); if (!ch) { ch = {}; chunks.set(key, ch); }
       ch.sig = signature(x, y); paint(x, y, ch); ch.old = false; ch.used = stamp; done++;
     }
-    const cap = Math.max(60, (v.x1 - v.x0 + 1) * (v.y1 - v.y0 + 1) * 1.6);
+    const cap = Math.max(60, (v.x1 - v.x0 + 1) * (v.y1 - v.y0 + 1) * 1.3);
     if (chunks.size > cap) { const l = [...chunks].sort((a, b) => a[1].used - b[1].used); for (let k = 0; k < chunks.size - cap && k < l.length; k++) if (l[k][1].used !== stamp) chunks.delete(l[k][0]); }
     for (const ch of chunks.values()) if (ch.used !== stamp) ch.look = true; // check again when it comes back on screen
     return done >= todo.length;
   }
   function draw(layer, now) { // 'g' ground, 'o' objects, 'surf'
     const v = visible(), s = cam.scale, bx = canvas.width / 2 - cam.x * s, by = canvas.height / 2 - cam.y * s, z = CH * s, fr = Math.floor(now / 420) % 4;
-    ctx.imageSmoothingEnabled = false;
+    ctx.imageSmoothingEnabled = s < 50; ctx.imageSmoothingQuality = 'medium'; // shrunk pictures are smoothed, or thin lines break up
     for (let y = v.y0; y <= v.y1; y++) for (let x = v.x0; x <= v.x1; x++) { const ch = chunks.get(y * 1024 + x); if (!ch || !ch.g) continue; const pic = layer === 'surf' ? ch.surf && ch.surf[3 - fr] : ch[layer]; if (!pic) continue; const X = Math.round(bx + x * z), Y = Math.round(by + y * z); ctx.drawImage(pic, X, Y, Math.round(bx + (x + 1) * z) - X, Math.round(by + (y + 1) * z) - Y); }
   }
-  return { update, draw, wet, wetness, river, ready, visible, chunks, hexOf, CH };
+  return { update, draw, wet, wetness, river, ready, visible, chunks, hexOf, CH, plant, peakOf, STEP, snowNear, hotNear };
 })();
