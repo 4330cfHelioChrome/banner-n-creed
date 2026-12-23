@@ -47,17 +47,25 @@ function landMask(world) {
   }
   return world.landMask;
 }
+let homeQueue = new Int32Array(0); // (working space, used again by every call)
 function homeField(world, state, id, only, noBarracks) { // only: a field that leads to just this one city (for troop transfers); noBarracks: real cities only
   // (the hottest loop of the simulation: plain typed arrays and unrolled neighbour offsets, same visiting order as DIRS8)
-  const { size, owner } = state, N = size * size, dist = new Int16Array(N).fill(-1), foreign = new Uint8Array(N).fill(255);
+  const { size, owner } = state, N = size * size, dist = new Int16Array(N).fill(-1), foreign = new Uint8Array(N).fill(255), last = size - 1;
   const friend = new Uint8Array(128); friend[id] = 1;
   for (const a of alliesOf(state, id)) friend[a] = 1;
   for (const [v, o] of state.vassals) { if (v === id) friend[o.lord] = 1; if (o.lord === id) friend[v] = 1; }
-  const land = landMask(world), cityAt = new Map(), queue = new Int32Array(N), rim = [];
+  const land = landMask(world), cityAt = new Map(), queue = homeQueue.length === N ? homeQueue : (homeQueue = new Int32Array(N)), rim = [], O = DX8.map((d, k) => d + DY8[k] * size);
   let qh = 0, qt = 0;
   for (const c of only ? [only] : (state.byNation.get(id) || []).filter(q => !noBarracks || !q.barracks)) { const t = c.y * size + c.x; cityAt.set(t, c); dist[t] = 0; foreign[t] = 0; queue[qt++] = t; }
   while (qh < qt) { // own, free and friendly land first
     const i = queue[qh++], x = i % size, y = (i - x) / size, di = dist[i] + 1, home = foreign[i] === 0;
+    if (x > 0 && y > 0 && x < last && y < last) { // away from the edge of the map: no bounds to check
+      for (let k = 0; k < 8; k++) {
+        const j = i + O[k]; if (dist[j] >= 0 || !land[j]) continue; const o = owner[j];
+        if (o < 0 || friend[o]) { dist[j] = di; foreign[j] = 0; queue[qt++] = j; } else if (home) { dist[j] = di; foreign[j] = 1; rim.push(j); }
+      }
+      continue;
+    }
     for (let k = 0; k < 8; k++) {
       const nx = x + DX8[k], ny = y + DY8[k];
       if (nx < 0 || ny < 0 || nx >= size || ny >= size) continue;
