@@ -297,7 +297,7 @@ const TownGround = (() => {
   }
 
   // ---- keeping the chunks on screen up to date ----
-  let checkedYear = -1, checkedAt = 0, stamp = 0;
+  let checkedYear = -1, checkedAt = 0, stamp = 0, ver = 0, whole = false; // whole: every chunk on screen has a picture
   function visible() { const s = cam.scale, W = canvas.width / 2 / s, H = canvas.height / 2 / s, n = Math.ceil(world.size / CH); return { x0: clamp(Math.floor((cam.x - W) / CH), 0, n - 1), x1: clamp(Math.floor((cam.x + W) / CH), 0, n - 1), y0: clamp(Math.floor((cam.y - H) / CH), 0, n - 1), y1: clamp(Math.floor((cam.y + H) / CH), 0, n - 1) }; }
   function update(ms) { // paint missing or outdated chunks for at most about `ms` milliseconds; true when all are there
     ready(); if (chunks.state !== state) { chunks.clear(); chunks.state = state; }
@@ -312,11 +312,12 @@ const TownGround = (() => {
     for (const [, , x, y, key] of todo) {
       if (done && performance.now() - t0 > ms) break;
       let ch = chunks.get(key); if (!ch) { ch = {}; chunks.set(key, ch); }
-      ch.sig = signature(x, y); paint(x, y, ch); ch.old = false; ch.used = stamp; done++;
+      ch.sig = signature(x, y); paint(x, y, ch); ch.old = false; ch.used = stamp; done++; ver++;
     }
     const cap = Math.max(60, (v.x1 - v.x0 + 1) * (v.y1 - v.y0 + 1) * 1.3);
     if (chunks.size > cap) { const l = [...chunks].sort((a, b) => a[1].used - b[1].used); for (let k = 0; k < chunks.size - cap && k < l.length; k++) if (l[k][1].used !== stamp) chunks.delete(l[k][0]); }
     for (const ch of chunks.values()) if (ch.used !== stamp) ch.look = true; // check again when it comes back on screen
+    whole = todo.every((t, k) => t[0] || k < done);
     return done >= todo.length;
   }
   function draw(layer, now) { // 'g' ground, 'o' objects, 'surf'
@@ -324,5 +325,5 @@ const TownGround = (() => {
     ctx.imageSmoothingEnabled = s < 50; ctx.imageSmoothingQuality = 'medium'; // shrunk pictures are smoothed, or thin lines break up
     for (let y = v.y0; y <= v.y1; y++) for (let x = v.x0; x <= v.x1; x++) { const ch = chunks.get(y * 1024 + x); if (!ch || !ch.g) continue; const pic = layer === 'surf' ? ch.surf && ch.surf[3 - fr] : ch[layer]; if (!pic) continue; const X = Math.round(bx + x * z), Y = Math.round(by + y * z); ctx.drawImage(pic, X, Y, Math.round(bx + (x + 1) * z) - X, Math.round(by + (y + 1) * z) - Y); }
   }
-  return { update, draw, wet, wetness, river, ready, visible, chunks, hexOf, CH, plant, STEP, snowNear, hotNear };
+  return { update, draw, version: () => ver, get whole() { return whole; }, wet, wetness, river, ready, visible, chunks, hexOf, CH, plant, STEP, snowNear, hotNear };
 })();
