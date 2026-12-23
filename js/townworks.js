@@ -24,14 +24,14 @@ const TownHarbor = (() => {
     for (let q = -span; q <= span; q++) {
       const a = shore[q + span]; if (!a || (!lake && (q & 1) && Math.abs(q) === 3)) continue;
       const t = (h2(q, 5, seed) - 0.5) * 0.3, dx = vx + nx * t, dy = vy + ny * t, len = reach(a[0], a[1], dx, dy, lake ? 52 : 100 + h2(q, 6, seed) * 90 - Math.abs(q) * 10); if (len < 24) continue;
-      const min = minOf(q), an = Math.atan2(dy, dx); piers.push({ x: a[0] - dx * 8, y: a[1] - dy * 8, a: an, l: len + 8, w: q ? 8 : 11, min });
+      const min = minOf(q), an = Math.atan2(dy, dx), main = { x: a[0] - dx * 8, y: a[1] - dy * 8, a: an, l: len + 8, w: q ? 8 : 11, min }; piers.push(main);
       if (lake) continue;
-      let side = h2(q, 7, seed) < 0.5 ? 1 : -1;
-      for (let u = 34; u < len - 6; u += 30) { // side jetties, alternately left and right, and an L at the head
-        side = -side; const px = a[0] + dx * u, py = a[1] + dy * u, sx = -dy * side, sy = dx * side, r = reach(px, py, sx, sy, 17 + h2(q, u, seed) * 7); if (r < 12) continue;
+      const side = h2(q, 7, seed) < 0.5 ? 1 : -1; // jetties for small craft on one side, great ships along the other
+      for (const s of [-side, side]) for (let u = 40; u < len + 10; u += 12) slots.push({ x: a[0] + dx * u - dy * s * (main.w / 2 + 15), y: a[1] + dy * u + dx * s * (main.w / 2 + 15), a: an + (h2(u, q) < 0.5 ? Math.PI : 0), small: false, min });
+      for (let u = 34; u < len - 6; u += 30) { // side jetties
+        const px = a[0] + dx * u, py = a[1] + dy * u, sx = -dy * side, sy = dx * side, r = reach(px, py, sx, sy, 17 + h2(q, u, seed) * 7); if (r < 12) continue;
         piers.push({ x: px, y: py, a: Math.atan2(sy, sx), l: r, w: 5, min: min + 3 + u / 12 });
-        slots.push({ x: px + dx * 9 + sx * 13, y: py + dy * 9 + sy * 13, a: Math.atan2(sy, sx), small: true, min: min + 3 + u / 12 });
-        slots.push({ x: px + dx * 14 - sx * 18, y: py + dy * 14 - sy * 18, a: an + (h2(u, q) < 0.5 ? Math.PI : 0), small: false, min });
+        slots.push({ x: px + dx * 9 + sx * 19, y: py + dy * 9 + sy * 19, a: Math.atan2(sy, sx), small: true, min: min + 3 + u / 12 });
       }
       decor.push({ x: a[0] + dx * (len - 2), y: a[1] + dy * (len - 2), t: 'lamp', min }); if (h2(q, 8, seed) < 0.75) decor.push({ x: a[0] + dx * 14, y: a[1] + dy * 14, t: 'crane', min: min + 6, a: an });
       for (let u = 16; u < len; u += 13) decor.push({ x: a[0] + dx * u + nx * (h2(u, q) - 0.5) * 6, y: a[1] + dy * u + ny * (h2(u, q) - 0.5) * 6, t: 'cargo', min: min + (h2(u, q, 4) * 20 | 0), sd: u * 7 + q });
@@ -48,9 +48,13 @@ const TownHarbor = (() => {
     }
     let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9; for (const p of piers) for (const u of [0, p.l]) { const x = p.x + Math.cos(p.a) * u, y = p.y + Math.sin(p.a) * u; x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
     if (mole) for (const [x, y] of mole.pts) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
-    const free = []; // berths of big ships keep clear of each other
-    slots.sort((a, b) => a.min - b.min); for (const s of slots) if (s.small || !free.some(f => !f.small && Math.hypot((f.x - s.x) * 0.72, f.y - s.y) < 40)) free.push(s);
-    return { piers, quay, slots: free.filter(s => wet(s.x, s.y) && wet(s.x + Math.cos(s.a) * 14, s.y + Math.sin(s.a) * 14) && wet(s.x - Math.cos(s.a) * 14, s.y - Math.sin(s.a) * 14)), decor, mole, lake, out: [vx, vy], box: [x0 - 40, y0 - 60, x1 + 40, y1 + 40] };
+    // berths: a ship lies where its whole hull is on open water, clear of every pier, of the mole and of the ships already placed
+    const free = [], seg = (x, y, p) => { const c = Math.cos(p.a), s = Math.sin(p.a), u = clamp((x - p.x) * c + (y - p.y) * s, 0, p.l); return Math.hypot(x - p.x - c * u, y - p.y - s * u) - p.w / 2; };
+    const clear = (s, L, B) => { const c = Math.cos(s.a), n = Math.sin(s.a); for (let u = -L; u <= L; u += L / 4) { const x = s.x + c * u, y = s.y + n * u, b = B * (Math.abs(u) > L * 0.8 ? 0.5 : 1); if (!wet(x, y) || !wet(x - n * b, y + c * b) || !wet(x + n * b, y - c * b)) return false; for (const p of piers) if (seg(x, y, p) < b) return false; if (mole) for (const m of mole.pts) if (Math.hypot(m[0] - x, m[1] - y) < b + 14) return false; for (const f of free) if (seg(x, y, { x: f.x - Math.cos(f.a) * f.L, y: f.y - Math.sin(f.a) * f.L, a: f.a, l: f.L * 2, w: f.B * 2 }) < b + 1) return false; } return true; };
+    slots.sort((a, b) => a.min - b.min);
+    for (const [small, L, B] of [[false, 58, 14], [false, 42, 11], [false, 31, 11], [true, 12, 4]]) for (const s of slots) if (s.small === small && !s.L && clear(s, L, B)) { s.L = L; s.B = B; free.push(s); }
+    free.sort((a, b) => a.min - b.min);
+    return { piers, quay, slots: free, decor, mole, lake, out: [vx, vy], box: [x0 - 40, y0 - 60, x1 + 40, y1 + 40] };
   }
   const near = (p, x, y) => p.harbor.quay.some(q => Math.hypot(x - (q.a[0] + q.b[0]) / 2, y - (q.a[1] + q.b[1]) / 2) < 34);
   const DECK = MAT.planks(0xa9855a), FACE = (u, v) => (Math.floor(u) % 9 < 2 ? 0x4b3522 : 0x2f2a28);
@@ -70,7 +74,10 @@ const TownHarbor = (() => {
       else { const r = h2(q.sd, 3); if (r < 0.35) drum(f, 0, 0, 1.8, 1.8, 8, 3.6, 7, 0x8a5a30, 0xb98f58); else if (r < 0.7) box(f, -2, -2, 2, 2, 3.6, 7.6, MAT.stripes(0x9b7443, 0x805c33), 0xb98f58); else for (let j = 0; j < 5; j++) dot(q.x - 2 + j, q.y + (j & 1), 4, j & 1 ? 0x7f98a0 : 0xa8bcc0, 2); }
     }
   }
-  return { plan, draw, near };
+  // how far a spot is from the nearest pier (art pixels), and where the rocks of the mole push a hull
+  function pierGap(p, x, y) { let d = 99; for (const q of p.harbor.piers) if (q.min <= p.c.size) { const c = Math.cos(q.a), s = Math.sin(q.a), u = clamp((x - q.x) * c + (y - q.y) * s, 0, q.l); d = Math.min(d, Math.hypot(x - q.x - c * u, y - q.y - s * u) - q.w / 2); } return d; }
+  const onMole = (p, x, y) => !!p.harbor.mole && p.harbor.mole.min <= p.c.size && p.harbor.mole.pts.some(m => Math.hypot(m[0] - x, m[1] - y) < 15);
+  return { plan, draw, near, pierGap, onMole };
 })();
 
 const TownCastle = (() => {
@@ -136,5 +143,6 @@ const TownCastle = (() => {
       }
     });
   }
-  return { draw, moat, geo, H, TH };
+  const close = (c, x, y, r) => { const g = geo(c); for (let k = 0; k < g.P.length; k++) if (c.castle.segs[k].on && Math.hypot(g.P[k][0] - x + g.out[k][0] * 11, g.P[k][1] - y + g.out[k][1] * 11) < r) return true; return false; }; // on the wall or in its ditch
+  return { draw, moat, geo, close, H, TH };
 })();
