@@ -79,6 +79,28 @@ function gridNoise(gd, x, y) { // x, y in tiles, 0..N
   const p = a[o], q = a[o + 1], m = a[o + gd.L], n = a[o + gd.L + 1];
   return p + (q - p) * u + (m - p) * v + (p - q - m + n) * u * v;
 }
+// The shape of the land, shared by every zoom: smoothed heights, and on mountains broad ridges on top of them (about 3 and 1.3
+// tiles apart, on turned lattices so nothing lines up with the tiles). There is no finer noise in it: mountains are big and smooth.
+const landForm = { world: null, hs: null, a: null, b: null };
+function landReady() {
+  if (landForm.world === world) return;
+  const N = world.size, hs = new Float32Array(N * N), sd = (world.seed | 0) ^ 0x2f6b;
+  for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
+    let sum = 0, c = 0;
+    for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) { const X = x + dx, Y = y + dy; if (X >= 0 && Y >= 0 && X < N && Y < N) { sum += world.height[Y * N + X]; c++; } }
+    hs[y * N + x] = sum / c;
+  }
+  Object.assign(landForm, { world, hs, a: noiseGrid(N * 1.5, 0.34, sd), b: noiseGrid(N * 1.5, 0.78, sd + 5) });
+}
+function landHeight(x, y) { // bilinear height at tile coordinates (tile centres at +0.5)
+  const N = world.size, hs = landForm.hs; x = Math.max(0, Math.min(N - 1.001, x - 0.5)); y = Math.max(0, Math.min(N - 1.001, y - 0.5));
+  const ix = x | 0, iy = y | 0, u = x - ix, v = y - iy, o = iy * N + ix;
+  return (hs[o] * (1 - u) + hs[o + 1] * u) * (1 - v) + (hs[o + N] * (1 - u) + hs[o + N + 1] * u) * v;
+}
+function ridgeAt(x, y) { const M = world.size * 0.62; x = Math.max(0, Math.min(world.size, x)); y = Math.max(0, Math.min(world.size, y)); return gridNoise(landForm.a, x * 0.8 + y * 0.6, y * 0.8 - x * 0.6 + M) + gridNoise(landForm.b, x * 0.6 + y * 0.8, y * 0.6 - x * 0.8 + M * 1.3) * 0.3; }
+// Light from the north-west on a slope, in percent (before any limit)
+const slopeLight = (f, x, y) => -((f(x + 0.3, y) - f(x - 0.3, y)) + (f(x, y + 0.3) - f(x, y - 0.3)));
+const mountainLight = (x, y) => Math.max(-26, Math.min(22, slopeLight(landHeight, x, y) * 520 + slopeLight(ridgeAt, x, y) * 80));
 const groundGroup = (t) => (t <= T.SHALLOW ? 0 : t); // deep and shallow sea blend into each other; land kinds keep their own edge
 // Flags per pixel: 1 river bank, 2 shallow river edge, 3 river water, 4 the deeper middle of a big river, 5/6 shore foam on water
 const FG_BANK = 1, FG_EDGE = 2, FG_WATER = 3, FG_DEEP = 4, FG_SURF = 5, FG_SURF2 = 6;
@@ -91,27 +113,16 @@ function buildFineStatic() {
   }
   const code = fg.code, shade = fg.shade, flag = fg.flag, grp = fg.grp, tiles = world.tiles;
   flag.fill(0);
-  const hs = new Float32Array(N * N); // heights smoothed a little, for the light
-  for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
-    let sum = 0, c = 0;
-    for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) { const X = x + dx, Y = y + dy; if (X >= 0 && Y >= 0 && X < N && Y < N) { sum += world.height[Y * N + X]; c++; } }
-    hs[y * N + x] = sum / c;
-  }
-  const hAt = (x, y) => { // bilinear height at tile coordinates (tile centres at +0.5)
-    x = Math.max(0, Math.min(N - 1.001, x - 0.5)); y = Math.max(0, Math.min(N - 1.001, y - 0.5));
-    const ix = x | 0, iy = y | 0, u = x - ix, v = y - iy, o = iy * N + ix;
-    return (hs[o] * (1 - u) + hs[o + 1] * u) * (1 - v) + (hs[o + N] * (1 - u) + hs[o + N + 1] * u) * v;
-  };
   // the smooth fields (warp, mottling, slope) are sampled every G pixels and blended in between: same look, much less work
-  const G = 2, GW = W / G + 1, fw = new Float32Array(GW * GW * 4);
+  const G = 2, GW = W / G + 1, fw = new Float32Array(GW * GW * 5); landReady();
   const nA = noiseGrid(N, 1.7, sd), nB = noiseGrid(N, 4.6, sd + 7), nC = noiseGrid(N, 1.7, sd + 3), nD = noiseGrid(N, 4.6, sd + 11), nE = noiseGrid(N, 3.1, sd + 19);
   for (let gy = 0; gy < GW; gy++) for (let gx = 0; gx < GW; gx++) {
-    const fx = gx * G / K, fy = gy * G / K, o = (gy * GW + gx) * 4;
+    const fx = gx * G / K, fy = gy * G / K, o = (gy * GW + gx) * 5;
     const wx = fx + (gridNoise(nA, fx, fy) - 0.5) * 0.66 + (gridNoise(nB, fx, fy) - 0.5) * 0.22;
     const wy = fy + (gridNoise(nC, fx, fy) - 0.5) * 0.66 + (gridNoise(nD, fx, fy) - 0.5) * 0.22;
     fw[o] = wx - fx; fw[o + 1] = wy - fy;
     fw[o + 2] = gridNoise(nE, fx, fy) - 0.5;
-    fw[o + 3] = -((hAt(wx + 0.3, wy) - hAt(wx - 0.3, wy)) + (hAt(wx, wy + 0.3) - hAt(wx, wy - 0.3)));
+    fw[o + 3] = slopeLight(landHeight, wx, wy) * 260; const h = world.tiles[Math.min(N - 1, fy | 0)][Math.min(N - 1, fx | 0)]; fw[o + 4] = h >= T.MOUNTAIN ? mountainLight(fx, fy) : fw[o + 3];
   }
   const bx = [0, 0, 0, 0], by = [0, 0, 0, 0], bw = [0, 0, 0, 0], tg = new Uint8Array(N * N), tt = new Uint8Array(N * N), coast = new Uint8Array(N * N);
   for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) { tt[y * N + x] = tiles[y][x]; tg[y * N + x] = groundGroup(tiles[y][x]); }
@@ -124,9 +135,9 @@ function buildFineStatic() {
     const ty = (py / K) | 0, fy = (py + 0.5) / K, gyf = (py + 0.5) / G, iy = Math.min(GW - 2, gyf | 0), v0 = gyf - iy, brow = (py & 3) * 4;
     for (let px = 0; px < W; px++) {
       const p = py * W + px, tx = (px / K) | 0, fx = (px + 0.5) / K;
-      const gxf = (px + 0.5) / G, ix = Math.min(GW - 2, gxf | 0), u0 = gxf - ix, o = (iy * GW + ix) * 4, o2 = o + GW * 4; // the smooth fields here
+      const gxf = (px + 0.5) / G, ix = Math.min(GW - 2, gxf | 0), u0 = gxf - ix, o = (iy * GW + ix) * 5, o2 = o + GW * 5; // the smooth fields here
       const w00 = (1 - u0) * (1 - v0), w10 = u0 * (1 - v0), w01 = (1 - u0) * v0, w11 = u0 * v0;
-      const f0 = fw[o] * w00 + fw[o + 4] * w10 + fw[o2] * w01 + fw[o2 + 4] * w11, f1 = fw[o + 1] * w00 + fw[o + 5] * w10 + fw[o2 + 1] * w01 + fw[o2 + 5] * w11;
+      const f0 = fw[o] * w00 + fw[o + 5] * w10 + fw[o2] * w01 + fw[o2 + 5] * w11, f1 = fw[o + 1] * w00 + fw[o + 6] * w10 + fw[o2 + 1] * w01 + fw[o2 + 6] * w11;
       // keep the warped spot within half a tile of this tile, so the chosen tile is this one or a neighbour
       const wx = Math.max(tx - 0.49, Math.min(tx + 1.49, fx + f0)), wy = Math.max(ty - 0.49, Math.min(ty + 1.49, fy + f1));
       let nx = Math.max(0, Math.min(N - 1, Math.floor(wx))), ny = Math.max(0, Math.min(N - 1, Math.floor(wy))), t = tt[ny * N + nx], g = tg[ny * N + nx];
@@ -163,9 +174,9 @@ function buildFineStatic() {
       }
       code[p] = (sy - ty + 1) * 3 + (sx - tx + 1);
       grp[p] = g;
-      let sh = (fw[o + 2] * w00 + fw[o + 6] * w10 + fw[o2 + 2] * w01 + fw[o2 + 6] * w11) * (g === 0 ? 3 : 9); // mottling
+      let sh = (fw[o + 2] * w00 + fw[o + 7] * w10 + fw[o2 + 2] * w01 + fw[o2 + 7] * w11) * (g === 0 ? 3 : g >= T.MOUNTAIN ? 4 : 9); // mottling
       if (g !== 0) {
-        sh += (fw[o + 3] * w00 + fw[o + 7] * w10 + fw[o2 + 3] * w01 + fw[o2 + 7] * w11) * (t === T.MOUNTAIN || t === T.SNOW ? 520 : 260); // lit from the north-west
+        const q = g >= T.MOUNTAIN ? 4 : 3; sh += fw[o + q] * w00 + fw[o + 5 + q] * w10 + fw[o2 + q] * w01 + fw[o2 + 5 + q] * w11; // lit from the north-west
         const hh = hash(p ^ sd);
         if ((hh & 63) === 0) sh += (hh & 64) ? 7 : -7; // a pebble or a bright blade here and there
       }
@@ -184,7 +195,6 @@ function buildFineStatic() {
     }
     if (near === 1) flag[p] = FG_SURF; else if (near === 2 && ((px + py) & 1)) flag[p] = FG_SURF2;
   }
-  finePeaks(fg, N, W, sd);
   for (const c of riverCourses()) { // rivers: bands along the smoothed course, wider downstream
     for (let k = 0; k < c.pts.length - 1; k++) {
       const steps = Math.max(2, Math.ceil(Math.hypot(c.pts[k + 1][0] - c.pts[k][0], c.pts[k + 1][1] - c.pts[k][1]) * K * 3));
@@ -196,7 +206,7 @@ function buildFineStatic() {
           if (grp[p] === 0) continue; // the river ends where the sea or lake begins
           const d = Math.hypot(X + 0.5 - pt[0] * K, Y + 0.5 - pt[1] * K);
           const cls = d < rad * 0.42 && rad > 2.2 ? FG_DEEP : d < rad - 0.9 ? FG_WATER : d < rad ? FG_EDGE : d < rad + 1.2 ? FG_BANK : 0;
-          if (cls > (flag[p] >= FG_ROCK ? 0 : flag[p])) flag[p] = cls;
+          if (cls > flag[p]) flag[p] = cls;
         }
       }
     }
@@ -251,36 +261,9 @@ function onRiver(x, y) {
   const f = fg.flag[Y * W + X];
   return f >= FG_BANK && f <= FG_DEEP;
 }
-// Mountains of the near views: bare rock with overlapping peaks, back to front (the town view paints the same kind of peaks in
-// more detail: TownGround). Flag values from FG_ROCK on are places in PEAK_PAL: 0-6 rock from dark to light, 7-13 snow,
-// 14 outline of rock, 15 outline of snow, 16-19 the ground between the peaks.
-const FG_ROCK = 10, PEAK_PAL = ['#453f3c', '#5a524c', '#71675d', '#8b8072', '#a69986', '#c0b39c', '#d8ccb4', '#8ba0b8', '#a6b9cc', '#c3d2e0', '#dfe8f0', '#f2f6fa', '#ffffff', '#ffffff', '#3b3532', '#7c90a8', '#746b61', '#7e756a', '#887e72', '#6b7c50'].map(c => { const v = parseInt(c.slice(1), 16); return (255 << 24) | ((v & 255) << 16) | (v & 0xff00) | (v >> 16); });
-function finePeaks(fg, N, W, sd) {
-  const K = FINE_K, flag = fg.flag, grp = fg.grp, rnd = (i, k) => (hash(Math.imul(i + 1, 40503) ^ Math.imul(k + 3, 92821) ^ sd) >>> 7 & 1023) / 1023, nz = noiseGrid(N, 0.6, sd + 23), nf = noiseGrid(N, 2.1, sd + 29);
-  for (let y = 0; y < W; y++) for (let x = 0; x < W; x++) { // rock, with patches of grass low down
-    const p = y * W + x; if (grp[p] !== T.MOUNTAIN) continue;
-    const by = BAYER4[(y & 3) * 4 + (x & 3)] / 16, a = gridNoise(nz, x / K, y / K), b = gridNoise(nf, x / K, y / K), h = world.height[((y / K) | 0) * N + ((x / K) | 0)], low = 1 - (h - mtnLo) / (mtnHi - mtnLo);
-    flag[p] = FG_ROCK + (a + b * 0.3 + low * 0.35 + by * 0.1 > 1.12 ? 19 : 16 + Math.max(0, Math.min(2, Math.floor((a * 0.5 + b * 0.5) * 3 + by - 0.5))));
-  }
-  const none = new Set(), list = []; for (let ty = 1; ty < N - 1; ty++) for (let tx = 1; tx < N - 1; tx++) if (world.tiles[ty][tx] >= T.MOUNTAIN) { const p = TownGround.peakOf(tx, ty, none, none); if (p) { p.i = ty * N + tx; list.push(p); } } // the very peaks of the town view
-  for (const q of list.sort((a, b) => a.y - b.y)) {
-    const i = q.i, h = q.h / 8, w = q.w / 8, px = q.x / 8, py = q.y / 8, snow = q.snow;
-    const bend = [0, 1, 2, 3].map(q => (rnd(i, 7 + q) - 0.5) * 0.7);
-    for (let x = Math.max(0, Math.floor(px - w)); x <= Math.min(W - 1, px + w); x++) {
-      const u = (x + 0.5 - px) / w, au = Math.abs(u); if (au >= 1) continue; const crest = Math.round(h * (1 - au) + (rnd(i * 31 + x, 11) - 0.5) * 1.1 * Math.min(1, au * 4));
-      for (let up = -1; up <= crest; up++) {
-        const y = Math.floor(py) - up; if (y < 0 || y >= W) continue; const p = y * W + x; if (grp[p] === 0) continue; if (up < 1 && ((x + y) & 1)) continue; // ragged foot
-        const f = Math.max(0, Math.min(1, up / h)), ridge = bend[Math.min(3, Math.floor(f * 4))] * (1 - f), lit = u < ridge, gully = rnd(i * 17 + Math.round(u / (1.08 - f) * 4), 12), sn = f > snow + (gully - 0.5) * 0.3;
-        const v = Math.max(0, Math.min(6, Math.floor((lit ? 4 : 1.5) + gully * 1.2 + (Math.abs(u - ridge) * w < 0.6 ? 1 : 0)))), dark = up === crest && !lit;
-        flag[p] = FG_ROCK + (dark ? (sn ? 15 : 14) : sn ? 7 + (lit ? Math.max(3, v) : v) : v);
-      }
-    }
-  }
-}
 // The colour of one pixel of the fine ground from its tile's colour (packed) and its shade and flag
 function finePixel(p, c) {
   const f = fineGround.flag[p];
-  if (f >= FG_ROCK) return PEAK_PAL[f - FG_ROCK];
   if (f === FG_WATER) return 0xffae7e3e; // #3e7eae
   if (f === FG_DEEP) return 0xff9a6c33; // #336c9a
   if (f === FG_EDGE) return 0xffc29b62; // #629bc2
@@ -400,7 +383,7 @@ function drawForest(x0, x1, y0, y1, s, lod, built) {
 // pictures only some of the trees stand, a little bigger, so woods stay readable.
 const TREE_SMALL = new Set(['fern', 'shroom', 'log', 'stump']);
 function treesInto(c2, cx, cy, R, built) {
-  const N = world.size, A = TOWN_ART, f = A / R, x0 = cx * TREE_CHUNK, y0 = cy * TREE_CHUNK, x1 = Math.min(N, x0 + TREE_CHUNK), y1 = Math.min(N, y0 + TREE_CHUNK), ox = (1 - x0) * R, oy = (1 - y0) * R, big = R === 16 ? 1.3 : 1, spots = [], fg = fineGround, FW = N * FINE_K;
+  const N = world.size, A = TOWN_ART, f = A / R, x0 = cx * TREE_CHUNK, y0 = cy * TREE_CHUNK, x1 = Math.min(N, x0 + TREE_CHUNK), y1 = Math.min(N, y0 + TREE_CHUNK), ox = (1 - x0) * R, oy = (1 - y0) * R, big = R === 16 ? 1.3 : 1, spots = [];
   for (let ty = y0; ty < y1; ty++) for (let tx = x0; tx < x1; tx++) {
     const i = ty * N + tx, t = world.tiles[ty][tx]; if (t <= T.SHALLOW || built.has(i)) continue;
     const cold = TownGround.snowNear(tx, ty), hot = TownGround.hotNear(tx, ty), step = TownGround.STEP(t);
@@ -408,7 +391,6 @@ function treesInto(c2, cx, cy, R, built) {
       if (big > 1 && ((gx / step + gy / step) & 1)) continue;
       const v = TownGround.plant(i, tx, ty, t, gx, gy, step, cold, hot); if (!v || !v.kind || TREE_SMALL.has(v.kind) || (big > 1 && v.kind === 'bush')) continue;
       if (t >= T.MOUNTAIN && v.kind.endsWith('rock')) continue; if (t === T.PLAIN && Farm.covers(v.x, v.y)) continue;
-      if (t >= T.MOUNTAIN) { const g = fg.flag[clamp((v.y / 8) | 0, 0, FW - 1) * FW + clamp((v.x / 8) | 0, 0, FW - 1)]; if (g >= FG_ROCK && g < FG_ROCK + 16) continue; } // not on the peaks
       spots.push(v);
     }
   }
