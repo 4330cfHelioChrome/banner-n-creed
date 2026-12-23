@@ -1,0 +1,93 @@
+// ---------- TownMini: the towns of the town view, small (LOD 2-4) ----------
+// The nearer the zoom comes, the more of the same town must appear, not another one. So the distant views show the very plan and
+// models of LOD 5: a whole town (streets, houses, walls, port) is painted once with Pix3D at full size and shrunk to 32 or 16
+// pixels a tile. Pictures: `g` ground (streets, squares, moat, shadows) and `o` what stands on it at 32, `m` both in one at 16.
+// One town at a time is painted, with pauses, so a slow machine keeps running; until then a town shows as plain blocks of its
+// roof colour. A picture is made again when its town has changed. Also here: small pictures of trees and farmsteads. Render-only.
+const TownMini = (() => {
+  const A = TOWN_ART, { h2, mul, pack, target, outline } = Pix3D, pics = new Map(); let forState = null;
+  let O = new Uint32Array(0), Z = new Float32Array(0);
+  function room(n) { if (O.length < n) { O = new Uint32Array(n); Z = new Float32Array(n); } const o = O.subarray(0, n), z = Z.subarray(0, n); o.fill(0); z.fill(-1e9); return [o, z]; }
+  const toCanvas = (w, h, c, cpu) => { const cv = document.createElement('canvas'); cv.width = w; cv.height = h; cv.getContext('2d', cpu ? { willReadFrequently: true } : undefined).putImageData(new ImageData(new Uint8ClampedArray(c.buffer, c.byteOffset, w * h * 4), w, h), 0, 0); return cv; };
+  function shrink(src, w, h, f, lift = 1) { // f x f pixels become one: their mean colour, empty when most of them are
+    const W = Math.ceil(w / f), H = Math.ceil(h / f), out = new Uint32Array(W * H), need = f * f * 0.42;
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+      let n = 0, r = 0, g = 0, b = 0; for (let j = 0; j < f; j++) { const Y = y * f + j; if (Y >= h) break; for (let i = 0; i < f; i++) { const X = x * f + i; if (X >= w) break; const v = src[Y * w + X]; if (v) { n++; r += v & 255; g += (v >>> 8) & 255; b += (v >>> 16) & 255; } } }
+      if (n >= need) { n /= lift; out[y * W + x] = (0xff000000 | (Math.min(255, b / n) << 16) | (Math.min(255, g / n) << 8) | Math.min(255, r / n)) >>> 0; }
+    }
+    return { W, H, out };
+  }
+  function signature(c) {
+    let h = c.size; const add = (v) => { h = Math.imul(h ^ v, 16777619) + 13 | 0; }, n = state.nations[state.owner[c.y * world.size + c.x]];
+    add(n ? n.id * 997 + n.color.charCodeAt(2) * 7 + n.color.charCodeAt(4) : 0); add(c.dock ? c.dock.x * 256 + c.dock.y : c.lakeDock ? 1 : 0); for (const t of c.ruins.keys()) add(t);
+    if (c.laneLaid) { let l = 0; for (const v of c.laneLaid) l += v > 0.5 ? 1 : 0; add(l); }
+    if (c.castle) for (const g of c.castle.segs) add(g.i * 9 + (g.on ? 1 + (g.hp <= 0 ? 0 : Math.ceil(g.hp / g.max * 3)) : 0)); return h;
+  }
+  function bake(c, R) {
+    const p = TownPlan.get(c), f = A / R, N = world.size, n = state.nations[state.owner[c.y * N + c.x]], na = { col: TownGround.hexOf(n.color) }, list = p.items.filter(i => i.k < c.size && !(i.min && c.size < i.min && i.k > 0));
+    let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9; const grow = (x, y, a, up = a) => { x0 = Math.min(x0, x - a); x1 = Math.max(x1, x + a); y0 = Math.min(y0, y - up); y1 = Math.max(y1, y + a); };
+    for (let k = 0; k < c.size && k < c.footprint.length; k++) { const t = c.footprint[k]; grow((t % N + 0.5) * A, (((t / N) | 0) + 0.5) * A, 42); }
+    for (const i of list) grow(i.x, i.y, i.big * 0.7 + 4, i.big * 0.7 + i.h + 26); if (c.castle) for (const q of TownCastle.geo(c).P) grow(q[0], q[1], 34, 100);
+    if (p.harbor) { for (const q of p.harbor.piers) if (q.min <= c.size) { grow(q.x, q.y, 14, 34); grow(q.x + Math.cos(q.a) * q.l, q.y + Math.sin(q.a) * q.l, 14, 34); } if (p.harbor.mole && p.harbor.mole.min <= c.size) for (const q of p.harbor.mole.pts) grow(q[0], q[1], 20); }
+    x0 = Math.floor(x0 / 4) * 4; y0 = Math.floor(y0 / 4) * 4; const w = Math.ceil((x1 - x0) / 4) * 4, h = Math.ceil((y1 - y0) / 4) * 4, [o, z] = room(w * h), S = Math.max(w, h);
+    target(w, h, x0, y0, o, z);
+    for (const it of list) TownPlan.drawItem(p, it, c, na, c.ruins.has(c.footprint[it.k]) || c.ruins.has(((it.y / A) | 0) * N + ((it.x / A) | 0)));
+    if (p.harbor) TownHarbor.draw(p, x0, y0, S); if (c.castle) TownCastle.draw(p, x0, y0, S, () => {}, na);
+    if (R === 32) outline(w, h, o, z); const { W, H, out } = shrink(o, w, h, f, 1.1), g = new Uint32Array(W * H);
+    // the ground: trodden earth, moat, streets, square
+    const dry = (x, y) => !TownGround.river(x, y, 0) && TownGround.wetness(x, y) < 0.5, put = (x, y, col, b) => { if (x >= 0 && y >= 0 && x < W && y < H) g[y * W + x] = pack(col, b); };
+    for (let k = 0; k < c.size && k < c.footprint.length; k++) {
+      const t = c.footprint[k], X = ((t % N) * A - x0) / f, Y = (((t / N) | 0) * A - y0) / f; const m = 9 / f | 0;
+      for (let y = Math.floor(Y) - m; y < Y + R + m; y++) for (let x = Math.floor(X) - m; x < X + R + m; x++) { if (x < 0 || y < 0 || x >= W || y >= H || g[y * W + x]) continue; const e = Math.max(X - x, x - X - R + 1, Y - y, y - Y - R + 1), r = h2(x + x0, y + y0, 3); if (e > 0 && r < e / (m + 1) + 0.15) continue; const wx = x0 + (x + 0.5) * f, wy = y0 + (y + 0.5) * f, gr = Math.sin(wx * 0.021 + c.x) + Math.sin(wy * 0.027 + c.y) + r * 0.5; if (gr > 1.35 || !dry(wx, wy)) continue; put(x, y, p.dirt, 0.92 + r * 0.12); }
+    }
+    const disc = (wx, wy, r, col, b, plank) => { const q = r / f, X = (wx - x0) / f, Y = (wy - y0) / f; for (let y = Math.floor(Y - q); y <= Y + q; y++) for (let x = Math.floor(X - q); x <= X + q; x++) if ((x + 0.5 - X) ** 2 + (y + 0.5 - Y) ** 2 <= q * q + 0.1) put(x, y, plank ? 0x8d6a44 : col, b + h2(x, y, 5) * 0.08); };
+    if (c.castle) for (const [r, col] of [[8, 0x7d6a48], [6, 0x286892]]) TownCastle.moat(p, (x, y) => { if (dry(x, y)) disc(x, y, r, col, 0.9); });
+    for (const main of [false, true]) for (const pass of [0, 1]) for (const s of p.streets) if (s.main === main && s.k < c.size && laneLaid(c, s.e * 3) > 0.05) for (let k = 0; k < 8; k++) for (let j = 0; j < 4; j++) {
+      const x = s.pts[k][0] + (s.pts[k + 1][0] - s.pts[k][0]) * j / 4, y = s.pts[k][1] + (s.pts[k + 1][1] - s.pts[k][1]) * j / 4; if (TownGround.wetness(x, y) > 0.5) continue; disc(x, y, s.w / 2 + (pass ? 0 : 2), s.main ? p.pave : mul(p.dirt, 1.06), pass ? 0.96 : 0.72, TownGround.river(x, y, 1)); }
+    const q = p.plaza; for (let y = -q.ry; y <= q.ry; y += f) for (let x = -q.rx; x <= q.rx; x += f) if (Math.abs(x / q.rx) ** 3 + Math.abs(y / q.ry) ** 3 <= 1 && dry(q.x + x, q.y + y)) put(Math.floor((q.x + x - x0) / f), Math.floor((q.y + y - y0) / f), p.pave, 1.04);
+    const sx = 8 / f, sy = 2 / f | 0; for (let y = sy; y < H; y++) for (let x = sx; x < W; x++) { const i = y * W + x; if (out[i]) continue; let s = false; for (let k = 1; k <= sx && !s; k++) if (out[i - k] || out[i - sy * W - k]) s = true; if (!s || !dry(x0 + (x + 0.5) * f, y0 + (y + 0.5) * f)) continue; const v = g[i]; g[i] = v ? (0xff000000 | (((v >>> 16) & 255) * 0.68 << 16) | (((v >>> 8) & 255) * 0.68 << 8) | ((v & 255) * 0.68)) >>> 0 : 0x50101408; } // shadows fall to the east
+    const P = { x: x0 / A, y: y0 / A, w: w / A, h: h / A, R, sig: signature(c), at: performance.now() };
+    if (R === 32) { P.g = toCanvas(W, H, g); P.o = toCanvas(W, H, out); }
+    else { for (let i = 0; i < g.length; i++) if (out[i]) g[i] = out[i]; P.m = toCanvas(W, H, g); const c2 = P.m.getContext('2d'); for (const i of list) if (i.kind === 'windmill' && !c.ruins.has(c.footprint[i.k])) { const s = TownLife.sails(i.k % 8); c2.drawImage(s.cv, (i.x - x0 - s.ax) / f, (i.y + 6 - 25 - y0 - s.ay) / f, s.w / f, s.h / f); } }
+    return P;
+  }
+
+  const key = (c, R) => c.x + '_' + c.y + '_' + c.footprint[0] + '_' + R, sees = (c, m = 11) => Math.abs(c.x - cam.x) < canvas.width / 2 / cam.scale + m && Math.abs(c.y - cam.y) < canvas.height / 2 / cam.scale + m;
+  let waitTill = 0, checkedYear = -1, checkedAt = 0, stamp = 0, timer = 0;
+  function update(R) { // paint at most one town, then rest in proportion to what it cost
+    TownGround.ready(); if (forState !== state) { pics.clear(); forState = state; } stamp++;
+    const now = performance.now(), check = checkedYear !== state.year && now - checkedAt > 700, N = world.size; if (check) { checkedYear = state.year; checkedAt = now; }
+    let best = null, bd = 1e9, missing = 0;
+    for (const c of state.cities) {
+      if (state.owner[c.y * N + c.x] < 0 || !sees(c)) continue; const p = pics.get(key(c, R)); if (p) { p.used = stamp; if (check) p.old = signature(c) !== p.sig; if (!p.old || now - p.at < 5000) continue; } else missing++;
+      const d = Math.hypot(c.x - cam.x, c.y - cam.y) + (p ? 1000 : 0); if (d < bd) { bd = d; best = c; }
+    }
+    if (best && now >= waitTill) {
+      try { const p = bake(best, R); p.used = stamp; pics.set(key(best, R), p); } catch (e) { pics.set(key(best, R), { bad: true, sig: signature(best), at: now, used: stamp }); console.error('town picture', e); }
+      const t = performance.now(); waitTill = t + (t - now) * (missing ? 1 : 8);
+      const cap = R === 32 ? 24 : 130; let l = [...pics].filter(e => (e[1].R || R) === R); if (l.length > cap) { l = l.sort((a, b) => a[1].used - b[1].used); for (let k = 0; k < l.length - cap; k++) if (l[k][1].used !== stamp) pics.delete(l[k][0]); }
+    }
+    if (missing && !timer) timer = setTimeout(() => { timer = 0; requestDraw(); }, Math.max(16, waitTill - performance.now()));
+  }
+  const get = (c, R) => { const p = pics.get(key(c, R)); return p && !p.bad ? p : null; };
+  function draw(layer, R) { // 'g', 'o' or 'm' (everything)
+    const s = cam.scale, N = world.size, bx = canvas.width / 2 - cam.x * s, by = canvas.height / 2 - cam.y * s, list = state.cities.filter(c => state.owner[c.y * N + c.x] >= 0 && sees(c)).sort((a, b) => a.y - b.y);
+    ctx.imageSmoothingEnabled = s !== R; ctx.imageSmoothingQuality = 'medium';
+    for (const c of list) {
+      let p = get(c, R), cv = p && p[layer]; if (!p) { p = get(c, 48 - R); if (p) { if (p.m) cv = layer === 'g' ? null : p.m; else if (layer === 'm') { ctx.drawImage(p.g, bx + p.x * s, by + p.y * s, p.w * s, p.h * s); cv = p.o; } else cv = p[layer]; } else if (layer !== 'o') blocks(c, s, bx, by); }
+      if (cv) ctx.drawImage(cv, bx + p.x * s, by + p.y * s, p.w * s, p.h * s);
+    }
+    ctx.imageSmoothingEnabled = false;
+  }
+  function blocks(c, s, bx, by) { // not painted yet: roofs as plain blocks
+    const N = world.size, t0 = world.tiles[c.y][c.x], roofs = TownPlan.STYLES[t0 === T.DESERT ? 'desert' : t0 === T.FOREST ? 'forest' : t0 === T.SNOW ? 'snow' : 'plain'].roofs, d = Math.max(1, s * 0.6), o = (s - d) / 2;
+    for (let k = 0; k < c.size && k < c.footprint.length; k++) { const t = c.footprint[k]; if (world.river[t]) continue; ctx.fillStyle = c.ruins.has(t) ? '#4a4038' : roofs[(h2(t, 1) * roofs.length) | 0]; ctx.fillRect(bx + (t % N) * s + o, by + ((t / N) | 0) * s + o, d, d); }
+    if (c.castle) { ctx.fillStyle = '#a49d8e'; for (const g of c.castle.segs) if (g.on) ctx.fillRect(bx + g.x * s + s * 0.2, by + g.y * s + s * 0.2, Math.max(1, s * 0.6), Math.max(1, s * 0.6)); }
+  }
+
+  // ---- small pictures of trees and farmsteads (CPU canvases: they are stamped into the tree chunks) ----
+  const small = new Map();
+  function tree(kind, seed, f) { const s = Flora.get(kind, seed); let m = s.mini || (s.mini = {}); if (m[f]) return m[f]; const w = s.w + 2, h = s.h + 2, c = new Uint32Array(w * h); for (let y = 0; y < s.h; y++) for (let x = 0; x < s.w; x++) c[(y + 1) * w + x + 1] = s.c[y * s.w + x]; outline(w, h, c, new Float32Array(w * h)); const q = shrink(c, w, h, f); return m[f] = { cv: toCanvas(q.W, q.H, q.out, true), ax: (s.ax + 1) / f, ay: (s.ay + 1) / f, w: q.W, h: q.H }; }
+  function farmstead(t, f) { const k = t.sd + '_' + f + '_' + t.it.w + '_' + t.f.seed; let p = small.get(k); if (p) return p; if (small.size > 600) small.clear(); const w = 48, h = 56, [o, z] = room(w * h); target(w, h, 0, 0, o, z); TownPlan.drawItem(TownPlan.get(t.f.city), Object.assign({ x: 24, y: 40 }, t.it), { size: 1 }, null, false); outline(w, h, o, z); const q = shrink(o, w, h, f); small.set(k, p = { cv: toCanvas(q.W, q.H, q.out, true), ax: 24 / f, ay: 40 / f, w: q.W, h: q.H }); return p; }
+  return { update, draw, get, tree, farmstead, pics };
+})();
