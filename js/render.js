@@ -101,6 +101,27 @@ function ridgeAt(x, y) { const M = world.size * 0.62; x = Math.max(0, Math.min(w
 // Light from the north-west on a slope, in percent (before any limit)
 const slopeLight = (f, x, y) => -((f(x + 0.3, y) - f(x - 0.3, y)) + (f(x, y + 0.3) - f(x, y - 0.3)));
 const mountainLight = (x, y) => Math.max(-26, Math.min(22, slopeLight(landHeight, x, y) * 520 + slopeLight(ridgeAt, x, y) * 80));
+// Mountains seen from far away: only their big shape (strongly smoothed height), because ridges shrunk to a few pixels look like
+// noise. A picture with 4 pixels a tile, empty outside the mountains; it lies over the fine ground and fades out while zooming in.
+const FAR_K = 4, farRockAlpha = (s) => Math.max(0, Math.min(1, (14 - s) / 6));
+function buildFarRock() {
+  const N = world.size, W = N * FAR_K, fg = fineGround, FW = N * FINE_K, R = 1, rock = MTN_SHADE.map(rgbOfColor), snow = rgbOfColor(COLORS[T.SNOW]);
+  let h = Float32Array.from(world.height), q = new Float32Array(N * N);
+  for (let pass = 0; pass < 4; pass++) { // box blur along x and y in turn, twice
+    const a = pass & 1 ? N : 1, b = pass & 1 ? 1 : N;
+    for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) { let m = 0; for (let d = -R; d <= R; d++) m += h[j * b + Math.max(0, Math.min(N - 1, i + d)) * a]; q[j * b + i * a] = m / (2 * R + 1); }
+    [h, q] = [q, h];
+  }
+  const at = (x, y) => { x = Math.max(0, Math.min(N - 1.001, x - 0.5)); y = Math.max(0, Math.min(N - 1.001, y - 0.5)); const X = x | 0, Y = y | 0, u = x - X, v = y - Y, o = Y * N + X; return (h[o] * (1 - u) + h[o + 1] * u) * (1 - v) + (h[o + N] * (1 - u) + h[o + N + 1] * u) * v; };
+  if (!fg.rockCv || fg.rockCv.width !== W) { fg.rockCv = document.createElement('canvas'); fg.rockCv.width = fg.rockCv.height = W; }
+  const c = fg.rockCv.getContext('2d'), img = c.createImageData(W, W), px = fg.rock = new Uint32Array(img.data.buffer);
+  for (let y = 0; y < W; y++) for (let x = 0; x < W; x++) {
+    let kind = 0; for (let k = 0; k < 4; k++) { const p = (y * 2 + (k >> 1)) * FW + x * 2 + (k & 1), g = fg.grp[p]; if (g < T.MOUNTAIN || fg.flag[p]) { kind = 0; break; } kind = g; } if (!kind) continue;
+    const fx = (x + 0.5) / FAR_K, fy = (y + 0.5) / FAR_K, m = 1 + Math.round(Math.max(-0.24, Math.min(0.16, slopeLight(at, fx, fy) * 6)) * 25) / 25, t = Math.max(0, Math.min(14.99, (at(fx, fy) - mtnLo) / (mtnHi - mtnLo) * 1.05 * 15)), i = t | 0, u = Math.floor((t - i) * 3) / 3; // small even steps, no dither
+    const v = (k) => Math.min(255, (kind === T.SNOW ? snow[k] : rock[i][k] + (rock[i + 1][k] - rock[i][k]) * u) * m) | 0; px[y * W + x] = packRgb(v(0), v(1), v(2));
+  }
+  c.putImageData(img, 0, 0);
+}
 const groundGroup = (t) => (t <= T.SHALLOW ? 0 : t); // deep and shallow sea blend into each other; land kinds keep their own edge
 // Flags per pixel: 1 river bank, 2 shallow river edge, 3 river water, 4 the deeper middle of a big river, 5/6 shore foam on water
 const FG_BANK = 1, FG_EDGE = 2, FG_WATER = 3, FG_DEEP = 4, FG_SURF = 5, FG_SURF2 = 6;
@@ -290,8 +311,8 @@ function paintFine(cols, x0, y0, x1, y1) {
 }
 // A copy with 2 x 2 pixels a tile for the far views: the mean colours of tiles x0..x1, y0..y1
 function lowFine(x0, y0, x1, y1) {
-  const N = world.size, W = N * FINE_K, L = N * 2, px = fineGround.px, lo = fineGround.lo;
-  for (let y = y0 * 2; y < (y1 + 1) * 2; y++) for (let x = x0 * 2; x < (x1 + 1) * 2; x++) { let r = 0, g = 0, b = 0; for (let j = 0; j < 4; j++) for (let i = 0; i < 4; i++) { const v = px[(y * 4 + j) * W + x * 4 + i]; r += v & 255; g += (v >>> 8) & 255; b += (v >>> 16) & 255; } lo[y * L + x] = packRgb(r >> 4, g >> 4, b >> 4); }
+  const N = world.size, W = N * FINE_K, L = N * 2, px = fineGround.px, lo = fineGround.lo, rock = fineGround.rock;
+  for (let y = y0 * 2; y < (y1 + 1) * 2; y++) for (let x = x0 * 2; x < (x1 + 1) * 2; x++) { let r = 0, g = 0, b = 0; for (let j = 0; j < 4; j++) for (let i = 0; i < 4; i++) { const v = rock[((y * 4 + j) >> 1) * N * FAR_K + ((x * 4 + i) >> 1)] || px[(y * 4 + j) * W + x * 4 + i]; r += v & 255; g += (v >>> 8) & 255; b += (v >>> 16) & 255; } lo[y * L + x] = packRgb(r >> 4, g >> 4, b >> 4); }
 }
 // The fields: tiles that became farmland or stopped being it are painted again, a few milliseconds per call
 function fineFarms(ms) {
@@ -313,7 +334,7 @@ function fineFarms(ms) {
 // Keep the fine ground up to date: built once per map, then only tiles whose colour changed (and their neighbours) repainted
 function ensureFineGround() {
   const N = world.size, fg = fineGround, cols = terrainCache.cols;
-  if (fg.world !== world) { buildFineStatic(); fg.farm = new Uint8Array(N * N); fg.lo = new Int32Array(N * N * 4); fg.farms = null; fg.todo = new Set(); }
+  if (fg.world !== world) { buildFineStatic(); buildFarRock(); fg.farm = new Uint8Array(N * N); fg.lo = new Int32Array(N * N * 4); fg.farms = null; fg.todo = new Set(); }
   Farm.fresh();
   if (fg.cols === cols) return;
   if (!fg.cols || fg.cols.length !== cols.length) { paintFine(cols, 0, 0, N - 1, N - 1); lowFine(0, 0, N - 1, N - 1); fg.ctx.putImageData(fg.img, 0, 0); fg.cols = cols; return; }
@@ -749,6 +770,7 @@ function drawGroundCache(tintAlpha) {
   const sx0 = Math.max(0, Math.floor((cam.x - canvas.width / 2 / s) * K) - 1), sy0 = Math.max(0, Math.floor((cam.y - canvas.height / 2 / s) * K) - 1);
   const sx1 = Math.min(N * K, Math.ceil((cam.x + canvas.width / 2 / s) * K) + 1), sy1 = Math.min(N * K, Math.ceil((cam.y + canvas.height / 2 / s) * K) + 1);
   if (sx1 > sx0 && sy1 > sy0) ctx.drawImage(fineGround.cv, sx0, sy0, sx1 - sx0, sy1 - sy0, x + sx0 * s / K, y + sy0 * s / K, (sx1 - sx0) * s / K, (sy1 - sy0) * s / K);
+  const far = farRockAlpha(s); if (far > 0) { ctx.imageSmoothingEnabled = true; ctx.globalAlpha = far; ctx.drawImage(fineGround.rockCv, x, y, N * s, N * s); ctx.globalAlpha = 1; }
   ctx.imageSmoothingEnabled = false;
   return () => { ctx.globalAlpha = tintAlpha; ctx.drawImage(tc.tint.cv, x, y, N * s, N * s); ctx.globalAlpha = 1; };
 }
