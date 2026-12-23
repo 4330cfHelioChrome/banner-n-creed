@@ -205,6 +205,26 @@ function reload(state, s) {
 }
 
 // After a mission the ship sails home along a real route from where it is
+// A place 3-6 tiles off the nearest enemy harbor on the same sea, not yet taken by another ship of the blockade, and the way there
+function blockadePost(world, state, s, ports, occ) {
+  const size = world.size, comp = world.waterComp[s.y * size + s.x]; let best = null, bd = 90;
+  for (const k of state.wars) {
+    const [a, b] = pairIds(k), foe = a === s.nation ? b : b === s.nation ? a : -1; if (foe < 0) continue;
+    for (const c of ports.get(foe) || []) if (world.waterComp[c.dock.y * size + c.dock.x] === comp) {
+      const d = Math.hypot(c.dock.x - s.x, c.dock.y - s.y) + 15 * state.ships.filter(o => o.station && o.station.city === c).length;
+      if (d < bd) { bd = d; best = [c, foe]; }
+    }
+  }
+  if (!best) return null;
+  const [c, enemy] = best;
+  for (let q = 0; q < 30; q++) {
+    const an = Math.random() * 6.283, r = 3 + Math.random() * 3, x = Math.round(c.dock.x + Math.cos(an) * r), y = Math.round(c.dock.y + Math.sin(an) * r);
+    if (x < 1 || y < 1 || x >= size - 1 || y >= size - 1 || !isWater(world, x, y) || world.waterComp[y * size + x] !== comp || occ.has(y * size + x)) continue;
+    const path = seaPath(world, { x: s.x, y: s.y }, { x, y });
+    return path && path.length > 1 && path.length < 160 ? { at: { x, y, enemy, nation: s.nation, city: c }, path } : null;
+  }
+  return null;
+}
 function homeTrip(world, s) {
   const path = seaPath(world, { x: s.x, y: s.y }, s.home);
   if (!path) s.dead = true;
@@ -390,7 +410,7 @@ function captureShip(state, s) {
   const o = c ? owner[c.y * size + c.x] : -1;
   if (s.kind !== 'war' || s.battle || o < 0 || o === s.nation || !nations[o] || nations[o].tiles === 0) return false;
   s.nation = o; s.troops = 0; s.home = c.dock; s.city = c;
-  s.hunt = null; s.escortOf = null; s.invasion = null; s.mission = null; s.transfer = null; s.adrift = false;
+  s.hunt = null; s.escortOf = null; s.invasion = null; s.mission = null; s.transfer = null; s.adrift = false; s.station = null;
   return true;
 }
 // A ship with no harbor left on its sea drifts and is scuttled: one ship now and then, never a whole fleet at once
@@ -503,6 +523,22 @@ function stepShips(world, state) {
 
   if (state.year % 10 === 0 && rnd() < 0.5) seaTrade(world, state, ports);
 
+  // The plan of each nation at war for its fleet (tactics.js), and the ships that lie off enemy harbors
+  const fleets = new Map(), stations = new Map();
+  for (const s of ships) if (s.kind === 'war' && !s.dead) fleets.set(s.nation, (fleets.get(s.nation) || 0) + 1);
+  for (const n of nations) {
+    if (!fleets.has(n.id) || n.tiles === 0) continue;
+    let foes = 0;
+    for (const k of state.wars) { const [a, b] = pairIds(k); if (a === n.id) foes += fleets.get(b) || 0; else if (b === n.id) foes += fleets.get(a) || 0; }
+    if (foes) warPlan(state, n, 'seaPlan', fleets.get(n.id) / foes); else n.seaPlan = null;
+  }
+  const seaKind = (id) => (nations[id].seaPlan || {}).kind;
+  for (const s of ships) if (s.station) {
+    if (s.nation !== s.station.nation || !state.wars.has(pairKey(s.nation, s.station.enemy)) || seaKind(s.nation) !== 'blockade' || s.invasion || s.transfer || s.mission || s.retiring || s.escortOf) { // the blockade is over
+      s.station = null;
+      if (s.kind === 'war' && !s.path && !s.battle && !s.dead && !s.adrift && s.city) { homeTrip(world, s); s.dead = false; }
+    } else stations.set(s.nation, (stations.get(s.nation) || 0) + 1);
+  }
   const homeLoad = warLoad(state), hunters = new Map();
   if (ships.length < MAX_SHIPS) {
     // Ports build war ships: expensive, and each is loaded with soldiers from its home city
@@ -631,6 +667,7 @@ function stepShips(world, state) {
         else if (s.invasion) landArmy(world, state, s);
         else if (s.transfer) arriveTransfer(world, state, s);
         else if (s.retiring) retireShip(state, s);
+        else if (s.station) s.path = null; // on its post off an enemy harbor
         else { s.path = null; reload(state, s); } // back in port (also after changing the home port)
       }
       continue;
@@ -646,13 +683,15 @@ function stepShips(world, state) {
     if (s.kind === 'war' && s.city && (s.troops || 0) < TROOPS[s.type] * 0.7 && (state.year % 2 === 0 || atWar(state, s.nation)) && Math.hypot(s.x - s.city.x, s.y - s.city.y) <= 3) reload(state, s);
     // War ships on patrol: hunt the nearest enemy ship, otherwise cruise slowly near home
     // Hunters are spread over the enemy ships: a target is chased by at most 3 war ships (2 for a merchant), the rest look for another one
+    const sp = seaKind(s.nation), base = s.station || s.home;
     let tgt = null, best = 70 * 70;
+    const wish = (o) => (o.x - s.x) ** 2 + (o.y - s.y) ** 2 <= 400 ? 1 : sp === 'raid' ? (o.kind === 'trade' ? 0.35 : 2) : (sp === 'guard' || s.station) && Math.hypot(o.x - base.x, o.y - base.y) > 26 ? Infinity : 1; // what the plan makes of a target that is not close by
     const room = (o) => (hunters.get(o) || 0) < (o.kind === 'trade' ? 2 : 3);
     const h0 = s.hunt;
-    if (h0 && !h0.dead && h0.nation !== s.nation && state.wars.has(pairKey(s.nation, h0.nation)) && (h0.x - s.x) ** 2 + (h0.y - s.y) ** 2 < best && room(h0)) tgt = h0; // keeps its target while it is still free
+    if (h0 && !h0.dead && h0.nation !== s.nation && state.wars.has(pairKey(s.nation, h0.nation)) && ((h0.x - s.x) ** 2 + (h0.y - s.y) ** 2) * wish(h0) < best && room(h0)) tgt = h0; // keeps its target while it is still free
     else for (const o of ships) {
       if (o.nation === s.nation || !state.wars.has(pairKey(s.nation, o.nation)) || !room(o)) continue;
-      const d = (o.x - s.x) ** 2 + (o.y - s.y) ** 2;
+      const d = ((o.x - s.x) ** 2 + (o.y - s.y) ** 2) * wish(o);
       if (d < best) { best = d; tgt = o; }
     }
     // An escort keeps beside its transport and only fights enemy ships near it (within 16 tiles); the escort ends when the transport has landed
@@ -660,6 +699,10 @@ function stepShips(world, state) {
     if (s.escortOf && !lead) s.escortOf = null;
     if (lead && tgt && Math.hypot(tgt.x - lead.x, tgt.y - lead.y) > 16) tgt = null;
     s.hunt = tgt;
+    if (!tgt && !lead && sp === 'blockade' && !s.station && s.city && !s.adrift && (s.id + state.year) % 12 === 0 && (stations.get(s.nation) || 0) < 4) { // off to lie before an enemy harbor
+      const post = blockadePost(world, state, s, ports, occ);
+      if (post) { s.station = post.at; s.path = post.path; s.i = 0; s.wait = 0; stations.set(s.nation, (stations.get(s.nation) || 0) + 1); continue; }
+    }
     if (tgt) hunters.set(tgt, (hunters.get(tgt) || 0) + 1);
     s.acc = (s.acc || 0) + (tgt || lead ? 0.5 : 0.25);
     if (s.acc < 1) continue;
@@ -672,7 +715,7 @@ function stepShips(world, state) {
       let score;
       if (tgt) score = (tgt.x - nx) ** 2 + (tgt.y - ny) ** 2 + rnd() * 8;
       else if (lead) score = (lead.x - nx) ** 2 + (lead.y - ny) ** 2 + rnd() * 4;
-      else { const dh = Math.hypot(s.home.x - nx, s.home.y - ny); score = (dh > 25 ? dh * dh : 0) + rnd() * 30; }
+      else { const dh = Math.hypot(base.x - nx, base.y - ny); score = (dh > (s.station ? 4 : 25) ? dh * dh : 0) + rnd() * 30; }
       if (score < bs) { bs = score; bx = nx; by = ny; }
     }
     occ.delete(s.y * size + s.x); occ.set(by * size + bx, s);
@@ -692,10 +735,19 @@ function stepShips(world, state) {
     }
     if (state.year - bt.start < bt.dur) continue;
     const w = bt.winner, l = bt.loser;
+    const how = w === a ? bt.ta : bt.tb;
+    if (how === 'board' && l.kind === 'war' && w.kind === 'war' && w.city && w.home && !l.river && rnd() < 0.6) { // boarded and taken: it sails under the winner's flag now
+      const from = l.nation, drowned = l.troops || 0;
+      w.battle = null; l.battle = null; bt.over = true; w.battles = (w.battles || 0) + 1; l.battles = (l.battles || 0) + 1;
+      Object.assign(l, { nation: w.nation, home: w.home, city: w.city, troops: 0, hunt: null, escortOf: null, invasion: null, mission: null, transfer: null, station: null, retiring: false, adrift: false, path: null });
+      homeTrip(world, l); l.dead = false;
+      logEvent(state, `Naval battle: ${nations[w.nation].name} boards and captures a war ship of ${nations[from].name}${drowned > 0 ? `; ${Math.round(drowned)} soldiers are taken prisoner` : ''}`);
+      continue;
+    }
     l.dead = true; w.battle = null; l.battle = null; bt.over = true; w.battles = (w.battles || 0) + 1; // the winner is a veteran: it wears out sooner
     nations[w.nation].gold += (l.kind === 'trade' ? 80 : 150);
     state.wrecks.push({ ship: l, t0: performance.now(), dir: (l.id || 0) % 2 ? 1 : -1, fire: true }); // burns and sinks on screen
-    logEvent(state, `Naval battle: ${nations[w.nation].name} sinks a ${nations[l.nation].name} ${l.kind === 'trade' ? 'merchant' : 'war'} ship${l.mission ? ' carrying settlers' : l.invasion ? ' carrying an army' : ''}${l.troops > 0 ? `; ${Math.round(l.troops)} soldiers drown` : ''}`);
+    logEvent(state, `Naval battle: ${nations[w.nation].name} sinks a ${nations[l.nation].name} ${l.kind === 'trade' ? 'merchant' : 'war'} ship${l.mission ? ' carrying settlers' : l.invasion ? ' carrying an army' : ''}${l.troops > 0 ? `; ${Math.round(l.troops)} soldiers drown` : ''}${tacticNote(how)}`);
   }
   state.battles = state.battles.filter(bt => !bt.over);
   for (let i = 0; i < ships.length; i++) {
@@ -707,13 +759,14 @@ function stepShips(world, state) {
       if (a.kind === 'trade' && b.kind === 'trade') continue;
       if (Math.abs(a.x - b.x) > 2 || Math.abs(a.y - b.y) > 2) continue;
       if (!waterBetween(world, a, b)) continue; // no fight across a thin strip of land
-      let aWins = rnd() < 0.5;
+      const tc = seaTactics(state, a, b);
+      let aWins = rnd() < tc.ma / (tc.ma + tc.mb);
       if (a.kind === 'trade') aWins = rnd() < 0.15;
       else if (b.kind === 'trade') aWins = rnd() < 0.85;
       const trade = a.kind === 'trade' || b.kind === 'trade';
       const bt = {
         a, b, start: state.year, dur: trade ? 8 + Math.floor(rnd() * 6) : 24 + Math.floor(rnd() * 16),
-        winner: aWins ? a : b, loser: aWins ? b : a, cx: (a.x + b.x) / 2, cy: (a.y + b.y) / 2,
+        winner: aWins ? a : b, loser: aWins ? b : a, cx: (a.x + b.x) / 2, cy: (a.y + b.y) / 2, ta: tc.ta, tb: tc.tb,
       };
       a.battle = bt; b.battle = bt;
       state.battles.push(bt);
