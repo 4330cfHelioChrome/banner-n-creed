@@ -93,7 +93,7 @@ function updateInfo() {
     `<div>${t('territory', { n: n.tiles })}</div><div>${t('population')}: ${Math.round(n.pop).toLocaleString()} ${popTrend(n)}</div>` +
     `<div>${t('army')}: ${Math.round(n.army).toLocaleString()}</div><div>${t('treasury', { g: Math.round(n.gold).toLocaleString(), w: Math.round(n.wealth || n.gold).toLocaleString() })}</div>` +
     `<div>${t('mainIndustry')}: ${term(n.industry)}</div><div>${t('resources')}: ${top || t('none')}</div>` +
-    vassalLine() + cityLine() + rel(t('allies'), mine(state.alliances.keys())) + rel(t('atWar'), mine(state.wars)) + rel(t('trade'), mine(state.trades));
+    vassalLine() + planLine() + cityLine() + rel(t('allies'), mine(state.alliances.keys())) + rel(t('atWar'), mine(state.wars)) + rel(t('trade'), mine(state.trades));
   function cityBlock() { // details of the clicked city: its people, army, money, goods
     const c = selectedCity;
     if (!c || state.owner[c.y * state.size + c.x] !== n.id) return '';
@@ -107,6 +107,10 @@ function updateInfo() {
       `<div>${t('goods')}: ${goods.length ? goods.join(', ') : t('none')}</div>` +
       (c.damage > 0.05 ? `<div>${t('warDamage')}: ${Math.round(c.damage * 100)}%</div>` : '') +
       (c.castle ? `<div>${t('castle', { w: Math.round(castleHealth(c).wall * 100), t: Math.round(castleHealth(c).towers * 100), g: c.castle.segs.filter(g => g.type === 'gate').length })}${castleBesieged(state, c) ? ' &mdash; <b>' + t('underSiege') + '</b>' : ''}${c.castle.progress < c.castle.segs.length ? ' (' + t('underConstruction') + ')' : ''}</div>` : '') + `</div>`;
+  }
+  function planLine() { // the strategy of a nation at war (tactics.js)
+    const l = [n.plan, n.seaPlan].filter(Boolean).map(p => t('p_' + p.kind));
+    return l.length ? `<div>${t('strategy')}: ${l.join(' &middot; ')}</div>` : '';
   }
   function vassalLine() {
     const v = state.vassals.get(n.id);
@@ -249,9 +253,11 @@ function shipTip(sh) {
   else if (sh.mission) to = t('newLand', { p: placeName(sh.mission.target) });
   else if (sh.invasion) to = placeName(sh.invasion.target) + (state.nations[sh.invasion.enemy] ? ' (' + state.nations[sh.invasion.enemy].name + ')' : '');
   else if (sh.transfer) to = sh.transfer.city && sh.transfer.city.name;
+  else if (sh.station) to = t('blockading', { c: sh.station.city.name });
   else if (sh.path && sh.path.length) to = placeName(sh.path[sh.path.length - 1]);
   else to = t('onGuard', { p: from || t('itsPort') });
-  return tipRows(type, n, [[t('soldiers'), trade ? null : Math.round(sh.troops || 0)], [t('from'), from], [t('to'), to], [t('built'), sh.born !== undefined ? t('builtYear', { y: sh.born }) : null]]);
+  const bt = sh.battle, tac = bt ? (sh === bt.a ? bt.ta : bt.tb) : '';
+  return tipRows(type, n, [[t('tactic'), tac && !trade ? t('st_' + tac) : null], [t('formation'), !bt && !trade && sh.path ? t('f_' + fleetForm(state, sh)) : null], [t('soldiers'), trade ? null : Math.round(sh.troops || 0)], [t('from'), from], [t('to'), to], [t('built'), sh.born !== undefined ? t('builtYear', { y: sh.born }) : null]]);
 }
 function corpsTip(a) {
   const n = state.nations[a.nation], enemy = state.nations[a.enemy];
@@ -262,7 +268,7 @@ function corpsTip(a) {
   else if (a.mode === 'stranded') to = t('cutOff');
   else if (a.sortie) to = t('sortie');
   else to = t('frontNear', { c: nearestCityName(state, a.tx, a.ty) }) + (enemy && a.enemy >= 0 ? ' (' + t('vs', { n: enemy.name }) + ')' : '');
-  return tipRows(t(a.mode === 'transfer' ? 'armyMoving' : 'armyT'), n, [[t('soldiers'), Math.round(a.vtr ?? a.troops)], [t('from'), a.home && a.home.name], [t('to'), to]]);
+  return tipRows(t(a.mode === 'transfer' ? 'armyMoving' : 'armyT'), n, [[t('tactic'), a.fight && a.fight.ta ? t('lt_' + (a.fight.a === a ? a.fight.ta : a.fight.tb)) : null], [t('formation'), t('f_' + corpsForm(state, a))], [t('soldiers'), Math.round(a.vtr ?? a.troops)], [t('from'), a.home && a.home.name], [t('to'), to]]);
 }
 function hoverAt(e) {
   if (!SETTINGS.tooltips) { hideTip(); return; }
