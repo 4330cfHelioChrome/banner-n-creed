@@ -79,7 +79,11 @@ const Pix3D = (() => {
   }
   // ---- solids. f = frame {x, y, a}: a turned, shifted ground plan; local +y is the front ----
   const frame = (x, y, a = 0) => ({ x, y, c: Math.cos(a), s: Math.sin(a), a });
-  const pt = (f, x, y, z, u, v) => [f.x + x * f.c - y * f.s, f.y + x * f.s + y * f.c, z, u, v];
+  // A frame can be tilted (f.tilt = [pitch cos, sin, roll cos, sin, depth]): bow down, over to one side and lower, as a sinking ship is
+  const pt = (f, x, y, z, u, v) => {
+    const t = f.tilt; if (t) { const y1 = y * t[2] - z * t[3], z1 = y * t[3] + z * t[2]; y = y1; z = z1 * t[0] - x * t[1] - t[4]; x = x * t[0] + z1 * t[1]; }
+    return [f.x + x * f.c - y * f.s, f.y + x * f.s + y * f.c, z, u, v];
+  };
   const side = (t, k) => (Array.isArray(t) ? t[k] : t);
   function box(f, x0, y0, x1, y1, z0, z1, wall, top) { // wall: one texture or [front, right, back, left]
     const w = x1 - x0, d = y1 - y0, h = z1 - z0;
