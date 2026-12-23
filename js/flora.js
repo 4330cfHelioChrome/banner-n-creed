@@ -44,7 +44,7 @@ const Flora = (() => {
       for (let q = 0; q < 8; q++) { const a = q / 8 * 6.283 + h2(sd, q), l = 8 + h2(sd, q, 1) * 3; for (let k = 0; k < l; k++) { const u = k / l, x = tx + Math.cos(a) * k, y = ty + Math.sin(a) * k * 0.45 - Math.sin(u * 2.4) * 3 + u * u * 5; const g = G[Math.min(3, (Math.sin(a) < 0 ? 0 : 1) + (u < 0.6 ? 2 : 1))]; set(s, x, y, g); set(s, x, y + 1, G[0]); if (k > 2 && k % 2) set(s, x + 1, y + 2, G[1]); } }
       set(s, tx, ty + 1, 0x8a5a2c); set(s, tx + 1, ty + 2, 0x8a5a2c); return s;
     },
-    willow(sd) { const s = PAINT.round('willow', sd, 10), G = LEAF.willow; for (let x = 3; x < s.w - 3; x++) { const l = 6 + h2(x, sd) * 9; if (Math.abs(x - s.ax) < 3) continue; for (let y = 0; y < l; y++) set(s, x, 11 + y, G[(x & 1) + (y < 4 ? 2 : 1)]); } return s; },
+    willow(sd, R = 10) { const s = PAINT.round('willow', sd, R), G = LEAF.willow; for (let x = 3; x < s.w - 3; x++) { const l = 6 + h2(x, sd) * 9; if (Math.abs(x - s.ax) < 3) continue; for (let y = 0; y < l; y++) set(s, x, R + 1 + y, G[(x & 1) + (y < 4 ? 2 : 1)]); } return s; },
     poplar(sd) { const s = sheet(11, 30, 5, 28); trunk(s, 4, 20, 28, 2, BARK); crown(s, [[5, 6, 3.4], [5, 11, 4.4], [5, 16, 4.6], [5, 21, 4]], LEAF.beech, sd); return s; },
     dead(sd) { const s = sheet(16, 20, 8, 18); trunk(s, 7, 6, 18, 2, hex('#6d6258')); for (let q = 0; q < 5; q++) { const d = q & 1 ? 1 : -1, l = 3 + h2(sd, q) * 4, y = 12 - q * 2; for (let k = 0; k < l; k++) set(s, 7 + d * (k + 1), y - k * 0.8, hex('#7d7268')); } return s; },
     bush(sd, k = 'bush') { const r = 3 + h2(sd, 1) * 2, s = sheet(14, 10, 7, 8), f = [0, 0xd0405a, 0xf0d060, 0x6a4a9a][(h2(sd, 2) * 4) | 0]; crown(s, [[5, 5, r], [9, 5, r * 0.85], [7, 4, r]], LEAF[k], sd, f ? (x, y, q) => (q > 1 && h2(x, y, sd) < 0.1 ? f : 0) : null); return s; },
@@ -60,8 +60,11 @@ const Flora = (() => {
     hay(sd) { const s = sheet(13, 11, 6, 9); crown(s, [[6, 6, 4.6], [6, 4, 3.4]], P('#a07a2c', '#b98f36', '#cfa744', '#e0bd58', '#f0d47a'), sd); return s; },
     scare(sd) { const s = sheet(9, 12, 4, 11); for (let y = 3; y < 12; y++) set(s, 4, y, 0x6b4b2c); for (let x = 1; x < 8; x++) set(s, x, 5, 0x8a6a45); for (let y = 5; y < 9; y++) for (let x = 3; x < 6; x++) set(s, x, y, [0x9a3e34, 0x3f648c, 0x6f7a3a][sd % 3]); for (let x = 3; x < 6; x++) { set(s, x, 3, 0xd8b878); set(s, x, 2, 0xc9a040); } set(s, 4, 1, 0xc9a040); return s; },
   };
+  // An age may follow the name of a tree (oak0 sapling, oak1 young, oak2 grown, oak3 old): it sets the size. Without one it is about grown.
+  const SIZE = { oak: [5, 8, 10, 13], beech: [5, 8, 10, 12], maple: [5, 7, 9, 11], gold: [4, 6, 8, 9], birch: [4, 6, 7, 8], apple: [4, 6, 7, 8], cherry: [4, 6, 7, 8], dry: [4, 6, 7, 9], willow: [6, 8, 10, 12], pine: [11, 18, 24, 30], spruce: [11, 18, 25, 32], snowspruce: [10, 16, 23, 28], cypress: [12, 18, 23, 26] };
   function make(kind, v) {
-    const sd = v * 17 + 5, big = v % 3;
+    const sd = v * 17 + 5, big = v % 3, age = kind.charCodeAt(kind.length - 1) - 48;
+    if (age >= 0 && age < 4) { const k = kind.slice(0, -1), z = SIZE[k][age] + (age && v & 1 ? (SIZE[k][0] > 9 ? 2 : 1) : 0); return k === 'pine' || k === 'spruce' || k === 'cypress' ? PAINT.cone(k, sd, z) : k === 'snowspruce' ? PAINT.cone('spruce', sd, z, true) : k === 'willow' && age > 1 ? PAINT.willow(sd, z) : PAINT.round(k, sd, z); }
     switch (kind) {
       case 'oak': case 'beech': case 'maple': case 'gold': return PAINT.round(kind, sd, 9 + big);
       case 'birch': return PAINT.round('birch', sd, 6 + big);
