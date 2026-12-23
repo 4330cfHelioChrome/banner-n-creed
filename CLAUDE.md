@@ -229,7 +229,7 @@ One flag per separate piece of a nation's land (`updateFlagSpots`), however smal
 - **Formations** (`ranks`, `walk` in townlife.js): a man keeps his weapon and gets a new place when the shape changes; he walks there, never set him there. Width, shift and distance to the enemy are eased.
 - **Order at castles:** soldiers and engines north of a wall are drawn before the objects, those just south of it (`south`, `keep` = mask of the castle) go into `front`, drawn after them. Places inside another nation's castle are pushed out.
 - **Field works** (`barrier`, `fieldwork`, `WORKS`): nine kinds of barrier chosen by ground, town, nation and place; they grow with the years, get broken by battles close by, and leave gaps.
-- **Wakes** (`trail`, `drawWakes`): marks along the bow's real way; crests, ripple, churned water and a pale sheet that widen and fade. LOD 3-5.
+- **Wakes** (`trail`, `drawWakes`): marks along the real way of the hull's middle, sideways to its movement (never from the bow or its heading: it swings in turns); crests, ripple, churned water and a pale sheet that widen and fade. LOD 3-5.
 
 ### The distant views (LOD 2-4, townmini.js)
 - `TownMini.update(R)` paints one town at a time (R = 32 px per tile for LOD 4: ground `g` and objects `o`; 16 for LOD 2-3: one picture `m`) from its `TownPlan`, `TownHarbor` and `TownCastle`, rests in proportion to the cost, and repaints a town when its `signature` changes (at most every 5 s). Until a picture is ready the town shows as blocks in its roof colours. What you add to a town at LOD 5 appears here by itself; if it depends on new `state`, add it to `signature`.
