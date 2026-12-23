@@ -2015,8 +2015,14 @@ function pixWake(x0, wy, sw, now, seed) {
 // smooth curve through them like a mass on a soft spring: it gathers way, carries it and loses it slowly, and its bow swings round at
 // a limited rate. Under way the escorts sail in line astern on the same curve; at rest they drift to their own places round the leader.
 // In a battle both sides form a line and trade broadsides. Everything is kept in `shipMoves` (a WeakMap), so saves stay clean.
+const FIRE_SHIP = [-1.35, 0.5]; // the burning boat drifts right up to the enemy
 const FLEET_SLOTS = [[-2.1, 0.9], [2.3, 1.0], [-0.7, -1.8], [1.9, -1.6]]; // places at rest, tiles from the leader
 const BATTLE_SLOTS = [[0.15, 2.1], [0.2, -2.1], [1.7, 1.1], [1.7, -1.1]];  // places in the line of battle: away from the enemy, along the line
+// the same for the tactics (tactics.js) that do not lie in a plain line, and how far the leader itself lies off the middle of the fight
+const TACTIC_SLOTS = {
+  crescent: [[-0.2, 2.3], [-0.2, -2.3], [-1.1, 3.1], [-1.1, -3.1]], ram: [[0.9, 1.1], [0.9, -1.1], [1.9, 1.9], [1.9, -1.9]],
+  board: [[0.1, 1.7], [0.1, -1.7], [1.3, 1.0], [1.3, -1.0]], cross: [[1.8, 0.1], [-1.8, 0.1], [2.9, 0.9], [-2.9, 0.9]], fire: [[1.5, 1.2], [0.4, -2.1], [1.7, 1.9], [1.7, -1.1]],
+};
 const SHIP_WAY = 3.2, SHIP_TURN = 1.15, shipMoves = new WeakMap();         // stiffness of the spring (1/s), quickest turn (rad/s)
 const shipSpeed = (o) => (shipMoves.get(o) || { v: 0 }).v;                 // tiles per second a ship or an escort is making on screen
 const shipOnView = (sh, m) => Math.abs(sh.x - cam.x) * cam.scale < canvas.width / 2 + m * cam.scale && Math.abs(sh.y - cam.y) * cam.scale < canvas.height / 2 + m * cam.scale;
@@ -2081,14 +2087,21 @@ function updateShipVisual(sh, now) {
   const fresh = now - m.seen > 1000; m.seen = now;
   const side = bt ? (sh === bt.a ? -1 : 1) : 0;
   if (bt && !m.along) m.along = Math.sin(m.a) >= 0 ? 1 : -1; else if (!bt) m.along = 0; // sails up or down the line, whichever is nearer to its course
-  if (bt) { m.sx = bt.cx + side * (0.85 + 0.12 * Math.sin(now / 2900 + id)); m.sy = bt.cy + 0.45 * Math.sin(now / 4300 + id) * m.along; }
+  const tac = bt ? (sh === bt.a ? bt.ta : bt.tb) || 'line' : '', theirs = bt ? (sh === bt.a ? bt.tb : bt.ta) || 'line' : '', prog = bt ? clamp((state.year - bt.start) / bt.dur, 0, 1) : 0;
+  let head = m.along * Math.PI / 2;
+  if (bt) {
+    const close = tac === 'board' || theirs === 'board' ? 0.85 - 0.45 * clamp(prog * 3, 0, 1) : tac === 'ram' ? 0.95 - 0.35 * Math.max(0, Math.sin(now / 2600 + id)) : 0.85; // alongside with grapples; a ram draws back and charges
+    m.sx = bt.cx + side * (close + (tac === 'board' || theirs === 'board' ? 0 : 0.12 * Math.sin(now / 2900 + id))); m.sy = bt.cy + (tac === 'board' || theirs === 'board' ? 0.1 : 0.45) * Math.sin(now / 4300 + id) * m.along;
+    if (tac === 'cross' && theirs !== 'board' && theirs !== 'cross') { m.sx = bt.cx + side * 0.25; m.sy = bt.cy - 1.35 * (id & 1 ? 1 : -1); head = Math.cos(m.a) >= 0 ? 0 : Math.PI; } // across the enemy's bow
+    if (tac === 'ram') head = side < 0 ? 0 : Math.PI; // bow on
+  }
   // a place on land is drawn back toward the open water (bx, by) until the whole hull floats
   const afloat = (bx, by, gx, gy, sc) => { if (hullOnWater(sh, gx, gy, sc)) return [gx, gy]; let lo = 0, hi = 1; for (let k = 0; k < 5; k++) { const q = (lo + hi) / 2; if (hullOnWater(sh, bx + (gx - bx) * q, by + (gy - by) * q, sc)) lo = q; else hi = q; } return [bx + (gx - bx) * lo, by + (gy - by) * lo]; };
   const slip = (r, gx, gy, most) => { const dx = gx - r.x, dy = gy - r.y, d = Math.hypot(dx, dy), q = Math.min(1, most * dt / (d || 1)) * Math.min(1, d * 2); r.x += dx * q; r.y += dy * q; }; // a slow drift, whatever way the bow points
   trailSmooth(tr, m.u, shipQ); let [x, y] = afloat(sh.x, sh.y, shipQ[0] + m.ox, shipQ[1] + m.oy, 1);
   if (fresh) { trailSmooth(tr, m.u - 0.8, shipR); if (Math.hypot(shipQ[0] - shipR[0], shipQ[1] - shipR[1]) > 0.2) m.a = Math.atan2(shipQ[1] - shipR[1], shipQ[0] - shipR[0]); m.w = 0; m.v = m.gv; m.x = x; m.y = y; m.idle = true; }
   if (bt && Math.hypot(m.sx - m.x, m.sy - m.y) < 1.1) { // in the line of battle: broadside to the enemy, drifting along
-    steer(m, m.along * Math.PI / 2 + 0.2 * Math.sin(now / 3100 + id * 2), dt, 0.9); m.v *= Math.exp(-dt * 1.5); m.x += Math.cos(m.a) * m.v * dt; m.y += Math.sin(m.a) * m.v * dt; slip(m, m.sx, m.sy, 0.3); m.idle = true;
+    steer(m, head + 0.2 * Math.sin(now / 3100 + id * 2), dt, 0.9); m.v *= Math.exp(-dt * 1.5); m.x += Math.cos(m.a) * m.v * dt; m.y += Math.sin(m.a) * m.v * dt; slip(m, m.sx, m.sy, 0.3); m.idle = true;
   } else if (bt) sail(m, m.x, m.y, m.sx, m.sy, dt); else sail(m, m.x, m.y, x, y, dt);
   const ashore = (r, u, sc) => { r.off = (r.off || 0) + ((hullOnWater(sh, r.x, r.y, sc) ? 0 : 1) - (r.off || 0)) * (1 - Math.exp(-dt / 0.35)); if (r.off > 0.02) { trailAt(tr, u, shipR); slip(r, shipR[0], shipR[1], (0.8 + r.v * 0.6) * r.off); } }; // too near the shore: eased off it, softly on and off
   ashore(m, m.u, 1);
@@ -2097,13 +2110,13 @@ function updateShipVisual(sh, now) {
   const ang = m.a, cur = sh.vdir; if (cur === undefined || Math.abs(angleOff(ang, cur * Math.PI / 4)) > Math.PI / 8 + 0.12) sh.vdir = dir8(sh.hx, sh.hy); // a little past the half-way angle, so it does not flip back and forth
   // escorts: st = 1 in line astern, 0 at their places round the leader
   const st = bt ? 0 : Math.min(1, m.gv / 1.6); m.st = fresh ? st : m.st + (st - m.st) * (1 - Math.exp(-dt * (st > m.st ? 1.3 : 0.5)));
-  const f = m.st * m.st * (3 - 2 * m.st);
+  const f = m.st * m.st * (3 - 2 * m.st), form = fleetForm(state, sh);
   sh.mates.forEach((e, k) => {
-    const r = shipMoves.get(e) || newShipMove(e, e.px, e.py, m.a), ph = id * 1.7 + k * 2.3, B = BATTLE_SLOTS[k], q = m.bt;
+    const r = shipMoves.get(e) || newShipMove(e, e.px, e.py, m.a), ph = id * 1.7 + k * 2.3, B = bt && tac === 'fire' && k === 0 && prog > 0.12 ? FIRE_SHIP : (bt && TACTIC_SLOTS[tac] || BATTLE_SLOTS)[k], q = m.bt;
     let tx = x + e.slot[0] + ((side || (m.sx > x ? -1 : 1)) * B[0] - e.slot[0]) * q, ty = y + e.slot[1] + (B[1] - e.slot[1]) * q;
     if (f > 0.001) {
-      const d = 1.9 + k * 1.75 + 0.25 * Math.sin(now / 7000 + ph), u = m.u - d; trailSmooth(tr, u, shipQ); trailSmooth(tr, u - 0.6, shipR);
-      const dx = shipQ[0] - shipR[0], dy = shipQ[1] - shipR[1], l = Math.hypot(dx, dy) || 1, lat = (k & 1 ? 0.5 : -0.5) * Math.min(1, l * 2); tx += (shipQ[0] - dy / l * lat - tx) * f; ty += (shipQ[1] + dx / l * lat - ty) * f;
+      const pair = 1 + (k >> 1), d = (form === 'wedge' ? 0.2 + pair * 1.35 : form === 'abreast' ? 0.3 + pair * 0.35 : 1.9 + k * 1.75) + 0.25 * Math.sin(now / 7000 + ph), u = m.u - d; trailSmooth(tr, u, shipQ); trailSmooth(tr, u - 0.6, shipR);
+      const dx = shipQ[0] - shipR[0], dy = shipQ[1] - shipR[1], l = Math.hypot(dx, dy) || 1, lat = (k & 1 ? 1 : -1) * (form === 'wedge' ? pair * 1.15 : form === 'abreast' ? pair * 1.6 : 0.5) * Math.min(1, l * 2); tx += (shipQ[0] - dy / l * lat - tx) * f; ty += (shipQ[1] + dx / l * lat - ty) * f;
     }
     [tx, ty] = afloat(sh.x, sh.y, tx + r.ox, ty + r.oy, 0.8);
     if (fresh || Math.hypot(tx - e.px, ty - e.py) > 9) { e.px = r.x = tx; e.py = r.y = ty; r.a = m.a; r.w = 0; r.v = m.v; r.idle = true; }
@@ -2425,12 +2438,13 @@ function drawArmies(lod, now) {
     let count = front ? clamp(Math.round((6 + front * 5 + Math.sqrt(a.vtr) * 0.2) * shrink), 3, fine ? 44 : 30) : clamp(Math.round(3 + Math.sqrt(a.vtr) * (fine ? 0.5 : 0.3)), 3, fine ? 28 : 16);
     if (pix) count = Math.min(count, front ? Math.max(3, (Math.floor(fw / gapL) + 1) * 2) : 16);
     const cols = front ? Math.ceil(count / (count > 14 ? (count > 26 ? 3 : 2) : 1)) : Math.ceil(Math.sqrt(count * 1.6));
-    const h0 = hash(a.id * 977 + a.nation);
+    const h0 = hash(a.id * 977 + a.nation), form = corpsForm(state, a), prog = fighting ? clamp((state.year - a.fight.start) / a.fight.dur, 0, 1) : 0;
     for (let k2 = 0; k2 < count; k2++) {
       const hh = hash(h0 + k2), row = Math.floor(k2 / cols), col2 = k2 % cols, inRow = Math.min(cols, count - row * cols);
       const lat = shift + (col2 - (inRow - 1) / 2) * (front ? (pix ? Math.max(gapL, Math.min(gapL * 1.3, fw / Math.max(1, cols - 1))) : clamp(fw / Math.max(1, cols - 1), 0.16, 0.3)) : gapL) + ((hh & 7) - 3.5) * (pix ? 0.004 : 0.01), depth = -row * gapD + ((hh >> 3 & 7) - 3.5) * (pix ? 0.004 : 0.01);
       const lunge = fighting ? Math.max(0, Math.sin(now / 170 + hh)) * 0.12 : 0, bob = fighting ? 0 : Math.abs(Math.sin(now / 220 + hh)) * 0.025;
-      const x = cx0 + (nx * lat + fx * (depth + lunge + (fighting ? 0.25 : 0))) * s, y = cy0 + (ny * lat + fy * (depth + lunge + (fighting ? 0.25 : 0)) - bob) * s;
+      const o = formShape(form, (col2 - (inRow - 1) / 2) * 2 / Math.max(1, cols), prog, a.id & 1 ? 1 : -1, Math.max(0.3, fw / 2), fighting), la = lat + o[0], de = depth + lunge + (fighting ? 0.25 : 0) + o[1];
+      const x = cx0 + (nx * la + fx * de) * s, y = cy0 + (ny * la + fy * de - bob) * s;
       drawSoldier(x, y, s, col, fx, fy, fine, k2 === 0, now, hh);
       if (fighting && fine && (hh & 3) === 0) { // an arrow flying toward the enemy
         const t = ((now / 900) + (hh >> 4) / 255) % 1, ax = x + fx * s * 0.9 * t, ay = y + fy * s * 0.9 * t - Math.sin(Math.PI * t) * s * 0.25;
