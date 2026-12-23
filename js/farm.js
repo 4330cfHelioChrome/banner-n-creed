@@ -8,10 +8,11 @@ const Farm = (() => {
   const A = TOWN_ART, { h2, pack } = Pix3D, BW = 250, BH = 178, LANE = 5, WAY = 9, PW = BW - LANE, PH = BH - WAY;
   const [PADDY, STRIP, GARDEN, PASTURE, ORCHARD, SPICE] = [1, 2, 3, 4, 5, 6];
   const smooth = (x, y, s) => { const X = Math.floor(x), Y = Math.floor(y), a = x - X, b = y - Y, u = a * a * (3 - 2 * a), v = b * b * (3 - 2 * b); return (h2(X, Y, s) * (1 - u) + h2(X + 1, Y, s) * u) * (1 - v) + (h2(X, Y + 1, s) * (1 - u) + h2(X + 1, Y + 1, s) * u) * v; };
-  const axes = new Map(), blocks = new Map(), oks = new Map(), things = new Map(); let forWorld = null, forBuilt = null, forFarms = null;
+  const axes = new Map(), blocks = new Map(), oks = new Map(), things = new Map(), yards = new Map(), serves = new Map(), nets = new Map(); let regions = new Map(), forWorld = null, forBuilt = null, forFarms = null;
   function fresh() { // what is remembered holds for one year (roads and towns grow)
     const b = builtTiles(), f = TownPlan.farmland(); if (forWorld !== world) { axes.clear(); blocks.clear(); }
-    if (forWorld !== world || b !== forBuilt || f !== forFarms) { oks.clear(); things.clear(); forWorld = world; forBuilt = b; forFarms = f; }
+    if (forWorld !== world || b !== forBuilt || f !== forFarms) { if (forFarms !== f) { regions = new Map(); for (const [i, g] of f) { let r = regions.get(g.seed); if (!r) regions.set(g.seed, r = { f: g, tiles: [], x0: 1e9, y0: 1e9, x1: 0, y1: 0 }); r.tiles.push(i); const x = i % world.size, y = (i / world.size) | 0; r.x0 = Math.min(r.x0, x); r.x1 = Math.max(r.x1, x); r.y0 = Math.min(r.y0, y); r.y1 = Math.max(r.y1, y); } }
+      oks.clear(); things.clear(); yards.clear(); serves.clear(); forWorld = world; forBuilt = b; forFarms = f; }
   }
   // the fields of a town run at their own slight angle and bend with the land
   function axis(seed) { let a = axes.get(seed); if (!a) { const an = (h2(seed, 1) - 0.5) * 0.7; axes.set(seed, a = { c: Math.cos(an), s: Math.sin(an), p: h2(seed, 2) * 6.28 }); } return a; }
@@ -21,8 +22,8 @@ const Farm = (() => {
   function block(f, c, r) {
     const key = f.seed + '_' + f.ind + c + '_' + r; let b = blocks.get(key); if (b) return b;
     const n = smooth(c / 1.8, r / 1.8, f.seed + 5), h = h2(c, r, f.seed + 6), sd = (Math.imul(c, 7919) ^ Math.imul(r, 104729) ^ f.seed) | 0;
-    let kind = f.wet && n < (f.ind === 'Grain' ? 0.6 : 0.3) ? PADDY : f.ind === 'Cattle' && h < 0.6 ? PASTURE : f.ind === 'Spice' && h < 0.55 ? SPICE : h < 0.56 ? STRIP : h < 0.72 ? GARDEN : h < 0.85 ? PASTURE : ORCHARD;
-    b = { kind, sd, c, r, stage: 0, U: null, V: null, yard: (kind === STRIP || kind === PASTURE || kind === GARDEN) && h2(sd, 7) < 0.4 };
+    let kind = f.ind === 'Rice' ? (h < 0.82 ? PADDY : h < 0.92 ? GARDEN : STRIP) : f.ind === 'Orchard' ? (h < 0.72 ? ORCHARD : h < 0.86 ? GARDEN : PASTURE) : f.ind === 'Corn' ? (h < 0.72 ? STRIP : h < 0.84 ? GARDEN : PASTURE) : f.wet && n < (f.ind === 'Grain' ? 0.6 : 0.3) ? PADDY : f.ind === 'Cattle' && h < 0.6 ? PASTURE : f.ind === 'Spice' && h < 0.55 ? SPICE : h < 0.56 ? STRIP : h < 0.72 ? GARDEN : h < 0.85 ? PASTURE : ORCHARD;
+    b = { kind, sd, c, r, stage: 0, U: null, V: null };
     const cut = (len, n2, j, s) => { const l = [0]; for (let k = 1; k < n2; k++) l.push((k + (h2(s, k, 8) - 0.5) * j) * len / n2); l.push(len); return l; };
     if (kind === PADDY) { const q = h2(sd, 9); b.stage = q < 0.12 ? 0 : q < 0.36 ? 1 : q < 0.68 ? 2 : q < 0.8 ? 3 : q < 0.94 ? 4 : 5; b.V = cut(PH, 5, 0.35, sd); b.U = b.V.map((_, k) => cut(PW, 4 + (h2(sd, k, 10) * 2 | 0), 0.55, sd + k * 31)); }
     else if (kind === STRIP) { b.tall = h2(sd, 11) < 0.45; b.V = b.tall ? cut(PH, 3, 0, sd) : cut(PH, 6, 0.5, sd); b.U = b.V.map(() => (b.tall ? cut(PW, 8, 0.5, sd) : cut(PW, 4, 0, sd))); }
@@ -40,7 +41,25 @@ const Farm = (() => {
     }
     return !TownGround.river(x, y, 9);
   }
+  // Every field belongs to a farm: one block in two has a farmstead in the first of its corners that is all farmland, and a cell is a field only
+  // when there is a farmstead in its block or one next to it, or houses of the village or town close by
+  const YW = 78, YH = 60;
+  function yardOf(f, b) {
+    const key = f.seed + '_' + b.c + '_' + b.r; let y = yards.get(key); if (y !== undefined) return y; y = null;
+    if (((b.c + b.r) & 1) === 0 || h2(b.sd, 7) < 0.25) for (let q = 0; q < 4 && !y; q++) { const k = (q + (h2(b.sd, 12) * 4 | 0)) & 3, p0 = k & 1 ? PW - YW : 0, q0 = k & 2 ? PH - YH : 0; if ([[8, 8], [70, 8], [8, 52], [70, 52]].every(([p, v]) => { const j = find(b.V, q0 + v); return rawOk(f, b, find(b.U[j], p0 + p), j); })) y = { p: p0, q: q0 }; }
+    yards.set(key, y); return y;
+  }
+  const yardAt = (f, c, r) => !!yardOf(f, block(f, c, r));
+  function served(f, b, x, y) {
+    const key = f.seed + '_' + b.c + '_' + b.r; let s = serves.get(key);
+    if (s === undefined) { s = yardAt(f, b.c, b.r) || yardAt(f, b.c - 1, b.r) || yardAt(f, b.c + 1, b.r); for (const d of [-1, 1]) if (!s) { const c = Math.floor((b.c * BW + BW / 2 - shift(f, b.r) + shift(f, b.r + d)) / BW); s = yardAt(f, c, b.r + d); } serves.set(key, s); }
+    if (s) return true; const c = f.city, N = world.size; for (let k = 0; k < c.size && k < c.footprint.length; k++) if (Math.hypot((c.footprint[k] % N + 0.5) * A - x, (((c.footprint[k] / N) | 0) + 0.5) * A - y) < 210) return true; return false;
+  }
   function cellOk(f, b, i, j) {
+    if (!rawOk(f, b, i, j)) return false; const key = 's' + f.seed + '_' + b.c + '_' + b.r + '_' + i + '_' + j; let k = oks.get(key); if (k !== undefined) return k;
+    const m = toMap(f.seed, b.c * BW + LANE - shift(f, b.r) + (b.U[j][i] + b.U[j][i + 1]) / 2, b.r * BH + WAY + (b.V[j] + b.V[j + 1]) / 2); k = served(f, b, m[0], m[1]); oks.set(key, k); return k;
+  }
+  function rawOk(f, b, i, j) {
     const key = f.seed + '_' + b.c + '_' + b.r + '_' + i + '_' + j; let k = oks.get(key); if (k !== undefined) return k;
     const u0 = b.c * BW + LANE - shift(f, b.r) + b.U[j][i], u1 = u0 + b.U[j][i + 1] - b.U[j][i], v0 = b.r * BH + WAY + b.V[j], v1 = v0 + b.V[j + 1] - b.V[j], N = world.size, m = toMap(f.seed, (u0 + u1) / 2, (v0 + v1) / 2), t = forFarms.get(Math.floor(m[1] / A) * N + Math.floor(m[0] / A));
     k = !!t && t.seed === f.seed; for (let q = 0; q < 9 && k; q++) { const p = toMap(f.seed, u0 + 2 + (u1 - u0 - 4) * (q % 3) / 2, v0 + 2 + (v1 - v0 - 4) * ((q / 3) | 0) / 2); if (!open(p[0], p[1], f.seed)) k = false; }
@@ -54,12 +73,12 @@ const Farm = (() => {
     const ax = axis(f.seed), u = x * ax.c + y * ax.s + bendU(y, ax.p), v = -x * ax.s + y * ax.c + bendV(x, ax.p), r = Math.floor(v / BH), qv = v - r * BH, uu = u + shift(f, r), c = Math.floor(uu / BW), qu = uu - c * BW;
     P.u = u; P.v = v; P.way = 0; P.yard = false;
     if (qv < WAY) { // between two rows of blocks: a canal or a lane, where there is a field on either side
-      const up = side(f, r - 1, u, PH - 2), dn = side(f, r, u, 2); if (!up && !dn) return false; P.way = (r & 1) === 0 && f.wet ? 2 : 1; P.g = qv; P.a = u; P.b = dn || up; return true;
+      const up = side(f, r - 1, u, PH - 2), dn = side(f, r, u, 2); if (!up && !dn) return false; P.way = (r & 1) === 0 && f.wet ? 2 : 1; P.g = qv; P.a = u; P.b = dn || up; const e0 = uu - c * BW, u1 = u + shift(f, r - 1), e1 = u1 - Math.floor(u1 / BW) * BW; P.cross = (dn && e0 < LANE + 1) || (up && e1 < LANE + 1); return true;
     }
     const b = block(f, c, r);
     if (qu < LANE) { const q = qv - WAY, o = block(f, c - 1, r), jb = find(b.V, q), jo = find(o.V, q); if (!cellOk(f, b, 0, jb) && !cellOk(f, o, o.U[jo].length - 2, jo)) return false; P.way = 3; P.g = qu; P.a = v; P.b = b; return true; }
     P.b = b; P.p = qu - LANE; P.q = qv - WAY; const j = P.j = find(b.V, P.q), U = b.U[j], i = P.i = find(U, P.p); if (!cellOk(f, b, i, j)) return false;
-    P.a = P.p - U[i]; P.d = P.q - b.V[j]; P.w = U[i + 1] - U[i]; P.h = b.V[j + 1] - b.V[j]; P.yard = b.yard && P.p < 78 && P.q < 60; return true;
+    P.a = P.p - U[i]; P.d = P.q - b.V[j]; P.w = U[i + 1] - U[i]; P.h = b.V[j + 1] - b.V[j]; const yd = yardOf(f, b); if (yd && P.p >= yd.p && P.p < yd.p + YW && P.q >= yd.q && P.q < yd.q + YH) { P.yard = true; P.yp = P.p - yd.p; P.yq = P.q - yd.q; P.gate = P.yp > 34 && P.yp < 44 && (yd.q ? P.yq > 40 : P.yq < 20); } return true;
   }
   function side(f, r, u, q) { const uu = u + shift(f, r), c = Math.floor(uu / BW), qu = uu - c * BW, b = block(f, c, r), j = find(b.V, q); return cellOk(f, b, find(b.U[j], Math.max(0, qu - LANE)), j) ? b : null; }
 
@@ -73,22 +92,22 @@ const Farm = (() => {
     if (!at(f, x, y)) return 0;
     const b = P.b, iu = Math.floor(P.u), iv = Math.floor(P.v);
     if (P.way === 2) { // canal: banks, water, a plank here and there
-      const e = Math.min(P.g, WAY - P.g); if (far) return pack(0x6fa3bd, 1); if (((iu % 170) + 170) % 170 < 7) return pack(iu & 1 ? 0x9b7443 : 0xb08a55, 1);
+      const e = Math.min(P.g, WAY - P.g); if (far) return pack(0x6fa3bd, 1); if (((iu % 170) + 170) % 170 < 7 || P.cross) return pack(iu & 1 ? 0x9b7443 : 0xb08a55, 1);
       return e < 1 ? pack(0x86a552, 0.9 + r * 0.12) : e < 2.2 ? pack(0x6d5a3a, 0.95) : pack(0x4c8fb5, 0.95 + (r < 0.05 ? 0.35 : 0) + (P.g < 4 ? -0.1 : 0));
     }
     if (P.way) { const w = P.way === 1 ? WAY : LANE, e = Math.min(P.g, w - P.g); if (far) return pack(P.way === 1 ? 0xb9a573 : 0x93a862, 1); return e < 1 + r * 0.9 ? grass(n1, r) : pack(0xb79f6e, Math.abs(P.g - w / 2) < 0.8 && P.way === 1 ? 1.06 : 0.92 + r * 0.1); }
-    if (P.yard) { const e = Math.min(P.p, P.q, 78 - P.p, 60 - P.q); return e < 2 + n1 * 5 ? grass(n1, r) : pack(0xbaa06d, 0.94 + r * 0.1 + (n1 - 0.5) * 0.1); }
+    if (P.yard) { const e = P.gate ? 9 : Math.min(P.yp, P.yq, YW - P.yp, YH - P.yq); return e < 2 + n1 * 5 ? grass(n1, r) : pack(0xbaa06d, 0.94 + r * 0.1 + (n1 - 0.5) * 0.1); }
     const e = Math.min(P.a, P.w - P.a, P.d, P.h - P.d), id = h2(P.i, P.j, b.sd);
     if (b.kind === PADDY) {
       let s = b.stage; if (id < 0.12) s = Math.max(0, s - 1); else if (id > 0.88) s = Math.min(5, s + 1);
-      if (far) return pack([0x84b28e, 0x7cae76, 0x74ab4c, 0xa9b552, 0xd3b14c, 0xb79f68][s], (e < 5 ? 0.9 : 1.02));
+      if (far) return pack([0x86b578, 0x7cb066, 0x74ab4c, 0xa9b552, 0xd3b14c, 0xb79f68][s], (e < 5 ? 0.9 : 1.02));
       if (e < 1.7) return pack(e < 0.7 ? 0xa3bf70 : 0x82a552, 0.93 + r * 0.1); // the bund
-      if (P.d < 3.4) return pack(s < 2 ? 0x5f8fa2 : s < 4 ? 0x5c8f3e : 0x9c7f34, 0.95); // its shade: every row lies a step lower
+      if (P.d < 3.4) return pack(s < 2 ? 0x6b8f62 : s < 4 ? 0x5c8f3e : 0x9c7f34, 0.95); // its shade: every row lies a step lower
       const k = Math.floor(P.a) % 4 === 1 && Math.floor(P.d) % 3 !== 0;
       if (s < 2) { // under water, but always planted: tufts of seedlings in rows (small at first), their dark image in the water
-        const q = Math.floor(P.a + (Math.floor(P.d / 4) & 1) * 2) % (s ? 4 : 5), z = Math.floor(P.d) % 4;
-        if (z < 2 && q === 1) return pack(z ? 0x79b04a : 0xa2d468, 0.94 + r * 0.14); if (s && z === 1 && (q === 0 || q === 2)) return pack(0x86bd58, 0.92 + r * 0.14);
-        if (z === 2 && q === 1) return pack(0x5b8a80, 1); return pack(0x86b3b4, 0.95 + (n1 - 0.5) * 0.12);
+        const q = Math.floor(P.a + (Math.floor(P.d / 4) & 1) * 2) % 4, z = Math.floor(P.d) % 4;
+        if (z < 2 && q === 1) return pack(z ? 0x79b04a : 0xa2d468, 0.94 + r * 0.14); if (z === (s ? 1 : 0) || (s && z === 0)) return pack(q & 1 ? 0x8cc45c : 0x86bd58, 0.92 + r * 0.14);
+        if (z === 2 && q === 1) return pack(0x5f8f6c, 1); return pack(0x90b98a, 0.95 + (n1 - 0.5) * 0.12);
       }
       if (s === 2) return pack(k ? 0x8cc654 : r < 0.12 ? 0x5e9638 : 0x71ad42, 0.92 + r * 0.12 + (id - 0.5) * 0.06);
       if (s === 3) return pack(k ? 0xc6c95c : 0xa2b04a, 0.93 + r * 0.13);
@@ -126,11 +145,12 @@ const Farm = (() => {
     const u0 = b.c * BW + LANE - shift(f, b.r), v0 = b.r * BH + WAY, add = (kind, p, q, o) => { const m = toMap(f.seed, u0 + p, v0 + q); l.push(Object.assign({ kind, x: m[0], y: m[1], sd: (b.sd + p * 31 + q * 1009) | 0 }, o)); };
     const ok = (p, q) => { const j = find(b.V, q); return cellOk(f, b, find(b.U[j], p), j); }, sd = b.sd;
     const row = h2(b.r, f.seed, 13), tree = ['poplar', 'oak', 'birch', 'poplar'][(row * 16 | 0) & 3]; if (row < 0.55) for (let p = 12; p < PW; p += 38) if (h2(sd, p, 14) < 0.55 && ok(p, 2)) add(tree, p, -WAY + 1); // an avenue
-    if (b.yard && ok(8, 8) && ok(70, 8) && ok(8, 52) && ok(70, 52)) {
+    const yd = yardOf(f, b), put = add; if (yd) {
+      const add = (kind, p, q, o) => put(kind, yd.p + p, yd.q + q, o);
       const r = [h2(sd, 21), h2(sd, 22), h2(sd, 23), 0.2, h2(sd, 24)]; add('house', 22, 20, { it: { t: 'house', a: axisAngle(f), w: 18, d: 14, r, sh: (h2(sd, 25) * 3) | 0, sd, dist: 9, h: 24, big: 18 } });
       add('barn', 54, 24, { it: { t: 'house', a: axisAngle(f) + Math.PI, w: 22, d: 15, r: [r[1], r[0], r[2], 0.1, 0.4], sh: 0, sd: sd + 9, dist: 9, h: 24, big: 22 } }); add('hay', 14, 48); add('hay', 24, 51); add('apple', 66, 48); add('oak', 4, 6);
     }
-    const free = (p, q) => ok(p, q) && !(b.yard && p < 86 && q < 68);
+    const free = (p, q) => ok(p, q) && !(yd && p > yd.p - 8 && p < yd.p + YW + 8 && q > yd.q - 8 && q < yd.q + YH + 8);
     if (b.kind === ORCHARD) { const t = h2(sd, 15) < 0.3 ? 'cherry' : 'apple'; for (let q = 16; q < PH - 4; q += 27) for (let p = 14; p < PW - 4; p += 27) if (free(p, q) && h2(p, q, sd) < 0.93) add(t, p, q); }
     else if (b.kind === PASTURE) { for (let k = 0; k < 4; k++) { const p = 20 + h2(sd, k, 16) * (PW - 40), q = 24 + h2(sd, k, 17) * (PH - 40); if (free(p, q)) add(k < 1 ? 'oak' : k < 2 ? 'bush' : 'hay', p, q); } }
     else for (let j = 0; j < b.V.length - 1; j++) for (let i = 0; i < b.U[j].length - 1; i++) { // sheaves on stubble, scarecrows among the ripe corn
@@ -149,5 +169,49 @@ const Farm = (() => {
     }
     return out.sort((a, b) => a.y - b.y);
   }
-  return { fresh, pixel, near, kindAt, covers, objects };
+  // ---- how the fields hang together: the lanes and yards of a town's or village's farmland are joined by tracks to its houses and roads ----
+  // A grid of CELL pixels over the farmland, the cheapest ways from the village (or the town and its roads) to everywhere, and from every group of
+  // lanes the way back: where it runs over open ground a track is drawn (`links`). `ways` lead from the village to the farmyards, for the carts.
+  const CELL = 8;
+  function isLane(f, x, y) { // on a lane, a plank over a canal or in a farmyard (a little wider than drawn, so no lane falls between the cells)
+    const ax = axis(f.seed), u = x * ax.c + y * ax.s + bendU(y, ax.p), v = -x * ax.s + y * ax.c + bendV(x, ax.p); let r = Math.floor(v / BH), qv = v - r * BH; if (qv > BH - 2) { r++; qv = 0; }
+    if (qv < WAY + 2) { const up = side(f, r - 1, u, PH - 2), dn = side(f, r, u, 2); if (!up && !dn) return false; if (!((r & 1) === 0 && f.wet)) return true; for (const q of [r, r - 1]) { const w = u + shift(f, q), e = w - Math.floor((w + 2) / BW) * BW; if (e < LANE + 2) return true; } return ((u % 170) + 170) % 170 < 8; }
+    const uu = u + shift(f, r); let c = Math.floor(uu / BW), qu = uu - c * BW; if (qu > BW - 2) { c++; qu = 0; } const b = block(f, c, r);
+    if (qu < LANE + 2) { const q = qv - WAY, o = block(f, c - 1, r), jb = find(b.V, q), jo = find(o.V, q); return cellOk(f, b, 0, jb) || cellOk(f, o, o.U[jo].length - 2, jo); }
+    return at(f, x, y) && P.yard;
+  }
+  function net(rg) {
+    const N = world.size, f = rg.f, c = f.city, x0 = Math.max(1, Math.min(rg.x0, c.x) - 2), y0 = Math.max(1, Math.min(rg.y0, c.y) - 2), x1 = Math.min(N - 1, Math.max(rg.x1, c.x) + 3), y1 = Math.min(N - 1, Math.max(rg.y1, c.y) + 3), vil = !!c.village;
+    let key = rg.tiles.length * 7919 + c.size | 0; for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) { const i = y * N + x; if (forBuilt.has(i)) key = Math.imul(key ^ i, 16777619) | 0; const g = forFarms.get(i); if (g && g.seed === f.seed) key = Math.imul(key ^ i, 1540483477) + 1 | 0; }
+    const old = nets.get(f.seed); if (old && old.key === key && old.world === world) return old;
+    const K = A / CELL, w = (x1 - x0) * K, h = (y1 - y0) * K, X0 = x0 * A, Y0 = y0 * A, cost = new Float32Array(w * h).fill(-1), lane = new Uint8Array(w * h), road = new Uint8Array(w * h), plan = vil ? TownPlan.get(c) : null, own = new Set(c.footprint.slice(0, c.size));
+    const mark = (pts) => { for (let k = 0; k < pts.length - 1; k++) for (let j = 0; j < 8; j++) { const X = Math.floor((pts[k][0] + (pts[k + 1][0] - pts[k][0]) * j / 8 - X0) / CELL), Y = Math.floor((pts[k][1] + (pts[k + 1][1] - pts[k][1]) * j / 8 - Y0) / CELL); if (X >= 0 && Y >= 0 && X < w && Y < h) road[Y * w + X] = 1; } };
+    for (const r of roadLines()) { if (!r.path.some(t => { const x = t % N, y = (t / N) | 0; return x >= x0 && y >= y0 && x < x1 && y < y1; })) continue; const cv = routeCurve(r), n = roadDone(r) ? cv.length : r.rural ? Math.floor(r.laid) : 0, l = []; for (let u = 0; u <= n - 1; u += 0.25) { const q = routePoint(cv, u); l.push([q[0] * A, q[1] * A]); } if (l.length > 1) mark(l); }
+    if (plan) for (const l of plan.lanes) if (TownPlan.laneShown(c, l)) mark(l.pts);
+    const D = new Float32Array(w * h).fill(1e9), from = new Int32Array(w * h).fill(-1), heap = new MinHeap(), start = (i) => { D[i] = 0; heap.push(0, i); };
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      const i = y * w + x, px = X0 + x * CELL + 4, py = Y0 + y * CELL + 4, t = Math.floor(py / A) * N + Math.floor(px / A), T0 = world.tiles[(t / N) | 0][t % N]; if (T0 <= T.SHALLOW) continue; const g = forFarms.get(t) || near(t % N, (t / N) | 0), mine = g && g.seed === f.seed;
+      if (road[i]) { cost[i] = 0.2; if (!vil) start(i); continue; }
+      if (own.has(t)) { if (vil) cost[i] = TownPlan.taken(plan, px, py) >= 4 ? 6 : 1; else { cost[i] = 1; start(i); } continue; } if (forBuilt.has(t) && !state.roadTiles.has(t)) continue;
+      if (mine && isLane(f, px, py)) { lane[i] = 1; cost[i] = 0.25; continue; }
+      cost[i] = TownGround.river(px, py, 2) ? 9 : g && at(g, px, py) ? 5 : T0 === T.FOREST ? 1.4 : T0 === T.MOUNTAIN ? 2.5 : 1;
+    }
+    if (vil) { const m = Math.floor((plan.P[0][1] - Y0) / CELL) * w + Math.floor((plan.P[0][0] - X0) / CELL); cost[m] = Math.max(0.2, cost[m]); start(m); }
+    while (heap.size) { const i = heap.pop(), d = D[i], x = i % w, y = (i / w) | 0; if (from[i] === -2) continue; for (const [dx, dy] of DIRS8) { const X = x + dx, Y = y + dy, j = Y * w + X; if (X < 0 || Y < 0 || X >= w || Y >= h || cost[j] < 0) continue; const v = d + (cost[i] + cost[j]) / 2 * (dx && dy ? 1.414 : 1); if (v < D[j] - 1e-5) { D[j] = v; from[j] = i; heap.push(v, j); } } }
+    const pt = (i) => [X0 + (i % w) * CELL + 4, Y0 + ((i / w) | 0) * CELL + 4], soft = (l) => { let p = l.map(pt); for (let q = 0; q < 3; q++) p = p.map((a, k) => (k === 0 || k === p.length - 1 ? a : [(p[k - 1][0] + 2 * a[0] + p[k + 1][0]) / 4, (p[k - 1][1] + 2 * a[1] + p[k + 1][1]) / 4])); return p; };
+    // groups of lanes, each tied in where it is nearest
+    const links = [], tied = new Uint8Array(w * h), seen2 = new Uint8Array(w * h); let lost = 0, groups = 0;
+    const tie = (i) => { let run = null, last = -1; for (let g = 0; i >= 0 && g < 4000; g++) { const free = !lane[i] && !road[i]; if (free && tied[i]) { if (run) { run.push(i); links.push(run); } return; } if (free) { if (!run) run = last >= 0 ? [last] : []; run.push(i); tied[i] = 1; } else if (run) { run.push(i); links.push(run); run = null; } last = i; i = from[i]; } if (run && run.length > 1) links.push(run); };
+    for (let s = 0; s < w * h; s++) { if (!lane[s] || seen2[s]) continue; const q = [s]; seen2[s] = 1; let b = s; for (let k = 0; k < q.length; k++) { const i = q[k], x = i % w, y = (i / w) | 0; if (D[i] < D[b]) b = i; for (const [dx, dy] of DIRS8) { const X = x + dx, Y = y + dy, j = Y * w + X; if (X >= 0 && Y >= 0 && X < w && Y < h && lane[j] && !seen2[j]) { seen2[j] = 1; q.push(j); } } } if (q.length < 3) continue; groups++; if (D[b] > 1e8) { lost++; continue; } tie(b); }
+    // the ways of the carts: from the farmyards (or, without any, the far end of the lanes) back to the village
+    const ways = []; if (vil) { const ends = []; for (const [k, y] of yards) if (y && k.startsWith(f.seed + '_')) { const [, C, R] = k.slice(String(f.seed).length).split('_').map(Number), m = toMap(f.seed, C * BW + LANE - shift(f, R) + y.p + 39, R * BH + WAY + y.q + 30), X = Math.floor((m[0] - X0) / CELL), Y = Math.floor((m[1] - Y0) / CELL); if (X >= 0 && Y >= 0 && X < w && Y < h && lane[Y * w + X] && D[Y * w + X] < 1e8) ends.push(Y * w + X); }
+      if (!ends.length) { let b = -1; for (let i = 0; i < w * h; i++) if (lane[i] && D[i] < 1e8 && (b < 0 || D[i] > D[b])) b = i; if (b >= 0) ends.push(b); }
+      ends.sort((a, b) => D[a] - D[b]); for (const s of ends) { const l = []; for (let i = s, g = 0; i >= 0 && g < 4000; i = from[i], g++) l.push(i); if (l.length > 4) { const p = soft(l).filter((_, k) => k % 3 === 0 || k === l.length - 1); ways.push(p.reverse().map(q => [q[0] / A, q[1] / A])); } } }
+    let hs = links.length; for (const l of links) for (const i of [l[0], l[l.length >> 1], l[l.length - 1]]) hs = Math.imul(hs ^ i, 16777619) + 5 | 0;
+    const out = { key, world, h: hs, links: links.filter(l => l.length > 1).map(soft), ways, lost, groups, box: [x0, y0, x1, y1] }; nets.set(f.seed, out); return out;
+  }
+  // the nets of all farmland that reaches into this rectangle (tiles)
+  function netsIn(x0, y0, x1, y1) { fresh(); const out = []; for (const r of regions.values()) if (r.x1 >= x0 - 2 && r.x0 <= x1 + 2 && r.y1 >= y0 - 2 && r.y0 <= y1 + 2) out.push(net(r)); return out; }
+  const NOWAYS = []; function cartWays(v) { fresh(); const r = regions.get((v.x * 977 + v.y * 31) | 0); return r && r.f.city.village === v ? net(r).ways : NOWAYS; }
+  return { fresh, pixel, near, kindAt, covers, objects, nets: netsIn, cartWays };
 })();
