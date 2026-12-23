@@ -1,0 +1,53 @@
+# Publishes the game on GitHub Pages. There is no build step: the files are only copied.
+#   main -> https://4330cfheliochrome.github.io/banner-n-creed/
+#   dev  -> https://4330cfheliochrome.github.io/banner-n-creed/dev/   (preview)
+# A repository has only one Pages site, so every run puts both branches into it.
+name: Deploy to GitHub Pages
+
+on:
+  push:
+    branches: [main, dev]
+  workflow_dispatch: # the "Run workflow" button in the Actions tab
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency: # one deploy at a time; a newer push waits for the running one
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - name: Get main
+        uses: actions/checkout@v7
+        with:
+          ref: main
+          path: main
+      - name: Get dev
+        id: dev
+        continue-on-error: true # no preview when the dev branch does not exist
+        uses: actions/checkout@v7
+        with:
+          ref: dev
+          path: dev
+      - name: Collect the site
+        run: |
+          files="index.html css js images fonts LICENSE"
+          mkdir -p site
+          (cd main && cp -r $files ../site/)
+          if [ "${{ steps.dev.outcome }}" = "success" ]; then
+            mkdir -p site/dev
+            (cd dev && cp -r $files ../site/dev/)
+          fi
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: site
+      - id: deploy
+        uses: actions/deploy-pages@v5
