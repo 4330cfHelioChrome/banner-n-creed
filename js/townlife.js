@@ -80,7 +80,7 @@ const TownLife = (() => {
       else if (t === T.PLAIN) { if (r < 0.03) kind = 'horse', n = 3; else if (r < 0.05) kind = 'sheep', n = 5; else if (r < 0.09) kind = 'rabbit', n = 2; else if (r < 0.1) kind = 'deer', n = 2; }
       else if (t === T.DESERT) { if (r < 0.02) kind = 'camel', n = 3; } else if (t === T.MOUNTAIN) { if (r < 0.05) kind = 'goat', n = 3; } else if (t === T.SNOW && r < 0.02) kind = 'wolf', n = 3;
       if (!kind) continue;
-      for (let q = 0; q < n; q++) { const m = roam(i * 7 + q, now, 1.3), X = x + 0.5 + (h2(i, q, 8) - 0.5) * 0.9 + m.x * 0.6, Y = y + 0.5 + (h2(i, q, 9) - 0.5) * 0.9 + m.y * 0.6; if (TownGround.wetness(X * A, Y * A) > 0.2 || onRiver(X, Y)) continue; const hop = kind === 'rabbit' && m.go ? Math.abs(Math.sin(now / 120 + q)) * 3 : 0; put(beast(kind, m.go ? st & 1 : 0), X, Y, hop, !m.left); }
+      for (let q = 0; q < n; q++) { const m = roam(i * 7 + q, now, 1.3), X = x + 0.5 + (h2(i, q, 8) - 0.5) * 0.9 + m.x * 0.6, Y = y + 0.5 + (h2(i, q, 9) - 0.5) * 0.9 + m.y * 0.6; if (TownGround.wetness(X * A, Y * A) > 0.2 || TownGround.river(X * A, Y * A, 4)) continue; const hop = kind === 'rabbit' && m.go ? Math.abs(Math.sin(now / 120 + q)) * 3 : 0; put(beast(kind, m.go ? st & 1 : 0), X, Y, hop, !m.left); }
     }
   }
 
@@ -158,6 +158,7 @@ const TownLife = (() => {
     if (u <= 0 || u >= 1) return; const z = z0 * (1 - u) + Math.sin(Math.PI * u) * hi, dz = -z0 + Math.PI * Math.cos(Math.PI * u) * hi, x = x0 + (x1 - x0) * u, y = y0 + (y1 - y0) * u;
     if (stone) put(pic('ball' + stone, 8, 8, 4, 4, (set) => { for (let j = -2; j <= 2; j++) for (let k = -2; k <= 2; k++) if (j * j + k * k <= stone) set(4 + k, 4 + j, j + k < 0 ? 0x8a8680 : 0x3a3836); }), x, y, z); else put(arrow(head16((x1 - x0) * A, (y1 - y0) * A - dz)), x, y, z);
   }
+  const inRiver = (x, y) => TownGround.river(x * A, y * A, 0) && !(state.bridgeTiles && state.bridgeTiles.has((y | 0) * world.size + (x | 0)));
   let crowd = 1; // fewer soldiers per army when very many armies are in view
   const MIXES = [['shield', 'pike', 'pike', 'gun', 'bow', 'sword'], ['pike', 'shield', 'axe', 'bow', 'gun', 'sword'], ['shield', 'sword', 'pike', 'gun', 'gun', 'bow']];
   function armies(now) {
@@ -189,7 +190,7 @@ const TownLife = (() => {
     const chiefs = ['banner', 'officer', 'drum', 'banner', 'drum']; for (let q = 0; q < Math.min(5, 1 + (total / 50 | 0)); q++) { const [x, y] = at2((q - 1) * 0.55, 0.14 - (fight ? 0.35 : 0)); all.push([x, y, chiefs[q], 0.3 + q * 0.13, 0, 0]); }
     all.sort((p, q) => p[1] - q[1]);
     for (const [x, y, kind, hh, r] of all) {
-      if (!seen(x, y, 0.5) || TownGround.wetness(x * A, y * A) > 0.5) continue;
+      if (!seen(x, y, 0.5) || TownGround.wetness(x * A, y * A) > 0.5 || (!a.ford && inRiver(x, y))) continue;
       if (kind === 'cannon') { put(cannon(head16(fx, fy)), x, y); if (fight) { const u = (now / 3800 + hh) % 1; if (u < 0.03) late.push(() => put(flash(), x + fx * 0.2, y + fy * 0.2, 7, left)); late.push(() => { smoke(x + fx * 0.22, y + fy * 0.22, 8, u * 2.4); shoot(x + fx * 0.2, y + fy * 0.2, x + fx * 3.4 + nx * (hh - 0.5), y + fy * 3.4 + ny * (hh - 0.5), 8, u * 6, 14, 3); if (u > 0.166 && u < 0.36) put(boom(Math.floor((u - 0.166) * 60), Math.floor(hh * 3)), x + fx * 3.4 + nx * (hh - 0.5), y + fy * 3.4 + ny * (hh - 0.5)); }); } continue; }
       const ps = fight ? 2 + (Math.floor(now / 210 + hh * 9) & 1) : moving ? st + Math.floor(hh * 7) & 1 : 0; put(soldier(kind, col, ps), x, y, 0, left);
       if (fight && kind === 'gun') { const u = (now / 2600 + hh) % 1; if (u < 0.04) late.push(() => put(flash(), x + (left ? -0.18 : 0.18), y, 9, left)); if (u < 0.45) late.push(() => smoke(x + (left ? -0.26 : 0.26), y, 9, u * 2.2, puffs, 2)); }
@@ -293,7 +294,7 @@ const TownLife = (() => {
     const all = [], used = new Map(), add = (x, y, type, col, dx, dy, war, o = {}) => { if (seen(x, y, 2.6)) all.push({ x, y, type, col, k: o.k ?? head16(dx, dy), war, ...o }); };
     const one = (sh, col, alpha) => {
       const war = sh.kind !== 'trade', bt = sh.battle; let hx = sh.hx ?? 1, hy = sh.hy ?? 0, x = sh.vx + 0.5, y = sh.vy + 0.6, berth = null; if (bt) { hx = 0.25; hy = sh === bt.a ? 1 : -1; }
-      if (!bt && !sh.river && sh.home && sh.x === sh.home.x && sh.y === sh.home.y) for (const p of plans) if (p.harbor && p.c.dock && p.c.dock.x === sh.home.x && p.c.dock.y === sh.home.y) { const L = p.harbor.slots.filter(s => !s.small && s.min <= p.c.size), taken = used.get(p) || new Set(); used.set(p, taken); for (let q = 0; q < L.length; q++) { const i = (sh.id + q) % L.length; if (!taken.has(i)) { taken.add(i); berth = L[i]; break; } } break; }
+      if (!bt && !sh.river && sh.home && sh.x === sh.home.x && sh.y === sh.home.y) for (const p of plans) if (p.harbor && p.c.dock && p.c.dock.x === sh.home.x && p.c.dock.y === sh.home.y) { const L = p.harbor.slots.filter(s => !s.small && s.min <= p.c.size), taken = used.get(p) || new Set(); used.set(p, taken); for (let q = 0; q < L.length; q++) { const i = (sh.id + q) % L.length; if (!taken.has(i) && L[i].L >= Math.min(58, (SHIP[sh.type] || SHIP.sloop).L * 0.5)) { taken.add(i); berth = L[i]; break; } } break; }
       let e = spots.get(sh); if (berth) { if (!e) e = { u: 0, t: now, b: berth }; if (e.b !== berth && e.u > 0.5) berth = e.b; } if (e) { e.u = clamp(e.u + (berth ? 1 : -1) * Math.min(100, now - e.t) / 2500); e.t = now; if (berth) e.b = berth; spots.set(sh, e); const q = e.u * e.u * (3 - 2 * e.u); x += (e.b.x / A - x) * q; y += (e.b.y / A - y) * q; if (e.u > 0.6) { hx = Math.cos(e.b.a); hy = Math.sin(e.b.a); } }
       const moving = !bt && Math.hypot(sh.x - sh.vx, sh.y - sh.vy) > 0.03 && !(e && e.u > 0.3), type = war && sh.type === 'galleon' ? 'flag' : sh.type; let dmg = 0; if (bt) { const p = clamp((state.year - bt.start) / bt.dur); dmg = sh === bt.loser ? p : p * 0.4; }
       add(x, y, sh.river ? 'barge' : type, col, hx, hy, war, { alpha, moving, furl: e && e.u > 0.7, bt, sh, dmg, id: sh.id || 0, side: bt && sh === bt.a ? 1 : -1 }); if (e && e.u > 0.5) return; (sh.mates || []).forEach((m, q) => add(m.px + 0.5, m.py + 0.6, m.type, col, hx, hy, war, { alpha, moving, bt, dmg: dmg * 0.7, id: (sh.id || 0) * 5 + q, side: bt && sh === bt.a ? 1 : -1 }));
@@ -302,13 +303,14 @@ const TownLife = (() => {
     for (let g = shipGhosts.length - 1; g >= 0; g--) { const G = shipGhosts[g], u = (now - G.t0) / SHIP_FADE; if (u >= 1) shipGhosts.splice(g, 1); else one(G.sh, TownGround.hexOf(G.col), 1 - easeFade(u)); }
     for (const p of plans) if (p.harbor) { // the port's own craft: moored traders and fishing boats, and boats out at sea
       const c = p.c, n = state.owner[c.y * world.size + c.x], big = p.harbor.slots.filter(s => !s.small && s.min <= c.size), taken = used.get(p) || new Set(), era = Math.floor(state.year / 25);
-      big.forEach((s, q) => { if (!taken.has(q) && h2(q + p.seed, era, 5) < 0.62) add(s.x / A, s.y / A, ['caravel', 'cog', 'sloop', 'galleon', 'cog'][(h2(q, p.seed, 6) * 5) | 0], h2(q, p.seed, 7) < 0.6 ? colOf(n) : CLOTH[q % 6], Math.cos(s.a), Math.sin(s.a), false, { furl: true, id: q }); });
+      big.forEach((s, q) => { if (!taken.has(q) && h2(q + p.seed, era, 5) < 0.62) add(s.x / A, s.y / A, (s.L > 50 ? ['caravel', 'galleon', 'galleon'] : s.L > 40 ? ['caravel', 'cog', 'caravel'] : ['cog', 'sloop', 'cog'])[(h2(q, p.seed, 6) * 3) | 0], h2(q, p.seed, 7) < 0.6 ? colOf(n) : CLOTH[q % 6], Math.cos(s.a), Math.sin(s.a), false, { furl: true, id: q }); });
       for (const s of p.harbor.slots) if (s.small && s.min <= c.size && h2(s.x | 0, s.y | 0) < 0.85) add(s.x / A, s.y / A, h2(s.x | 0, 3) < 0.3 ? 'barge' : 'boat', CLOTH[(s.x + s.y | 0) % 9], Math.cos(s.a), Math.sin(s.a), false, { furl: true, id: s.x | 0 });
-      const dock = c.dock || c.lakeDock, R = fishRoutes(c, dock, c.dock ? 9 : 8), nb = Math.min(8, 2 + (c.size / 10 | 0)); for (let k = 0; k < nb; k++) { const r = R[k % R.length], len = r.length - 1; if (len < 1) continue; const h = h2(p.seed, k, 9), ph = (now / (38000 + h * 20000) + h) % 1, u = ph < 0.5 ? ph * 2 : 2 - ph * 2, v = u * u * (3 - 2 * u) * len, i = Math.min(len - 1, v | 0), a = r[i], b = r[i + 1], s = ph < 0.5 ? 1 : -1; add(a[0] + (b[0] - a[0]) * (v - i) + 0.5, a[1] + (b[1] - a[1]) * (v - i) + 0.5 + (h - 0.5) * 0.3, 'boat', CLOTH[k], (b[0] - a[0]) * s, (b[1] - a[1]) * s, false, { moving: true, id: k }); }
+      const dock = c.dock || c.lakeDock, R = fishRoutes(c, dock, c.dock ? 9 : 8), nb = Math.min(8, 2 + (c.size / 10 | 0)); for (let k = 0; k < nb; k++) { const r = R[k % R.length], len = r.length - 1; if (len < 1) continue; const h = h2(p.seed, k, 9), ph = (now / (38000 + h * 20000) + h) % 1, u = ph < 0.5 ? ph * 2 : 2 - ph * 2, v = u * u * (3 - 2 * u) * len, i = Math.min(len - 1, v | 0), a = r[i], b = r[i + 1], s = ph < 0.5 ? 1 : -1, X = a[0] + (b[0] - a[0]) * (v - i) + 0.5, Y = a[1] + (b[1] - a[1]) * (v - i) + 0.5 + (h - 0.5) * 0.3, gap = TownHarbor.pierGap(p, X * A, Y * A); if (gap > 5 && !TownHarbor.onMole(p, X * A, Y * A)) add(X, Y, 'boat', CLOTH[k], (b[0] - a[0]) * s, (b[1] - a[1]) * s, false, { moving: true, id: k, alpha: clamp((gap - 5) / 16) }); }
     }
+    const moles = plans.filter(p => p.harbor && p.harbor.mole);
     for (const b of all) if (!b.furl && b.type !== 'barge') { // the whole long hull keeps to the water: push it off any shore it touches
       const m = SHIP[b.type] || SHIP.sloop, a = b.k * TAU / 16, c = Math.cos(a), s = Math.sin(a), R = m.L * 0.46; let x = b.x * A, y = b.y * A;
-      let ok = false; for (let it = 0; it < 9; it++) { let px = 0, py = 0; for (const [u, v] of [[R, 0], [R * 0.4, m.B * 0.6], [R * 0.4, -m.B * 0.6], [-R * 0.5, m.B * 0.6], [-R * 0.5, -m.B * 0.6], [-R, 0]]) { const dx = u * c - v * s, dy = u * s + v * c; if (TownGround.wetness(x + dx, y + dy) < 0.5) { const l = Math.hypot(dx, dy); px -= dx / l; py -= dy / l; } } if (!px && !py) { ok = true; break; } x += px * 7; y += py * 7; }
+      let ok = false; for (let it = 0; it < 9; it++) { let px = 0, py = 0; for (const [u, v] of [[R, 0], [R * 0.4, m.B * 0.6], [R * 0.4, -m.B * 0.6], [-R * 0.5, m.B * 0.6], [-R * 0.5, -m.B * 0.6], [-R, 0]]) { const dx = u * c - v * s, dy = u * s + v * c; if (TownGround.wetness(x + dx, y + dy) < 0.5 || moles.some(p => TownHarbor.onMole(p, x + dx, y + dy))) { const l = Math.hypot(dx, dy); px -= dx / l; py -= dy / l; } } if (!px && !py) { ok = true; break; } x += px * 7; y += py * 7; }
       if (ok) { b.x = x / A; b.y = y / A; } else b.type = 'sloop'; // no room for a big hull here
     }
     all.sort((a, b) => a.y - b.y);
