@@ -53,6 +53,8 @@ const TownMini = (() => {
   }
 
   const key = (c, R) => c.x + '_' + c.y + '_' + c.footprint[0] + '_' + R, sees = (c, m = 11) => Math.abs(c.x - cam.x) < canvas.width / 2 / cam.scale + m && Math.abs(c.y - cam.y) < canvas.height / 2 / cam.scale + m;
+  let ver = 0, gaps = 0;
+  const version = () => ver + '|' + state.cities.length + (gaps ? '|' + state.year : ''); // changes when the towns on screen look different
   let waitTill = 0, checkedYear = -1, checkedAt = 0, stamp = 0, timer = 0;
   function update(R) { // paint at most one town, then rest in proportion to what it cost
     TownGround.ready(); if (forState !== state) { pics.clear(); forState = state; } stamp++;
@@ -64,10 +66,10 @@ const TownMini = (() => {
     }
     if (best && now >= waitTill) {
       try { const p = bake(best, R); p.used = stamp; pics.set(key(best, R), p); } catch (e) { pics.set(key(best, R), { bad: true, sig: signature(best), at: now, used: stamp }); console.error('town picture', e); }
-      const t = performance.now(); waitTill = t + (t - now) * (missing ? 1 : 8);
+      ver++; const t = performance.now(); waitTill = t + (t - now) * (missing ? 1 : R === 16 ? 16 : 8);
       const cap = R === 32 ? 24 : 130; let l = [...pics].filter(e => (e[1].R || R) === R); if (l.length > cap) { l = l.sort((a, b) => a[1].used - b[1].used); for (let k = 0; k < l.length - cap; k++) if (l[k][1].used !== stamp) pics.delete(l[k][0]); }
     }
-    if (missing && !timer) timer = setTimeout(() => { timer = 0; requestDraw(); }, Math.max(16, waitTill - performance.now()));
+    gaps = missing; if (missing && !timer) timer = setTimeout(() => { timer = 0; requestDraw(); }, Math.max(16, waitTill - performance.now()));
   }
   const get = (c, R) => { const p = pics.get(key(c, R)); return p && !p.bad ? p : null; };
   function draw(layer, R) { // 'g', 'o' or 'm' (everything)
@@ -89,5 +91,5 @@ const TownMini = (() => {
   const small = new Map();
   function tree(kind, seed, f) { const s = Flora.get(kind, seed); let m = s.mini || (s.mini = {}); if (m[f]) return m[f]; const w = s.w + 2, h = s.h + 2, c = new Uint32Array(w * h); for (let y = 0; y < s.h; y++) for (let x = 0; x < s.w; x++) c[(y + 1) * w + x + 1] = s.c[y * s.w + x]; outline(w, h, c, new Float32Array(w * h)); const q = shrink(c, w, h, f); return m[f] = { cv: toCanvas(q.W, q.H, q.out, true), ax: (s.ax + 1) / f, ay: (s.ay + 1) / f, w: q.W, h: q.H }; }
   function farmstead(t, f) { const k = t.sd + '_' + f + '_' + t.it.w + '_' + t.f.seed; let p = small.get(k); if (p) return p; if (small.size > 600) small.clear(); const w = 48, h = 56, [o, z] = room(w * h); target(w, h, 0, 0, o, z); TownPlan.drawItem(TownPlan.get(t.f.city), Object.assign({ x: 24, y: 40 }, t.it), { size: 1 }, null, false); outline(w, h, o, z); const q = shrink(o, w, h, f); small.set(k, p = { cv: toCanvas(q.W, q.H, q.out, true), ax: 24 / f, ay: 40 / f, w: q.W, h: q.H }); return p; }
-  return { update, draw, get, tree, farmstead, pics };
+  return { update, draw, version, get, tree, farmstead, pics };
 })();
