@@ -1,0 +1,397 @@
+// ---------- TownPlan: the detailed town behind every city, for the town view (LOD 5) ----------
+// A city of the simulation is a set of tiles with a street graph (cities.js). TownPlan turns it into a real town at
+// TOWN_ART (64) art pixels per tile: curved streets, a paved square, some forty kinds of public buildings, rows of houses
+// that face their street (turned to its angle), yards, gardens, and farmland around it. The whole town (all 90 footprint
+// tiles) is planned at once from fixed hashes, and every item remembers the footprint tile it belongs to (`k`), so a town
+// grows item by item (only items with k < city.size are drawn) and a house never moves when the city grows.
+// Render-only: plans live in a WeakMap, never in `state`; the simulation never reads them.
+const TOWN_ART = 64;
+const TownPlan = (() => {
+  const A = TOWN_ART, { h2, mul, mix, hex, box, gable, gableY, hip, drum, dome, frame, pt, line, dot, poly, MAT } = Pix3D;
+  const plans = new WeakMap();
+  // ---- surroundings decide what a town is built of ----
+  const STYLES = {
+    plain: { walls: ['timber', 'timber', 'plaster', 'brick', 'timber'], base: ['#efe2c4', '#e8d6ae', '#f3ead6', '#dcc59a', '#e6cfc0'], trim: ['#5b3b22', '#4a2f1c', '#6d4a2c'], roofs: ['#a8482f', '#b75a37', '#8f3d2b', '#9b6a3c', '#7d4a35'], rk: 'tile', thatch: 0.3, pave: '#a39c8f', dirt: '#b39a6b', stone: '#b5ad9d' },
+    coast: { walls: ['plaster', 'plaster', 'timber', 'brick'], base: ['#f6f2e6', '#f0e6d2', '#e3edf0', '#f4dcc4', '#dce9e0'], trim: ['#3f6d8c', '#4b6b57', '#6a4a30'], roofs: ['#46708c', '#c0593a', '#b5492f', '#3f7d7f', '#5b7f9a'], rk: 'tile', thatch: 0.1, pave: '#aaa79c', dirt: '#c0ab7e', stone: '#c4bdaf' },
+    forest: { walls: ['log', 'timber', 'log', 'plank'], base: ['#8d643c', '#9c7447', '#7b5531', '#e2d3b0', '#a37d50'], trim: ['#3f2917', '#4a331d'], roofs: ['#5c6b3c', '#6d5236', '#4e5d40', '#7a5a38', '#5e4a36'], rk: 'tile', thatch: 0.25, pave: '#8f8a7c', dirt: '#957f57', stone: '#9a9584' },
+    desert: { walls: ['sand', 'sand', 'sand', 'brick'], base: ['#e2c48f', '#d9b67c', '#ecd6aa', '#cfa66c', '#f1e4c6'], trim: ['#8a5a33', '#a06a3a', '#2f7f86'], roofs: ['#d8b981', '#c9a56c', '#e4cc9b', '#b88b55'], rk: 'flat', thatch: 0, pave: '#d2b888', dirt: '#d6b678', stone: '#d9c096' },
+    mountain: { walls: ['stone', 'stone', 'timber', 'log'], base: ['#a7a294', '#b6b0a2', '#938f85', '#dccfb2', '#8a6a45'], trim: ['#4a4038', '#5d4630'], roofs: ['#55606c', '#647079', '#4b5058', '#6b5b50'], rk: 'tile', thatch: 0.08, pave: '#8d8980', dirt: '#94866b', stone: '#a29d92' },
+    snow: { walls: ['log', 'log', 'stone', 'plank'], base: ['#8a6440', '#77532f', '#9f9a90', '#a5764a'], trim: ['#3c2818', '#e6eef4'], roofs: ['#eef4f8', '#dfe9f1', '#f6fafc', '#6d5a4c'], rk: 'snow', thatch: 0, pave: '#b7bcc0', dirt: '#b3a78f', stone: '#a9a8a4' },
+  };
+  function surroundings(c) {
+    const N = world.size, n = new Array(8).fill(0);
+    for (let dy = -7; dy <= 7; dy++) for (let dx = -7; dx <= 7; dx++) { const x = c.x + dx, y = c.y + dy; if (x >= 0 && y >= 0 && x < N && y < N) n[world.tiles[y][x]]++; }
+    if (n[T.SNOW] > 22) return 'snow';
+    if (n[T.DESERT] > 60) return 'desert';
+    if (n[T.MOUNTAIN] + n[T.SNOW] > 40) return 'mountain';
+    if (c.dock || n[T.DEEP] + n[T.SHALLOW] > 60) return 'coast';
+    return n[T.FOREST] > 80 ? 'forest' : 'plain';
+  }
+
+  // ---- buildings. Each model draws itself with Pix3D around its frame f (local +y = front). e = the town's style ----
+  const W = MAT.wall, R = MAT.roof;
+  const roofOf = (e, r, sd) => (e.rk === 'flat' ? R('flat', e.roofC[(r * e.roofC.length) | 0], sd) : e.rk === 'snow' ? R(r < 0.8 ? 'snow' : 'tile', e.roofC[(r * e.roofC.length) | 0], sd) : R('tile', e.roofC[(r * e.roofC.length) | 0], sd));
+  const parapet = (f, x0, y0, x1, y1, z, col, h = 2) => { box(f, x0, y0, x1, y0 + 1.5, z, z + h, col, col); box(f, x0, y0, x0 + 1.5, y1, z, z + h, col, col); box(f, x1 - 1.5, y0, x1, y1, z, z + h, col, col); box(f, x0, y1 - 1.5, x1, y1, z, z + h, col, col); };
+  const crenels = (f, x0, y0, x1, y1, z, col, st = 5, h = 3) => { // battlements round a flat top
+    for (let x = x0; x < x1 - 1; x += st) { box(f, x, y0, x + 2.6, y0 + 1.8, z, z + h, col, mul(col, 1.1)); box(f, x, y1 - 1.8, x + 2.6, y1, z, z + h, col, mul(col, 1.1)); }
+    for (let y = y0 + st; y < y1 - 2; y += st) { box(f, x0, y, x0 + 1.8, y + 2.6, z, z + h, col, mul(col, 1.1)); box(f, x1 - 1.8, y, x1, y + 2.6, z, z + h, col, mul(col, 1.1)); }
+  };
+  const chimney = (f, x, y, z0, z1, col = 0x8d5b48) => box(f, x - 1.4, y - 1.4, x + 1.4, y + 1.4, z0, z1, MAT.wall({ k: 'brick', base: col, trim: col, w: 3, noWin: 1 }), 0x2b2320);
+  const pole = (f, x, y, z0, z1, col) => { // a flag pole with a flag
+    const a = pt(f, x, y, z0), b = pt(f, x, y, z1); line(a, b, 0x4b3a2a);
+    for (let j = 0; j < 4; j++) for (let k = 1; k < 7; k++) dot(b[0] + k, b[1], b[2] - j - (k > 3 ? 1 : 0), j === 1 || j === 2 ? mul(col, 1.15) : col);
+  };
+  const awning = (f, x0, x1, y, z, c1, c2) => poly([pt(f, x0, y, z, 0, 0), pt(f, x1, y, z, x1 - x0, 0), pt(f, x1, y + 5, z - 3, x1 - x0, 5), pt(f, x0, y + 5, z - 3, 0, 5)], MAT.stripes(c1, c2));
+
+  // Houses: 14 shapes x wall kinds x colours x roofs x 1-4 storeys. b = {w, d, sh: shape, r: 5 random numbers, fl}
+  const SHAPES = 14;
+  function house(f, b, e, fl) {
+    const r = b.r, hw = b.w / 2, hd = b.d / 2, k = e.walls[(r[0] * e.walls.length) | 0], sd = b.sd, fh = 8;
+    let base = e.baseC[(r[1] * e.baseC.length) | 0]; if (k === 'log' || k === 'plank') { if (((base >> 8) & 255) > 150) base = 0x94693f; } else if (k === 'brick') base = r[3] < 0.5 ? 0xb06a4c : 0xc08a60; else if (((base >> 8) & 255) < 115 && k !== 'stone') base = 0xe6d8b8;
+    const trim = e.trimC[(r[2] * e.trimC.length) | 0], flat = e.rk === 'flat', shape = flat ? (b.sh % 4 === 3 ? 12 : 7) : b.sh === 7 || b.sh === 12 ? 0 : b.sh;
+    const shut = [0x4c7a5a, 0x3f648c, 0x9a3e34, 0xb08a3c][(r[4] * 4) | 0], wt = (w, door, o) => W(Object.assign({ k, base, trim, w, fh, door, seed: sd, shut, dcol: [0x5a3a22, 0x2f5747, 0x7a2f28, 0x35507a][(r[3] * 4) | 0] }, o));
+    const thatch = fl === 1 && r[3] < e.thatch, roof = thatch ? R('thatch', 0xc7a44f, sd) : roofOf(e, r[4], sd), gb = W({ k: k === 'stone' || k === 'sand' ? k : k === 'timber' ? 'timber' : 'plank', base: k === 'log' ? base : mul(base, 0.95), trim, w: b.d, noWin: 1, seed: sd });
+    const h = fl * fh, rise = Math.max(5, hd * (shape === 8 ? 1.35 : 0.95)) * (e.rk === 'snow' ? 1.2 : 1), walls = [wt(b.w, 1.7), wt(b.d, 0), wt(b.w, 0), wt(b.d, 0)];
+    if (shape === 1) { box(f, -hw, -hd, hw, hd, 0, h, walls, null); gableY(f, -hw, -hd, hw, hd, h, hw * 1.05, 1.6, roof, gb); } // gable to the street
+    else if (shape === 2) { box(f, -hw, -hd, hw, hd, 0, h, walls, null); hip(f, -hw, -hd, hw, hd, h, Math.min(hw, hd) * 0.95, 1.6, roof); }
+    else if (shape === 3) { // L-shape: a wing at the back
+      box(f, -hw, -1, hw, hd, 0, h, walls, null); gable(f, -hw, -1, hw, hd, h, rise * 0.62, 1.4, roof, gb);
+      box(f, -hw, -hd, -hw + b.w * 0.48, 0, 0, h, walls, null); gableY(f, -hw, -hd, -hw + b.w * 0.48, 1, h, b.w * 0.24, 1.2, roof, gb);
+    } else if (shape === 4 && fl > 1) { // upper floors jut out over the street
+      box(f, -hw + 1, -hd + 1, hw - 1, hd - 2, 0, fh, W({ k: 'stone', base: e.stoneC, trim, w: b.w - 2, door: 1.7, seed: sd }), null);
+      box(f, -hw, -hd, hw, hd, fh, h, walls.map((t, i) => wt(i & 1 ? b.d : b.w, 0)), null); gable(f, -hw, -hd, hw, hd, h, rise, 1.6, roof, gb);
+    } else if (shape === 5) { // dormer windows
+      box(f, -hw, -hd, hw, hd, 0, h, walls, null); gable(f, -hw, -hd, hw, hd, h, rise, 1.6, roof, gb);
+      for (const x of b.w > 15 ? [-hw * 0.45, hw * 0.45] : [0]) { box(f, x - 2.5, hd * 0.2, x + 2.5, hd * 0.75, h, h + 5, W({ k: 'plaster', base, trim, w: 5, gap: 5, fh: 6, seed: sd }), null); gableY(f, x - 2.5, -1, x + 2.5, hd * 0.75, h + 5, 3, 0.8, roof, base); }
+    } else if (shape === 6) { // a stair tower at the corner
+      box(f, -hw, -hd, hw, hd, 0, h, walls, null); gable(f, -hw, -hd, hw, hd, h, rise, 1.4, roof, gb);
+      drum(f, hw - 1, hd - 3, 3.6, 3.6, 10, 0, h + 5, W({ k: k === 'log' ? 'stone' : k, base: k === 'log' ? e.stoneC : base, trim, w: 22, seed: sd }), null); drum(f, hw - 1, hd - 3, 4.6, 0, 10, h + 5, h + 14, roof);
+    } else if (shape === 7) { // flat roof with a parapet, a roof terrace and an outside stair
+      box(f, -hw, -hd, hw, hd, 0, h, walls, R('flat', mul(base, 0.96), sd)); parapet(f, -hw, -hd, hw, hd, h, mul(base, 1.05));
+      if (r[2] > 0.5) { box(f, -hw + 2, -hd + 2, -1, 0, h, h + 7, wt(hw - 1, 0), R('flat', base, sd)); } else for (const x of [-hw + 3, 0]) { line(pt(f, x, -2, h), pt(f, x, -2, h + 6), trim); }
+      if (r[2] <= 0.5) poly([pt(f, -hw + 2, -hd + 2, h + 6, 0, 0), pt(f, 1, -hd + 2, h + 6, hw, 0), pt(f, 1, 0, h + 6, hw, hd), pt(f, -hw + 2, 0, h + 6, 0, hd)], MAT.stripes(shut, 0xf0e4c8));
+    } else if (shape === 8) { box(f, -hw, -hd, hw, hd, 0, h, walls, null); gable(f, -hw, -hd, hw, hd, h, rise, 2.2, roof, gb); } // steep
+    else if (shape === 9) { // shop with an awning and goods in front
+      box(f, -hw, -hd, hw, hd, 0, h, walls, null); gable(f, -hw, -hd, hw, hd, h, rise, 1.4, roof, gb);
+      awning(f, -hw + 1, hw - 1, hd, 8, shut, 0xf2ead8);
+      for (let q = 0; q < 4; q++) { const x = -hw + 2 + q * (b.w - 4) / 3.4; if (Math.abs(x) > 2) box(f, x, hd + 1.5, x + 2.6, hd + 4, 0, 2.6, 0x8a6236, [0xd05a3c, 0xe0b040, 0x6fa04a, 0xb07ab0][(q + (r[0] * 4 | 0)) & 3]); }
+    } else if (shape === 10) { // twin gables
+      box(f, -hw, -hd, hw, hd, 0, h, walls, null); gableY(f, -hw, -hd, 0, hd, h, hw * 0.55, 0.8, roof, gb); gableY(f, 0, -hd, hw, hd, h, hw * 0.55, 0.8, roof, gb);
+    } else if (shape === 11) { // mansard town house
+      box(f, -hw, -hd, hw, hd, 0, h, walls, null); hip(f, -hw, -hd, hw, hd, h, 6, 1.2, roof, 0.45);
+    } else if (shape === 12) { // domed house
+      box(f, -hw, -hd, hw, hd, 0, h, walls, R('flat', mul(base, 0.96), sd)); parapet(f, -hw, -hd, hw, hd, h, mul(base, 1.05)); dome(f, 0, 0, Math.min(hw, hd) * 0.62, h, Math.min(hw, hd) * 0.6, r[2] < 0.5 ? 0x3f9aa0 : 0xf0e6d0);
+    } else if (shape === 13) { // lean-to at the side
+      box(f, -hw, -hd, hw * 0.45, hd, 0, h, walls, null); gable(f, -hw, -hd, hw * 0.45, hd, h, rise, 1.4, roof, gb);
+      box(f, hw * 0.45, -hd * 0.7, hw, hd * 0.8, 0, 6, W({ k: 'plank', base: 0x8a6540, trim, w: 8, noWin: 1 }), null); poly([pt(f, hw * 0.45, -hd * 0.8, 10, 0, 0), pt(f, hw * 0.45, hd * 0.9, 10, b.d, 0), pt(f, hw + 1, hd * 0.9, 5, b.d, 7), pt(f, hw + 1, -hd * 0.8, 5, 0, 7)], roof);
+    } else { box(f, -hw, -hd, hw, hd, 0, h, walls, null); gable(f, -hw, -hd, hw, hd, h, rise, 1.6, roof, gb); }
+    if (!flat && r[1] > 0.25) chimney(f, (r[2] - 0.5) * b.w * 0.6, -hd * 0.35, h, h + rise + 4);
+  }
+
+  // Public buildings: [w, d, smallest city size, height for the shadow, draw(f, e, n)]
+  const stoneW = (e, w, o) => W(Object.assign({ k: 'stone', base: e.stoneC, trim: mul(e.stoneC, 1.15), w, fh: 10, seed: 3 }, o));
+  const colW = (e, w, o) => W(Object.assign({ k: 'plaster', base: mix(e.stoneC, 0xffffff, 0.45), trim: mul(e.stoneC, 1.1), w, fh: 12, tall: 1, seed: 5 }, o));
+  const columns = (f, x0, x1, y, z, h, n) => { for (let k = 0; k < n; k++) { const x = x0 + (x1 - x0) * k / (n - 1); box(f, x - 1.1, y - 1.1, x + 1.1, y + 1.1, z, z + h, (u) => (u < 1 ? 0xf4efe2 : 0xd8d0bd), 0xf4efe2); } };
+  const spire = (f, x, y, r, z0, z1, tex, n = 4) => { drum(f, x, y, r, 0, n, z0, z1, tex); const p = pt(f, x, y, z1); dot(p[0], p[1], z1 + 1, 0xe9c65a, 2); dot(p[0], p[1], z1 + 3, 0xe9c65a); };
+  const clock = (f, x, y, z) => { const p = pt(f, x, y, z); for (let j = -2; j <= 2; j++) for (let k = -2; k <= 2; k++) if (j * j + k * k < 6) dot(p[0] + k, p[1] + 0.6, z + j, (k === 0 && j >= 0) || (j === 0 && k > 0) ? 0x2a2420 : 0xf6efd8); };
+  const crates = (f, x, y, n, sd) => { for (let q = 0; q < n; q++) { const a = x + h2(q, sd) * 9, b = y + h2(q, sd, 2) * 7, s = 1.6 + h2(q, sd, 3) * 1.4; if (h2(q, sd, 4) < 0.4) drum(f, a, b, s, s, 7, 0, 3.6, 0x8a5a30, 0xa97b45); else box(f, a - s, b - s, a + s, b + s, 0, s * 1.8, MAT.stripes(0x9b7443, 0x805c33), 0xb98f58); } };
+  const tree = (f, x, y, kind, sd) => { const p = pt(f, x, y, 0); Flora.put(kind, sd, p[0], p[1]); };
+  const PLANK = W({ k: 'plank', base: 0x8d6a44, trim: 0x5b4127, w: 20, noWin: 1 });
+  const MODELS = {
+    townhall: [44, 26, 8, 46, (f, e, n) => {
+      const w = colW(e, 44, { door: 3, dh: 9 }), rf = roofOf(e, 0.1, 1);
+      box(f, -22, -13, 22, 10, 0, 24, [w, colW(e, 23), colW(e, 44), colW(e, 23)], null); hip(f, -22, -13, 22, 10, 24, 11, 2, rf);
+      box(f, -7, -2, 7, 13, 0, 28, colW(e, 14, { door: 3, dh: 9 }), null); gableY(f, -7, -2, 7, 13, 28, 7, 1, rf, mix(e.stoneC, 0xffffff, 0.45));
+      box(f, -4.5, -8, 4.5, 1, 24, 48, stoneW(e, 9, { gap: 9 }), null); clock(f, 0, 1, 42); spire(f, 0, -3.5, 7, 48, 64, rf); pole(f, -18, 0, 34, 48, n.col); pole(f, 18, 0, 34, 48, n.col);
+    }],
+    palace: [56, 46, 1, 60, (f, e, n) => { // the capital: a keep with four towers, a great hall and a forecourt
+      const st = (w, o) => stoneW(e, w, Object.assign({ base: mix(e.stoneC, 0xffffff, 0.25) }, o)), rf = roofOf(e, 0.05, 2), tw = (x, y, r, h) => { drum(f, x, y, r, r, 12, 0, h, st(40), 0x8a8478); drum(f, x, y, r + 1.4, r + 1.4, 12, h, h + 4, st(40, { noWin: 1 }), 0x8a8478); spire(f, x, y, r + 2.4, h + 4, h + 20, rf, 12); };
+      box(f, -28, -23, 28, 23, 0, 9, st(56, { noWin: 1, door: 4, dh: 8 }), 0xb9ad93); crenels(f, -28, -23, 28, 23, 9, e.stoneC);
+      box(f, -24, -19, 24, 19, 9, 9.2, null, MAT.slabs(0xc3b69a));
+      tw(-24, -19, 6, 34); tw(24, -19, 6, 34);
+      box(f, -17, -18, 17, 4, 9, 38, [st(34, { door: 3, dh: 9 }), st(22), st(34), st(22)], 0x9a9384); crenels(f, -17, -18, 17, 4, 38, e.stoneC); hip(f, -13, -15, 13, 1, 38, 12, 0, rf);
+      box(f, -6, -14, 6, -3, 38, 58, st(12), 0x9a9384); crenels(f, -6, -14, 6, -3, 58, e.stoneC, 4); spire(f, 0, -8.5, 6, 58, 76, rf, 8); pole(f, 0, -8, 76, 88, n.col);
+      box(f, -24, 6, -14, 18, 9, 20, W({ k: e.walls[0], base: e.baseC[0], trim: e.trimC[0], w: 10 }), null); gableY(f, -24, 6, -14, 18, 20, 6, 1, rf, e.baseC[0]);
+      box(f, 14, 6, 24, 18, 9, 20, W({ k: e.walls[0], base: e.baseC[1], trim: e.trimC[0], w: 10 }), null); gableY(f, 14, 6, 24, 18, 20, 6, 1, rf, e.baseC[1]);
+      tw(-26, 21, 5, 22); tw(26, 21, 5, 22); pole(f, -8, 24, 9, 24, n.col); pole(f, 8, 24, 9, 24, n.col);
+    }],
+    cathedral: [34, 54, 26, 60, (f, e) => { // nave to the front with two towers, transept, spire over the crossing
+      const st = (w, o) => stoneW(e, w, Object.assign({ base: mix(e.stoneC, 0xfff4dc, 0.35), fh: 16, tall: 1, glass: 0x4b6fb0 }, o)), rf = roofOf(e, 0.3, 4);
+      box(f, -8, -24, 8, 22, 0, 28, [st(16), st(46), st(16), st(46)], null); gableY(f, -8, -24, 8, 22, 28, 12, 1, rf, st(16, { noWin: 1 }));
+      box(f, -13, -20, 13, 20, 0, 14, [st(26), st(40, { fh: 13 }), st(26), st(40, { fh: 13 })], R('metal', 0x7b8a86));
+      box(f, -17, -14, 17, 0, 0, 28, [st(34), st(14), st(34), st(14)], null); gable(f, -17, -14, 17, 0, 28, 11, 1, rf, st(14, { noWin: 1 }));
+      drum(f, 0, -7, 4, 4, 8, 28, 44, st(20)); spire(f, 0, -7, 5, 44, 70, rf, 8);
+      for (const x of [-12, 12]) { box(f, x - 5, 16, x + 5, 27, 0, 46, st(10, { gap: 10 }), 0x9a9384); spire(f, x, 21.5, 7.4, 46, 68, rf); }
+      box(f, -7, 22, 7, 27, 0, 30, st(14, { door: 3, dh: 10, noWin: 1 }), 0xbab09a);
+      const p = pt(f, 0, 27.4, 21); for (let j = -4; j <= 4; j++) for (let k = -4; k <= 4; k++) if (j * j + k * k < 18) dot(p[0] + k, p[1], 21 + j, j * j + k * k > 11 ? 0xe8dfc8 : [0x4b7fd0, 0xd05a50, 0xe8c04a, 0x5aa070][(Math.abs(k) + Math.abs(j)) & 3]);
+      for (let y = -16; y < 14; y += 7) for (const x of [-15, 15]) box(f, x - 1, y, x + 1, y + 2, 0, 12, e.stoneC, mul(e.stoneC, 1.1)); // buttresses
+    }],
+    church: [20, 30, 5, 40, (f, e) => {
+      const st = (w, o) => stoneW(e, w, Object.assign({ fh: 12, tall: 1, glass: 0x4b6fb0 }, o)), rf = roofOf(e, 0.5, 6);
+      box(f, -7, -15, 7, 8, 0, 15, [st(14), st(23), st(14), st(23)], null); gableY(f, -7, -15, 7, 8, 15, 9, 1.2, rf, st(14, { noWin: 1 }));
+      box(f, -4.5, 6, 4.5, 15, 0, 28, st(9, { door: 2, dh: 7, gap: 9 }), null); spire(f, 0, 10.5, 6.6, 28, 48, rf);
+      box(f, 7, -10, 11, -2, 0, 8, st(8), R('metal', 0x7b8a86));
+    }],
+    mosque: [30, 30, 5, 40, (f, e) => { // desert towns pray under domes
+      const w = W({ k: 'sand', base: 0xf0dfb8, trim: 0x2f8a90, w: 26, fh: 14, tall: 1, door: 3, dh: 9 });
+      box(f, -13, -13, 13, 11, 0, 16, w, 0xe2cd9c); parapet(f, -13, -13, 13, 11, 16, 0xf3e6c6); drum(f, 0, -1, 9, 9, 14, 16, 21, 0xf0dfb8); dome(f, 0, -1, 9.5, 21, 11, MAT.stripes(0x36a0a6, 0x2b8489, 3), 0.1); { const p = pt(f, 0, -1, 32); dot(p[0], p[1], 34, 0xe9c65a, 2); }
+      for (const [x, y] of [[-13, 11], [13, 11], [13, -13]]) { drum(f, x, y, 2.6, 2.2, 10, 0, 38, MAT.stripes(0xf3e6c6, 0xe0c996, 3)); drum(f, x, y, 3.6, 3.6, 10, 30, 32, 0x2f8a90, 0xe0c996); dome(f, x, y, 2.6, 38, 5, 0x36a0a6, 0.15); }
+    }],
+    court: [38, 26, 24, 30, (f, e) => { // court of law: steps, columns, pediment
+      const w = 0xe9e2d0; box(f, -19, -13, 19, 13, 0, 3, MAT.slabs(0xd2c9b4, 3), 0xe0d8c4); box(f, -17, -12, 17, 5, 3, 20, colW(e, 34, { door: 3, dh: 9 }), null);
+      columns(f, -16, 16, 10, 3, 16, 7); box(f, -18, -13, 18, 12, 19, 22, w, null); gableY({ x: f.x, y: f.y, c: f.c, s: f.s, a: f.a }, -18, -13, 18, 12, 22, 8, 0.5, roofOf(e, 0.4, 8), (u, v) => (v > 1.5 && Math.abs(u - 18) < 9 - v && h2(u | 0, v | 0) < 0.4 ? 0xb9ae94 : w));
+      const p = pt(f, 0, 12, 31); line([p[0] - 3, p[1], 34], [p[0] + 3, p[1], 34], 0xd8b24a); line([p[0], p[1], 30], [p[0], p[1], 35], 0xd8b24a); dot(p[0] - 3, p[1], 32.5, 0xd8b24a, 2); dot(p[0] + 3, p[1], 32.5, 0xd8b24a, 2);
+    }],
+    guildhall: [34, 22, 12, 36, (f, e, n) => {
+      const w = (o) => W(Object.assign({ k: e.walls[0] === 'log' ? 'timber' : e.walls[0], base: e.baseC[2 % e.baseC.length], trim: e.trimC[0], w: 34, fh: 10, shut: n.col }, o)), rf = roofOf(e, 0.7, 9);
+      box(f, -17, -11, 17, 9, 0, 10, stoneW(e, 34, { door: 3, dh: 7, gap: 5 }), null); box(f, -17, -11, 17, 11, 10, 30, w({ gap: 5 }), null);
+      for (const x of [-11.3, 0, 11.3]) gableY(f, x - 5.7, -11, x + 5.7, 11, 30, 10, 0.6, rf, w({ w: 11, noWin: 1 })); pole(f, 0, 11, 40, 52, n.col);
+    }],
+    market: [36, 24, 6, 14, (f, e) => { // open market hall on posts, stalls round it
+      for (let x = -14; x <= 14; x += 7) for (const y of [-8, 6]) box(f, x - 0.8, y - 0.8, x + 0.8, y + 0.8, 0, 9, 0x6a4a2c, 0x6a4a2c);
+      crates(f, -11, -6, 5, 1); crates(f, 3, -6, 5, 7); hip(f, -15, -10, 15, 7, 9, 8, 1.5, roofOf(e, 0.2, 12));
+      const cs = [[0xc6463a, 0xf2ead8], [0x3f74a8, 0xf2ead8], [0x4c8a4a, 0xf3e3b0], [0xd9a53a, 0xf2ead8]];
+      for (let q = 0; q < 4; q++) { const x = -17 + q * 9; box(f, x, 12, x + 7, 14, 0, 3, 0x8a6236, [0xd05a3c, 0xe0b040, 0x6fa04a, 0xd8d0c0][q]); line(pt(f, x, 15, 0), pt(f, x, 15, 6), 0x5a3f26); line(pt(f, x + 7, 15, 0), pt(f, x + 7, 15, 6), 0x5a3f26); awning(f, x - 0.5, x + 7.5, 10.5, 9, cs[q][0], cs[q][1]); }
+    }],
+    library: [36, 30, 34, 28, (f, e) => { // college round a court
+      const w = (n) => stoneW(e, n, { fh: 9, gap: 5 }), rf = roofOf(e, 0.55, 13);
+      box(f, -18, -15, 18, -7, 0, 18, w(36), null); gable(f, -18, -15, 18, -7, 18, 5, 1, rf, w(8));
+      box(f, -18, -7, -10, 15, 0, 18, w(22), null); gableY(f, -18, -7, -10, 15, 18, 5, 1, rf, w(8)); box(f, 10, -7, 18, 15, 0, 18, w(22), null); gableY(f, 10, -7, 18, 15, 18, 5, 1, rf, w(8));
+      box(f, -10, 11, 10, 15, 0, 10, W({ k: 'stone', base: e.stoneC, trim: 0xe0d8c4, w: 20, door: 3, dh: 8, noWin: 1 }), e.stoneC); crenels(f, -10, 11, 10, 15, 10, e.stoneC, 4, 2);
+      box(f, -10, -7, 10, 11, 0, 0.3, null, 0x7fae58); drum(f, 0, 1, 3, 3, 10, 0, 2, 0xc9c0aa, 0x5a9cc0); dome(f, 0, -11, 5, 20, 6, 0x4f8f86); 
+    }],
+    arena: [48, 42, 50, 20, (f, e) => { // round theatre with rows of seats
+      const o = MAT.wall({ k: 'stone', base: mix(e.stoneC, 0xfff0d0, 0.3), trim: 0x4a4238, glass: 0x4a4238, w: 150, fh: 9, gap: 6, tall: 1 });
+      drum(f, 0, 0, 21, 21, 26, 0, 19, o); for (let q = 0; q < 6; q++) drum(f, 0, 0, 21 - q * 2, 19 - q * 2, 26, 19 - q * 3, 19 - q * 3 - 0.01, (q & 1) ? 0xc4b797 : 0xd9ccac);
+      for (let q = 0; q < 6; q++) drum(f, 0, 0, 19 - q * 2, 19 - q * 2, 26, 16 - q * 3, 19 - q * 3, 0xb0a284); drum(f, 0, 0, 9, 9, 20, 0, 0.5, null, 0xe0c98c);
+    }],
+    baths: [32, 24, 40, 20, (f, e) => {
+      box(f, -16, -12, 16, 12, 0, 11, colW(e, 32, { door: 2.5, dh: 8 }), 0xd9d0ba); parapet(f, -16, -12, 16, 12, 11, 0xe6dfcd);
+      dome(f, -8, -3, 6, 11, 6, 0x4f9a96); dome(f, 7, -3, 7.5, 11, 8, 0x4f9a96); box(f, -13, 4, 13, 10, 11, 11.2, null, (u, v) => (h2(u | 0, v | 0) < 0.2 ? 0xa8dce8 : 0x5fb4cc)); columns(f, -14, 14, 11, 0, 11, 6);
+    }],
+    barracks: [44, 30, 20, 18, (f, e, n) => {
+      const w = stoneW(e, 44, { fh: 9 }), rf = roofOf(e, 0.9, 15);
+      box(f, -22, -15, 22, -5, 0, 14, w, null); gable(f, -22, -15, 22, -5, 14, 6, 1.4, rf, w); box(f, -22, -5, -14, 13, 0, 11, w, null); gableY(f, -22, -5, -14, 13, 11, 5, 1.2, rf, w);
+      box(f, -14, -5, 22, 14, 0, 0.3, null, (u, v) => (h2(u | 0, v | 0) < 0.12 ? 0xa58d62 : 0xb99f70)); for (let x = -13; x < 22; x += 3) line(pt(f, x, 14, 0), pt(f, x, 14, 5), 0x6b4b2c); line(pt(f, -13, 14, 3), pt(f, 22, 14, 3), 0x6b4b2c);
+      for (const x of [-4, 4, 12]) { line(pt(f, x, 4, 0), pt(f, x, 4, 6), 0x8a6236); line(pt(f, x - 2, 4, 4), pt(f, x + 2, 4, 4), 0x8a6236); const p = pt(f, x, 4, 0); dot(p[0], p[1], 7, 0xd8b878, 2); } // training dummies
+      for (const x of [2, 14]) { drum(f, x, -3, 2.2, 2.2, 10, 1, 1.5, 0xd8d0c0, 0xd8d0c0); } pole(f, 18, 0, 0, 24, n.col);
+    }],
+    prison: [22, 22, 30, 30, (f, e) => { const w = stoneW(e, 22, { base: mul(e.stoneC, 0.8), gap: 7, glass: 0x15120f }); box(f, -11, -11, 11, 11, 0, 20, w, 0x5d584e); crenels(f, -11, -11, 11, 11, 20, mul(e.stoneC, 0.8)); drum(f, 6, -6, 4.5, 4.5, 10, 0, 32, w, 0x5d584e); }],
+    hospital: [34, 22, 28, 22, (f, e) => { const w = W({ k: 'plaster', base: 0xf1ece0, trim: 0xb7a98c, w: 34, fh: 10, door: 2 }), rf = roofOf(e, 0.15, 17); box(f, -17, -11, 17, 1, 0, 20, w, null); gable(f, -17, -11, 17, 1, 20, 7, 1.4, rf, w); box(f, -5, 0, 5, 11, 0, 16, w, null); gableY(f, -5, 0, 5, 11, 16, 6, 1, rf, 0xf1ece0); const p = pt(f, 0, 11.5, 18); dot(p[0], p[1], 19, 0xc03a34, 2); line([p[0] - 2, p[1], 18], [p[0] + 2, p[1], 18], 0xc03a34); line([p[0], p[1], 15], [p[0], p[1], 21], 0xc03a34); }],
+    mint: [26, 20, 36, 22, (f, e) => { box(f, -13, -10, 13, 10, 0, 18, stoneW(e, 26, { door: 2.4, dh: 8, gap: 5 }), null); hip(f, -13, -10, 13, 10, 18, 8, 1.4, R('metal', 0xb08d3c), 0.4); const p = pt(f, 0, 10.5, 13); for (let j = -2; j <= 2; j++) for (let k = -2; k <= 2; k++) if (j * j + k * k < 6) dot(p[0] + k, p[1], 13 + j, j * j + k * k < 2 ? 0xb8862a : 0xf0cc58); chimney(f, 8, -5, 18, 34); }],
+    inn: [28, 20, 5, 28, (f, e, n) => { const w = (x, o) => W(Object.assign({ k: e.walls[0], base: e.baseC[1], trim: e.trimC[0], w: x, shut: 0x9a3e34 }, o)), rf = roofOf(e, 0.35, 18); box(f, -14, -10, 14, 8, 0, 18, [w(28, { door: 2 }), w(18), w(28), w(18)], null); if (e.rk === 'flat') parapet(f, -14, -10, 14, 8, 18, e.baseC[1]); gable(f, -14, -10, 14, 8, 18, 9, 1.6, rf, w(18, { noWin: 1 })); gableY(f, -5, 0, 5, 9, 18, 7, 0.8, rf, w(10, {})); line(pt(f, 11, 8, 12), pt(f, 11, 12, 12), 0x3a2a1a); { const p = pt(f, 11, 12, 0); for (let j = 0; j < 4; j++) for (let k = 0; k < 4; k++) dot(p[0] + k - 1, p[1], 11 - j, (j + k) & 1 ? 0xd8b24a : 0x9a3e34); } chimney(f, -9, -4, 18, 34); for (const x of [-9, 6]) { drum(f, x, 12, 2.4, 2.4, 8, 3, 3.5, 0x8a6236, 0xa97b45); } }],
+    smithy: [24, 18, 4, 16, (f, e) => { box(f, -12, -9, 3, 8, 0, 11, stoneW(e, 15, { door: 2 }), null); gable(f, -12, -9, 3, 8, 11, 7, 1.4, roofOf(e, 0.8, 19), 0x8d6a44); for (const [x, y] of [[11, -7], [11, 7]]) line(pt(f, x, y, 0), pt(f, x, y, 8), 0x5a3f26, 2); box(f, 4, -7, 8, -2, 0, 6, 0x6d5a50, 0xff8a2a); poly([pt(f, 3, -9, 11, 0, 0), pt(f, 3, 8, 11, 17, 0), pt(f, 13, 8, 8, 17, 10), pt(f, 13, -9, 8, 0, 10)], R('tile', 0x6a5648)); box(f, 6, 9, 10, 11, 0, 3, 0x3d4148, 0x6a7078); chimney(f, -2, -6, 11, 28); crates(f, -9, 11, 3, 4); }],
+    warehouse: [34, 22, 14, 22, (f, e) => { const w = W({ k: 'plank', base: 0x8d6a44, trim: 0x4f3822, w: 34, fh: 11, door: 4, dh: 9, gap: 11 }); box(f, -17, -11, 17, 8, 0, 15, w, null); gable(f, -17, -11, 17, 8, 15, 9, 1.6, roofOf(e, 0.6, 21), PLANK); line(pt(f, 0, 8, 20), pt(f, 0, 13, 20), 0x4f3822, 2); line(pt(f, 0, 13, 20), pt(f, 0, 13, 9), 0xd0c0a0); { const p = pt(f, 0, 13, 0); dot(p[0], p[1], 7, 0xb98f58, 4); } crates(f, -15, 12, 7, 5); crates(f, 6, 12, 6, 9); }],
+    granary: [24, 22, 6, 22, (f) => { for (const [x, y] of [[-6, -5], [6, -5], [0, 5]]) { drum(f, x, y, 5, 5.4, 12, 0, 14, W({ k: 'plank', base: 0xb78f56, trim: 0x6b4b2c, w: 32, noWin: 1 })); drum(f, x, y, 6.6, 0, 12, 14, 23, R('thatch', 0xcfae58)); } }],
+    windmill: [18, 18, 6, 34, (f, e) => { drum(f, 0, 0, 7, 4.6, 12, 0, 24, W({ k: 'plaster', base: 0xeee4cc, trim: 0x6b4b2c, w: 40, door: 2, fh: 9 })); drum(f, 0, 0, 5.8, 0, 12, 24, 31, R('tile', 0x7a4a35)); }],
+    watermill: [24, 18, 9, 22, (f, e) => { box(f, -12, -9, 6, 8, 0, 14, stoneW(e, 18, { door: 2 }), null); gable(f, -12, -9, 6, 8, 14, 9, 1.4, roofOf(e, 0.45, 23), PLANK); for (let q = 0; q < 12; q++) { const a = q / 12 * 6.283; line(pt(f, 9, 0, 7), pt(f, 9, Math.cos(a) * 7, 7 + Math.sin(a) * 7), 0x6b4b2c); line(pt(f, 9, Math.cos(a) * 7, 7 + Math.sin(a) * 7), pt(f, 9, Math.cos(a + 0.52) * 7, 7 + Math.sin(a + 0.52) * 7), 0x8a6236, 2); } }],
+    sawmill: [36, 24, 5, 14, (f, e) => { for (const x of [-14, 0, 14]) for (const y of [-9, 4]) line(pt(f, x, y, 0), pt(f, x, y, 9), 0x5a3f26, 2); box(f, -10, -4, 8, -1, 0, 4, 0x8a6236, 0xc99a5a); { const p = pt(f, 0, 0, 0); for (let a = 0; a < 6.3; a += 0.25) dot(p[0] + Math.cos(a) * 3, p[1], 5 + Math.sin(a) * 3, 0xc8ced4); } gable(f, -15, -10, 15, 5, 9, 7, 1.4, roofOf(e, 0.6, 25), PLANK); for (let q = 0; q < 3; q++) for (let r = 0; r < 3 - q; r++) { const y = 9 + r * 3 + q * 1.5; line(pt(f, -16, y, 1.5 + q * 2.6), pt(f, -2, y, 1.5 + q * 2.6), 0x8a5f36, 3); { const p = pt(f, -2, y, 0); dot(p[0], p[1], 1.5 + q * 2.6, 0xe0b878, 2); } } box(f, 4, 8, 16, 14, 0, 4, MAT.stripes(0xd0a468, 0xb58a50, 1), 0xdcb478); }],
+    mine: [34, 28, 5, 24, (f) => { for (const [x, y] of [[-5, -6], [5, -6], [-5, 4], [5, 4]]) line(pt(f, x, y, 0), pt(f, x * 0.35, -1, 24), 0x6b4b2c, 2); line(pt(f, -4, -1, 12), pt(f, 4, -1, 12), 0x6b4b2c, 2); for (let a = 0; a < 6.3; a += 0.2) { const p = pt(f, 0, -1, 0); dot(p[0] + Math.cos(a) * 3.6, p[1], 25 + Math.sin(a) * 3.6, 0x3a3a3e); } box(f, -4, -4, 4, 3, 0, 2, 0x4f3822, 0x120e0b); drum(f, -12, 6, 7, 1, 9, 0, 7, (u, v) => (h2(u / 2 | 0, v / 2 | 0) < 0.25 ? 0xb8763c : 0x7d7468)); line(pt(f, 6, 8, 0.5), pt(f, 17, 12, 0.5), 0x4a4a50); box(f, 9, 7, 14, 11, 1, 4, 0x5b4630, 0xc08a3c); box(f, 7, -13, 17, -4, 0, 9, PLANK, null); gable(f, 7, -13, 17, -4, 9, 5, 1, R('tile', 0x6a5648), PLANK); }],
+    kiln: [22, 18, 16, 20, (f) => { for (const x of [-6, 5]) { drum(f, x, -2, 6, 3, 12, 0, 13, W({ k: 'brick', base: 0xb4694a, trim: 0x4a2a20, w: 36, door: 2, noWin: 1 })); drum(f, x, -2, 2.4, 2.4, 8, 13, 18, 0x8d4a35, 0x1a1210); } for (let q = 0; q < 6; q++) box(f, -10 + q * 3.4, 6, -7.4 + q * 3.4, 8.5, 0, 2 + (q & 1) * 2, 0xb4694a, 0xc98060); }],
+    ranch: [38, 26, 4, 16, (f, e) => { box(f, -19, -13, 2, -2, 0, 11, W({ k: 'plank', base: 0x9a3f32, trim: 0xe8dcc4, w: 21, door: 3.5, dh: 8 }), null); hip(f, -19, -13, 2, -2, 11, 9, 1.4, roofOf(e, 0.65, 27), 0.3); for (let x = -19; x <= 19; x += 4) { line(pt(f, x, 13, 0), pt(f, x, 13, 4), 0x7a5a38); } for (let y = -1; y <= 13; y += 4) { line(pt(f, 19, y, 0), pt(f, 19, y, 4), 0x7a5a38); line(pt(f, -19, y, 0), pt(f, -19, y, 4), 0x7a5a38); } line(pt(f, -19, 13, 3), pt(f, 19, 13, 3), 0x8a6a45); line(pt(f, 19, -1, 3), pt(f, 19, 13, 3), 0x8a6a45); line(pt(f, -19, -1, 3), pt(f, -19, 13, 3), 0x8a6a45); drum(f, 11, -8, 4, 4, 10, 0, 16, W({ k: 'plank', base: 0xb9a88a, trim: 0x6b4b2c, w: 25, noWin: 1 })); dome(f, 11, -8, 4.4, 16, 4, 0x8a4a3a); for (const x of [-12, -4, 6]) drum(f, x, 7, 2.6, 1.6, 8, 0, 3.4, R('thatch', 0xd6b65c), 0xe0c46c); }],
+    greenhouse: [34, 22, 8, 12, (f) => { for (const y of [-7, 2]) { box(f, -16, y - 3, 16, y + 3, 0, 5, MAT.stripes(0xdff0f0, 0x9cc8c4, 2), null); gable(f, -16, y - 3, 16, y + 3, 5, 3.4, 0, (u, v) => (Math.floor(u) % 5 === 0 ? 0xf0f6f4 : h2(u / 2 | 0, v | 0) < 0.4 ? 0x7fb87a : 0xa8d8d0), 0xc8e4e0); } for (let q = 0; q < 8; q++) drum(f, -14 + q * 4, 9, 1.4, 1.8, 7, 0, 2.6, 0xb4643c, [0xd05a3c, 0xe0b040, 0xa04a90][q % 3]); }],
+    fishery: [30, 22, 4, 14, (f, e) => { box(f, -15, -11, 0, 0, 0, 9, W({ k: 'plank', base: 0x7fa0ac, trim: 0xe8e4d8, w: 15, door: 2 }), null); gable(f, -15, -11, 0, 0, 9, 7, 1.4, roofOf(e, 0.4, 29), PLANK); for (const y of [4, 9]) { for (let x = -13; x <= 13; x += 6.5) line(pt(f, x, y, 0), pt(f, x, y, 7), 0x6b4b2c); line(pt(f, -13, y, 7), pt(f, 13, y, 7), 0x6b4b2c); for (let x = -12; x < 13; x += 2) line(pt(f, x, y, 7), pt(f, x, y, 4), x % 4 ? 0xaebcc4 : 0x8fa0ac); } crates(f, 3, -9, 6, 6); }],
+    park: [40, 36, 16, 6, (f, e) => { const g = e.rk === 'flat' ? 0x9ab05c : 0x74aa50; box(f, -20, -18, 20, 18, 0, 0.3, null, (u, v) => { const a = Math.abs(u - 20), b = Math.abs(v - 18), d = Math.hypot(a, b * 1.1); return a < 1.6 || b < 1.6 || (d > 8 && d < 11) ? (h2(u | 0, v | 0) < 0.2 ? 0xcdb98e : 0xd9c79c) : d < 8 ? (h2(u | 0, v | 0) < 0.07 ? 0xbfe4ee : 0x58a2c4) : h2(u | 0, v | 0) < 0.05 ? [0xe06a6a, 0xf0d060, 0xe8e8f4, 0xb070c0][(u + v) & 3] : h2(u / 2 | 0, v / 2 | 0) < 0.3 ? mul(g, 0.92) : g; }); for (const [x, y] of [[-15, -13], [15, -13], [-15, 13], [15, 13], [-16, 1], [16, 0], [0, -15]]) tree(f, x, y, e.tree, (x * 7 + y) & 15); for (const [x, y] of [[-9, 14], [9, 14]]) box(f, x - 3, y - 1, x + 3, y + 1, 0, 2.4, 0x7a5a38, 0x9a7548); drum(f, 0, 0, 1.6, 1.2, 8, 0, 6, 0xd8d0bd); dome(f, 0, 0, 2.6, 6, 1.4, 0xbfe4ee); }],
+    garden: [30, 30, 30, 5, (f) => { box(f, -15, -15, 15, 15, 0, 0.3, null, (u, v) => (h2(u | 0, v | 0) < 0.15 ? 0xcdb98e : 0xd9c79c)); for (let i = 0; i < 2; i++) for (let j = 0; j < 2; j++) { const x = -13 + i * 15, y = -13 + j * 15, hg = 0x3f7a3a; for (const [a, b, c, d] of [[0, 0, 11, 1.6], [0, 9.4, 11, 11], [0, 0, 1.6, 11], [9.4, 0, 11, 11], [3.6, 3.6, 7.4, 7.4]]) box(f, x + a, y + b, x + c, y + d, 0, 3, mul(hg, 0.85), hg); for (let q = 0; q < 14; q++) { const p = pt(f, x + 2 + h2(q, i, 1) * 7, y + 2 + h2(q, j, 2) * 7, 0); dot(p[0], p[1], 1, [0xe05a5a, 0xf0d060, 0xffffff, 0xc070c0][(i + j * 2 + q % 2) & 3]); } } }],
+    cemetery: [30, 24, 10, 6, (f) => { box(f, -15, -12, 15, 12, 0, 0.3, null, (u, v) => (h2(u / 2 | 0, v / 2 | 0) < 0.3 ? 0x6d9450 : 0x7ba35a)); for (let x = -12; x < 13; x += 5) for (let y = -8; y < 9; y += 5) if (h2(x, y) < 0.8) { box(f, x, y, x + 2, y + 0.8, 0, 3, 0xb4b0a6, 0xd0ccc0); } for (const s of [-1, 1]) { box(f, -15, s * 12 - 0.6, 15, s * 12 + 0.6, 0, 3, 0x8d887c, 0xa8a294); box(f, s * 15 - 0.6, -12, s * 15 + 0.6, 12, 0, 3, 0x8d887c, 0xa8a294); } tree(f, 10, -6, 'cypress', 3); tree(f, -11, 7, 'cypress', 5); }],
+    aqueduct: [58, 10, 44, 24, (f, e) => { box(f, -29, -2.5, 29, 2.5, 0, 24, (u, v) => { const a = ((u % 9.67) + 9.67) % 9.67 - 4.83; return v < 15 && Math.abs(a) < 3.2 && (v < 11 || a * a + (v - 11) * (v - 11) < 10) ? (v < 1 ? 0x4a4238 : 0x57503f) : (v | 0) % 4 === 3 ? 0xa59a80 : v > 20 ? 0xd9ceb2 : 0xc6baa0; }, 0x5aa6c8); }],
+    monument: [16, 16, 18, 26, (f, e, n) => { box(f, -6, -6, 6, 6, 0, 3, 0xc9c0aa, 0xdcd4c0); box(f, -3.5, -3.5, 3.5, 3.5, 3, 9, 0xd8d0bd, 0xe8e0cc); drum(f, 0, 0, 1.8, 1.4, 8, 9, 22, 0xd0c8b4); const p = pt(f, 0, 0, 0); dot(p[0], p[1], 25, 0x6f9a86, 3); dot(p[0], p[1], 28, 0x7fae98, 2); line([p[0] + 2, p[1], 24], [p[0] + 4, p[1], 30], 0xd8b24a); }],
+    cistern: [18, 18, 20, 22, (f) => { for (const [x, y] of [[-4, -4], [4, -4], [-4, 4], [4, 4]]) line(pt(f, x, y, 0), pt(f, x, y, 13), 0x5a3f26, 2); line(pt(f, -4, 4, 2), pt(f, 4, 4, 12), 0x6b4b2c); drum(f, 0, 0, 6.6, 6.6, 12, 13, 21, W({ k: 'plank', base: 0x94704a, trim: 0x4f3822, w: 42, noWin: 1 })); drum(f, 0, 0, 7.6, 0, 12, 21, 26, R('tile', 0x6a5648)); }],
+    observatory: [22, 22, 60, 36, (f, e) => { drum(f, 0, 0, 9, 8.4, 14, 0, 26, stoneW(e, 54, { door: 2 })); drum(f, 0, 0, 9.4, 9.4, 14, 26, 28, 0xe0d8c4, 0xb0a890); dome(f, 0, 0, 7.6, 28, 8, R('metal', 0x5f8f8a)); line(pt(f, 1, 3, 33), pt(f, 7, 9, 42), 0xc99a3c, 2); }],
+    gallows: [16, 14, 32, 14, (f) => { box(f, -7, -5, 7, 5, 0, 4, PLANK, 0xa07a4c); line(pt(f, -4, 0, 4), pt(f, -4, 0, 16), 0x5a3f26, 2); line(pt(f, -4, 0, 16), pt(f, 4, 0, 16), 0x5a3f26, 2); line(pt(f, 3, 0, 16), pt(f, 3, 0, 11), 0xd8c8a0); }],
+    well: [12, 12, 3, 8, (f, e) => { drum(f, 0, 0, 3.6, 3.6, 10, 0, 3.4, 0xa9a396, 0x274a66); line(pt(f, -3.4, 0, 3), pt(f, -3.4, 0, 8), 0x5a3f26); line(pt(f, 3.4, 0, 3), pt(f, 3.4, 0, 8), 0x5a3f26); gable(f, -4, -3, 4, 3, 8, 3.4, 0.6, roofOf(e, 0.2, 31), 0x8d6a44); }],
+    fountain: [18, 18, 10, 8, (f) => { drum(f, 0, 0, 8, 8, 14, 0, 2.6, 0xc9c0aa, (u, v) => (Math.hypot(u, v) > 6.6 ? 0xe4dcc8 : h2(u | 0, v | 0) < 0.15 ? 0xd4f0f6 : 0x5aa8cc)); drum(f, 0, 0, 1.6, 1.2, 8, 0, 7, 0xd8d0bd); drum(f, 0, 0, 2, 3.8, 10, 7, 8.4, 0xd8d0bd, 0x8fd0e4); }],
+    stable: [28, 16, 7, 14, (f, e) => { box(f, -14, -8, 14, 3, 0, 9, W({ k: 'plank', base: 0x9a7548, trim: 0x5a3f26, w: 28, noWin: 1 }), null); gable(f, -14, -8, 14, 3, 9, 6, 1.6, R('thatch', 0xbf9d4c), PLANK); for (let q = 0; q < 4; q++) { const p = pt(f, -10.5 + q * 7, 3.4, 0); for (let j = 0; j < 6; j++) for (let k = -2; k <= 2; k++) dot(p[0] + k, p[1], j + 1, j < 3 ? 0x7a5a38 : 0x241a12); if (q & 1) dot(p[0], p[1] + 1, 5, 0x7a4a2a, 3); } drum(f, 9, 7, 2.6, 1.4, 8, 0, 4, R('thatch', 0xd6b65c), 0xe0c46c); }],
+    brewery: [28, 20, 22, 26, (f, e) => { box(f, -14, -10, 14, 7, 0, 16, W({ k: 'brick', base: 0xa9604a, trim: 0xe0d0b0, w: 28, door: 2.6, dh: 8 }), null); gable(f, -14, -10, 14, 7, 16, 8, 1.4, roofOf(e, 0.5, 33), 0xa9604a); drum(f, 8, -3, 4, 4, 10, 16, 26, R('metal', 0xc07a40)); dome(f, 8, -3, 4, 26, 4, 0xd08a4c); chimney(f, -8, -5, 16, 36); for (let q = 0; q < 5; q++) drum(f, -11 + q * 4, 11, 1.8, 1.8, 8, 0, 4, 0x8a5a30, 0xb98f58); }],
+    lighthouse: [20, 20, 12, 50, (f) => { box(f, -8, -8, 8, 8, 0, 4, 0xa9a396, 0xc0b8a6); drum(f, 0, 0, 6, 4, 12, 4, 40, (u, v) => (Math.floor(v / 9) & 1 ? 0xc8483a : 0xf4efe2)); drum(f, 0, 0, 5.4, 5.4, 12, 40, 42, 0x4a4a50, 0x5a5a60); drum(f, 0, 0, 3, 3, 10, 42, 48, 0xffe48a, 0xffe48a); drum(f, 0, 0, 4.4, 0, 12, 48, 54, 0x8a3a30); }],
+    customs: [30, 20, 14, 26, (f, e, n) => { box(f, -15, -10, 15, 8, 0, 18, W({ k: 'plaster', base: 0xf0e4c8, trim: 0x3f6d8c, w: 30, door: 2.4, gap: 5 }), null); hip(f, -15, -10, 15, 8, 18, 8, 1.6, roofOf(e, 0.02, 35)); box(f, -3, -4, 3, 2, 22, 32, 0xf0e4c8, null); spire(f, 0, -1, 4.6, 32, 38, roofOf(e, 0.02, 35)); pole(f, 12, 5, 18, 34, n.col); crates(f, -13, 11, 6, 8); }],
+    shipyard: [60, 30, 30, 20, (f) => { for (let q = 0; q <= 10; q++) { const x = -24 + q * 4.4, w = 9 * Math.sin(Math.PI * (q + 1) / 12.4); for (const s of [-1, 1]) { line(pt(f, x, s * w * 0.5, 2), pt(f, x, s * w, 8), 0xb98f58); line(pt(f, x, s * w, 8), pt(f, x, s * w, 14), 0xb98f58); } line(pt(f, x, -w * 0.5, 2), pt(f, x, w * 0.5, 2), 0x8a6236, 2); } line(pt(f, -26, 0, 3), pt(f, 24, 0, 3), 0x6b4b2c, 2); for (const x of [-20, 0, 18]) for (const s of [-12, 12]) line(pt(f, x, s, 0), pt(f, x, s, 18), 0x7a5a38, 2); for (const s of [-12, 12]) line(pt(f, -20, s, 12), pt(f, 18, s, 12), 0x8a6a45, 2); crates(f, 20, 5, 8, 3); }],
+  };
+  const INDUSTRY = { Timber: ['sawmill', 'sawmill', 'warehouse', 'kiln'], Fish: ['fishery', 'fishery', 'warehouse'], Cattle: ['ranch', 'ranch', 'stable', 'granary'], Iron: ['mine', 'smithy', 'smithy', 'kiln'], Gold: ['mine', 'mint', 'smithy'], Spice: ['greenhouse', 'greenhouse', 'warehouse'], Grain: ['granary', 'granary', 'windmill', 'windmill', 'granary'], Trade: ['warehouse', 'warehouse', 'customs', 'inn', 'warehouse'], Crafts: ['smithy', 'kiln', 'brewery', 'smithy'] };
+
+  // ---- the plan ----
+  const FREE = 0, STREET = 1, SOLID = 2, BLOCK = 3, Q = 2; // occupancy grid cells of Q art pixels
+  function planKey(c) {
+    let touch = 0;
+    for (const r of state.routes) if (r.a === c || r.b === c) touch = touch * 31 + r.path.length + r.path[r.path.length >> 1] | 0;
+    return c.x + ',' + c.y + ',' + c.footprint.length + ',' + c.footprint[c.footprint.length - 1] + ',' + c.streets.length + ',' + (c.castle ? c.castle.segs.length : 0) + ',' + touch + ',' + (c.capital ? 1 : 0) + ',' + c.industry + ',' + !!c.dock;
+  }
+  function get(c) {
+    let p = plans.get(c);
+    if (p && (p.year === state.year || p.world !== world)) { if (p.world === world) return p; p = null; }
+    const key = planKey(c);
+    if (!p || p.key !== key) { p = make(c); p.key = key; p.world = world; p.rev = ++revs; plans.set(c, p); }
+    p.year = state.year;
+    return p;
+  }
+  let revs = 0;
+  function make(c) {
+    const N = world.size, fp = c.footprint, n = fp.length, seed = (c.x * 977 + c.y * 31) | 0, env = surroundings(c), S = STYLES[env];
+    const e = Object.assign({ name: env }, S, { baseC: S.base.map(hex), trimC: S.trim.map(hex), roofC: S.roofs.map(hex), stoneC: hex(S.stone), tree: env === 'desert' ? 'palm' : env === 'snow' || env === 'mountain' ? 'spruce' : 'oak' });
+    let x0 = 1e9, y0 = 1e9, x1 = 0, y1 = 0;
+    for (const t of fp) { const x = t % N, y = (t / N) | 0; x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
+    x0--; y0--; x1 += 2; y1 += 2;
+    const gw = (x1 - x0) * A / Q, gh = (y1 - y0) * A / Q, occ = new Uint8Array(gw * gh), ox = x0 * A, oy = y0 * A, idx = new Map(fp.map((t, k) => [t, k]));
+    const wallT = new Set(c.castle ? c.castle.segs.map(g => g.i) : []);
+    // ground that cannot be built on: water, rivers, castle walls and everything outside the footprint
+    for (let gy = 0; gy < gh; gy++) for (let gx = 0; gx < gw; gx++) {
+      const wx = ox + gx * Q + 1, wy = oy + gy * Q + 1, t = ((wy / A) | 0) * N + ((wx / A) | 0);
+      if (!idx.has(t) || wallT.has(t) || (gx % 4 === 0 && gy % 4 === 0 ? false : occ[(gy - gy % 4) * gw + gx - gx % 4] === BLOCK)) { occ[gy * gw + gx] = BLOCK; continue; }
+      if (gx % 4 === 0 && gy % 4 === 0 && TownGround.wet(wx + 3, wy + 3)) occ[gy * gw + gx] = BLOCK;
+    }
+    // streets: the city's own street graph, with crossings moved off the tile grid and bent in between
+    const P = fp.map((t, k) => {
+      const st = c.styles[k], j = k === 0 || world.river[t] || wallT.has(t) ? 0 : st === 'G' ? 4 : st === 'R' ? 12 : 26;
+      return [(t % N + 0.5) * A + (h2(t, 1, seed) - 0.5) * j, (((t / N) | 0) + 0.5) * A + (h2(t, 2, seed) - 0.5) * j];
+    });
+    const streets = [];
+    for (let q = 0; q < c.streets.length; q += 3) {
+      const a = c.streets[q], b = c.streets[q + 1], main = c.streets[q + 2] === 1, p = P[a], r = P[b], dx = r[0] - p[0], dy = r[1] - p[1], len = Math.hypot(dx, dy) || 1;
+      const bend = c.styles[a] === 'G' && c.styles[b] === 'G' ? 0 : (h2(a, b, seed) - 0.5) * 18, mx = (p[0] + r[0]) / 2 - dy / len * bend, my = (p[1] + r[1]) / 2 + dx / len * bend;
+      const pts = []; for (let k = 0; k <= 8; k++) { const t = k / 8, u = 1 - t; pts.push([p[0] * u * u + 2 * mx * u * t + r[0] * t * t, p[1] * u * u + 2 * my * u * t + r[1] * t * t]); }
+      streets.push({ a, b, k: Math.max(a, b), e: q / 3, main, w: main ? (Math.min(a, b) < 6 ? 14 : 12) : 8, pts, len });
+    }
+    streets.sort((a, b) => a.k - b.k || a.e - b.e);
+    const disc = (x, y, r, v) => { const gx0 = Math.max(0, ((x - r - ox) / Q) | 0), gx1 = Math.min(gw - 1, ((x + r - ox) / Q) | 0), gy0 = Math.max(0, ((y - r - oy) / Q) | 0), gy1 = Math.min(gh - 1, ((y + r - oy) / Q) | 0); for (let gy = gy0; gy <= gy1; gy++) for (let gx = gx0; gx <= gx1; gx++) if (Math.hypot(ox + gx * Q + 1 - x, oy + gy * Q + 1 - y) <= r && occ[gy * gw + gx] !== BLOCK) occ[gy * gw + gx] = v; };
+    for (const s of streets) for (let k = 0; k < 8; k++) for (let j = 0; j < 4; j++) { const t = j / 4; disc(s.pts[k][0] + (s.pts[k + 1][0] - s.pts[k][0]) * t, s.pts[k][1] + (s.pts[k + 1][1] - s.pts[k][1]) * t, s.w / 2 + 1, STREET); }
+    for (const r of state.routes) { // country roads keep their way through the town
+      if (!r.path.some(t => idx.has(t))) continue;
+      const cv = routeCurve(r); for (let k = 0; k < cv.length - 1; k++) { if (!idx.has(r.path[k])) continue; for (let j = 0; j < 8; j++) { const q = routePoint(cv, k + j / 8); disc(q[0] * A, q[1] * A, 7, STREET); } }
+    }
+    // does a turned rectangle fit? (allow = highest cell value it may cover)
+    const cells = [];
+    const fits = (x, y, a, w, d, allow) => {
+      const cs = Math.cos(a), sn = Math.sin(a), hw = w / 2, hd = d / 2, ex = Math.abs(hw * cs) + Math.abs(hd * sn), ey = Math.abs(hw * sn) + Math.abs(hd * cs);
+      const gx0 = Math.floor((x - ex - ox) / Q), gx1 = Math.floor((x + ex - ox) / Q), gy0 = Math.floor((y - ey - oy) / Q), gy1 = Math.floor((y + ey - oy) / Q);
+      cells.length = 0; if (gx0 < 0 || gy0 < 0 || gx1 >= gw || gy1 >= gh) return false;
+      for (let gy = gy0; gy <= gy1; gy++) for (let gx = gx0; gx <= gx1; gx++) {
+        const px = ox + gx * Q + 1 - x, py = oy + gy * Q + 1 - y;
+        if (Math.abs(px * cs + py * sn) > hw || Math.abs(-px * sn + py * cs) > hd) continue;
+        if (occ[gy * gw + gx] > allow) return false; cells.push(gy * gw + gx);
+      }
+      return cells.length > 0;
+    };
+    const take = (v = SOLID) => { for (const i of cells) occ[i] = v; };
+    const items = [], tileK = (x, y) => idx.get(((y / A) | 0) * N + ((x / A) | 0));
+    const cx = P[0][0], cy = P[0][1];
+    // the middle: town hall or palace on the north side of the main square, a fountain or monument on it
+    const plaza = { x: cx, y: cy + 8, rx: 34, ry: 26, k: 0 };
+    const put = (kind, x, y, a, k) => { const m = MODELS[kind]; items.push({ t: 'lm', kind, x, y, a, w: m[0], d: m[1], h: m[3], k, min: m[2], big: Math.max(m[0], m[1]) }); };
+    const centre = c.capital || c.castle ? 'palace' : 'townhall', cm = MODELS[centre];
+    fits(cx, cy - 18 - cm[1] / 2 + 6, 0, cm[0] + 4, cm[1] + 2, STREET); take(); put(centre, cx, cy - 18 - cm[1] / 2 + 6, 0, 0);
+    fits(cx, plaza.y, 0, plaza.rx * 1.75, plaza.ry * 1.75, STREET); take(STREET + 0);
+    put(c.capital ? 'monument' : 'fountain', cx, cy + 14, 0, c.capital ? 0 : 1);
+    // public buildings: each looks for the free site nearest to where it would like to stand
+    const want = [[env === 'desert' ? 'mosque' : 'church', 60], ['market', 50], ['inn', 55], ['well', 70], ['smithy', 90], ['guildhall', 60]];
+    want.push(...INDUSTRY[c.industry].map((k, q) => [k, 130 + q * 50]));
+    if (c.dock) want.push(['customs', 70], ['warehouse', 90], ['warehouse', 110], ['fishery', 120]);
+    want.push(['stable', 120], ['cemetery', 150], ['park', 90], ['barracks', 130], ['brewery', 110], ['court', 70], [env === 'desert' ? 'mosque' : 'cathedral', 75], ['well', 160], ['hospital', 140], ['cistern', 150], ['garden', 110], ['prison', 170], ['library', 100], ['mint', 80], ['gallows', 150], ['baths', 110], ['aqueduct', 170], ['inn', 190], ['arena', 180], ['granary', 200], ['monument', 160], [env === 'desert' ? 'mosque' : 'church', 220], ['observatory', 230], ['park', 220], ['smithy', 240], ['cemetery', 260], ['stable', 250]);
+    want.forEach(([kind, dist], q) => {
+      const m = MODELS[kind], a0 = h2(q, 3, seed) * 6.283; let best = null, bv = 1e9;
+      for (let ring = 0; ring < 9; ring++) for (let j = 0; j < 14; j++) {
+        const rr = 34 + ring * 26, an = a0 + j / 14 * 6.283 + ring * 0.3, x = cx + Math.cos(an) * rr, y = cy + Math.sin(an) * rr, tk = tileK(x, y);
+        if (tk === undefined || tk >= Math.max(10, m[2] + 26)) continue;
+        const v = Math.abs(rr - dist) + tk * 1.5 + h2(j, ring, seed + q) * 30; if (v >= bv) continue;
+        if (fits(x, y, 0, m[0] + 3, m[1] + 4, FREE)) { bv = v; best = [x, y, tk]; }
+      }
+      if (!best) for (let k = 1; k < Math.min(n, m[2] + 30) && !best; k++) for (let j = 0; j < 9; j++) { // tight town: big buildings may close a back lane
+        const x = ((fp[k] % N) + 0.2 + (j % 3) * 0.3) * A, y = (((fp[k] / N) | 0) + 0.2 + ((j / 3) | 0) * 0.3) * A;
+        if (fits(x, y, 0, m[0] + 2, m[1] + 2, m[0] > 30 && k > 4 ? STREET : FREE)) { best = [x, y, k]; break; }
+      }
+      if (!best) return;
+      fits(best[0], best[1], 0, m[0] + 3, m[1] + 4, STREET); take(); put(kind, best[0], best[1], 0, Math.max(best[2], 0));
+    });
+    // houses along both sides of every street, the front door to the street
+    const house = (x, y, a, w, d, k, q, dist) => { const sd = (Math.imul(k + 1, 7919) + q * 131 + seed) | 0, r = [h2(sd, 1), h2(sd, 2), h2(sd, 3), h2(sd, 4), h2(sd, 5)]; items.push({ t: 'house', x, y, a, w, d, k, sd, r, sh: (h2(sd, 6) * SHAPES) | 0, dist, big: Math.max(w, d), h: 24 }); };
+    for (const s of streets) {
+      const t = fp[s.k], dist = Math.hypot((t % N) - c.x, ((t / N) | 0) - c.y), core = dist < 3.2, gapM = core ? 1.2 : dist < 6 ? 4 : 11;
+      for (const sg of [1, -1]) {
+        let u = 5 + h2(s.e, sg, seed) * 5, q = 0;
+        while (u < s.len - 5) {
+          const w = (core ? 11 : 13) + ((h2(s.e, q, seed + sg) * 9) | 0), d = 13 + ((h2(s.e, q, seed + sg + 7) * 7) | 0), um = Math.min(0.999, (u + w / 2) / s.len) * 8, i = um | 0, ft = um - i, p = s.pts[i], r = s.pts[i + 1];
+          const dx = r[0] - p[0], dy = r[1] - p[1], l = Math.hypot(dx, dy) || 1, off = s.w / 2 + d / 2 + 2, x = p[0] + dx * ft - dy / l * off * sg, y = p[1] + dy * ft + dx / l * off * sg;
+          let a = Math.atan2(dy, dx) + (sg > 0 ? Math.PI : 0); a = Math.round(a / (Math.PI / 24)) * (Math.PI / 24);
+          if (fits(x, y, a, w + 1, d + 1, FREE)) { take(); house(x, y, a, w, d, Math.max(s.k, tileK(x, y) ?? s.k), s.e * 40 + q * 2 + (sg > 0 ? 1 : 0), dist); u += w + 1 + h2(s.e, q, seed + 9) * gapM; } else u += 4;
+          if (++q > 14) break;
+        }
+      }
+    }
+    // the inside of the blocks: back houses, sheds, gardens, trees, wood piles, washing lines
+    for (let k = 1; k < n; k++) {
+      const t = fp[k], tx = (t % N) * A, ty = ((t / N) | 0) * A, dist = Math.hypot((t % N) - c.x, ((t / N) | 0) - c.y);
+      for (let q = 0; q < 46; q++) {
+        const x = tx + h2(t, q, 11) * A, y = ty + h2(t, q, 12) * A, r = h2(t, q, 13);
+        if (q < 9) { if (dist < 7 && r < 0.75) { const w = 11 + (h2(t, q, 14) * 6 | 0), d = 11 + (h2(t, q, 15) * 4 | 0), a = (h2(t, q, 16) < 0.5 ? 0 : Math.PI) + (Math.round((h2(t, q, 17) - 0.5) * 6) * Math.PI / 24); if (fits(x, y, a, w + 2, d + 3, FREE)) { take(); house(x, y, a, w, d, k, 9000 + q, dist + 2); } } }
+        else if (q < 16) { const w = 9 + (r * 9 | 0), d = 8 + (h2(t, q, 14) * 8 | 0); if (fits(x, y, 0, w + 1, d + 1, FREE)) { take(); items.push({ t: 'plot', x, y, a: 0, w, d, k, sd: t * 7 + q, big: w, h: 2, v: (h2(t, q, 15) * 5) | 0 }); } }
+        else if (fits(x, y, 0, 5, 5, FREE)) { take(); items.push({ t: 'prop', x, y, a: 0, w: 5, d: 5, k, sd: t * 7 + q, big: 14, h: r < 0.55 ? 0 : 3, v: r }); }
+      }
+    }
+    const harbor = TownHarbor.plan(c, seed, e, items, put);
+    items.sort((a, b) => a.y - b.y);
+    // walks through the streets for the townsfolk: each is a chain of street pieces
+    const adj = new Map(); for (const s of streets) { for (const [p, q] of [[s.a, s.b], [s.b, s.a]]) { if (!adj.has(p)) adj.set(p, []); adj.get(p).push([s, q]); } }
+    const walks = [];
+    for (let q = 0; q < 150; q++) {
+      let at = Math.min(n - 1, (h2(q, 21, seed) ** 1.6 * n * 0.95) | 0), prev = -1, kmax = at, L = 0; const line2 = [];
+      for (let j = 0; j < 9; j++) { const o = (adj.get(at) || []).filter(v => v[1] !== prev && v[0].k <= Math.max(kmax, 6 + q * 0.6)); if (!o.length) break; const [s, to] = o[(h2(q, j, seed + 5) * o.length) | 0], pp = s.a === at ? s.pts : s.pts.slice().reverse(); for (let k = line2.length ? 1 : 0; k < pp.length; k++) line2.push(pp[k]); L += s.len; prev = at; at = to; kmax = Math.max(kmax, s.k); }
+      if (line2.length > 3) walks.push({ pts: line2, len: L, k: kmax, sd: q });
+    }
+    return { c, env, e, seed, P, streets, items, plaza, walks, occ, gw, gh, ox, oy, harbor, pave: hex(S.pave), dirt: hex(S.dirt), box: [x0 * A, y0 * A, x1 * A, y1 * A] };
+  }
+  // Is this spot (art pixels) covered by a street or a building of the plan? (trees and animals keep off)
+  function taken(p, x, y) { const gx = ((x - p.ox) / Q) | 0, gy = ((y - p.oy) / Q) | 0; if (x < p.ox || y < p.oy || gx >= p.gw || gy >= p.gh) return 0; const v = p.occ[gy * p.gw + gx]; return v === BLOCK ? 0 : v; }
+
+  // Draw one item. burnt = its tile lies in ruins
+  function drawItem(p, it, city, nat, burnt) {
+    const f = frame(it.x, it.y, it.a), e = p.e;
+    if (it.t === 'house') {
+      const fl = Math.max(1, Math.min(3, 1 + (city.size > 9 && it.dist < 4.6 ? 1 : 0) + (city.size > 34 && it.dist < 2.8 && it.r[2] > 0.45 ? 1 : 0) - (it.dist > 2.2 && it.r[3] < 0.4 ? 1 : 0)));
+      if (burnt) ruin(f, it.w, it.d, it.sd); else house(f, it, e, fl);
+    } else if (it.t === 'lm') { if (burnt) ruin(f, it.w * 0.9, it.d * 0.9, it.k + 3); else MODELS[it.kind][4](f, e, nat); }
+    else if (it.t === 'plot') {
+      const v = it.v, g = [0x6d4f30, 0x6d4f30, 0x7aa850, 0x5f4429, 0x8a7a50][v];
+      box(f, -it.w / 2, -it.d / 2, it.w / 2, it.d / 2, 0, 0.3, null, (u, w) => (v === 2 ? (h2(u | 0, w | 0, it.sd) < 0.12 ? [0xe06a6a, 0xf0d060, 0xffffff, 0xb070c0][(u + w * 3) & 3] : g) : (w | 0) % 3 === 0 ? (h2(u | 0, w | 0, it.sd) < 0.65 ? [0x5f9a3e, 0x86b04a, 0, 0x4f8a4a, 0xc0a040][v] : g) : g));
+      for (let x = -it.w / 2; x <= it.w / 2; x += 3) { line(pt(f, x, it.d / 2, 0), pt(f, x, it.d / 2, 2.4), 0x9a7a50); line(pt(f, x, -it.d / 2, 0), pt(f, x, -it.d / 2, 2.4), 0x9a7a50); }
+    } else {
+      const v = it.v, x = it.x, y = it.y;
+      if (burnt) { dot(x, y, 1, 0x2a221c, 2); return; }
+      if (v < 0.55) Flora.put(v < 0.4 ? e.tree : v < 0.48 ? 'bush' : e.name === 'desert' ? 'cactus' : 'birch', it.sd, x, y);
+      else if (v < 0.65) for (let q = 0; q < 3; q++) box(f, -4, -1 + q * 0.4, 4, 1 + q * 0.4, q * 1.4, q * 1.4 + 1.3, MAT.stripes(0x8a5f36, 0xb98a55, 1), 0x9b7040); // fire wood
+      else if (v < 0.75) crates(f, -3, -2, 3, it.sd);
+      else if (v < 0.83) { line([x - 5, y, 0], [x - 5, y, 7], 0x6b4b2c); line([x + 5, y, 0], [x + 5, y, 7], 0x6b4b2c); line([x - 5, y, 7], [x + 5, y, 7], 0xe0d8c8); [0xf4f0e8, 0xc05a50, 0x5a80b0].forEach((cl, q) => box(frame(x - 3 + q * 3, y), -1, 0, 1, 0.2, 3.6, 7, cl, cl)); }
+      else if (v < 0.9) drum(f, 0, 0, 3, 2, 8, 0, 4, MAT.roof('thatch', 0xd6b65c), 0xe0c46c);
+      else { drum(f, 0, 0, 1.4, 1.4, 7, 0, 3, 0x8a5a30, 0x4a86a8); }
+    }
+  }
+  function ruin(f, w, d, sd) { // burnt out: broken walls, charred beams, rubble
+    const st = MAT.wall({ k: 'stone', base: 0x7d7266, trim: 0x55493f, w, noWin: 1, seed: sd }), hw = w / 2, hd = d / 2;
+    box(f, -hw, -hd, hw, hd, 0, 0.4, null, (u, v) => (h2(u | 0, v | 0, sd) < 0.3 ? 0x2a221c : h2(u / 2 | 0, v / 2 | 0, sd) < 0.3 ? 0x5b5048 : 0x3f352c));
+    for (let q = 0; q < 4; q++) { const h = 3 + h2(sd, q, 5) * 8, a = -hw + q * w / 4, b = a + w / 4; box(f, a, -hd, b, -hd + 1.6, 0, h, st, 0x55493f); if (h2(sd, q, 6) < 0.55) box(f, a, hd - 1.6, b, hd, 0, h * 0.6, st, 0x55493f); }
+    box(f, -hw, -hd, -hw + 1.6, 0, 0, 5 + h2(sd, 9) * 6, st, 0x55493f);
+    for (let q = 0; q < 3; q++) line(pt(f, (h2(sd, q, 7) - 0.5) * w, -hd + 1, 7), pt(f, (h2(sd, q, 8) - 0.5) * w, hd * 0.6, 0.5), 0x1d1814, 2);
+  }
+  // Farmland: fields on the open land around a town. Tile -> town plan entry; grain towns have the most, with great paddies
+  const FIELD = { Grain: 5.2, Cattle: 3.6, Spice: 3.4 };
+  let farmYear = -1, farmState = null, farms = null;
+  function farmland() {
+    if (farms && farmState === state && (farmYear === state.year || state.year - farmYear < 12)) return farms;
+    const N = world.size, out = new Map(), built = builtTiles();
+    for (const c of state.cities) {
+      const o = state.owner[c.y * N + c.x]; if (o < 0) continue;
+      const max = Math.round(c.size * (FIELD[c.industry] || 1.5)) + 3; let left = max;
+      const seen = new Set(), qu = []; for (let k = 0; k < c.size; k++) { seen.add(c.footprint[k]); qu.push(c.footprint[k]); }
+      for (let q = 0; q < qu.length && left > 0; q++) {
+        const x = qu[q] % N, y = (qu[q] / N) | 0;
+        for (const [dx, dy] of DIRS) {
+          const X = x + dx, Y = y + dy, j = Y * N + X; if (X < 0 || Y < 0 || X >= N || Y >= N || seen.has(j)) continue; seen.add(j);
+          if (world.tiles[Y][X] !== T.PLAIN || state.owner[j] !== o || built.has(j)) { if (state.roadTiles.has(j)) qu.push(j); continue; }
+          qu.push(j); if (world.river[j] || left-- <= 0) continue;
+          out.set(j, { ind: c.industry, seed: (c.x * 977 + c.y * 31) | 0, wet: c.industry === 'Grain' || riverNear(world, X, Y, 2) > 0, env: 0 });
+        }
+      }
+    }
+    farms = out; farmYear = state.year; farmState = state;
+    return out;
+  }
+  return { get, drawItem, taken, farmland, MODELS, STYLES };
+})();
