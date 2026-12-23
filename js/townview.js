@@ -2,7 +2,7 @@
 // Puts the layers together: ground chunks -> surf -> nation tint and borders -> walkers, animals, carts, armies
 // -> object chunks (houses, trees, walls) -> smoke, sails, gulls, ships, battles -> names. It does not use the pixel-art layer
 // (reading that back at this size would be far too slow): everything is a ready-made picture at 1 art pixel = scale / 64.
-const TOWN_ZOOM = 56;
+const TOWN_ZOOM = 36;
 const TownView = (() => {
   let ready = false;
   function draw(now) {
@@ -11,6 +11,7 @@ const TownView = (() => {
     ensureTerrainCache();
     drawGroundCache(0); // the coarser ground shows wherever a chunk is not ready yet
     ready = TownGround.update(ready ? 10 : 24);
+    if (!ready) { safeDraw(TownMini.draw, 'm', 16); } // and the small towns
     TownGround.draw('g', now); TownGround.draw('surf', now);
     const N = world.size, x = -cam.x * s + canvas.width / 2, y = -cam.y * s + canvas.height / 2;
     ctx.globalAlpha = Math.min(1, 0.07 * SETTINGS.tint); ctx.drawImage(terrainCache.tint.cv, x, y, N * s, N * s); ctx.globalAlpha = 1;
@@ -28,6 +29,6 @@ const TownView = (() => {
       for (let e = 0; e < 4; e++) { const X = Math.round(b[k + 1] ? px + (e + 0.3) * q : px + s - w / 2), Y = Math.round(b[k + 1] ? py + s - w / 2 : py + (e + 0.3) * q); ctx.fillStyle = '#2a241c'; ctx.fillRect(X - 1, Y - 1, w + 2, w + 2); ctx.fillStyle = col[b[k + 2]]; ctx.fillRect(X, Y, w, w); }
     }
   }
-  function prebake() { if (cam.scale > TOWN_ZOOM * 0.62) TownGround.update(6); } // start painting shortly before the level is reached
+  function prebake() { if (cam.scale > TOWN_ZOOM * 0.8) TownGround.update(6); } // start painting shortly before the level is reached
   return { draw, prebake, get ready() { return ready; } };
 })();
