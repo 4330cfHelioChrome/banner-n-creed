@@ -1,0 +1,117 @@
+// ---------- rural.js: the countryside ----------
+// Between the cities lie villages: a handful of houses each, thinly peopled, not selectable, without a name. A village lives from what its
+// land gives (VILLAGE_TRADES), belongs to the nearest city of its nation and sends a cart there: it is loaded on the fields, follows the
+// village's own track to the road and the road into the town, unloads and comes back empty. The goods go into the city's stock and the
+// city pays for them. Villages also give recruits (cities.js), are burnt down by enemy armies that pass, recover, and are swallowed by
+// growing cities. All of it is plain data in `state.villages`; how a village looks is worked out in townplan.js (`villagePlan`).
+const VILLAGE_TRADES = { // res: what the cart brings, land: tiles of farmland round the village, cap: people it feeds at best
+  rice: { res: 3, land: 34, cap: 620 }, grain: { res: 3, land: 32, cap: 520 }, orchard: { res: 3, land: 22, cap: 420 }, cattle: { res: 4, land: 28, cap: 360 }, spice: { res: 7, land: 20, cap: 420 },
+  timber: { res: 2, land: 0, cap: 300 }, charcoal: { res: 2, land: 0, cap: 220 }, fish: { res: 1, land: 0, cap: 460 }, salt: { res: 7, land: 0, cap: 260 }, quarry: { res: 5, land: 0, cap: 300 }, mine: { res: 5, land: 0, cap: 380 },
+};
+const VILLAGE_MAX = 230, VILLAGE_GAP = 5.5, VILLAGE_YIELD = 1 / 1100; // goods per head and year
+const CART_SPEED = 0.5, CART_LOADING = 24; // tiles a year; years for the way to the fields, the loading there and the way back
+
+function villageLimit(c) { return Math.min(5, 1 + Math.floor(c.pop / 9000)); }
+const villageSize = (v) => Math.min(v.ground.length, 1 + Math.floor(v.pop / 110)); // tiles with houses on them
+const villageOwner = (state, v) => state.owner[v.y * state.size + v.x];
+
+// What could a village on this tile live from? One trade is drawn, weighted by the land within 3 tiles
+function villageTrade(world, state, x, y, others) {
+  const N = world.size, n = new Array(16).fill(0), res = new Array(8).fill(0); let river = 0, water = 0;
+  for (let dy = -3; dy <= 3; dy++) for (let dx = -3; dx <= 3; dx++) { const X = x + dx, Y = y + dy, i = Y * N + X; if (X < 0 || Y < 0 || X >= N || Y >= N) continue; const t = world.tiles[Y][X]; n[t]++; res[world.res[i]]++; if (world.river[i]) river++; if (t <= T.SHALLOW && Math.abs(dx) < 2 && Math.abs(dy) < 2) water++; }
+  const here = world.tiles[y][x], plain = here === T.PLAIN ? n[T.PLAIN] : 0, rock = n[T.MOUNTAIN] + n[T.SNOW];
+  const w = {
+    rice: plain > 16 && n[T.DESERT] < 6 ? (river ? 5 : 1.1) + res[3] * 0.4 : 0, grain: plain > 16 ? 1.5 + res[3] * 0.4 : 0, orchard: plain > 11 ? 1.1 : 0, cattle: plain > 16 ? 0.9 + res[4] * 0.6 : 0, spice: plain > 11 ? res[7] * 0.9 + (n[T.DESERT] ? 0.5 : 0) : 0,
+    timber: n[T.FOREST] > 14 ? 1.1 + res[2] * 0.2 : 0, charcoal: n[T.FOREST] > 12 ? 0.6 : 0, fish: water > 1 ? 2.4 + res[1] * 0.4 : 0, salt: water > 1 && (here === T.BEACH || here === T.DESERT) ? 0.9 : 0,
+    quarry: rock > 5 ? 1.6 : 0, mine: rock > 3 ? (res[5] + res[6]) * 0.9 : 0,
+  };
+  let sum = 0; for (const k in w) { w[k] /= 1 + others.filter(v => v.kind === k).length * 1.5; sum += w[k]; } // a city's villages differ
+  let r = Math.random() * sum; if (!sum) return null; for (const k in w) if (w[k] && (r -= w[k]) <= 0) return { kind: k, res: k === 'mine' && res[6] > res[5] ? 6 : VILLAGE_TRADES[k].res, rich: Math.min(1, sum / 5) }; return null;
+}
+const villageLand = (world, state, i) => { const N = world.size, t = world.tiles[(i / N) | 0][i % N]; return (t === T.PLAIN || t === T.FOREST || t === T.BEACH || t === T.DESERT) && !world.river[i] && !(state.wallBlock && state.wallBlock.has(i)) && !(state.castleZone && state.castleZone.has(i)); };
+
+function foundVillage(world, state, c, near, taken) {
+  const N = world.size, own = state.owner[c.y * N + c.x], mine = near.filter(v => v.city === c), a0 = Math.random() * 6.283; let best = null, bv = 0;
+  for (let k = 0; k < 16; k++) {
+    const a = a0 + k * 2.4, d = 5 + Math.random() * 11 + c.size * 0.04, x = Math.round(c.x + Math.cos(a) * d), y = Math.round(c.y + Math.sin(a) * d), i = y * N + x;
+    if (x < 5 || y < 5 || x >= N - 5 || y >= N - 5 || state.owner[i] !== own || taken.has(i) || state.roadTiles.has(i) || !villageLand(world, state, i)) continue;
+    if (near.some(v => Math.hypot(v.x - x, v.y - y) < VILLAGE_GAP) || state.cities.some(o => o !== c && Math.hypot(o.x - x, o.y - y) < d - 1)) continue;
+    const t = villageTrade(world, state, x, y, mine); if (!t) continue; const v = t.rich + 0.4 * Math.random() - d * 0.02; if (v > bv) { bv = v; best = { x, y, t }; }
+  }
+  if (!best) return null;
+  const { x, y, t } = best, i0 = y * N + x, ground = [i0], seen = new Set(ground); // the tiles its houses may stand on, in the order they are used
+  for (let q = 0; q < ground.length && ground.length < 6; q++) for (const [dx, dy] of DIRS8) { const j = ground[q] + dy * N + dx; if (ground.length >= 6 || seen.has(j)) continue; seen.add(j); if (villageLand(world, state, j) && !taken.has(j) && !state.roadTiles.has(j) && state.owner[j] === own) ground.push(j); }
+  if (ground.length < 2) return null;
+  const v = { id: state.villageId = (state.villageId || 0) + 1, x, y, kind: t.kind, res: t.res, rich: t.rich, city: c, pop: 40 + Math.random() * 50, born: state.year, ground, path: null, track: null, stock: 0, cart: null, ruin: 0 };
+  if (!villageWay(world, state, v)) return null;
+  state.villages.push(v); return v;
+}
+
+// The way of the cart: from the village to the first built tile of its city. The first part, up to the first road, is the village's own track.
+function villageWay(world, state, v) {
+  const c = v.city, path = landPath(world, state, v, c); if (!path || path.length > 45) return false;
+  const town = new Set(c.footprint.slice(0, c.size)); if (c.castle) { for (const t of c.castle.region) town.add(t); for (const s of c.castle.segs) town.add(s.i); }
+  let end = path.findIndex((t, k) => k > 0 && town.has(t)); if (end < 0) end = path.length - 1; path.length = end + 1; if (path.length < 2) return false;
+  const old = v.track, had = new Set(old ? old.path.slice(0, Math.floor(old.laid)) : []), road = (t) => (state.roadTiles.get(t) || 0) > (had.has(t) ? 1 : 0); let own = path.length - 1; while (own > 1 && road(path[own - 1])) own--; // from where on the roads of others lead all the way to the town
+  v.path = path; const mine = path.slice(0, own + 1); if (old && old.path.length === mine.length && old.city === c && old.path.every((t, k) => t === mine[k])) return true;
+  let laid = 0; while (laid < mine.length && had.has(mine[laid])) laid++; v.track = { path: mine, laid, rural: true, city: c }; v.cart = null; return true;
+}
+
+function burnVillage(state, v, by) {
+  const flee = v.pop * 0.45; v.pop = Math.max(20, v.pop * 0.35); v.ruin = 1; v.burnt = state.year; v.stock = 0; v.cart = null; v.city.pop += flee * 0.8;
+  if (Math.random() < 0.4) logEvent(state, `${state.nations[by].name} burns down a village near ${v.city.name} (${state.nations[villageOwner(state, v)].name})`);
+}
+
+function stepRural(world, state) {
+  if (!state.villages) state.villages = []; // (saves from before the countryside)
+  const N = world.size, { owner, nations } = state, rnd = Math.random, list = state.villages, alive = new Set(state.cities), built = new Map();
+  for (const c of state.cities) { for (let k = 0; k < c.size && k < c.footprint.length; k++) built.set(c.footprint[k], c); if (c.castle) for (const t of c.castle.region) built.set(t, c); }
+  const counts = new Map(), main = new Set(); for (const r of state.routes) for (let k = 0; k < r.path.length; k++) if (roadTileLaid(r, k)) main.add(r.path[k]);
+  for (const v of list) {
+    const o = owner[v.y * N + v.x];
+    const eaten = v.ground.some((t, k) => k < 2 && (built.has(t) || state.wallBlock.has(t))) && (built.get(v.ground[0]) || built.get(v.ground[1]) || v.city);
+    if (eaten) { if (alive.has(eaten)) eaten.pop += v.pop; v.dead = true; continue; } // the town has reached it: its people are townspeople now
+    if (v.ground.length > 2 && v.ground.some(t => built.has(t) || state.wallBlock.has(t))) v.ground = v.ground.filter((t, k) => k < 2 || !(built.has(t) || state.wallBlock.has(t)));
+    if (o < 0 || !nations[o]) { v.pop -= 12; if (v.pop < 20) v.dead = true; continue; }
+    let stale = !v.path;
+    if (!alive.has(v.city) || owner[v.city.y * N + v.city.x] !== o) { // its market fell to another nation: it turns to the nearest city of its own
+      let b = null, bd = 24; for (const c of state.cities) { const d = Math.hypot(c.x - v.x, c.y - v.y); if (d < bd && owner[c.y * N + c.x] === o) { bd = d; b = c; } }
+      if (!b) { v.cart = null; if (!alive.has(v.city)) v.city = state.cities.reduce((p, q) => (!p || Math.hypot(q.x - v.x, q.y - v.y) < Math.hypot(p.x - v.x, p.y - v.y) ? q : p), null); if (!v.city || rnd() < 0.02) v.dead = true; continue; }
+      if (b !== v.city) { v.city = b; stale = true; }
+    }
+    counts.set(v.city, (counts.get(v.city) || 0) + 1);
+    if (!stale && (state.year + v.id) % 5 === 0) { const own = v.track.path.length - 1; if (own > 1 && main.has(v.track.path[own - 1])) stale = true; for (let k = 0; k < v.path.length && !stale; k++) { const t = v.path[k]; if ((state.wallBlock.has(t) && k < v.path.length - 1) || (k > own && k < v.path.length - 1 && !state.roadTiles.has(t)) || (k > 0 && k < v.path.length - 1 && built.get(t) === v.city)) stale = true; } }
+    if (stale && !villageWay(world, state, v)) { v.dead = true; continue; }
+    if (v.track.laid < v.track.path.length) v.track.laid = Math.min(v.track.path.length, v.track.laid + 1);
+    // people and harvest
+    const cap = VILLAGE_TRADES[v.kind].cap * (0.55 + 0.45 * v.rich); v.ruin = Math.max(0, v.ruin - 0.02);
+    v.pop += v.pop * 0.035 * (1 - v.pop / cap) * (1 - 0.7 * v.ruin) + (rnd() - 0.5) * 2; v.pop = Math.max(20, v.pop);
+    v.stock = Math.min(40, v.stock + v.pop * VILLAGE_YIELD * (1 - v.ruin));
+    stepCart(state, v);
+  }
+  if (list.some(v => v.dead)) state.villages = list.filter(v => !v.dead);
+  // enemy armies on the march burn what they pass
+  for (const a of state.corps) {
+    if (a.mode !== 'march' || a.fight || a.troops < 60) continue;
+    for (const v of state.villages) { if (Math.abs(v.x + 0.5 - a.x) > 2 || Math.abs(v.y + 0.5 - a.y) > 2 || state.year - (v.burnt ?? -99) < 40) continue; const o = villageOwner(state, v); if (o >= 0 && o !== a.nation && state.wars.has(pairKey(o, a.nation)) && rnd() < 0.2) { burnVillage(state, v, a.nation); break; } }
+  }
+  // new villages where a city has room for them
+  if (state.villages.length < VILLAGE_MAX) {
+    const taken = new Set(); for (const c of state.cities) for (let k = 0; k < Math.min(c.footprint.length, c.size + 14); k++) for (const d of [0, 1, -1, N, -N]) taken.add(c.footprint[k] + d);
+    for (const v of state.villages) for (const t of v.ground) taken.add(t);
+    let tries = 0; for (const c of state.cities) { const o = owner[c.y * N + c.x]; if (o < 0 || tries >= 3 || (counts.get(c) || 0) >= villageLimit(c) || rnd() > 0.07) continue; tries++; foundVillage(world, state, c, state.villages, taken); }
+  }
+}
+
+// The cart: `at` = 'field' (being loaded among the fields), 'go' (to town, full) or 'back' (empty); i = tiles along v.path
+function stepCart(state, v) {
+  const n = v.path.length - 1, shut = v.track.laid < v.track.path.length || (v.city.castle && castleBesieged(state, v.city)); let c = v.cart;
+  if (!c) { if (v.stock > 0.5 && !shut && v.ruin < 0.6) v.cart = { at: 'field', t: 0, i: 0, load: 0 }; return; }
+  if (c.at === 'field') { if (++c.t >= CART_LOADING && !shut) { c.load = Math.min(30, v.stock); v.stock -= c.load; c.at = 'go'; } return; }
+  if (c.at === 'go') {
+    c.i = Math.min(n, c.i + CART_SPEED); if (c.i < n) return;
+    const m = v.city, pay = Math.min(Math.max(0, m.gold) * 0.2, c.load * cityPrice(m, v.res) * 0.25); m.stock[v.res] = Math.min(80, m.stock[v.res] + c.load); // sold on the market; the city earns on it by its trade
+    m.gold += c.load * RES_VALUE[v.res] * 6 - pay * 0.5; c.load = 0; c.at = 'back'; return;
+  }
+  c.i = Math.max(0, c.i - CART_SPEED); if (c.i <= 0) v.cart = { at: 'field', t: 0, i: 0, load: 0 };
+}
