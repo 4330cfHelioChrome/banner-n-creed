@@ -101,6 +101,7 @@ function updateInfo() {
     for (let r = 1; r < 8; r++) if (c.stock[r] > 0.5) goods.push(`${term(RES_NAMES[r])} ${c.stock[r].toFixed(0)} (${t('price', { p: cityPrice(c, r).toFixed(0) })})`);
     return `<div class="citybox"><h3>${c.name}${c.capital ? ' &#9813; ' + t('capital') : ''}${c.merged ? ' (' + t('metropolis') + ')' : ''}</h3>` +
       `<div>${t('population')}: ${Math.round(c.pop).toLocaleString()} &middot; ${t('army')}: ${Math.round(c.army).toLocaleString()}</div>` +
+      `<div>${t('training', { n: Math.round(c.recruits || 0).toLocaleString(), k: trainingYards(c) })}</div>` +
       `<div>${t('cityTreasury', { g: Math.round(c.gold).toLocaleString(), i: Math.round(c.income).toLocaleString() })}</div>` +
       `<div>${t('mainIndustry')}: ${term(c.industry)}${c.dock ? ', ' + t('harbor') : c.lakeDock ? ', ' + t('fishingHarbor') : ''}${c.rdock ? ', ' + t('riverPort') : ''}</div>` +
       `<div>${t('goods')}: ${goods.length ? goods.join(', ') : t('none')}</div>` +
