@@ -362,12 +362,38 @@ function treeCover(x, y) { // 0..1: how many trees a tile carries (dense forest 
 // and each frame only stamps the visible chunks. A chunk is painted again only when its signature (tree cover and built
 // tiles around it) changed; the least recently used ones are dropped. Painting thousands of trees every frame made the
 // near views lag.
+// Pictures (woods, ground of the town view) are painted a few milliseconds per frame, more while the camera rests, and in the time left
+// between two frames: `idleWork(name, fn)` calls fn(ms) there as long as it returns true
+const paintTime = () => (stillFor > 3 ? 20 : 8);
+const idleFns = new Map(); let idleOn = false;
+function idleWork(name, fn) {
+  idleFns.set(name, fn); if (idleOn || typeof requestIdleCallback !== 'function') return; idleOn = true;
+  const go = (dl) => {
+    idleOn = false; const ms = Math.min(12, dl.timeRemaining() - 2), e = idleFns.entries().next().value; if (!e || document.hidden) { idleFns.clear(); return; }
+    if (ms >= 3) { idleFns.delete(e[0]); if (e[1](ms) && !idleFns.has(e[0])) idleFns.set(e[0], e[1]); } if (idleFns.size) { idleOn = true; requestIdleCallback(go); }
+  }; requestIdleCallback(go);
+}
+// Pictures are not finished yet: fn paints on between the frames. Every frame costs far more than the piece painted in it, so while the camera
+// rests no frames are asked for on top of the animation's own, only one now and then to show what has been finished (`showSoon`).
+function unfinished(name, fn) { if (stillFor < 4 || typeof requestIdleCallback !== 'function') requestDraw(); idleWork(name, fn); }
+let soonTimer = 0; const showSoon = () => { if (!soonTimer) soonTimer = setTimeout(() => { soonTimer = 0; requestDraw(); }, 150); };
+// Things that take long to work out (the plan of a town 40-90 ms, the lanes of a stretch of fields up to 500) are generators that stand in
+// line here, so that nothing stops when they come into view: what needs them does without, or with the old one, until they are done.
+const laterJobs = new Map();
+const later = (key, make) => { let j = laterJobs.get(key); if (!j) laterJobs.set(key, j = { run: make() }); j.asked = performance.now(); }; // (asked for again with every draw)
+function runLater(ms) { // true while something is left to do
+  const t0 = performance.now(); while (laterJobs.size) {
+    const [key, { run, asked }] = laterJobs.entries().next().value; if (t0 - asked > 2500) { laterJobs.delete(key); continue; } // no longer in view
+    let r; try { do r = run.next(); while (!r.done && performance.now() - t0 < ms); } catch (e) { r = { done: true }; console.error('later', e); }
+    if (r.done) { laterJobs.delete(key); showSoon(); } if (performance.now() - t0 >= ms) break;
+  } return laterJobs.size > 0;
+}
 const TREE_CHUNK = 16, treeChunks = { world: null, map: new Map(), scratch: null };
 function forestChunkSig(cx, cy, built) {
   const size = world.size, farms = TownPlan.farmland(); let h = 7;
-  for (let y = cy * TREE_CHUNK - 1; y <= (cy + 1) * TREE_CHUNK; y++) for (let x = cx * TREE_CHUNK - 1; x <= (cx + 1) * TREE_CHUNK; x++) {
+  for (let y = cy * TREE_CHUNK - 2; y <= (cy + 1) * TREE_CHUNK + 1; y++) for (let x = cx * TREE_CHUNK - 2; x <= (cx + 1) * TREE_CHUNK + 1; x++) {
     if (x < 0 || y < 0 || x >= size || y >= size) continue;
-    const i = y * size + x; h = (Math.imul(h, 31) + (built.has(i) ? 9 : farms.has(i) ? 11 : state.loss.has(i) ? Math.round(burntShare(i) * 8) : 0)) | 0;
+    const i = y * size + x; h = (Math.imul(h, 31) + roadMark(i) + (built.has(i) ? 9 : farms.has(i) ? 11 : state.loss.has(i) ? Math.round(burntShare(i) * 8) : 0)) | 0;
   }
   return h;
 }
@@ -375,22 +401,24 @@ function forestChunkSig(cx, cy, built) {
 // (TownMini.tree) and stamped into pictures of TREE_CHUNK x TREE_CHUNK tiles, painted a few milliseconds per frame.
 let forestVer = 0;
 function drawForest(x0, x1, y0, y1, s, lod, built, prepare) { // prepare: only bring the pictures up to date
-  const tc = treeChunks, size = world.size, CH = TREE_CHUNK, R = lod === 4 ? 32 : 16, dim = (CH + 2) * R, W = canvas.width, H = canvas.height, t0 = performance.now();
+  const tc = treeChunks, size = world.size, CH = TREE_CHUNK, R = lod === 4 ? 32 : 16, dim = (CH + 2) * R, W = canvas.width, H = canvas.height, t0 = performance.now(), limit = prepare > 1 ? prepare : paintTime(); // prepare: true, or how many ms
   TownGround.ready(); Farm.fresh(); if (tc.world !== world) { tc.map.clear(); tc.world = world; }
   if (!tc.scratch || tc.scratch.width !== dim) { tc.scratch = document.createElement('canvas'); tc.scratch.width = tc.scratch.height = dim; tc.sctx = tc.scratch.getContext('2d', { willReadFrequently: true }); }
   const last = Math.ceil(size / CH) - 1; let late = false, seen = 0;
   if (!prepare) ctx.imageSmoothingEnabled = s !== R; ctx.imageSmoothingQuality = 'medium';
   for (let cy = Math.max(0, Math.floor(y0 / CH)); cy <= Math.min(last, Math.floor((y1 + 1) / CH)); cy++)
     for (let cx = Math.max(0, Math.floor((x0 - 1) / CH)); cx <= Math.min(last, Math.floor((x1 + 1) / CH)); cx++) {
-      const key = lod * 1000000 + cy * 1000 + cx, busy = performance.now() - t0 > 12; let ch = tc.map.get(key); seen++;
+      const key = lod * 1000000 + cy * 1000 + cx, busy = performance.now() - t0 > limit * 0.8; let ch = tc.map.get(key); seen++;
       if (!prepare || (ch && t0 < ch.next)) { /* drawn as they are; a picture is looked at again after a while, so a burning wood is not repainted every year */ } else if ((!ch || ch.year !== state.year) && busy) late = true;
       else if (!ch || ch.year !== state.year) {
         const sig = forestChunkSig(cx, cy, built);
         if (!ch || ch.sig !== sig) {
-          tc.sctx.clearRect(0, 0, dim, dim); const n = treesInto(tc.sctx, cx, cy, R, built);
+          // painted piece by piece (`treesInto` is a generator): a dense wood took 40 ms and more at once, which was felt as a jerk
+          let job = tc.job; if (!job || job.key !== key || job.dim !== dim) { if (job && job.seen && job.dim === dim && performance.now() - job.seen < 200) { late = true; continue; } tc.sctx.clearRect(0, 0, dim, dim); job = tc.job = { key, sig, dim, run: treesInto(tc.sctx, cx, cy, R, built) }; }
+          let st; do st = job.run.next(); while (!st.done && performance.now() - t0 < limit); job.seen = performance.now(); if (!st.done) { late = true; continue; } tc.job = null; const n = st.value || 0;
           if (!ch) { const cv = document.createElement('canvas'); cv.width = cv.height = dim; ch = { cv, c: cv.getContext('2d') }; }
           ch.c.clearRect(0, 0, dim, dim); if (n) ch.c.drawImage(tc.scratch, 0, 0); // copied once into a normal canvas, so stamping it is cheap
-          ch.sig = sig; ch.n = n; forestVer++; tc.map.set(key, ch);
+          ch.sig = job.sig; ch.n = n; forestVer++; showSoon(); tc.map.set(key, ch);
         }
         ch.year = state.year; ch.next = t0 + 4000 + (cx * 7 + cy * 13) % 10 * 300;
       }
@@ -398,17 +426,17 @@ function drawForest(x0, x1, y0, y1, s, lod, built, prepare) { // prepare: only b
       tc.map.delete(key); tc.map.set(key, ch); // most recently used last
       if (ch.n) ctx.drawImage(ch.cv, (cx * CH - 1 - cam.x) * s + W / 2, (cy * CH - 1 - cam.y) * s + H / 2, dim * s / R, dim * s / R);
     }
-  if (prepare) { if (late) requestDraw(); return; }
+  if (prepare) { if (late) { const w = world, z = cam.scale; (prepare === true ? unfinished : idleWork)('woods', ms => (world === w && cam.scale === z ? drawForest(x0, x1, y0, y1, s, lod, housedTiles(), Math.max(1.1, ms)) : false)); } return late; }
   while (tc.map.size > Math.max(60, seen)) tc.map.delete(tc.map.keys().next().value); // (the ones just drawn are the last)
   ctx.imageSmoothingEnabled = false;
 }
 // Paint what grows in chunk (cx, cy) into c2 at R pixels per tile (one tile of margin); returns how many. In the 16-pixel
 // pictures only some of the trees stand, a little bigger, so woods stay readable.
 const TREE_SMALL = new Set(['fern', 'shroom', 'log', 'stump']);
-function treesInto(c2, cx, cy, R, built) {
+function* treesInto(c2, cx, cy, R, built) { // yields now and then, so that the caller can stop for this frame
   const N = world.size, A = TOWN_ART, f = A / R, x0 = cx * TREE_CHUNK, y0 = cy * TREE_CHUNK, x1 = Math.min(N, x0 + TREE_CHUNK), y1 = Math.min(N, y0 + TREE_CHUNK), ox = (1 - x0) * R, oy = (1 - y0) * R, big = R === 16 ? 1.3 : 1, spots = [];
   for (let ty = y0; ty < y1; ty++) for (let tx = x0; tx < x1; tx++) {
-    const i = ty * N + tx, t = world.tiles[ty][tx]; if (t <= T.SHALLOW || built.has(i)) continue;
+    if ((tx & 3) === 0) yield 0; const i = ty * N + tx, t = world.tiles[ty][tx]; if (t <= T.SHALLOW || built.has(i)) continue;
     const cold = TownGround.snowNear(tx, ty), hot = TownGround.hotNear(tx, ty), step = TownGround.STEP(t);
     for (let gy = 0; gy < A; gy += step) for (let gx = 0; gx < A; gx += step) {
       if (big > 1 && ((gx / step + gy / step) & 1)) continue;
@@ -418,8 +446,8 @@ function treesInto(c2, cx, cy, R, built) {
     }
   }
   for (const o of Farm.objects(x0 * A, y0 * A, x1 * A, y1 * A)) if (R === 32 || o.it || o.kind !== 'scare') spots.push({ kind: o.kind, s: o.sd, x: o.x, y: o.y, t: o.it ? o : null });
-  spots.sort((a, b) => a.y - b.y);
-  for (const v of spots) { const p = v.t ? TownMini.farmstead(v.t, f) : TownMini.tree(v.kind, v.s, f), k = v.t ? 1 : big; c2.drawImage(p.cv, Math.round(ox + v.x / f - p.ax * k), Math.round(oy + v.y / f - p.ay * k), Math.round(p.w * k), Math.round(p.h * k)); }
+  spots.sort((a, b) => a.y - b.y); let nr = 0;
+  for (const v of spots) { if ((++nr & 63) === 0) yield 0; const p = v.t ? TownMini.farmstead(v.t, f) : TownMini.tree(v.kind, v.s, f), k = v.t ? 1 : big; c2.drawImage(p.cv, Math.round(ox + v.x / f - p.ax * k), Math.round(oy + v.y / f - p.ay * k), Math.round(p.w * k), Math.round(p.h * k)); }
   return spots.length;
 }
 
@@ -437,39 +465,75 @@ function builtTiles() {
   return set;
 }
 
+// The same without the roads: what grows beside a road is decided plant by plant (`roadside`), not by whole tiles
+let housedSet = null, housedOf = null;
+function housedTiles() {
+  const all = builtTiles(); if (housedOf === all) return housedSet;
+  const set = new Set(all); for (const t of state.roadTiles.keys()) set.delete(t);
+  for (const c of state.cities) { for (let k = 0; k < c.size && k < c.footprint.length; k++) set.add(c.footprint[k]); if (c.castle) { for (const t of c.castle.region) set.add(t); const sub = TownPlan.suburb(c); if (sub) for (const t of sub.set.keys()) set.add(t); } }
+  for (const v of state.villages || []) for (let k = 0, n = villageSize(v); k < n; k++) set.add(v.ground[k]);
+  housedOf = all; housedSet = set; return set;
+}
+// How well trodden a road looks, in tenths, so that pictures are painted again only now and then
+const fadeOf = (r) => Math.max(0.05, Math.round(Math.min(1, roadWear(r) * 1.15) * 10) / 10);
+// Which roads pass over a tile: a list of road, path position, ... (made once per list of roads); `roadMark` is a number that changes with it
+let wayTiles = null; const vergeOf = new Map();
+function waysAt() {
+  const lines = roadLines(); if (wayTiles) return wayTiles; wayTiles = new Map();
+  for (const r of lines) for (let k = 0; k < r.path.length; k++) { if (!r.old && !roadTileLaid(r, k)) continue; let l = wayTiles.get(r.path[k]); if (!l) wayTiles.set(r.path[k], l = []); l.push(r, k); }
+  return wayTiles;
+}
+function roadMark(i) { const l = waysAt().get(i); if (!l) return 0; let h = 3; for (let q = 0; q < l.length; q += 2) h = Math.imul(h ^ (l[q].path[l[q + 1] + 1] || 5), 16777619) + fadeOf(l[q]) * 10 + (l[q].old ? 20 : 0) | 0; return h; }
+// The nearest road to a place (tiles) within about a tile: true when there is one, RV.d = distance to its middle (tiles), RV.w = how trodden, RV.half = half its width (art pixels)
+const RV = { d: 0, w: 0, half: 0 };
+function roadside(x, y) {
+  const N = world.size, X = x | 0, Y = y | 0, i = Y * N + X; waysAt(); let l = vergeOf.get(i);
+  if (l === undefined) {
+    l = null; for (let b = Math.max(0, Y - 2); b <= Math.min(N - 1, Y + 2); b++) for (let a = Math.max(0, X - 2); a <= Math.min(N - 1, X + 2); a++) {
+      const w = wayTiles.get(b * N + a); if (!w) continue;
+      for (let q = 0; q < w.length; q += 2) { const r = w[q], k = w[q + 1], cv = routeCurve(r), m = cv[k], p = routePoint(cv, Math.max(0, k - 0.5)), n = routePoint(cv, Math.min(cv.length - 1, k + 0.5)), f = fadeOf(r), hf = r.rural ? 3.5 : 4.5; (l ||= []).push(p[0], p[1], m[0], m[1], f, hf, m[0], m[1], n[0], n[1], f, hf); }
+    }
+    vergeOf.set(i, l);
+  }
+  if (!l) return false; let best = 1e9;
+  for (let q = 0; q < l.length; q += 6) { const dx = l[q + 2] - l[q], dy = l[q + 3] - l[q + 1], u = Math.max(0, Math.min(1, ((x - l[q]) * dx + (y - l[q + 1]) * dy) / (dx * dx + dy * dy || 1))), d = Math.hypot(x - l[q] - dx * u, y - l[q + 1] - dy * u), v = d + (1 - l[q + 4]) * 0.3; if (v < best) { best = v; RV.d = d; RV.w = l[q + 4]; RV.half = l[q + 5]; } } // (a used road counts more than an old one beside it)
+  return RV.d < 1.3;
+}
+
 // The drawn line of a road (render-only, cached per route in a WeakMap, never in `state`): the route is a chain of tiles with
 // 8-way steps, which looks like a staircase. Each tile centre is pulled toward its neighbours (3 passes of a 1-2-1 average) and
 // given a small wobble, so the road bends softly; the two ends and the tiles at and next to a bridge stay put, so bridges and
 // city gates still line up. One point per path tile, so caravans can walk the same curve (routePoint).
-// All roads that are drawn: the roads between the cities and the tracks of the villages (`rural`, laid from the village on)
+// All roads that are drawn: the roads between the cities, the tracks of the villages (`rural`, laid from the village on), new ways being
+// laid (`next` of a road) and what is left of given up roads (`old`)
 let lineList = [], lineState = null, lineYear = -1, lineRoutes = null;
 function roadLines() {
   if (lineState === state && lineYear === state.year && lineRoutes === state.routes) return lineList;
-  lineState = state; lineYear = state.year; lineRoutes = state.routes; lineList = state.routes.slice(); for (const v of state.villages || []) if (v.track && v.track.laid > 1) lineList.push(v.track); return lineList;
+  lineState = state; lineYear = state.year; lineRoutes = state.routes; lineList = state.routes.slice(); for (const v of state.villages || []) if (v.track && v.track.laid > 1) lineList.push(v.track);
+  for (const r of state.routes) if (r.next) lineList.push(r.next); for (const o of state.traces || []) lineList.push(o); vergeOf.clear(); wayTiles = null; return lineList;
 }
 // Where the track of a village ends it meets the drawn line of the road it joins, and in its town the crossings of the streets
 function trackEnds(r, raw, pin) {
   const n = raw.length - 1, e = r.path[n], fp = r.city.footprint; let on = false;
   for (let k = 1; k <= n; k++) { const q = fp.indexOf(r.path[k]); if (q >= 0) { const p = TownPlan.corner(r.city, q); raw[k] = [p[0] / TOWN_ART, p[1] / TOWN_ART]; pin[k] = true; on = on || k === n; } }
-  for (const rural of [false, true]) for (const o of roadLines()) { if (on || o === r || !!o.rural !== rural) continue; const q = o.path.indexOf(e); if (q < 0 || (rural && q === o.path.length - 1)) continue; raw[n] = routeCurve(o)[q].slice(); on = true; }
+  for (const rural of [false, true]) for (const o of roadLines()) { if (on || o === r || o.old || !!o.rural !== rural) continue; const q = o.path.indexOf(e); if (q < 0 || (rural && q === o.path.length - 1)) continue; raw[n] = routeCurve(o)[q].slice(); on = true; }
 }
 const routeCurves = new WeakMap();
 function routeCurve(r) {
   const c = routeCurves.get(r);
   if (c && c.busy) return c.pts; // (two tracks that end in each other)
-  if (c && c.n === r.path.length && c.w === world) return c.pts;
+  if (c && c.p === r.path && c.w === world) return c.pts;
   const size = world.size, p = r.path, n = p.length, raw = p.map(i => [(i % size) + 0.5, ((i / size) | 0) + 0.5]);
   const pin = p.map((i, k) => k === 0 || k === n - 1 || !!world.river[i] || !!world.river[p[k - 1]] || !!world.river[p[k + 1]]);
-  if (r.rural) routeCurves.set(r, { busy: true, pts: raw.slice() }), trackEnds(r, raw, pin);
+  if (r.rural && !r.old) routeCurves.set(r, { busy: true, pts: raw.slice() }), trackEnds(r, raw, pin);
   let pts = raw;
   for (let it = 0; it < 3; it++) pts = pts.map((q, k) => pin[k] ? raw[k] : [(pts[k - 1][0] + 2 * q[0] + pts[k + 1][0]) / 4, (pts[k - 1][1] + 2 * q[1] + pts[k + 1][1]) / 4]);
-  const h0 = hash(p[0] * 7 + p[n - 1]) >>> 0;
   pts = pts.map((q, k) => {
     if (pin[k] || k < 2 || k > n - 3) return q;
-    const dx = pts[k + 1][0] - pts[k - 1][0], dy = pts[k + 1][1] - pts[k - 1][1], l = Math.hypot(dx, dy) || 1, wob = Math.sin(k * 0.55 + (h0 & 255) / 40) * 0.12;
+    const dx = pts[k + 1][0] - pts[k - 1][0], dy = pts[k + 1][1] - pts[k - 1][1], l = Math.hypot(dx, dy) || 1, wob = Math.sin(q[0] * 0.55 + q[1] * 0.4) * (dx + dy > 0 ? 0.12 : -0.12); // (from the place alone, so that a road keeps its line where only another part of it changes)
     return [q[0] - dy / l * wob, q[1] + dx / l * wob];
   });
-  routeCurves.set(r, { n, w: world, pts });
+  routeCurves.set(r, { p, w: world, pts });
   return pts;
 }
 // A point on a road curve at path position u (0 .. path length - 1), a Catmull-Rom spline through the curve points (tile units)
@@ -484,13 +548,14 @@ function routePoint(pts, u) {
 // Roads between cities (with bridges where they cross a river): soft curves (routeCurve); in the close-up a worn dirt track of
 // pixels (a faint trodden verge, the road, a lighter middle where the wheels and feet go)
 function drawRoutes(lod, now) {
-  const lines = lod === 2 ? state.routes : roadLines(); if (lod < 2 || !lines.length) return;
+  const lines = (lod === 2 ? roadLines().filter(r => !r.rural) : roadLines().slice()).sort((a, b) => fadeOf(a) - fadeOf(b)); // the faint ones first
+  if (lod < 2 || !lines.length) return;
   const W = canvas.width, H = canvas.height, s = cam.scale, size = world.size;
   const X0 = cam.x - W / 2 / s - 2, X1 = cam.x + W / 2 / s + 2, Y0 = cam.y - H / 2 / s - 2, Y1 = cam.y + H / 2 / s + 2;
   if (lod === 4) for (const [wd, colr] of [[4, 'rgba(120,98,60,0.3)'], [3, '#8f7a52'], [2, '#b79f6e']]) {
     ctx.fillStyle = colr;
     for (const r of lines) {
-      const pts = routeCurve(r);
+      const pts = routeCurve(r); ctx.globalAlpha = fadeOf(r) * (r.old && wd === 4 ? 0.5 : 1);
       for (const [u0, u1] of roadSpans(r)) {
         let last = null;
         for (let u = u0; ; u = Math.min(u1, u + 0.25)) {
@@ -506,11 +571,11 @@ function drawRoutes(lod, now) {
       }
     }
   }
-  ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+  ctx.globalAlpha = 1; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
   ctx.strokeStyle = lod === 2 ? 'rgba(176,152,104,0.9)' : '#b79f6e'; ctx.lineWidth = lod === 2 ? 1 : Math.min(8, Math.max(1.5 * PX, s * 0.14));
   if (lod >= 3) farmTracks(s);
   if (lod < 4) for (const r of lines) {
-    ctx.lineWidth = lod === 2 ? 1 : Math.min(8, Math.max(1.5 * PX, s * 0.14)) * (r.rural ? 0.7 : 1);
+    ctx.lineWidth = lod === 2 ? 1 : Math.min(8, Math.max(1.5 * PX, s * 0.14)) * (r.rural ? 0.7 : 1); ctx.globalAlpha = fadeOf(r);
     const pts = routeCurve(r), st = lod === 2 ? 1 : 1 / 3;
     for (const [u0, u1] of roadSpans(r)) {
       ctx.beginPath();
@@ -522,6 +587,7 @@ function drawRoutes(lod, now) {
       ctx.stroke();
     }
   }
+  ctx.globalAlpha = 1;
 }
 
 // A bridge as a pixel sprite, laid across the river where it crosses this tile: the river's own direction comes from its
@@ -541,19 +607,19 @@ function drawBridgeSprite(px, py, s, tile) {
 // view, where the road itself turns to planks there), in the road's own muted tone, so that they do not stand out on the map.
 const bridgeDecks = new WeakMap(); // route -> [{ t: path index, pts }], render-only
 function roadDecks(r) {
-  let m = bridgeDecks.get(r); if (m && m.w === world && m.n === r.path.length) return m.list;
+  let m = bridgeDecks.get(r); if (m && m.w === world && m.p === r.path) return m.list;
   const cv = routeCurve(r), n = r.path.length - 1, list = []; let cur = null;
   if (r.path.some(t => world.river[t])) for (let u = 0; u <= n; u += 0.06) {
     const k = Math.round(u), near = world.river[r.path[k]] || world.river[r.path[Math.max(0, k - 1)]] || world.river[r.path[Math.min(n, k + 1)]], q = near ? routePoint(cv, u) : null;
     if (q && TownGround.river(q[0] * TOWN_ART, q[1] * TOWN_ART, 3)) { if (!cur) list.push(cur = { t: k, pts: [] }); cur.pts.push(q); } else cur = null;
   }
   for (const d of list) if (d.pts.length === 1) d.pts.push([d.pts[0][0] + 0.05, d.pts[0][1]]);
-  bridgeDecks.set(r, { w: world, n: r.path.length, list }); return list;
+  bridgeDecks.set(r, { w: world, p: r.path, list }); return list;
 }
 function drawRoadBridges(lod) {
   if (lod < 3) return;
   const W = canvas.width, H = canvas.height, s = cam.scale, wide = lod === 3 ? Math.min(8, Math.max(1.5, s * 0.14)) : s * 3 / ART; ctx.save(); ctx.lineCap = 'butt';
-  for (const r of roadLines()) for (const d of roadDecks(r)) {
+  for (const r of roadLines()) for (const d of r.old ? [] : roadDecks(r)) { // (the bridge of a given up road is gone)
     if (!roadDone(r) && !roadTileLaid(r, d.t)) continue; // not built yet
     const X = (d.pts[0][0] - cam.x) * s + W / 2, Y = (d.pts[0][1] - cam.y) * s + H / 2; if (X < -s * 3 || Y < -s * 3 || X > W + s * 3 || Y > H + s * 3) continue;
     ctx.beginPath(); d.pts.forEach((q, k) => { const x = (q[0] - cam.x) * s + W / 2, y = (q[1] - cam.y) * s + H / 2; if (k) ctx.lineTo(x, y); else ctx.moveTo(x, y); });
@@ -580,7 +646,7 @@ const VILLAGE_CARGO = { rice: 'grain', grain: 'grain', orchard: 'fruit', cattle:
 function villageCart(v) {
   const c = v.cart; if (!c || !v.track) return null; const cargo = v.kind === 'mine' && v.res === 6 ? 'gold' : VILLAGE_CARGO[v.kind];
   if (c.at === 'field') {
-    const way = Farm.cartWays(v)[0] || TownPlan.get(TownPlan.hamlet(v)).door; if (!way) return { pts: cartWay(v), u: 0, dir: 1, cargo: c.t > CART_LOADING * 0.6 ? cargo : 'empty' };
+    const way = Farm.cartWays(v)[0] || TownPlan.peek(TownPlan.hamlet(v))?.door; if (!way) return { pts: cartWay(v), u: 0, dir: 1, cargo: c.t > CART_LOADING * 0.6 ? cargo : 'empty' };
     const n = way.length - 1, f = c.t / CART_LOADING; return { pts: way, u: f < 0.4 ? f / 0.4 * n : f < 0.6 ? n : (1 - f) / 0.4 * n, dir: f < 0.5 ? 1 : -1, cargo: f < 0.5 ? 'empty' : cargo };
   }
   return { pts: cartWay(v), u: c.i, dir: c.at === 'go' ? 1 : -1, cargo: c.at === 'go' ? cargo : 'empty' };
@@ -614,8 +680,8 @@ function roadSpans(r) {
 // Road builders at work (LOD 3-4): at each unfinished end of a road a pile of stones and a worker swinging a pick
 function drawRoadWorks(lod, now) {
   const W = canvas.width, H = canvas.height, s = cam.scale;
-  for (const r of state.routes) {
-    if (roadDone(r)) continue;
+  for (const r of roadLines()) {
+    if (r.rural || roadDone(r)) continue;
     const n = r.path.length, l = Math.floor(r.laid), pts = routeCurve(r);
     for (const [u, dir] of [[Math.ceil(l / 2) - 0.3, 1], [n - 1 - Math.floor(l / 2) + 0.3, -1]]) {
       if (u < 0 || u > n - 1) continue;
@@ -1093,6 +1159,7 @@ function draw() {
     };
     setTimeout(step, 400);
   }
+  if (lod >= 2 && laterJobs.size && (lod < 5 || TownView.ready) && runLater(paintTime() * 0.7)) unfinished('later', ms => (cam.scale < TOWN_ZOOM || TownView.ready) && runLater(ms)); // (the town view has its ground made first)
   if (lod === 5) { // the town view has its own renderer
     safeDraw(TownView.draw, now); ctx.globalAlpha = 1; ctx.imageSmoothingEnabled = true;
     flushText(); if (SETTINGS.cityNames) safeDraw(drawCityNames, lod); if (SETTINGS.nationLabels) safeDraw(drawLabels);
@@ -1102,7 +1169,7 @@ function draw() {
   if (!fine) drawTerrainCache(); // far view: the whole map is one cached picture, redrawn only when a year passes
   else {
     ensureTerrainCache();
-    drawGroundCache(-1); const trees = lod >= 3 && s >= SETTINGS.treeZoom; if (trees) safeDraw(drawForest, x0, x1, y0, y1, s, lod, builtTiles(), true); // bring the pictures up to date
+    drawGroundCache(-1); const trees = lod >= 3 && s >= SETTINGS.treeZoom; if (trees) safeDraw(drawForest, x0, x1, y0, y1, s, lod, housedTiles(), true); // bring the pictures up to date
     // ground and fields come from the cache; the nation tint goes over them and the trees alike
     drawStill('ground', fineGround.ver + '|' + (lod === 3 && trees ? forestVer : ''), () => { drawGroundCache(0); if (lod === 3 && trees) safeDraw(drawForest, x0, x1, y0, y1, s, lod); }, 400);
     const N = world.size; ctx.imageSmoothingEnabled = false; ctx.globalAlpha = Math.min(1, [0, 0, 0.36, 0.3, 0.16][lod] * SETTINGS.tint); ctx.drawImage(terrainCache.tint.cv, W / 2 - cam.x * s, H / 2 - cam.y * s, N * s, N * s); ctx.globalAlpha = 1; drawBorderPieces(s, bt);
