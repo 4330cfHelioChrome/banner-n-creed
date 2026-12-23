@@ -432,6 +432,7 @@ function builtTiles() {
     for (let k = 0; k < c.size && k < c.footprint.length; k++) set.add(c.footprint[k]);
     if (c.castle) { for (const t of c.castle.region) set.add(t); const sub = TownPlan.suburb(c); if (sub) for (const t of sub.set.keys()) set.add(t); }
   }
+  for (const v of state.villages || []) for (let k = 0, n = villageSize(v); k < n; k++) set.add(v.ground[k]);
   builtSet = set; builtState = state; builtYear = state.year; builtCities = state.cities.length; builtRoads = state.roadTiles.size;
   return set;
 }
@@ -440,12 +441,26 @@ function builtTiles() {
 // 8-way steps, which looks like a staircase. Each tile centre is pulled toward its neighbours (3 passes of a 1-2-1 average) and
 // given a small wobble, so the road bends softly; the two ends and the tiles at and next to a bridge stay put, so bridges and
 // city gates still line up. One point per path tile, so caravans can walk the same curve (routePoint).
+// All roads that are drawn: the roads between the cities and the tracks of the villages (`rural`, laid from the village on)
+let lineList = [], lineState = null, lineYear = -1, lineRoutes = null;
+function roadLines() {
+  if (lineState === state && lineYear === state.year && lineRoutes === state.routes) return lineList;
+  lineState = state; lineYear = state.year; lineRoutes = state.routes; lineList = state.routes.slice(); for (const v of state.villages || []) if (v.track && v.track.laid > 1) lineList.push(v.track); return lineList;
+}
+// Where the track of a village ends it meets the drawn line of the road it joins, and in its town the crossings of the streets
+function trackEnds(r, raw, pin) {
+  const n = raw.length - 1, e = r.path[n], fp = r.city.footprint; let on = false;
+  for (let k = 1; k <= n; k++) { const q = fp.indexOf(r.path[k]); if (q >= 0) { const p = TownPlan.corner(r.city, q); raw[k] = [p[0] / TOWN_ART, p[1] / TOWN_ART]; pin[k] = true; on = on || k === n; } }
+  for (const rural of [false, true]) for (const o of roadLines()) { if (on || o === r || !!o.rural !== rural) continue; const q = o.path.indexOf(e); if (q < 0 || (rural && q === o.path.length - 1)) continue; raw[n] = routeCurve(o)[q].slice(); on = true; }
+}
 const routeCurves = new WeakMap();
 function routeCurve(r) {
   const c = routeCurves.get(r);
+  if (c && c.busy) return c.pts; // (two tracks that end in each other)
   if (c && c.n === r.path.length && c.w === world) return c.pts;
   const size = world.size, p = r.path, n = p.length, raw = p.map(i => [(i % size) + 0.5, ((i / size) | 0) + 0.5]);
   const pin = p.map((i, k) => k === 0 || k === n - 1 || !!world.river[i] || !!world.river[p[k - 1]] || !!world.river[p[k + 1]]);
+  if (r.rural) routeCurves.set(r, { busy: true, pts: raw.slice() }), trackEnds(r, raw, pin);
   let pts = raw;
   for (let it = 0; it < 3; it++) pts = pts.map((q, k) => pin[k] ? raw[k] : [(pts[k - 1][0] + 2 * q[0] + pts[k + 1][0]) / 4, (pts[k - 1][1] + 2 * q[1] + pts[k + 1][1]) / 4]);
   const h0 = hash(p[0] * 7 + p[n - 1]) >>> 0;
@@ -469,12 +484,12 @@ function routePoint(pts, u) {
 // Roads between cities (with bridges where they cross a river): soft curves (routeCurve); in the close-up a worn dirt track of
 // pixels (a faint trodden verge, the road, a lighter middle where the wheels and feet go)
 function drawRoutes(lod, now) {
-  if (lod < 2 || !state.routes.length) return;
+  const lines = lod === 2 ? state.routes : roadLines(); if (lod < 2 || !lines.length) return;
   const W = canvas.width, H = canvas.height, s = cam.scale, size = world.size;
   const X0 = cam.x - W / 2 / s - 2, X1 = cam.x + W / 2 / s + 2, Y0 = cam.y - H / 2 / s - 2, Y1 = cam.y + H / 2 / s + 2;
   if (lod === 4) for (const [wd, colr] of [[4, 'rgba(120,98,60,0.3)'], [3, '#8f7a52'], [2, '#b79f6e']]) {
     ctx.fillStyle = colr;
-    for (const r of state.routes) {
+    for (const r of lines) {
       const pts = routeCurve(r);
       for (const [u0, u1] of roadSpans(r)) {
         let last = null;
@@ -493,7 +508,9 @@ function drawRoutes(lod, now) {
   }
   ctx.lineCap = 'round'; ctx.lineJoin = 'round';
   ctx.strokeStyle = lod === 2 ? 'rgba(176,152,104,0.9)' : '#b79f6e'; ctx.lineWidth = lod === 2 ? 1 : Math.min(8, Math.max(1.5 * PX, s * 0.14));
-  if (lod < 4) for (const r of state.routes) {
+  if (lod >= 3) farmTracks(s);
+  if (lod < 4) for (const r of lines) {
+    ctx.lineWidth = lod === 2 ? 1 : Math.min(8, Math.max(1.5 * PX, s * 0.14)) * (r.rural ? 0.7 : 1);
     const pts = routeCurve(r), st = lod === 2 ? 1 : 1 / 3;
     for (const [u0, u1] of roadSpans(r)) {
       ctx.beginPath();
@@ -536,7 +553,7 @@ function roadDecks(r) {
 function drawRoadBridges(lod) {
   if (lod < 3) return;
   const W = canvas.width, H = canvas.height, s = cam.scale, wide = lod === 3 ? Math.min(8, Math.max(1.5, s * 0.14)) : s * 3 / ART; ctx.save(); ctx.lineCap = 'butt';
-  for (const r of state.routes) for (const d of roadDecks(r)) {
+  for (const r of roadLines()) for (const d of roadDecks(r)) {
     if (!roadDone(r) && !roadTileLaid(r, d.t)) continue; // not built yet
     const X = (d.pts[0][0] - cam.x) * s + W / 2, Y = (d.pts[0][1] - cam.y) * s + H / 2; if (X < -s * 3 || Y < -s * 3 || X > W + s * 3 || Y > H + s * 3) continue;
     ctx.beginPath(); d.pts.forEach((q, k) => { const x = (q[0] - cam.x) * s + W / 2, y = (q[1] - cam.y) * s + H / 2; if (k) ctx.lineTo(x, y); else ctx.moveTo(x, y); });
@@ -544,6 +561,29 @@ function drawRoadBridges(lod) {
     if (s >= 20) { ctx.strokeStyle = 'rgba(90,70,44,0.45)'; ctx.setLineDash([Math.max(1, s / 26), s / 13]); ctx.stroke(); ctx.setLineDash([]); } // the planks
   }
   ctx.restore();
+}
+// The tracks from the lanes of the fields to the village or the road (Farm.net)
+function farmTracks(s) {
+  const W = canvas.width, H = canvas.height; ctx.strokeStyle = '#ab9565'; ctx.lineWidth = Math.max(1, s * 0.075);
+  for (const net of Farm.nets(cam.x - W / 2 / s, cam.y - H / 2 / s, cam.x + W / 2 / s, cam.y + H / 2 / s)) for (const l of net.links) { ctx.beginPath(); l.forEach((q, k) => { const x = (q[0] / TOWN_ART - cam.x) * s + W / 2, y = (q[1] / TOWN_ART - cam.y) * s + H / 2; if (k) ctx.lineTo(x, y); else ctx.moveTo(x, y); }); ctx.stroke(); }
+}
+// The way of a village's cart (render-only): first its own track, then the drawn roads of others, one point per tile of `v.path`
+const cartWays = new WeakMap();
+function cartWay(v) {
+  let m = cartWays.get(v); if (m && m.path === v.path && state.year < m.till) return m.pts;
+  const own = routeCurve(v.track), lines = roadLines(), N = world.size; let cur = null;
+  const pts = v.path.map((t, k) => { if (k < own.length) return own[k]; if (!cur || !cur.path.includes(t)) cur = lines.find(r => r !== v.track && r.path.includes(t) && r.path.includes(v.path[Math.min(k + 1, v.path.length - 1)])) || lines.find(r => r !== v.track && r.path.includes(t)); return cur ? routeCurve(cur)[cur.path.indexOf(t)] : [t % N + 0.5, ((t / N) | 0) + 0.5]; });
+  cartWays.set(v, { path: v.path, pts, till: state.year + 10 }); return pts;
+}
+const VILLAGE_CARGO = { rice: 'grain', grain: 'grain', orchard: 'fruit', cattle: 'cattle', spice: 'spice', timber: 'timber', charcoal: 'charcoal', fish: 'fish', salt: 'salt', quarry: 'stone', mine: 'iron' };
+// Where the cart of a village is: { pts, u, dir, cargo }: out to the field and back on the lanes, or on the road to the town
+function villageCart(v) {
+  const c = v.cart; if (!c || !v.track) return null; const cargo = v.kind === 'mine' && v.res === 6 ? 'gold' : VILLAGE_CARGO[v.kind];
+  if (c.at === 'field') {
+    const way = Farm.cartWays(v)[0] || TownPlan.get(TownPlan.hamlet(v)).door; if (!way) return { pts: cartWay(v), u: 0, dir: 1, cargo: c.t > CART_LOADING * 0.6 ? cargo : 'empty' };
+    const n = way.length - 1, f = c.t / CART_LOADING; return { pts: way, u: f < 0.4 ? f / 0.4 * n : f < 0.6 ? n : (1 - f) / 0.4 * n, dir: f < 0.5 ? 1 : -1, cargo: f < 0.5 ? 'empty' : cargo };
+  }
+  return { pts: cartWay(v), u: c.i, dir: c.at === 'go' ? 1 : -1, cargo: c.at === 'go' ? cargo : 'empty' };
 }
 // What a caravan carries on this leg (render-only, kept per caravan until it turns round): the good the city it left has
 // most to spare and the other city is short of; a covered wagon when there is nothing in particular (or it goes home)
@@ -565,6 +605,7 @@ function caravanCargo(car) {
 function roadSpans(r) {
   const n = r.path.length;
   if (roadDone(r)) return [[0, n - 1]];
+  if (r.rural) return r.laid > 1 ? [[0, Math.floor(r.laid) - 1]] : [];
   const l = Math.floor(r.laid), A = Math.ceil(l / 2), B = Math.floor(l / 2), out = [];
   if (A > 0) out.push([0, Math.min(n - 1, A - 0.5)]);
   if (B > 0) out.push([Math.max(0, n - B - 0.5), n - 1]);
@@ -622,6 +663,17 @@ function drawCaravans(lod, now) {
     ctx.fillStyle = '#2a2a2a'; disc(x - s * 0.12, y, s * 0.045); disc(x + s * 0.06, y, s * 0.045);
     ctx.fillStyle = '#6b4a2b'; ctx.fillRect(x + face * s * 0.25 - s * 0.07, y - s * 0.12, s * 0.14, s * 0.1); // ox
     ctx.fillStyle = '#d9d2c0'; ctx.fillRect(x + face * s * 0.34 - s * 0.01, y - s * 0.14, s * 0.04, s * 0.03);
+  }
+}
+
+// The carts of the villages in the pixel-art layer (LOD 3)
+function drawVillageCarts(lod) {
+  if (lod !== 3 || !artOn) return; const W = canvas.width, H = canvas.height, s = cam.scale;
+  for (const v of state.villages || []) {
+    if (Math.abs(v.x - cam.x) > W / 2 / s + 40 || Math.abs(v.y - cam.y) > H / 2 / s + 40) continue; const c = villageCart(v); if (!c) continue;
+    const a = routePoint(c.pts, c.u), x = (a[0] - cam.x) * s + W / 2, y = (a[1] - cam.y) * s + H / 2; if (x < -s || y < -s || x > W + s || y > H + s) continue;
+    const b = routePoint(c.pts, clamp(c.u + c.dir * 0.35, 0, c.pts.length - 1)), oct = (Math.round(Math.atan2(b[1] - a[1], b[0] - a[0]) / (Math.PI / 4)) + 8) & 7; let sp = spriteCanvas('car_' + c.cargo + '_' + CARAVAN_VIEW[oct]);
+    if (s < ART * 0.97) sp = spriteScaled(sp, s / ART); drawSprite(sp, x - sp.w * PX / 2, y - sp.h * PX + 2 * PX, PX, oct >= 3 && oct <= 5);
   }
 }
 
@@ -1070,7 +1122,7 @@ function draw() {
     // the map for good, even after a new world, until the page was reloaded). The error is reported once and the rest is drawn.
     try {
       if (art) safeDraw(drawRoadWorks, lod, now);
-      safeDraw(drawFires, lod, now); safeDraw(drawCamps, lod, now); safeDraw(drawCaravans, lod, now);
+      safeDraw(drawFires, lod, now); safeDraw(drawCamps, lod, now); safeDraw(drawCaravans, lod, now); safeDraw(drawVillageCarts, lod);
       if (!art) { safeDraw(drawShips, lod, now); safeDraw(drawWrecks, lod, now); }
       safeDraw(drawArmies, lod, now); safeDraw(drawFades, lod, now); safeDraw(drawLandings, lod, now); if (SETTINGS.effects) safeDraw(drawEffects, lod, now);
     } finally {
