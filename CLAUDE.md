@@ -30,6 +30,13 @@ no direct control. Plain HTML + JavaScript + Canvas. **No build step, no npm, no
 | `js/i18n-log.js` | event log translation: `LOG_PATTERNS`, `LOG_WHY`, `LOG_TEXT`, `translateLog(text)` |
 | `js/sprites.js` | hand-made pixel sprites (ships, every building kind `b_<kind>`, soldiers, townsfolk, trees): `SPRITES` (rows of letters, colours in `SPR_PAL`; `T`/`t` team colour, `W`/`w` wall, `R`/`r` roof filled per call), `spriteCanvas(name, col, wall, roof)` (cached tiny canvas), `drawSprite` (snaps to the art pixel grid inside the pixel-art layer), `flagPixels` |
 | `js/render.js` | everything that draws (4 levels of detail), the pixel-art layer, ship/army/effect drawing, labels |
+| `js/pix3d.js` | `Pix3D`: small software 3D renderer that paints pixel art into a buffer (screen y = y - z, depth buffer keeps the highest z): `poly`, `box`, `gable`, `hip`, `drum`, `dome`, `line`, `stamp`, `outline`, textures in `MAT` |
+| `js/flora.js` | `Flora`: painted trees (about 15 kinds), bushes, rocks, stumps, hay... for the town view, `Flora.put(kind, seed, x, y)` stamps one into the chunk being painted |
+| `js/townplan.js` | `TownPlan`: the detailed town behind each city (LOD 5): streets, square, about 40 public buildings (`MODELS`), 14 house shapes, style per environment (`STYLES`), farmland (`farmland()`) |
+| `js/townworks.js` | `TownHarbor` (quay, piers, walkways, berths, breakwater) and `TownCastle` (walls, towers, gatehouses, moat from `castle.segs`) for LOD 5 |
+| `js/townground.js` | `TownGround`: paints the map in chunks of 4x4 tiles for LOD 5 (`paint`), keeps them up to date (`update`, `signature`) and draws them |
+| `js/townlife.js` | `TownLife`: everything that moves at LOD 5: people, carts, animals, waves, gulls, ships, armies, sieges, camps, smoke, fire, explosions |
+| `js/townview.js` | `TownView`: draws LOD 5 (order of the layers, borders), `TOWN_ZOOM` (56 px per tile) |
 | `js/main.js` | state setup, UI, input (mouse + touch), event loop, info panels |
 | `index.html` | page structure, controls, footer, script tags (no styles) |
 | `css/style.css` | all styles, including the phone layout (`max-width: 800px`) |
@@ -163,8 +170,8 @@ The gear button at the top right of the map (`#settingsBtn`, inside `#stage`) op
 Clicking a nation in the list selects it and centres the camera on its capital. Keys: Space pause, + / - speed, N new random world, Esc clear selection (ignored while typing in the seed box). The address bar holds `#seed=...` (set in `newWorld`, read at start) so a world can be shared. The event log is built by `logHtml` (dimmed year, red for war-like lines, green for treaties/growth).
 
 ## Rendering (render.js)
-Four levels of detail by zoom (`lodOf(s)`, s = pixels per tile): 1 far (<1.6, 4x4 blocks), 2 mid (<6), 3 near (<16: houses,
-trees, roads, ship fleets, soldiers), 4 close-up (≥16: detailed buildings, people, pixel trees). Max zoom 200. Draw order in `draw()`: terrain → rivers → roads → fires → cities → caravans → ships → wrecks →
+Five levels of detail by zoom (`lodOf(s)`, s = pixels per tile): 1 far (<1.6, 4x4 blocks), 2 mid (<6), 3 near (<16: houses,
+trees, roads, ship fleets, soldiers), 4 close-up (<56: detailed buildings, people, pixel trees), 5 town view (≥56, see below). Max zoom 320 (`MAX_SCALE`). Draw order in `draw()`: terrain → rivers → roads → fires → cities → caravans → ships → wrecks →
 armies → landings → effects → city names → nation flags. Time-based animation uses `performance.now()`.
 LOD 1-2 do not draw tiles: `drawTerrainCache` paints terrain, tint and borders of the whole map into an offscreen picture
 (2x2 px per tile) once per `state.year` and scales it. `draw()` is cheap there, but the cache must be rebuilt when the owner map changes.
@@ -200,6 +207,16 @@ density + viscosity, `FLUID` constants), so crowded fleets flow round each other
 **North-south walls are seen from above** (as a wall running away from the viewer looks in 3D): `w_v` / `drawWallV` is the lit wall walk between two parapets, with merlons (`w_mv`) on both parapets like ladder rungs. **Gates in north-south walls are not drawn** (`drawGateV` draws a plain stretch of wall: the opening faces east or west and cannot be seen), but they still work as gates for roads, caravans and sieges. Castle towers and east-west gates fly the owner's real flag (`drawBanner` with `nation.canvas`, on a flagpole, not waving); archers always stand on towers and every third wall piece (pacing in peace, shooting when besieged; LOD 3+).
 There are no zoom buttons or LOD indicator: zoom is wheel/pinch only.
 One flag per separate piece of a nation's land (`updateFlagSpots`), however small.
+
+## Town view (LOD 5: pix3d, flora, townplan, townworks, townground, townlife, townview)
+- **Render-only**, like all drawing: it reads `state`, never writes simulation fields, never uses `Math.random` (use `Pix3D.h2`, a fixed hash). Its caches are WeakMaps and Maps in the modules, never on `state` or city objects (they would land in saves). Checked: 60 years with a seeded `Math.random` give the same world with and without drawing.
+- `draw()` hands over to `TownView.draw` at LOD 5 and returns; the pixel-art layer (`beginArt`) is **not** used there (reading it back is too slow at this size). One picture pixel = 1/64 tile (`TOWN_ART`), drawn with smoothing off.
+- Layers: LOD 4 ground (fallback) -> ground chunks `g` -> `surf` -> tint, borders -> `TownLife.under` (animals, people, carts, camps, armies) -> object chunks `o` (houses, trees, walls, piers) -> `TownLife.over` (smoke, windmill sails, ships, archers, projectiles, explosions, birds) -> names.
+- **Chunks** are painted with a time budget per frame (`TownGround.update(ms)`, about 25 ms each), nearest to the screen middle first, and prepared from 62% of `TOWN_ZOOM` on (`TownView.prebake`). `signature` decides when a chunk is painted again: when you draw something new from `state` in `paint`, put what it depends on into `signature`, or the picture goes stale.
+- **Plans** (`TownPlan.get(city)`) cover all footprint tiles at once; every item has `k` (footprint index) and `min` (city size), and is drawn only when the city is big enough, so houses never move while a city grows. A plan is made again only when `planKey` changes (footprint, roads, castle, capital, industry). Coordinates in plans are art pixels (tiles x 64).
+- New public building: a line in `MODELS` (`[width, depth, smallest size, shadow height, draw(f, e, n)]`, front = local +y) and an entry in `want` (kind, wished distance from the middle) or `INDUSTRY`.
+- Farmland: `TownPlan.farmland()` (tile -> field, refreshed every 12 years) gives Grain towns the most fields, mostly rice paddies; `fieldPixel` draws them.
+- Ships are solid models baked per type, colour and 16 headings (`ship`, sizes in `SHIP`); idle ships lie at the berths of `harbor.slots`, and the hull is pushed off the shore. Armies show up to 420 soldiers each (`crowd` thins them out when many are in view) in ranks of shields, pikes, muskets, bows, swords with cavalry, cannons, drummers and banners.
 
 ## Tuning knobs (search for these)
 - `events.js`: `MAX_NATIONS`, `BASE_GOLD`, revolt formula (`sizeF`, `0.0003`), war cost (`warCost`), land-deal chance `0.0012`.
