@@ -112,7 +112,7 @@ const ROAD_PACE = 2;
 const roadDone = (r) => r.laid === undefined || r.laid >= r.path.length;
 function roadTileLaid(r, k) {
   if (roadDone(r)) return true;
-  const n = r.path.length, l = Math.floor(r.laid);
+  const n = r.path.length, l = Math.floor(r.laid); if (r.rural) return k < l; // the track of a village is laid from the village on
   return k < Math.ceil(l / 2) || k >= n - Math.floor(l / 2);
 }
 function layRoads(state) {
@@ -131,6 +131,7 @@ function layRoads(state) {
 function rebuildRoadTiles(state) {
   const m = new Map();
   for (const r of state.routes) for (let k = 0; k < r.path.length; k++) if (roadTileLaid(r, k)) m.set(r.path[k], (m.get(r.path[k]) || 0) + 1);
+  for (const v of state.villages || []) if (v.track) for (let k = 0; k < v.track.path.length && k < v.track.laid; k++) m.set(v.track.path[k], (m.get(v.track.path[k]) || 0) + 1); // the tracks of the villages
   state.roadTiles = m;
 }
 
