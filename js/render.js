@@ -4,9 +4,10 @@
 //   1 far      big 4x4 blocks, borders, one marker per city, flags
 //   2 mid      single tiles, rivers, cities as dots over a tinted footprint, army dots
 //   3 near     houses and roads, varied buildings, trees, harbors with moored ships, ship fleets, soldiers
+//   5 town     whole towns, harbours, castles and armies in fine detail (townview.js and the other town*.js files)
 //   4 close-up fine pixel ground (fineGround, from LOD 3 on), detailed buildings and ports, villagers,
 //              pixel-art trees, soldiers fighting, naval battles
-const lodOf = (s) => (s < 1.6 ? 1 : s < 6 ? 2 : s < 16 ? 3 : 4);
+const lodOf = (s) => (s < 1.6 ? 1 : s < 6 ? 2 : s < 16 ? 3 : s < TOWN_ZOOM ? 4 : 5);
 const TREE_ZOOM = 10; // default of SETTINGS.treeZoom: trees are drawn one by one only from this zoom (pixels per tile); below it a forest is its ground colour
 
 const COLORS = {
@@ -990,6 +991,11 @@ function draw() {
     fineGround.pending = true;
     setTimeout(() => { fineGround.pending = false; try { if (world && fineGround.world !== world) { ensureTerrainCache(); ensureFineGround(); } } catch (e) { console.error('fine ground', e); } }, 400);
   }
+  if (lod === 5) { // the town view has its own renderer
+    safeDraw(TownView.draw, now); ctx.globalAlpha = 1; ctx.imageSmoothingEnabled = true;
+    flushText(); if (SETTINGS.cityNames) safeDraw(drawCityNames, lod); if (SETTINGS.nationLabels) safeDraw(drawLabels);
+    return;
+  }
   if (lod <= 2) drawTerrainCache(); // far and mid views: the whole map is one cached picture, redrawn only when a year passes
   else {
     ensureTerrainCache();
@@ -1021,6 +1027,7 @@ function draw() {
     ctx.globalAlpha = 1;
   }
   flushText(); if (SETTINGS.cityNames) safeDraw(drawCityNames, lod); if (SETTINGS.nationLabels) safeDraw(drawLabels);
+  if (lod === 4) safeDraw(TownView.prebake);
 }
 const drawErrors = new Set();
 function safeDraw(fn, ...args) {
