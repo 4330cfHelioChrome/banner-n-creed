@@ -45,11 +45,12 @@ const TownGround = (() => {
     let g = parts.get(p); if (!g) {
       parts.set(p, g = new Map());
       const put = (x, y, m, need, id, e) => { for (let Y = Math.floor((y - m) / S); Y <= (y + m) / S; Y++) for (let X = Math.floor((x - m) / S); X <= (x + m) / S; X++) { const k = Y * 1024 + X; if (!g.has(k)) g.set(k, []); g.get(k).push([need, id, e]); } };
-      for (const i of p.items) put(i.x, i.y - i.h / 2, i.big + i.h / 2 + 4, Math.max(i.k + 1, i.k > 0 && i.min ? i.min : 0), (i.x * 31 + i.y * 1009 + i.w * 7) | 0, -1);
+      for (const i of p.items) put(i.x, i.y - i.h / 2, i.big + i.h / 2 + 4, i.sub ? 1000 + i.sub : Math.max(i.k + 1, i.k > 0 && i.min ? i.min : 0), (i.x * 31 + i.y * 1009 + i.w * 7) | 0, -1);
       for (const s of p.streets) put((s.pts[0][0] + s.pts[8][0]) / 2, (s.pts[0][1] + s.pts[8][1]) / 2, s.len / 2 + 12, s.k + 1, (s.pts[4][0] * 31 + s.pts[4][1] * 1009) | 0, s.e * 3);
+      for (const l of p.lanes) put(l.pts[4][0], l.pts[4][1], l.len / 2 + 12, 1000 + l.sub, (l.pts[4][0] * 31 + l.pts[4][1] * 1009) | 0, -1);
       if (p.harbor) for (const q of p.harbor.piers) put(q.x, q.y, q.l + 20, q.min, (q.x * 31 + q.y * 1009) | 0, -1);
     }
-    let h = 1; const l = g.get(cy * 1024 + cx); if (l) for (const [need, id, e] of l) if (need <= p.c.size && (e < 0 || laneLaid(p.c, e) > 0.05)) h = Math.imul(h ^ id, 16777619) | 0;
+    let h = 1; const l = g.get(cy * 1024 + cx), lv = 1000 + TownPlan.level(p.c); if (l) for (const [need, id, e] of l) if (need <= (need > 1000 ? lv : p.c.size) && (e < 0 || laneLaid(p.c, e) > 0.05)) h = Math.imul(h ^ id, 16777619) | 0;
     return h;
   }
   function signature(cx, cy) { // changes whenever the picture of the chunk would
@@ -190,6 +191,7 @@ const TownGround = (() => {
     // streets, squares and shadows of the towns
     for (const p of plans) {
       const c = p.c, list = p.streets.filter(s => s.k < c.size && laneLaid(c, s.e * 3) > 0.05);
+      for (const l of p.lanes) if (l.sub <= TownPlan.level(c)) seg(l.pts, l.w, 0x9a8156, false);
       for (const s of list) if (!s.main) seg(s.pts, s.w, mul(p.dirt, 1.06), false);
       for (const s of list) if (s.main) seg(s.pts, s.w, p.pave, true);
       const z = p.plaza;
@@ -207,9 +209,9 @@ const TownGround = (() => {
     for (const p of plans) {
       const c = p.c, na = nat(c); na.col = hexOf(state.nations[state.owner[c.y * N + c.x]].color);
       for (const it of p.items) {
-        if (it.k >= c.size || (it.min && c.size < it.min && it.k > 0)) continue;
+        if (!TownPlan.shown(c, it)) continue;
         const m = it.big + 12; if (it.x < ox - m || it.x > ox + S + m || it.y < oy - m || it.y > oy + S + m + it.h) continue;
-        const burnt = c.ruins.has(c.footprint[it.k]) || c.ruins.has(((it.y / A) | 0) * N + ((it.x / A) | 0));
+        const burnt = TownPlan.burnt(c, it);
         if (it.h > 5) castBox(it.x, it.y, it.a, it.w * 0.94, it.d * 0.94, burnt ? 5 : Math.min(30, it.h * 0.75), ox, oy); else if (it.t === 'prop' && it.v < 0.55) fillShadow(ovalAt(it.x + 4, it.y, 7, 3), ox, oy);
         TownPlan.drawItem(p, it, c, na, burnt);
       }
@@ -225,10 +227,14 @@ const TownGround = (() => {
     Pix3D.outline(S, S, O, OZ);
     // into the canvases
     const put = (name, buf) => { let cv = ch[name]; if (!cv) { cv = ch[name] = document.createElement('canvas'); cv.width = cv.height = S; } const c2 = cv.getContext('2d'); c2.putImageData(new ImageData(new Uint8ClampedArray(buf.buffer), S, S), 0, 0); };
-    put('g', G); put('o', O);
+    put('g', G); put('o', O); ch.z = heights(O, OZ, S, S, ch.z);
     ch.surf = anyWet && anyLand ? surf(land, ch.surf) : null;
     ch.wet = anyWet;
   }
+  // How high above the ground each pixel of the standing things is (0 = nothing there): what is drawn later can tell whether it is behind them
+  function heights(o, z, w, h, out) { if (!out || out.length !== w * h) out = new Uint8Array(w * h); for (let i = 0; i < out.length; i++) { if (!o[i]) { out[i] = 0; continue; } let v = z[i]; if (v < -1e8) v = Math.max(z[i + w] ?? -1, z[i - 1] ?? -1, z[i + 1] ?? -1, z[i - w] ?? -1); out[i] = v < 1 ? 1 : v > 255 ? 255 : v; } return out; }
+  // the height at a place (art pixels), 0 = open ground or not painted yet
+  function top(x, y) { const X = Math.floor(x / S), Y = Math.floor(y / S), ch = chunks.get(Y * 1024 + X); return ch && ch.z ? ch.z[(Math.floor(y) - Y * S) * S + Math.floor(x) - X * S] : 0; }
   const hexOf = (s) => { const c = rgbOfColor(s); return (c[0] << 16) | (c[1] << 8) | c[2]; };
   const ovalAt = (x, y, rx, ry) => { const p = []; for (let k = 0; k < 10; k++) p.push([x + Math.cos(k * 0.6283) * rx, y + Math.sin(k * 0.6283) * ry]); return p; };
 
@@ -377,5 +383,5 @@ const TownGround = (() => {
     ctx.imageSmoothingEnabled = s < 50; ctx.imageSmoothingQuality = 'medium'; // shrunk pictures are smoothed, or thin lines break up
     for (let y = v.y0; y <= v.y1; y++) for (let x = v.x0; x <= v.x1; x++) { const ch = chunks.get(y * 1024 + x); if (!ch || !ch.g) continue; const pic = layer === 'surf' ? ch.surf && ch.surf[3 - fr] : ch[layer]; if (!pic) continue; const X = Math.round(bx + x * z), Y = Math.round(by + y * z); ctx.drawImage(pic, X, Y, Math.round(bx + (x + 1) * z) - X, Math.round(by + (y + 1) * z) - Y); }
   }
-  return { update, draw, version: () => ver, get whole() { return whole; }, wet, wetness, river, ready, visible, chunks, hexOf, CH, plant, STEP, snowNear, hotNear };
+  return { update, draw, top, heights, version: () => ver, get whole() { return whole; }, wet, wetness, river, ready, visible, chunks, hexOf, CH, plant, STEP, snowNear, hotNear };
 })();
