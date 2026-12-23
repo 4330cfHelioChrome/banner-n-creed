@@ -491,15 +491,16 @@ const TownLife = (() => {
   const spots = new WeakMap(), hulls = new WeakMap(), scars = new WeakMap(); // berth, how a hull was last drawn, damage after a battle
   let shipT = 0;
   // ---- wakes: the trace a moving hull leaves on the water ----
-  // Every hull drops marks along the way its bow really took. From each mark two crests run outward (the V behind a ship) with a fainter ripple
+  // Every hull drops marks along the way its middle really took (the bow swings aside in a turn). From each mark two crests run outward (the V behind a ship) with a fainter ripple
   // inside, foam churns where the stern passed, and the water between is paler. All of it widens, breaks up into flecks and fades, also after the ship stopped.
   const wakes = new Map(); // hull -> { p: marks [x, y, time, side x, side y, speed, distance run], w: half width, len, thin (river), n }
   function trail(b, m, now) {
-    const c = Math.cos(b.a), sn = Math.sin(b.a), x = b.x + c * m.L * 0.4 / A, y = b.y + sn * m.L * 0.4 / A, key = b.key || b.wk; let w = wakes.get(key);
-    if (!w) { if (b.v < 0.25) return; wakes.set(key, w = { p: [], w: 0, len: 0, thin: false, n: 0, x, y, run: 0 }); }
+    const x = b.x, y = b.y, key = b.key || b.wk; let w = wakes.get(key);
+    if (!w) { if (b.v < 0.25) return; wakes.set(key, w = { p: [], w: 0, len: 0, thin: false, n: 0, x, y, run: 0, dx: Math.cos(b.a), dy: Math.sin(b.a) }); }
     w.w = m.B * 0.42 / A; w.len = m.L * 0.8 / A; w.thin = b.type === 'barge'; w.t = now; const d = Math.hypot(x - w.x, y - w.y); if (d > 2.5) { w.x = x; w.y = y; w.p.length = 0; return; }
     const gap = 0.09; if (d < gap || b.v < 0.2) return; const k = Math.min(12, Math.floor(d / gap)); // even marks, however fast it sails
-    for (let q = 1; q <= k; q++) { const u = q / k; w.run += d / k; w.p.push([w.x + (x - w.x) * u, w.y + (y - w.y) * u, now, -sn, c, b.v, w.run, w.n++]); } w.x = x; w.y = y; if (w.p.length > 130) w.p.splice(0, w.p.length - 130);
+    const ox = w.dx, oy = w.dy, f = 1 - Math.exp(-d / 0.45), nx = ox + ((x - w.x) / d - ox) * f, ny = oy + ((y - w.y) / d - oy) * f, l = Math.hypot(nx, ny); if (l > 0.1) { w.dx = nx / l; w.dy = ny / l; } // the way it really goes, not where the bow points
+    for (let q = 1; q <= k; q++) { const u = q / k; w.run += d / k; w.p.push([w.x + (x - w.x) * u, w.y + (y - w.y) * u, now, -(oy + (w.dy - oy) * u), ox + (w.dx - ox) * u, b.v, w.run, w.n++]); } w.x = x; w.y = y; if (w.p.length > 130) w.p.splice(0, w.p.length - 130);
   }
   const WAKE_INK = ['rgba(236,247,250,0.74)', 'rgba(190,224,236,0.5)', 'rgba(150,200,222,0.34)'], wet = (x, y) => { const N = world.size, X = x | 0, Y = y | 0; if (X < 1 || Y < 1 || X > N - 2 || Y > N - 2) return false; const t = world.tiles; if (t[Y][X] <= T.SHALLOW && t[Y][X + 1] <= T.SHALLOW && t[Y][X - 1] <= T.SHALLOW && t[Y + 1][X] <= T.SHALLOW && t[Y - 1][X] <= T.SHALLOW) return true; return TownGround.wetness(x * A, y * A) > 0.6; };
   function drawWakes(now) {
@@ -510,15 +511,16 @@ const TownLife = (() => {
       const P = w.p; let gone = 0, last = null; const sheet = [];
       for (let i = 0; i < P.length; i++) {
         const [x, y, t, sx, sy, v, far, n] = P[i], power = clamp(v / 2.5, 0.25, 1), life = Math.min(5200, 1500 + 9000 / Math.max(0.8, v)) * (0.7 + power * 0.3) * (w.thin ? 0.6 : 1), u = (now - t) / life; if (u >= 1) { if (i === gone) gone++; last = null; continue; } if (n % step) continue;
-        const sec = (now - t) / 1000, wide = w.w * 0.8 + (w.thin ? 0.1 : 0.2 + w.w * 1.7) * power * (1 - Math.exp(-sec * (0.5 + v * 0.22))), at = [x + sx * wide, y + sy * wide, x - sx * wide, y - sy * wide, u];
+        const sec = (now - t) / 1000, wide = w.w * 0.6 + (w.thin ? 0.1 : 0.2 + w.w * 1.7) * power * (1 - Math.exp(-sec * (0.5 + v * 0.22))), at = [x + sx * wide, y + sy * wide, x - sx * wide, y - sy * wide, u];
         if (!w.thin) sheet.push(at); const m = n / step | 0;
         if (last) {
           for (let sd = 0; sd < 2; sd++) { // the two crests: an unbroken line near the ship, later stretches of it, then only bits
-            const r = h2(m >> 2, sd, 51) * 0.75 + h2(m, sd, 52) * 0.25, k = sd * 2, e = sd ? -1 : 1; if (r > (1.12 - u) * (0.55 + power * 0.45)) continue; const c = u < 0.2 ? 0 : u < 0.55 ? 1 : 2;
+            const r = h2(m >> 2, sd, 51) * 0.75 + h2(m, sd, 52) * 0.25, k = sd * 2, e = sd ? -1 : 1; if (r > (1.12 - u) * (0.55 + power * 0.45) || (at[k] - last[k]) * sy - (at[k + 1] - last[k + 1]) * sx < 0) continue; // (the inner crest of a tight turn does not fold back)
+            const c = u < 0.2 ? 0 : u < 0.55 ? 1 : 2;
             run(last[k], last[k + 1], at[k], at[k + 1], c, w.thin); if (u < 0.45 && S >= 16) { const o = e * z / S; run(last[k] - sx * o, last[k + 1] - sy * o, at[k] - sx * o, at[k + 1] - sy * o, u < 0.12 ? 0 : 1, w.thin); } // thicker while it is young
             if (!w.thin && S >= 16 && u > 0.08 && u < 0.7 && h2(m >> 2, sd, 53) < 0.55) { const o = e * wide * 0.32; run(last[k] - sx * o, last[k + 1] - sy * o, at[k] - sx * o, at[k + 1] - sy * o, 2, false); } // a second, fainter ripple inside
           }
-          if (w.run - far > w.len * 0.75 && u < 0.6) for (let q = 0; q < 3; q++) { const r = h2(m >> 1, q, 54); if (r < (0.62 - u) * 1.5 * power) { const o = ((q - 1) * 0.6 + (h2(m >> 1, q, 55) - 0.5) * 0.5) * w.w * (0.8 + u); run(x + sx * o, y + sy * o, x + sx * o + (last[0] + last[2]) / 2 - x, y + sy * o + (last[1] + last[3]) / 2 - y, u < 0.18 ? 0 : u < 0.38 ? 1 : 2, w.thin); } } // churned water behind the stern
+          if (w.run - far > w.len * 0.5 && u < 0.6) for (let q = 0; q < 3; q++) { const r = h2(m >> 1, q, 54); if (r < (0.62 - u) * 1.5 * power) { const o = ((q - 1) * 0.6 + (h2(m >> 1, q, 55) - 0.5) * 0.5) * w.w * (0.8 + u); run(x + sx * o, y + sy * o, x + sx * o + (last[0] + last[2]) / 2 - x, y + sy * o + (last[1] + last[3]) / 2 - y, u < 0.18 ? 0 : u < 0.38 ? 1 : 2, w.thin); } } // churned water behind the stern
         }
         last = at;
       }
