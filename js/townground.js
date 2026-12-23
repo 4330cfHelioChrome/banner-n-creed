@@ -246,8 +246,11 @@ const TownGround = (() => {
       else if (r < 0.05) kind = k < 0.2 ? 'oak' : k < 0.36 ? 'birch' : k < 0.44 ? 'cherry' : k < 0.5 ? 'apple' : k < 0.8 ? 'bush' : 'rock';
     } else if (t === T.DESERT) kind = r < 0.05 ? 'cactus' : r < 0.1 ? 'sandrock' : r < 0.115 ? 'dead' : null;
     else if (t === T.BEACH) kind = r < 0.05 ? (cold ? 'spruce' : gridNoise(gen.d, tx, ty) > 0.5 ? 'palm' : k < 0.5 ? 'pine' : 'bush') : r < 0.09 ? 'rock' : null;
-    else if (t === T.SNOW) kind = r < 0.14 ? 'snowspruce' : r < 0.2 ? 'snowrock' : null;
-    else if (t === T.MOUNTAIN) kind = r < 0.05 ? 'rock' : r < 0.12 ? (k < 0.85 ? 'spruce' : 'dead') : null;
+    else if (t >= T.MOUNTAIN) { // woods at the foot, thinning out in clumps up to the tree line, bare rock above
+      const hg = (landHeight(x / A, y / A) - mtnLo) / (mtnHi - mtnLo), up = clamp((hg + (gridNoise(gen.a, x / A, y / A) - 0.5) * 0.35) / 0.62), wood = (t === T.SNOW ? 0.3 : 0.62) * (1 - up) ** 1.6, stone = 0.03 + up * 0.05;
+      if (r < wood) kind = t === T.SNOW ? 'snowspruce' : k < 0.06 + up * 0.25 ? 'dead' : k < 0.75 || up > 0.35 ? 'spruce' : 'pine';
+      else if (r > 1 - stone) kind = t === T.SNOW ? 'snowrock' : 'rock';
+    }
     return { kind, s, x, y };
   }
   // Trees, bushes, rocks, haystacks... outside the towns; every spot is decided by its own tile, so chunks agree
