@@ -220,7 +220,7 @@ const TownLife = (() => {
   const castlesNear = (a, r) => state.cities.filter(q => q.castle && q.castle.progress >= q.castle.segs.length * 0.6 && Math.hypot(q.x + 0.5 - a.vx, q.y + 0.5 - a.vy) < q.castle.R + r);
   const south = (ks, x, y) => ks.some(k => !inKeep(k, x, y) && (inKeep(k, x, y - 0.25) || inKeep(k, x, y - 0.55) || inKeep(k, x, y - 0.85)));
   function army(a, now, late) {
-    const col = colOf(a.nation), fx = a.vfx, fy = a.vfy, nx = -fy, ny = fx, fight = a.fight, moving = Math.hypot(a.x - a.vx, a.y - a.vy) > 0.05, w = walker(a, now), line = a.front && a.mode === 'march' && !a.sortie && a.nx !== undefined, mixr = MIXES[a.nation % 3], left = fx < -0.05 || (Math.abs(fx) <= 0.05 && a.id & 1);
+    const col = colOf(a.nation), fx = a.vfx, fy = a.vfy, nx = -fy, ny = fx, fight = a.fight, w = walker(a, now), moving = w.go = Math.hypot(w.dx, w.dy) > (w.go ? 0.1 : 0.3) * w.dt, line = a.front && a.mode === 'march' && !a.sortie && a.nx !== undefined, mixr = MIXES[a.nation % 3], left = fx < -0.05 || (Math.abs(fx) <= 0.05 && a.id & 1);
     const total = Math.round(clamp(Math.sqrt(a.vtr) * 12, 14, 500) * crowd), G = 5.2 / A, D = 6.4 / A; let width = 11 * G, shift = 0;
     if (line || fight) { const want = line ? a.front * clamp(a.vtr / Math.max(a.vtr, a.peak || a.vtr), 0.15, 1) : 2.2, rm = lineRoom(a.vx, a.vy, nx, ny, want / 2, a.nation, a.enemy ?? -1); width = Math.max(1, rm[0] + rm[1]); shift = (rm[1] - rm[0]) / 2; }
     let ahead = 0; if (fight) { const e = fight.a === a ? fight.b : fight.a; ahead = Math.max(0, Math.hypot((e.vx ?? e.x) - a.vx, (e.vy ?? e.y) - a.vy) / 2 - 0.1); }
