@@ -492,6 +492,8 @@ function updateCities(world, state) {
   const byNation = indexCities(state);
   const away = new Map(); // soldiers of each city that are out in the field: they count toward its army, so no double recruiting
   for (const k of state.corps || []) away.set(k.home, (away.get(k.home) || 0) + k.troops);
+  const built = new Map(); // tile -> the city that has built on it
+  for (const c of cities) for (let k = 0; k < c.size; k++) if (!built.has(c.footprint[k])) built.set(c.footprint[k], c);
   const rural = new Map(); // people of the villages around each city: they send their young men to its training grounds
   for (const v of state.villages || []) if (v.city) rural.set(v.city, (rural.get(v.city) || 0) + v.pop);
   for (const [id, list] of byNation) {
@@ -509,6 +511,8 @@ function updateCities(world, state) {
       if (c.castle && want > c.size) { // a castle city does not build outside its walls: it asks for bigger walls instead
         if (!castleHolds(c, c.size)) { want = c.size; c.castle.full = true; } else c.castle.full = false;
       }
+      if (want > c.size && built.has(c.footprint[c.size]) && built.get(c.footprint[c.size]) !== c) want = c.size; // another city stands there (cities of two nations or with a castle do not merge)
+      if (want > c.size) built.set(c.footprint[c.size], c);
       c.size += Math.sign(want - c.size); // grows or shrinks one tile at a time
       // An inland city that has grown to the coast builds a harbor
       if (!c.dock && !c.castle) { // (a castle city stays inland: walls and a harbor do not go together)
