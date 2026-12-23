@@ -2202,28 +2202,62 @@ function drawWrecks(lod, now) {
   }
 }
 
-// How the armies move on the map (render-only: a.vx, a.vy place, a.vfx, a.vfy facing, a.vtr soldiers). A corps is drawn walking along the
-// very path it took in the simulation, so it never cuts a corner over water or a wall and never jumps; it speeds up and slows down
-// like people do, and turns at a limited rate: into its way while it walks, to the enemy when it stands.
+// How the armies move on the map (render-only: a.vx, a.vy place, a.vfx, a.vfy facing, a.vtr soldiers). A guide walks the way the corps
+// took in the simulation, with every needless zigzag pulled straight (never across water, a river or a wall). The army follows the guide
+// like a heavy mass on a soft spring, so it sets off, stops and rounds a corner gradually. It turns the same way: the turn itself speeds
+// up and slows down, a wide line wheels slower than a column. It looks where it walks, and to the enemy at its post and in battle.
 const armyMoves = new WeakMap();
-const ARMY_TURN = 2.2; // radians per second at most
+const ARMY_TURN = 1.6, ARMY_SWING = 4.5; // radians per second at most, and how fast that rate may change
+function walkableLine(a, x0, y0, x1, y1) { // like lineClear of corps.js, but in steps so short that no corner of a wall or shore is cut
+  const n = Math.ceil(Math.hypot(x1 - x0, y1 - y0) / 0.1), size = world.size; let last = Math.floor(y0) * size + Math.floor(x0);
+  for (let k = 1; k <= n; k++) {
+    const ix = Math.floor(x0 + (x1 - x0) * k / n), iy = Math.floor(y0 + (y1 - y0) * k / n), i = iy * size + ix; if (i === last) continue; last = i;
+    if (ix < 0 || iy < 0 || ix >= size || iy >= size || isWater(world, ix, iy) || riverBlocked(world, state, a, ix, iy) || corpsBlocked(state, a, ix, iy)) return false;
+  }
+  return true;
+}
 function moveArmies(now) {
   for (const a of state.corps) {
     let m = armyMoves.get(a);
     if (!m || now - m.t > 1500) { // new, or out of sight for a while
-      const f = Math.atan2(a.fy, a.fx) || 0; m = { t: now, pts: [], v: 0, a: f, w: 0 }; armyMoves.set(a, m);
+      const f = Math.atan2(a.fy, a.fx) || 0; m = { t: now, pts: [], v: 0, a: f, w: 0, gx: a.x, gy: a.y, sx: 0, sy: 0, k: 0, trail: [], hid: 0, at: now, gap: 100, walks: false }; armyMoves.set(a, m);
       a.vx = a.x; a.vy = a.y; a.vtr = a.troops; a.vfx = Math.cos(f); a.vfy = Math.sin(f); continue;
     }
-    const dt = Math.min(0.25, (now - m.t) / 1000), pts = m.pts, n = pts.length; m.t = now;
-    if (n ? pts[n - 1][0] !== a.x || pts[n - 1][1] !== a.y : a.vx !== a.x || a.vy !== a.y) pts.push([a.x, a.y]);
-    let left = 0, px = a.vx, py = a.vy; for (const q of pts) { left += Math.hypot(q[0] - px, q[1] - py); px = q[0]; py = q[1]; }
-    m.v += (left / 0.45 - m.v) * (1 - Math.exp(-dt / 0.22));
-    let go = Math.min(left, Math.max(m.v, 0.15) * dt);
-    while (pts.length && go > 0) { const q = pts[0], d = Math.hypot(q[0] - a.vx, q[1] - a.vy); if (d <= go + 1e-6) { a.vx = q[0]; a.vy = q[1]; go -= d; pts.shift(); } else { a.vx += (q[0] - a.vx) / d * go; a.vy += (q[1] - a.vy) / d * go; go = 0; } }
-    let tx = a.fx, ty = a.fy; const o = a.fight && (a.fight.a === a ? a.fight.b : a.fight.a);
-    if (o) { tx = (o.vx ?? o.x) - a.vx; ty = (o.vy ?? o.y) - a.vy; }
-    else if (left > 0.5) { let ax = a.vx, ay = a.vy, far = 0; for (const q of pts) { ax = q[0]; ay = q[1]; far = Math.hypot(ax - a.vx, ay - a.vy); if (far > 2.2) break; } if (far > 0.3) { tx = ax - a.vx; ty = ay - a.vy; } } // the way it walks
-    if (tx || ty) { const e = Math.atan2(ty, tx) - m.a, d = Math.atan2(Math.sin(e), Math.cos(e)), want = Math.abs(d) < 0.02 ? 0 : clamp(d * 3, -ARMY_TURN, ARMY_TURN); m.w += (want - m.w) * (1 - Math.exp(-dt / 0.18)); m.a += m.w * dt; }
+    const dt = Math.min(0.25, (now - m.t) / 1000), pts = m.pts, n = pts.length; m.t = now; if (!dt) continue;
+    if (n ? pts[n - 1][0] !== a.x || pts[n - 1][1] !== a.y : m.gx !== a.x || m.gy !== a.y) {
+      m.gap += (clamp(now - m.at, 16, 500) - m.gap) * 0.25; m.at = now; pts.push([a.x, a.y]);
+      if (walkableLine(a, m.gx, m.gy, a.x, a.y)) pts.splice(0, pts.length - 1);
+      else while (pts.length > 2 && walkableLine(a, pts[pts.length - 3][0], pts[pts.length - 3][1], a.x, a.y)) pts.splice(pts.length - 2, 1);
+    }
+    let left = 0, px = m.gx, py = m.gy; for (const q of pts) { left += Math.hypot(q[0] - px, q[1] - py); px = q[0]; py = q[1]; }
+    const lag = 0.45 + m.gap / 1000; m.v += (left / lag - m.v) * (1 - Math.exp(-dt * 4 / lag));
+    if (pts.length > 1) { const c = 2 + Math.hypot(pts[0][0] - m.gx, pts[0][1] - m.gy) * 3; if (m.v > c) m.v += (c - m.v) * (1 - Math.exp(-dt / 0.1)); } // (corners left in the way go round water or a wall: slow down before them)
+    let go = Math.min(left, m.v * dt * (1 - 0.6 * m.k));
+    while (pts.length && go > 0) { const q = pts[0], d = Math.hypot(q[0] - m.gx, q[1] - m.gy); if (d <= go + 1e-6) { m.gx = q[0]; m.gy = q[1]; go -= d; pts.shift(); } else { m.gx += (q[0] - m.gx) / d * go; m.gy += (q[1] - m.gy) / d * go; go = 0; } }
+    // the army on its spring (critically damped, exact for any frame time) is drawn to the guide, or round a corner to the farthest place of the guide's way that it can walk to straight
+    const tr = m.trail; let gx = m.gx, gy = m.gy, free = false; const clear = walkableLine(a, a.vx, a.vy, gx, gy);
+    if (clear) tr.length = 0;
+    if (!tr.length || Math.hypot(tr[tr.length - 1][0] - gx, tr[tr.length - 1][1] - gy) > 0.25) tr.push([gx, gy]);
+    if (!clear) {
+      let q = tr.length - 1; while (q > 0 && !walkableLine(a, a.vx, a.vy, tr[q][0], tr[q][1])) q--;
+      if (!q) { // no straight way ahead: step by step where the corps itself went, so it never gets caught for good
+        m.hid = walkableLine(a, a.vx, a.vy, tr[0][0], tr[0][1]) ? 0 : m.hid + dt; free = m.hid > 0.3;
+        if (tr.length > 1 && Math.hypot(tr[0][0] - a.vx, tr[0][1] - a.vy) < 0.15) { q = 1; free = true; }
+      } else m.hid = 0;
+      gx = tr[q][0]; gy = tr[q][1]; tr.splice(0, q);
+    }
+    m.k += ((clear ? 0 : 1) - m.k) * (1 - Math.exp(-dt / 0.1));
+    const k = 7 + m.k * 3, e = Math.exp(-k * dt), dx = a.vx - gx, dy = a.vy - gy, qx = (m.sx + k * dx) * dt, qy = (m.sy + k * dy) * dt;
+    let x = gx + (dx + qx) * e, y = gy + (dy + qy) * e; m.sx = (m.sx - k * qx) * e; m.sy = (m.sy - k * qy) * e;
+    const shut = (X, Y) => { X = Math.floor(X); Y = Math.floor(Y); return isWater(world, X, Y) || corpsBlocked(state, a, X, Y); };
+    if (!free && shut(x, y) && !shut(a.vx, a.vy) && !shut(a.x, a.y)) { if (!shut(x, a.vy)) { y = a.vy; m.sy = 0; } else if (!shut(a.vx, y)) { x = a.vx; m.sx = 0; } else { x = a.vx; y = a.vy; m.sx = m.sy = 0; } } // it slides along a wall or a shore
+    a.vx = x; a.vy = y;
+    const o = a.fight && (a.fight.a === a ? a.fight.b : a.fight.a), sp = Math.hypot(m.sx, m.sy), post = a.front && a.nx !== undefined && Math.hypot(a.tx - a.vx, a.ty - a.vy) < 2.5;
+    m.walks = !post && sp > (m.walks ? 0.25 : 0.6);
+    let tx = a.fx, ty = a.fy; if (o) { tx = (o.vx ?? o.x) - a.vx; ty = (o.vy ?? o.y) - a.vy; } else if (m.walks) { tx = m.sx; ty = m.sy; }
+    let d = tx || ty ? Math.atan2(ty, tx) - m.a : 0; d = Math.atan2(Math.sin(d), Math.cos(d)); if (Math.abs(d) > 2.5 && d * m.w < 0 && Math.abs(m.w) > 0.2) d += d < 0 ? Math.PI * 2 : -Math.PI * 2; // about face: go on the way it already turns
+    const most = post || o ? clamp(4 / Math.max(1, a.front || 0), 0.6, ARMY_TURN) : ARMY_TURN, want = Math.abs(d) < 0.03 ? 0 : clamp(d * 1.8, -most, most), step = ARMY_SWING * dt;
+    m.w += clamp((want - m.w) * (1 - Math.exp(-dt / 0.14)), -step, step); m.a += m.w * dt;
     a.vfx = Math.cos(m.a); a.vfy = Math.sin(m.a);
     a.vtr += (a.troops - a.vtr) * (1 - Math.exp(-dt / 0.4)); // the soldiers drawn follow the real number smoothly
   }
