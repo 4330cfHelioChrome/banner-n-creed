@@ -236,7 +236,7 @@ function flagPixels(cv, w, h) {
 // walking south-east, the ox low on the right; mirrored for south-west) and three-quarter back (`_bd`, walking north-east,
 // the ox high on the right; mirrored for north-west). The load on the cart shows what the
 // caravan carries (`CARAVAN_CARGO`, from the trade good: render.js `caravanCargo`).
-const CARAVAN_CARGO = ['cover', 'fish', 'timber', 'grain', 'cattle', 'iron', 'gold', 'spice'];
+const CARAVAN_CARGO = ['cover', 'fish', 'timber', 'grain', 'cattle', 'iron', 'gold', 'spice', 'empty', 'fruit', 'stone', 'salt', 'charcoal']; // the last five: carts of the villages
 (() => {
   const load = (kind, w, end) => { // 5 rows of cargo, w wide; end = seen end-on (front or back)
     const rows = [];
@@ -244,7 +244,11 @@ const CARAVAN_CARGO = ['cover', 'fish', 'timber', 'grain', 'cattle', 'iron', 'go
       let row = '';
       for (let c = 0; c < w; c++) {
         let ch = '.';
-        if (kind === 'cover' || kind === 'spice') {
+        if (kind === 'empty') ch = '.';
+        else if (kind === 'fruit') ch = r === 4 ? 'L' : r >= 2 ? ((c * 5 + r * 3) % 4 === 0 ? 'E' : (c + r) % 3 ? 'd' : 'q') : r === 1 && c % 3 === 1 ? 'd' : '.';
+        else if (kind === 'stone' || kind === 'salt') ch = r >= 2 && !(r === 2 && (c + 1) % 3 === 0) ? (c % 3 === 2 ? 'k' : kind === 'salt' ? 'X' : 'M') : '.';
+        else if (kind === 'charcoal') ch = r >= 3 || (r === 2 && c % 2) ? ((c + r) % 3 ? 'K' : 'k') : '.';
+        else if (kind === 'cover' || kind === 'spice') {
           const a = kind === 'cover' ? 'X' : 'U', b = kind === 'cover' ? 'x' : 'u';
           if (r === 0) ch = c >= 2 && c < w - 2 ? a : '.';
           else if (r === 1) ch = c >= 1 && c < w - 1 ? a : '.';
