@@ -118,7 +118,8 @@ function buildFarRock() {
   for (let y = 0; y < W; y++) for (let x = 0; x < W; x++) {
     let kind = 0; for (let k = 0; k < 4; k++) { const p = (y * 2 + (k >> 1)) * FW + x * 2 + (k & 1), g = fg.grp[p]; if (g < T.MOUNTAIN || fg.flag[p]) { kind = 0; break; } kind = g; } if (!kind) continue;
     const fx = (x + 0.5) / FAR_K, fy = (y + 0.5) / FAR_K, m = 1 + Math.round(Math.max(-0.24, Math.min(0.16, slopeLight(at, fx, fy) * 6)) * 25) / 25, t = Math.max(0, Math.min(14.99, (at(fx, fy) - mtnLo) / (mtnHi - mtnLo) * 1.05 * 15)), i = t | 0, u = Math.floor((t - i) * 3) / 3; // small even steps, no dither
-    const v = (k) => Math.min(255, (kind === T.SNOW ? snow[k] : rock[i][k] + (rock[i + 1][k] - rock[i][k]) * u) * m) | 0; px[y * W + x] = packRgb(v(0), v(1), v(2));
+    const so = kind === T.MOUNTAIN ? TownGround.soilTone(fx, fy, 0.5) : 0, al = so ? TownGround.ALP[so - 1] : 0, sc = [al >> 16, (al >> 8) & 255, al & 255]; // the green foot of the mountains
+    const v = (k) => Math.min(255, (so ? sc[k] : kind === T.SNOW ? snow[k] : rock[i][k] + (rock[i + 1][k] - rock[i][k]) * u) * m) | 0; px[y * W + x] = packRgb(v(0), v(1), v(2));
   }
   c.putImageData(img, 0, 0);
 }
@@ -130,10 +131,10 @@ function buildFineStatic() {
   if (!fg.cv || fg.cv.width !== W) {
     fg.cv = document.createElement('canvas'); fg.cv.width = fg.cv.height = W;
     fg.ctx = fg.cv.getContext('2d'); fg.img = fg.ctx.createImageData(W, W); fg.px = new Uint32Array(fg.img.data.buffer);
-    fg.code = new Uint8Array(P); fg.shade = new Int8Array(P); fg.flag = new Uint8Array(P); fg.grp = new Uint8Array(P);
+    fg.soil = new Uint8Array(P); fg.code = new Uint8Array(P); fg.shade = new Int8Array(P); fg.flag = new Uint8Array(P); fg.grp = new Uint8Array(P);
   }
   const code = fg.code, shade = fg.shade, flag = fg.flag, grp = fg.grp, tiles = world.tiles;
-  flag.fill(0);
+  flag.fill(0); fg.soil.fill(0);
   // the smooth fields (warp, mottling, slope) are sampled every G pixels and blended in between: same look, much less work
   const G = 2, GW = W / G + 1, fw = new Float32Array(GW * GW * 5); landReady();
   const nA = noiseGrid(N, 1.7, sd), nB = noiseGrid(N, 4.6, sd + 7), nC = noiseGrid(N, 1.7, sd + 3), nD = noiseGrid(N, 4.6, sd + 11), nE = noiseGrid(N, 3.1, sd + 19);
@@ -194,7 +195,7 @@ function buildFineStatic() {
         for (let k = 0; k < 4; k++) { if (bw[k] <= 0) continue; sx = bx[k]; sy = by[k]; thr -= bw[k]; if (thr < 0) break; }
       }
       code[p] = (sy - ty + 1) * 3 + (sx - tx + 1);
-      grp[p] = g;
+      grp[p] = g; if (g === T.MOUNTAIN) fg.soil[p] = TownGround.soilTone(fx, fy, (BAYER4[brow + (px & 3)] + 0.5) / 16); // earth and grass where trees can grow
       let sh = (fw[o + 2] * w00 + fw[o + 7] * w10 + fw[o2 + 2] * w01 + fw[o2 + 7] * w11) * (g === 0 ? 3 : g >= T.MOUNTAIN ? 4 : 9); // mottling
       if (g !== 0) {
         const q = g >= T.MOUNTAIN ? 4 : 3; sh += fw[o + q] * w00 + fw[o + 5 + q] * w10 + fw[o2 + q] * w01 + fw[o2 + 5 + q] * w11; // lit from the north-west
@@ -288,7 +289,7 @@ function finePixel(p, c) {
   if (f === FG_WATER) return 0xffae7e3e; // #3e7eae
   if (f === FG_DEEP) return 0xff9a6c33; // #336c9a
   if (f === FG_EDGE) return 0xffc29b62; // #629bc2
-  let r = c & 255, g = (c >> 8) & 255, b = (c >> 16) & 255;
+  let r = c & 255, g = (c >> 8) & 255, b = (c >> 16) & 255; const so = fineGround.soil[p]; if (so) { const a = TownGround.ALP[so - 1]; r = a >> 16; g = (a >> 8) & 255; b = a & 255; }
   const m = 100 + fineGround.shade[p];
   r = r * m / 100; g = g * m / 100; b = b * m / 100;
   if (f === FG_BANK) { r = r * 0.6 + 34; g = g * 0.6 + 28; b = b * 0.6 + 16; } // muddy bank
