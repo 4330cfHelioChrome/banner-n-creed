@@ -18,22 +18,22 @@ const TownMini = (() => {
     return { W, H, out };
   }
   function signature(c) {
-    let h = c.size; const add = (v) => { h = Math.imul(h ^ v, 16777619) + 13 | 0; }, n = state.nations[state.owner[c.y * world.size + c.x]];
+    let h = c.size + TownPlan.level(c) * 1000 + (TownPlan.suburb(c)?.h || 0) | 0; const add = (v) => { h = Math.imul(h ^ v, 16777619) + 13 | 0; }, n = state.nations[state.owner[c.y * world.size + c.x]];
     add(n ? n.id * 997 + n.color.charCodeAt(2) * 7 + n.color.charCodeAt(4) : 0); add(c.dock ? c.dock.x * 256 + c.dock.y : c.lakeDock ? 1 : 0); for (const t of c.ruins.keys()) add(t);
     if (c.laneLaid) { let l = 0; for (const v of c.laneLaid) l += v > 0.5 ? 1 : 0; add(l); }
     if (c.castle) for (const g of c.castle.segs) add(g.i * 9 + (g.on ? 1 + (g.hp <= 0 ? 0 : Math.ceil(g.hp / g.max * 3)) : 0)); return h;
   }
   function bake(c, R) {
-    const p = TownPlan.get(c), f = A / R, N = world.size, n = state.nations[state.owner[c.y * N + c.x]], na = { col: TownGround.hexOf(n.color) }, list = p.items.filter(i => i.k < c.size && !(i.min && c.size < i.min && i.k > 0));
+    const p = TownPlan.get(c), f = A / R, N = world.size, n = state.nations[state.owner[c.y * N + c.x]], na = { col: TownGround.hexOf(n.color) }, list = p.items.filter(i => TownPlan.shown(c, i));
     let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9; const grow = (x, y, a, up = a) => { x0 = Math.min(x0, x - a); x1 = Math.max(x1, x + a); y0 = Math.min(y0, y - up); y1 = Math.max(y1, y + a); };
     for (let k = 0; k < c.size && k < c.footprint.length; k++) { const t = c.footprint[k]; grow((t % N + 0.5) * A, (((t / N) | 0) + 0.5) * A, 42); }
     for (const i of list) grow(i.x, i.y, i.big * 0.7 + 4, i.big * 0.7 + i.h + 26); if (c.castle) for (const q of TownCastle.geo(c).P) grow(q[0], q[1], 34, 100);
     if (p.harbor) { for (const q of p.harbor.piers) if (q.min <= c.size) { grow(q.x, q.y, 14, 34); grow(q.x + Math.cos(q.a) * q.l, q.y + Math.sin(q.a) * q.l, 14, 34); } if (p.harbor.mole && p.harbor.mole.min <= c.size) for (const q of p.harbor.mole.pts) grow(q[0], q[1], 20); }
     x0 = Math.floor(x0 / 4) * 4; y0 = Math.floor(y0 / 4) * 4; const w = Math.ceil((x1 - x0) / 4) * 4, h = Math.ceil((y1 - y0) / 4) * 4, [o, z] = room(w * h), S = Math.max(w, h);
     target(w, h, x0, y0, o, z);
-    for (const it of list) TownPlan.drawItem(p, it, c, na, c.ruins.has(c.footprint[it.k]) || c.ruins.has(((it.y / A) | 0) * N + ((it.x / A) | 0)));
+    for (const it of list) TownPlan.drawItem(p, it, c, na, TownPlan.burnt(c, it));
     if (p.harbor) TownHarbor.draw(p, x0, y0, S); if (c.castle) TownCastle.draw(p, x0, y0, S, () => {}, na);
-    if (R === 32) outline(w, h, o, z); const { W, H, out } = shrink(o, w, h, f, 1.1), g = new Uint32Array(W * H);
+    if (R === 32) outline(w, h, o, z); const hi = R === 32 ? TownGround.heights(o, z, w, h) : null; const { W, H, out } = shrink(o, w, h, f, 1.1), g = new Uint32Array(W * H);
     // the ground: trodden earth, moat, streets, square
     const dry = (x, y) => !TownGround.river(x, y, 0) && TownGround.wetness(x, y) < 0.5, put = (x, y, col, b) => { if (x >= 0 && y >= 0 && x < W && y < H) g[y * W + x] = pack(col, b); };
     for (let k = 0; k < c.size && k < c.footprint.length; k++) {
@@ -44,11 +44,12 @@ const TownMini = (() => {
     if (c.castle) for (const [r, col] of [[8, 0x7d6a48], [6, 0x286892]]) TownCastle.moat(p, (x, y) => { if (dry(x, y)) disc(x, y, r, col, 0.9); });
     for (const main of [false, true]) for (const pass of [0, 1]) for (const s of p.streets) if (s.main === main && s.k < c.size && laneLaid(c, s.e * 3) > 0.05) for (let k = 0; k < 8; k++) for (let j = 0; j < 4; j++) {
       const x = s.pts[k][0] + (s.pts[k + 1][0] - s.pts[k][0]) * j / 4, y = s.pts[k][1] + (s.pts[k + 1][1] - s.pts[k][1]) * j / 4; if (TownGround.wetness(x, y) > 0.5) continue; disc(x, y, s.w / 2 + (pass ? 0 : 2), s.main ? p.pave : mul(p.dirt, 1.06), pass ? 0.96 : 0.72, TownGround.river(x, y, 1)); }
+    for (const l of p.lanes) if (l.sub <= TownPlan.level(c)) for (let k = 0; k < 8; k++) for (let j = 0; j < 4; j++) { const x = l.pts[k][0] + (l.pts[k + 1][0] - l.pts[k][0]) * j / 4, y = l.pts[k][1] + (l.pts[k + 1][1] - l.pts[k][1]) * j / 4; if (dry(x, y)) disc(x, y, 3.2, 0x9a8156, 0.92); }
     const q = p.plaza; for (let y = -q.ry; y <= q.ry; y += f) for (let x = -q.rx; x <= q.rx; x += f) if (Math.abs(x / q.rx) ** 3 + Math.abs(y / q.ry) ** 3 <= 1 && dry(q.x + x, q.y + y)) put(Math.floor((q.x + x - x0) / f), Math.floor((q.y + y - y0) / f), p.pave, 1.04);
     const sx = 8 / f, sy = 2 / f | 0; for (let y = sy; y < H; y++) for (let x = sx; x < W; x++) { const i = y * W + x; if (out[i]) continue; let s = false; for (let k = 1; k <= sx && !s; k++) if (out[i - k] || out[i - sy * W - k]) s = true; if (!s || !dry(x0 + (x + 0.5) * f, y0 + (y + 0.5) * f)) continue; const v = g[i]; g[i] = v ? (0xff000000 | (((v >>> 16) & 255) * 0.68 << 16) | (((v >>> 8) & 255) * 0.68 << 8) | ((v & 255) * 0.68)) >>> 0 : 0x50101408; } // shadows fall to the east
     const P = { x: x0 / A, y: y0 / A, w: w / A, h: h / A, R, sig: signature(c), at: performance.now() };
-    if (R === 32) { P.g = toCanvas(W, H, g); P.o = toCanvas(W, H, out); }
-    else { for (let i = 0; i < g.length; i++) if (out[i]) g[i] = out[i]; P.m = toCanvas(W, H, g); const c2 = P.m.getContext('2d'); for (const i of list) if (i.kind === 'windmill' && !c.ruins.has(c.footprint[i.k])) { const s = TownLife.sails(i.k % 8); c2.drawImage(s.cv, (i.x - x0 - s.ax) / f, (i.y + 6 - 25 - y0 - s.ay) / f, s.w / f, s.h / f); } }
+    if (R === 32) { P.g = toCanvas(W, H, g); P.o = toCanvas(W, H, out); const zz = P.z = new Uint8Array(W * H); P.W = W; P.H = H; P.f = f; P.x0 = x0; P.y0 = y0; for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) if (out[y * W + x]) zz[y * W + x] = Math.max(hi[y * f * w + x * f], hi[(y * f + 1) * w + x * f + 1], 1); }
+    else { for (let i = 0; i < g.length; i++) if (out[i]) g[i] = out[i]; P.m = toCanvas(W, H, g); const c2 = P.m.getContext('2d'); for (const i of list) if (i.kind === 'windmill' && !TownPlan.burnt(c, i)) { const s = TownLife.sails(i.k % 8); c2.drawImage(s.cv, (i.x - x0 - s.ax) / f, (i.y + 6 - 25 - y0 - s.ay) / f, s.w / f, s.h / f); } }
     return P;
   }
 
