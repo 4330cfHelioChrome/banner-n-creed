@@ -182,6 +182,7 @@ function arrive(world, state, s) {
 // A war ship that is back in port takes on soldiers again from its home city
 // War ships wear out: after SHIP_LIFE years, shortened by every naval battle the ship has been through, a ship sails home and is retired
 const SHIP_LIFE = 70, BATTLE_AGING = 15, SHIP_LIFE_MIN = 20;
+const WRECK_LIFE = 12000; // ms a sinking ship and what floats up from it are shown
 const shipLife = (s) => Math.max(SHIP_LIFE_MIN, SHIP_LIFE - BATTLE_AGING * (s.battles || 0));
 // How many war ships a harbor can hold: its dock and berths, at least two
 const portCap = (c) => clamp(2 + Math.floor(c.size / 5), 2, 1 + (c.berths || []).length); // a small harbor holds only a few
@@ -600,7 +601,7 @@ function stepShips(world, state) {
   for (const s of ships) {
     if (s.battle || s.dead) continue; // ships in a fight hold their position until it is decided
     if (s.path) {
-      s.acc = (s.acc || 0) + (s.kind === 'trade' ? (s.river ? 0.5 : 0.6) : 0.8);
+      s.acc = (s.acc || 0) + (s.kind === 'trade' ? (s.river ? 0.3 : 0.36) : 0.5);
       if (s.acc < 1) continue;
       s.acc -= 1;
       if (s.i < s.path.length - 1) {
@@ -660,7 +661,7 @@ function stepShips(world, state) {
     if (lead && tgt && Math.hypot(tgt.x - lead.x, tgt.y - lead.y) > 16) tgt = null;
     s.hunt = tgt;
     if (tgt) hunters.set(tgt, (hunters.get(tgt) || 0) + 1);
-    s.acc = (s.acc || 0) + (tgt || lead ? 0.8 : 0.4);
+    s.acc = (s.acc || 0) + (tgt || lead ? 0.5 : 0.25);
     if (s.acc < 1) continue;
     s.acc -= 1;
     if (lead && !tgt && Math.hypot(lead.x - s.x, lead.y - s.y) <= 2) continue; // close enough beside the transport
@@ -682,7 +683,7 @@ function stepShips(world, state) {
   // one of them go down and the other sail on. The outcome is fixed when they meet (war ships beat merchants most
   // of the time; two merchants never fight); the damage shown on screen builds up to it. A ship that goes down
   // takes its soldiers with it: they drown.
-  state.wrecks = state.wrecks.filter(w => performance.now() - w.t0 < 3200);
+  state.wrecks = state.wrecks.filter(w => performance.now() - w.t0 < WRECK_LIFE);
   for (const bt of state.battles) {
     const { a, b } = bt;
     if (a.dead || b.dead || !ships.includes(a) || !ships.includes(b) || !state.wars.has(pairKey(a.nation, b.nation))) {
@@ -693,7 +694,7 @@ function stepShips(world, state) {
     const w = bt.winner, l = bt.loser;
     l.dead = true; w.battle = null; l.battle = null; bt.over = true; w.battles = (w.battles || 0) + 1; // the winner is a veteran: it wears out sooner
     nations[w.nation].gold += (l.kind === 'trade' ? 80 : 150);
-    state.wrecks.push({ ship: l, t0: performance.now(), dir: (l.id || 0) % 2 ? 1 : -1 }); // sinks on screen
+    state.wrecks.push({ ship: l, t0: performance.now(), dir: (l.id || 0) % 2 ? 1 : -1, fire: true }); // burns and sinks on screen
     logEvent(state, `Naval battle: ${nations[w.nation].name} sinks a ${nations[l.nation].name} ${l.kind === 'trade' ? 'merchant' : 'war'} ship${l.mission ? ' carrying settlers' : l.invasion ? ' carrying an army' : ''}${l.troops > 0 ? `; ${Math.round(l.troops)} soldiers drown` : ''}`);
   }
   state.battles = state.battles.filter(bt => !bt.over);
