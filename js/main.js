@@ -49,7 +49,7 @@ function timedDraw() {
   draw();
   const t1 = performance.now();
   drawMs += (Math.min(200, t1 - t0) - drawMs) * 0.25; lastDrawAt = t1;
-  if (cam.scale >= 8 && cam.scale < TOWN_ZOOM) { // zoomed in: if frames stay slow, draw the pixel-art layer coarser; go back to fine art once it is clearly fast
+  if (lodOf(cam.scale) === 3) { // if frames stay slow, leave out the finishing of the pixel-art layer; bring it back once they are clearly fast
     slowRun = t1 - t0 > 30 ? slowRun + 1 : t1 - t0 < 11 ? Math.max(-80, slowRun - 1) : Math.max(0, slowRun - 1);
     if (!artLow && slowRun >= 6) { artLow = true; slowRun = 0; } else if (artLow && slowRun <= -60) { artLow = false; slowRun = 0; }
   }
