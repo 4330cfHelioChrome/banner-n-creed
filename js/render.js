@@ -262,10 +262,9 @@ function finePeaks(fg, N, W, sd) {
     const by = BAYER4[(y & 3) * 4 + (x & 3)] / 16, a = gridNoise(nz, x / K, y / K), b = gridNoise(nf, x / K, y / K), h = world.height[((y / K) | 0) * N + ((x / K) | 0)], low = 1 - (h - mtnLo) / (mtnHi - mtnLo);
     flag[p] = FG_ROCK + (a + b * 0.3 + low * 0.35 + by * 0.1 > 1.12 ? 19 : 16 + Math.max(0, Math.min(2, Math.floor((a * 0.5 + b * 0.5) * 3 + by - 0.5))));
   }
-  for (let ty = 1; ty < N - 1; ty++) for (let tx = 1; tx < N - 1; tx++) {
-    const t = world.tiles[ty][tx], i = ty * N + tx; if (t < T.MOUNTAIN || rnd(i, 1) > 0.4) continue;
-    let k = 1; for (let b = -1; b <= 1; b++) for (let a = -1; a <= 1; a++) { const q = world.tiles[ty + b][tx + a]; if (q < T.MOUNTAIN) k = 0.55; if (world.river[(ty + b) * N + tx + a]) k = 0; } if (!k) continue;
-    const hg = Math.max(0, Math.min(1, (world.height[i] - mtnLo) / (mtnHi - mtnLo))), h = (7 + hg * 5 + rnd(i, 2) * 7) * k, w = h * (0.85 + rnd(i, 3) * 0.35), px = (tx + 0.5 + (rnd(i, 4) - 0.5) * 0.8) * K, py = (ty + 0.7 + (rnd(i, 5) - 0.5) * 0.25) * K, snow = t === T.SNOW ? 0.2 + rnd(i, 6) * 0.25 : 1.32 - hg * 0.72;
+  const none = new Set(), list = []; for (let ty = 1; ty < N - 1; ty++) for (let tx = 1; tx < N - 1; tx++) if (world.tiles[ty][tx] >= T.MOUNTAIN) { const p = TownGround.peakOf(tx, ty, none, none); if (p) { p.i = ty * N + tx; list.push(p); } } // the very peaks of the town view
+  for (const q of list.sort((a, b) => a.y - b.y)) {
+    const i = q.i, h = q.h / 8, w = q.w / 8, px = q.x / 8, py = q.y / 8, snow = q.snow;
     const bend = [0, 1, 2, 3].map(q => (rnd(i, 7 + q) - 0.5) * 0.7);
     for (let x = Math.max(0, Math.floor(px - w)); x <= Math.min(W - 1, px + w); x++) {
       const u = (x + 0.5 - px) / w, au = Math.abs(u); if (au >= 1) continue; const crest = Math.round(h * (1 - au) + (rnd(i * 31 + x, 11) - 0.5) * 1.1 * Math.min(1, au * 4));
@@ -297,19 +296,44 @@ function finePixel(p, c) {
 function paintFine(cols, x0, y0, x1, y1) {
   const N = world.size, K = FINE_K, W = N * K, fg = fineGround, code = fg.code, px = fg.px;
   for (let py = y0 * K; py < (y1 + 1) * K; py++) {
-    const ty = (py / K) | 0;
+    const ty = (py / K) | 0; let lastTx = -1, f = null;
     for (let qx = x0 * K; qx < (x1 + 1) * K; qx++) {
       const p = py * W + qx, cd = code[p];
       px[p] = finePixel(p, cols[(ty + ((cd / 3) | 0) - 1) * N + ((qx / K) | 0) + (cd % 3) - 1]);
+      const tx = (qx / K) | 0; if (tx !== lastTx) { lastTx = tx; f = fg.farm[ty * N + tx] ? Farm.near(tx, ty) : null; }
+      if (f) { const v = Farm.pixel(f, (qx + 0.5) * 8, (py + 0.5) * 8, 0.5, 0.5, true); if (v) px[p] = v | 0; }
     }
   }
+}
+// A copy with 2 x 2 pixels a tile for the far views: the mean colours of tiles x0..x1, y0..y1
+function lowFine(x0, y0, x1, y1) {
+  const N = world.size, W = N * FINE_K, L = N * 2, px = fineGround.px, lo = fineGround.lo;
+  for (let y = y0 * 2; y < (y1 + 1) * 2; y++) for (let x = x0 * 2; x < (x1 + 1) * 2; x++) { let r = 0, g = 0, b = 0; for (let j = 0; j < 4; j++) for (let i = 0; i < 4; i++) { const v = px[(y * 4 + j) * W + x * 4 + i]; r += v & 255; g += (v >>> 8) & 255; b += (v >>> 16) & 255; } lo[y * L + x] = packRgb(r >> 4, g >> 4, b >> 4); }
+}
+// The fields: tiles that became farmland or stopped being it are painted again, a few milliseconds per call
+function fineFarms(ms) {
+  const N = world.size, fg = fineGround, farms = TownPlan.farmland(), t0 = performance.now();
+  if (fg.farms !== farms) {
+    const old = fg.farms, todo = fg.todo; fg.farms = farms; const mark = (i) => { const x = i % N, y = (i / N) | 0; for (let b = -1; b <= 1; b++) for (let a = -1; a <= 1; a++) { const X = x + a, Y = y + b; if (X >= 0 && Y >= 0 && X < N && Y < N) todo.add(Y * N + X); } };
+    for (const [i, f] of farms) { const o = old && old.get(i); if (!o || o.seed !== f.seed || o.ind !== f.ind || o.wet !== f.wet) mark(i); } if (old) for (const i of old.keys()) if (!farms.has(i)) mark(i);
+    fg.farm.fill(0); for (const i of farms.keys()) for (let b = -1; b <= 1; b++) for (let a = -1; a <= 1; a++) fg.farm[i + b * N + a] = 1;
+  }
+  if (!fg.todo.size) return true;
+  Farm.fresh(); const X0 = cam.x - canvas.width / 2 / cam.scale, X1 = cam.x + canvas.width / 2 / cam.scale, Y0 = cam.y - canvas.height / 2 / cam.scale, Y1 = cam.y + canvas.height / 2 / cam.scale; let x0 = N, y0 = N, x1 = -1, y1 = -1;
+  for (const seen of [true, false]) for (const i of fg.todo) { // what is on screen first
+    const x = i % N, y = (i / N) | 0; if (seen && (x < X0 - 1 || x > X1 || y < Y0 - 1 || y > Y1)) continue; if (performance.now() - t0 > ms) break;
+    fg.todo.delete(i); paintFine(fg.cols, x, y, x, y); lowFine(x, y, x, y); x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y);
+  }
+  if (x1 >= 0) fg.ctx.putImageData(fg.img, 0, 0, x0 * FINE_K, y0 * FINE_K, (x1 - x0 + 1) * FINE_K, (y1 - y0 + 1) * FINE_K);
+  return !fg.todo.size;
 }
 // Keep the fine ground up to date: built once per map, then only tiles whose colour changed (and their neighbours) repainted
 function ensureFineGround() {
   const N = world.size, fg = fineGround, cols = terrainCache.cols;
-  if (fg.world !== world) buildFineStatic();
+  if (fg.world !== world) { buildFineStatic(); fg.farm = new Uint8Array(N * N); fg.lo = new Int32Array(N * N * 4); fg.farms = null; fg.todo = new Set(); }
+  Farm.fresh();
   if (fg.cols === cols) return;
-  if (!fg.cols || fg.cols.length !== cols.length) { paintFine(cols, 0, 0, N - 1, N - 1); fg.ctx.putImageData(fg.img, 0, 0); fg.cols = cols; return; }
+  if (!fg.cols || fg.cols.length !== cols.length) { paintFine(cols, 0, 0, N - 1, N - 1); lowFine(0, 0, N - 1, N - 1); fg.ctx.putImageData(fg.img, 0, 0); fg.cols = cols; return; }
   let x0 = N, y0 = N, x1 = -1, y1 = -1;
   for (let i = 0; i < cols.length; i++) {
     if (cols[i] === fg.cols[i]) continue;
@@ -320,17 +344,10 @@ function ensureFineGround() {
   fg.cols = cols;
   if (x1 < 0) return;
   x0 = Math.max(0, x0); y0 = Math.max(0, y0); x1 = Math.min(N - 1, x1); y1 = Math.min(N - 1, y1);
+  lowFine(x0, y0, x1, y1);
   fg.ctx.putImageData(fg.img, 0, 0, x0 * FINE_K, y0 * FINE_K, (x1 - x0 + 1) * FINE_K, (y1 - y0 + 1) * FINE_K);
 }
 
-// Trees in the close-up are 8x9 pixel sprites (sprites.js: tree, pine and their dense-forest colours) stamped with one drawImage
-// each (one fillRect per pixel made forests lag). One sprite pixel = 1/16 tile, the same grid as the pixel-art layer.
-
-// Trees are not placed tile by tile (that made each forest tile a little clump): drawForest scatters them over a jittered
-// grid in world space (art pixels), and the chance of a tree at a spot comes from the tree cover of the four nearest tile
-// centres (bilinear), so woods thin out softly at their edges and spill a few trees onto the open land next to them.
-// A tree only stands on forest or grass that is not built on. Drawn row by row, so lower trees cover the ones behind.
-const TREES_BLEND = true;
 function treeCover(x, y) { // 0..1: how many trees a tile carries (dense forest = 1), less where it burnt
   if (x < 0 || y < 0 || x >= world.size || y >= world.size || world.tiles[y][x] !== T.FOREST) return 0;
   const i = y * world.size + x, d = world.dens[i];
@@ -343,80 +360,62 @@ function treeCover(x, y) { // 0..1: how many trees a tile carries (dense forest 
 // near views lag.
 const TREE_CHUNK = 16, treeChunks = { world: null, map: new Map(), scratch: null };
 function forestChunkSig(cx, cy, built) {
-  const size = world.size, x0 = cx * TREE_CHUNK - 2, y0 = cy * TREE_CHUNK - 2;
-  let h = 0;
-  for (let y = Math.max(0, y0); y < Math.min(size, y0 + TREE_CHUNK + 4); y++)
-    for (let x = Math.max(0, x0); x < Math.min(size, x0 + TREE_CHUNK + 4); x++) {
-      const i = y * size + x, c = world.tiles[y][x] === T.FOREST ? (treeCover(x, y) * 64) | 0 : 0;
-      h = (Math.imul(h ^ (c | (built.has(i) ? 128 : 0)), 16777619) + i) | 0;
-    }
+  const size = world.size, farms = TownPlan.farmland(); let h = 7;
+  for (let y = cy * TREE_CHUNK - 1; y <= (cy + 1) * TREE_CHUNK; y++) for (let x = cx * TREE_CHUNK - 1; x <= (cx + 1) * TREE_CHUNK; x++) {
+    if (x < 0 || y < 0 || x >= size || y >= size) continue;
+    const i = y * size + x; h = (Math.imul(h, 31) + (built.has(i) ? 9 : farms.has(i) ? 11 : state.loss.has(i) ? Math.round(burntShare(i) * 8) : 0)) | 0;
+  }
   return h;
 }
+// Trees, orchards and farmsteads of the near views: the very plants of the town view (TownGround.plant, Farm.objects), shrunk
+// (TownMini.tree) and stamped into pictures of TREE_CHUNK x TREE_CHUNK tiles, painted a few milliseconds per frame.
 function drawForest(x0, x1, y0, y1, s, lod, built) {
-  const tc = treeChunks, size = world.size, CH = TREE_CHUNK, R = lod === 4 ? ART : 8, dim = (CH + 2) * R, W = canvas.width, H = canvas.height;
-  if (tc.world !== world) { tc.map.clear(); tc.world = world; }
+  const tc = treeChunks, size = world.size, CH = TREE_CHUNK, R = lod === 4 ? 32 : 16, dim = (CH + 2) * R, W = canvas.width, H = canvas.height, t0 = performance.now();
+  TownGround.ready(); Farm.fresh(); if (tc.world !== world) { tc.map.clear(); tc.world = world; }
   if (!tc.scratch || tc.scratch.width !== dim) { tc.scratch = document.createElement('canvas'); tc.scratch.width = tc.scratch.height = dim; tc.sctx = tc.scratch.getContext('2d', { willReadFrequently: true }); }
-  const last = Math.ceil(size / CH) - 1;
+  const last = Math.ceil(size / CH) - 1; let late = false, seen = 0;
+  ctx.imageSmoothingEnabled = s !== R; ctx.imageSmoothingQuality = 'medium';
   for (let cy = Math.max(0, Math.floor(y0 / CH)); cy <= Math.min(last, Math.floor((y1 + 1) / CH)); cy++)
     for (let cx = Math.max(0, Math.floor((x0 - 1) / CH)); cx <= Math.min(last, Math.floor((x1 + 1) / CH)); cx++) {
-      const key = lod * 1000000 + cy * 1000 + cx;
-      let ch = tc.map.get(key);
-      if (!ch || ch.year !== state.year || ch.built !== built) {
+      const key = lod * 1000000 + cy * 1000 + cx, busy = performance.now() - t0 > 12; let ch = tc.map.get(key); seen++;
+      if ((!ch || ch.year !== state.year) && busy) late = true;
+      else if (!ch || ch.year !== state.year) {
         const sig = forestChunkSig(cx, cy, built);
         if (!ch || ch.sig !== sig) {
-          const sc = tc.sctx; sc.clearRect(0, 0, dim, dim);
-          const n = treesInto(sc, cx, cy, R, lod, built);
+          tc.sctx.clearRect(0, 0, dim, dim); const n = treesInto(tc.sctx, cx, cy, R, built);
           if (!ch) { const cv = document.createElement('canvas'); cv.width = cv.height = dim; ch = { cv, c: cv.getContext('2d') }; }
           ch.c.clearRect(0, 0, dim, dim); if (n) ch.c.drawImage(tc.scratch, 0, 0); // copied once into a normal canvas, so stamping it is cheap
           ch.sig = sig; ch.n = n;
         }
-        ch.year = state.year; ch.built = built;
+        ch.year = state.year;
       }
+      if (!ch) continue;
       tc.map.delete(key); tc.map.set(key, ch); // most recently used last
       if (ch.n) ctx.drawImage(ch.cv, (cx * CH - 1 - cam.x) * s + W / 2, (cy * CH - 1 - cam.y) * s + H / 2, dim * s / R, dim * s / R);
     }
-  while (tc.map.size > 90) tc.map.delete(tc.map.keys().next().value);
+  while (tc.map.size > Math.max(60, seen)) tc.map.delete(tc.map.keys().next().value);
+  ctx.imageSmoothingEnabled = false; if (late) requestDraw();
 }
-// Paint the trees whose foot is in chunk (cx, cy) into c2 at R pixels per tile (one tile of margin); returns how many
-function treesInto(c2, cx, cy, R, lod, built) {
-  const size = world.size, s = R, q = R / ART, x0 = cx * TREE_CHUNK, y0 = cy * TREE_CHUNK, x1 = Math.min(size, x0 + TREE_CHUNK), y1 = Math.min(size, y0 + TREE_CHUNK);
-  const ox = (1 - x0) * R, oy = (1 - y0) * R;
-  const bx0 = x0 - 2, by0 = y0 - 2, bw = x1 - x0 + 4, bh = y1 - y0 + 4, cover = new Float32Array(bw * bh);
-  for (let y = 0; y < bh; y++) for (let x = 0; x < bw; x++) cover[y * bw + x] = treeCover(bx0 + x, by0 + y);
-  const cov = (x, y) => (x < bx0 || y < by0 || x >= bx0 + bw || y >= by0 + bh ? 0 : cover[(y - by0) * bw + (x - bx0)]);
-  const step = lod === 4 ? 5 : 7, jit = lod === 4 ? 4 : 6, perTile = (ART / step) * (ART / step);
-  const gx0 = Math.floor(x0 * ART / step) - 1, gx1 = Math.ceil(x1 * ART / step) + 1, gy0 = Math.floor(y0 * ART / step) - 1, gy1 = Math.ceil(y1 * ART / step) + 1;
-  let n = 0;
-  for (let gy = gy0; gy < gy1; gy++)
-    for (let gx = gx0; gx < gx1; gx++) {
-      const hh = hash(gx * 7919 + gy * 1000003);
-      const ax = gx * step + (hh & 7) % jit, ay = gy * step + ((hh >>> 3) & 7) % jit; // the foot of the tree, in art pixels
-      const tx = Math.floor(ax / ART), ty = Math.floor(ay / ART);
-      if (tx < x0 || ty < y0 || tx >= x1 || ty >= y1) continue; // each tree belongs to the chunk its foot is in
-      const t = world.tiles[ty][tx];
-      if ((t !== T.FOREST && t !== T.PLAIN) || built.has(ty * size + tx)) continue;
-      const fx = ax / ART - 0.5, fy = ay / ART - 0.5, ix = Math.floor(fx), iy = Math.floor(fy), u = fx - ix, v = fy - iy;
-      let c = (cov(ix, iy) * (1 - u) + cov(ix + 1, iy) * u) * (1 - v) + (cov(ix, iy + 1) * (1 - u) + cov(ix + 1, iy + 1) * u) * v;
-      if (t === T.PLAIN) c *= 0.45; // a few strays on the grass at the edge of a wood
-      if (c <= 0 || ((hh >>> 8) & 1023) / 1024 >= c * 4.2 / perTile) continue;
-      if (world.river[ty * size + tx] || world.river[ty * size + tx + 1] || world.river[ty * size + tx - 1] || world.river[(ty + 1) * size + tx] || world.river[(ty - 1) * size + tx]) { // keep the crown off the river
-        const fx2 = ax / ART, fy2 = ay / ART;
-        if (onRiver(fx2, fy2) || onRiver(fx2 - 0.22, fy2) || onRiver(fx2 + 0.22, fy2) || onRiver(fx2, fy2 - 0.25)) continue;
-      }
-      const dense = cov(tx, ty) > 0.8, sx = ox + ax * q, sy = oy + ay * q;
-      n++;
-      if (lod === 4) {
-        const sp = spriteCanvas(dense ? ((hh >>> 20) & 1 ? 'pineD' : 'treeD') : ((hh >>> 20) & 3) === 0 ? 'pine' : 'tree');
-        c2.drawImage(sp.cv, Math.round(sx - 4 * q), Math.round(sy - 8 * q), Math.round(8 * q), Math.round(9 * q));
-      } else {
-        const ts = Math.max(2, Math.round(s * 0.32)), x = Math.round(sx - ts / 2), y = Math.round(sy - ts * 1.3);
-        c2.fillStyle = '#0f240f'; c2.fillRect(x - 1, y - 1, ts + 2, ts + 2);
-        c2.fillStyle = '#5a3d22'; c2.fillRect(x + ts * 0.4, y + ts, Math.max(1, ts * 0.2), ts * 0.4);
-        c2.fillStyle = dense ? '#1b4a1f' : '#2f6b2a'; c2.fillRect(x, y, ts, ts);
-        c2.fillStyle = '#3d8a35'; c2.fillRect(x, y, ts, Math.max(1, ts * 0.3));
-      }
+// Paint what grows in chunk (cx, cy) into c2 at R pixels per tile (one tile of margin); returns how many. In the 16-pixel
+// pictures only some of the trees stand, a little bigger, so woods stay readable.
+const TREE_SMALL = new Set(['fern', 'shroom', 'log', 'stump']);
+function treesInto(c2, cx, cy, R, built) {
+  const N = world.size, A = TOWN_ART, f = A / R, x0 = cx * TREE_CHUNK, y0 = cy * TREE_CHUNK, x1 = Math.min(N, x0 + TREE_CHUNK), y1 = Math.min(N, y0 + TREE_CHUNK), ox = (1 - x0) * R, oy = (1 - y0) * R, big = R === 16 ? 1.3 : 1, spots = [], fg = fineGround, FW = N * FINE_K;
+  for (let ty = y0; ty < y1; ty++) for (let tx = x0; tx < x1; tx++) {
+    const i = ty * N + tx, t = world.tiles[ty][tx]; if (t <= T.SHALLOW || built.has(i)) continue;
+    const cold = TownGround.snowNear(tx, ty), hot = TownGround.hotNear(tx, ty), step = TownGround.STEP(t);
+    for (let gy = 0; gy < A; gy += step) for (let gx = 0; gx < A; gx += step) {
+      if (big > 1 && ((gx / step + gy / step) & 1)) continue;
+      const v = TownGround.plant(i, tx, ty, t, gx, gy, step, cold, hot); if (!v || !v.kind || TREE_SMALL.has(v.kind) || (big > 1 && v.kind === 'bush')) continue;
+      if (t >= T.MOUNTAIN && v.kind.endsWith('rock')) continue; if (t === T.PLAIN && Farm.covers(v.x, v.y)) continue;
+      if (t >= T.MOUNTAIN) { const g = fg.flag[clamp((v.y / 8) | 0, 0, FW - 1) * FW + clamp((v.x / 8) | 0, 0, FW - 1)]; if (g >= FG_ROCK && g < FG_ROCK + 16) continue; } // not on the peaks
+      spots.push(v);
     }
-  return n;
+  }
+  for (const o of Farm.objects(x0 * A, y0 * A, x1 * A, y1 * A)) if (R === 32 || o.it || o.kind !== 'scare') spots.push({ kind: o.kind, s: o.sd, x: o.x, y: o.y, t: o.it ? o : null });
+  spots.sort((a, b) => a.y - b.y);
+  for (const v of spots) { const p = v.t ? TownMini.farmstead(v.t, f) : TownMini.tree(v.kind, v.s, f), k = v.t ? 1 : big; c2.drawImage(p.cv, Math.round(ox + v.x / f - p.ax * k), Math.round(oy + v.y / f - p.ay * k), Math.round(p.w * k), Math.round(p.h * k)); }
+  return spots.length;
 }
 
 // Tiles under houses and inside castle walls (and the walls themselves): no trees grow there. Rebuilt once per simulated year.
@@ -430,37 +429,6 @@ function builtTiles() {
   }
   builtSet = set; builtState = state; builtYear = state.year; builtCities = state.cities.length; builtRoads = state.roadTiles.size;
   return set;
-}
-
-function drawDetail(t, px, py, s, i, lod) {
-  if (t === T.FOREST) { // trees at random spots; denser forest = more trees
-    const b = burntShare(i), d = world.dens[i] * (1 - b), full = world.dens[i] < 25 ? 0 : 1 + (world.dens[i] >> 6);
-    const n = Math.round(full * (1 - b)); // only the surviving (or regrown) share of the trees, in step with the ground colour
-    let h = (i * 2654435761) >>> 0;
-    if (b > 0.3) for (let k = 0; k < 2; k++) { // charred stumps
-      const hh = hash(i * 5 + k); ctx.fillStyle = '#2a1f18';
-      ctx.fillRect(px + ((hh & 15) / 16) * s * 0.8, py + (((hh >> 4) & 15) / 16) * s * 0.8, Math.max(1.5 * PX, s * 0.07), Math.max(2, s * 0.12));
-    }
-    if (TREES_BLEND) return; // the trees themselves are drawn by drawForest
-    for (let k = 0; k < n; k++) {
-      h = (Math.imul(h, 1103515245) + 12345) >>> 0;
-      const fx = ((h >>> 8) & 255) / 255, fy = ((h >>> 16) & 255) / 255;
-      if (lod === 4) { const q = s / ART, pine = (h >>> 5) & 1, sp = spriteCanvas(d > 150 ? (pine ? 'pineD' : 'treeD') : (pine ? 'pine' : 'tree')); ctx.drawImage(sp.cv, px + Math.round(fx * 8) * q, py + Math.round(fy * 7) * q, 8 * q, 9 * q); continue; }
-      const ts = Math.max(2, Math.round(s * 0.32)), x = px + fx * (s - ts), y = py + fy * (s - ts * 1.4);
-      ctx.fillStyle = '#0f240f'; ctx.fillRect(x - 1, y - 1, ts + 2, ts + 2); // dark outline, like the pixel-art layer
-      ctx.fillStyle = '#5a3d22'; ctx.fillRect(x + ts * 0.4, y + ts, Math.max(PX, ts * 0.2), ts * 0.4);
-      ctx.fillStyle = d > 150 ? '#1b4a1f' : '#2f6b2a'; ctx.fillRect(x, y, ts, ts);
-      ctx.fillStyle = '#3d8a35'; ctx.fillRect(x, y, ts, Math.max(PX, ts * 0.3));
-    }
-  } else if (lod === 4 && t === T.PLAIN) { // grass tufts and a few flowers
-    for (let k = 0; k < 3; k++) {
-      const h = hash(i * 3 + k);
-      if ((h & 3) > 1 || (world.river[i] && onRiver(i % world.size + ((h >> 3) & 15) / 16 * 0.9, ((i / world.size) | 0) + ((h >> 8) & 15) / 16 * 0.9))) continue;
-      const x = px + ((h >> 3) & 15) / 16 * s * 0.9, y = py + ((h >> 8) & 15) / 16 * s * 0.9, q = s / 8;
-      ctx.fillStyle = (h & 64) ? '#f2c94c' : '#7aa83f';
-      ctx.fillRect(x, y, q, q * ((h & 64) ? 1 : 1.6));
-    }
-  }
 }
 
 // The drawn line of a road (render-only, cached per route in a WeakMap, never in `state`): the route is a chain of tiles with
@@ -499,7 +467,7 @@ function drawRoutes(lod, now) {
   if (lod < 2 || !state.routes.length) return;
   const W = canvas.width, H = canvas.height, s = cam.scale, size = world.size;
   const X0 = cam.x - W / 2 / s - 2, X1 = cam.x + W / 2 / s + 2, Y0 = cam.y - H / 2 / s - 2, Y1 = cam.y + H / 2 / s + 2;
-  if (lod === 4) for (const [wd, colr] of [[7, 'rgba(120,98,60,0.28)'], [5, '#8f7a52'], [3, '#b79f6e'], [1, '#c9b386']]) {
+  if (lod === 4) for (const [wd, colr] of [[4, 'rgba(120,98,60,0.3)'], [3, '#8f7a52'], [2, '#b79f6e']]) {
     ctx.fillStyle = colr;
     for (const r of state.routes) {
       const pts = routeCurve(r);
@@ -551,7 +519,7 @@ function drawBridgeSprite(px, py, s, tile) {
 function drawRoadBridges(lod, now) {
   if (lod < 3) return;
   const W = canvas.width, H = canvas.height, s = cam.scale, size = world.size;
-  drawRoadWorks(lod, now);
+  if (lod === 3) drawRoadWorks(lod, now);
   for (const r of state.routes) {
     if (!r.bridgeTiles) r.bridgeTiles = r.path.filter(t => world.river[t]);
     for (const t of r.bridgeTiles) {
@@ -767,20 +735,19 @@ function buildTerrainCache() {
   const N = world.size, K = TERRAIN_K, W = N * K, tc = terrainCache;
   const all = layer(tc, 'all', W), tint = layer(tc, 'tint', W), cols = new Uint32Array(N * N); // cols: plain ground colour per tile (fineGround)
   const px = all.px, tp = tint.px, owner = state.owner, nat = state.nations, wars = state.wars;
-  const WAR = packRgb(255, 42, 42), VASSAL = packRgb(224, 180, 60), PLAIN = packRgb(17, 17, 17), borders = [], mix = Math.min(1, 0.45 * SETTINGS.tint);
+  const WAR = packRgb(255, 42, 42), VASSAL = packRgb(224, 180, 60), PLAIN = packRgb(17, 17, 17), borders = [], mix = Math.min(1, 0.45 * SETTINGS.tint), lo = fineGround.world === world ? fineGround.lo : null;
   tp.fill(0);
   for (let y = 0; y < N; y++) {
     for (let x = 0; x < N; x++) {
       const i = y * N + x, o = owner[i], c0 = rgbOfColor(tileColorAt(x, y)), p = y * K * W + x * K;
       const g = packRgb(c0[0] | 0, c0[1] | 0, c0[2] | 0);
       cols[i] = g;
-      let col = g;
+      const at = [p, p + 1, p + W, p + W + 1]; for (const q of at) px[q] = lo ? lo[q] : g; // the far views show the fine ground, shrunk
       if (o >= 0) {
         const t = rgbOfColor(nat[o].color), tc2 = packRgb(t[0] | 0, t[1] | 0, t[2] | 0);
         tp[p] = tc2; tp[p + 1] = tc2; tp[p + W] = tc2; tp[p + W + 1] = tc2;
-        col = packRgb((c0[0] + (t[0] - c0[0]) * mix) | 0, (c0[1] + (t[1] - c0[1]) * mix) | 0, (c0[2] + (t[2] - c0[2]) * mix) | 0);
+        for (const q of at) { const v = px[q], r = v & 255, k = (v >>> 8) & 255, b = (v >>> 16) & 255; px[q] = packRgb((r + (t[0] - r) * mix) | 0, (k + (t[1] - k) * mix) | 0, (b + (t[2] - b) * mix) | 0); }
       }
-      px[p] = col; px[p + 1] = col; px[p + W] = col; px[p + W + 1] = col;
       if (x + 1 < N) { const r = owner[i + 1]; if (r !== o && (o >= 0 || r >= 0)) { const k = o >= 0 && r >= 0 && wars.has(pairKey(o, r)) ? 1 : vassalPair(o, r) ? 2 : 0, bc = k === 1 ? WAR : k === 2 ? VASSAL : PLAIN; px[p + 1] = bc; px[p + W + 1] = bc; borders.push(i, 0, k); } }
       if (y + 1 < N) { const d = owner[i + N]; if (d !== o && (o >= 0 || d >= 0)) { const k = o >= 0 && d >= 0 && wars.has(pairKey(o, d)) ? 1 : vassalPair(o, d) ? 2 : 0, bc = k === 1 ? WAR : k === 2 ? VASSAL : PLAIN; px[p + W] = bc; px[p + W + 1] = bc; borders.push(i, 1, k); } }
     }
@@ -795,16 +762,19 @@ const BORDER_COLORS = ['#111', '#ff2a2a', '#e0b43c'];
 // only paints details. Only the part of the ground picture on screen is drawn.
 function drawGroundCache(tintAlpha) {
   const tc = terrainCache, s = cam.scale, N = world.size, x = (0 - cam.x) * s + canvas.width / 2, y = (0 - cam.y) * s + canvas.height / 2, K = FINE_K;
-  ensureFineGround();
+  ensureFineGround(); if (!fineFarms(12)) requestDraw();
+  ctx.imageSmoothingEnabled = s < K; ctx.imageSmoothingQuality = 'medium';
   const sx0 = Math.max(0, Math.floor((cam.x - canvas.width / 2 / s) * K) - 1), sy0 = Math.max(0, Math.floor((cam.y - canvas.height / 2 / s) * K) - 1);
   const sx1 = Math.min(N * K, Math.ceil((cam.x + canvas.width / 2 / s) * K) + 1), sy1 = Math.min(N * K, Math.ceil((cam.y + canvas.height / 2 / s) * K) + 1);
   if (sx1 > sx0 && sy1 > sy0) ctx.drawImage(fineGround.cv, sx0, sy0, sx1 - sx0, sy1 - sy0, x + sx0 * s / K, y + sy0 * s / K, (sx1 - sx0) * s / K, (sy1 - sy0) * s / K);
+  ctx.imageSmoothingEnabled = false;
   return () => { ctx.globalAlpha = tintAlpha; ctx.drawImage(tc.tint.cv, x, y, N * s, N * s); ctx.globalAlpha = 1; };
 }
 function drawBorderPieces(bs, bt) {
   const tc = terrainCache, W = canvas.width, H = canvas.height, s = cam.scale, N = world.size, b = tc.borders;
   for (let k = 0; k < b.length; k += 3) {
     const i = b[k], px = ((i % N) - cam.x) * s + W / 2, py = (((i / N) | 0) - cam.y) * s + H / 2;
+    if (s >= 16) { const j = b[k + 1] ? i + N : i + 1; if (isWater(world, i % N, (i / N) | 0) || isWater(world, j % N, (j / N) | 0)) continue; } // no lines along the shore up close
     if (px < -s || py < -s || px > W + s || py > H + s) continue;
     ctx.fillStyle = BORDER_COLORS[b[k + 2]];
     if (b[k + 1] === 0) ctx.fillRect(px + bs - bt, py, bt, bs); else ctx.fillRect(px, py + bs - bt, bs, bt);
@@ -827,7 +797,7 @@ function drawTerrainCache() {
 // transform maps them to art pixels. While the layer is drawn `ctx` points at it, `artOn` is true and `PX` is the size
 // of one art pixel in screen pixels (1 elsewhere): use it for the smallest sizes so thin parts keep one art pixel.
 const ART = 16;
-let artLow = false; // slow machine: the pixel-art layer uses art pixels twice as big (a quarter of the work) from zoom 8 up; set by timedDraw in main.js
+let artLow = false; // slow machine: the layer is shown as drawn, without the outline pass (its costly part). Sizes never change. Set by timedDraw in main.js
 let PX = 1, artOn = false, artK = 1, artTx = 0, artTy = 0;
 const artLayer = { cv: null, ctx: null, list: null, main: null, ox: 0, oy: 0, A: 16 };
 const SOFT = 0.86; // draw with this alpha for pixels that stay solid but get no dark outline (water foam, ripples)
@@ -949,7 +919,7 @@ function pixelizeContext(c) {
 }
 
 function beginArt(s) {
-  const W = canvas.width, H = canvas.height, A = Math.min(ART, s) / (artLow && s >= 8 ? 2 : 1), k = A / s, L = artLayer;
+  const W = canvas.width, H = canvas.height, A = Math.min(ART, s), k = A / s, L = artLayer;
   const ox = Math.floor((cam.x - W / 2 / s) * A) - 1, oy = Math.floor((cam.y - H / 2 / s) * A) - 1;
   const w = Math.ceil(W * k) + 3, h = Math.ceil(H * k) + 3;
   if (!L.cv) { L.cv = document.createElement('canvas'); L.ctx = L.cv.getContext('2d', { willReadFrequently: true }); pixelizeContext(L.ctx); }
@@ -963,7 +933,8 @@ function beginArt(s) {
 }
 function endArt() {
   const L = artLayer, c = L.ctx, w = L.cv.width, h = L.cv.height, list = L.list;
-  ctx = L.main; artOn = false; PX = 1;
+  ctx = L.main; artOn = false; PX = 1; const show = () => { const p = cam.scale / L.A; ctx.imageSmoothingEnabled = false; ctx.drawImage(L.cv, Math.round((L.ox / L.A - cam.x) * cam.scale + canvas.width / 2), Math.round((L.oy / L.A - cam.y) * cam.scale + canvas.height / 2), w * p, h * p); ctx.imageSmoothingEnabled = true; };
+  if (artLow) { show(); return; }
   const img = c.getImageData(0, 0, w, h), d = new Uint32Array(img.data.buffer);
   // see-through pixels: the soft edge of a solid shape is cut at half (clean edges); see-through things (smoke, fading
   // soldiers, sinking ships) become solid or empty by the ordered pattern. Most pixels are empty, so they are skipped
@@ -994,10 +965,7 @@ function endArt() {
     if (x < w - 1 && d[i + 1] === 0) d[i + 1] = shade(v);
   }
   c.putImageData(img, 0, 0);
-  const W = canvas.width, H = canvas.height, s = cam.scale, p = s / L.A;
-  ctx.imageSmoothingEnabled = false;
-  ctx.drawImage(L.cv, Math.round((L.ox / L.A - cam.x) * s + W / 2), Math.round((L.oy / L.A - cam.y) * s + H / 2), w * p, h * p);
-  ctx.imageSmoothingEnabled = true;
+  show();
 }
 function flushText() {
   for (const j of textJobs) {
@@ -1016,44 +984,54 @@ function draw() {
   const at = (x, y) => Math.min(size - 1, y) * size + Math.min(size - 1, x);
 
   ctx.imageSmoothingEnabled = false; // crisp pixel trees and voxels
-  if (lod <= 2 && fineGround.world !== world && !fineGround.pending) { // get the near-view ground ready in the background
-    fineGround.pending = true;
-    setTimeout(() => { fineGround.pending = false; try { if (world && fineGround.world !== world) { ensureTerrainCache(); ensureFineGround(); } } catch (e) { console.error('fine ground', e); } }, 400);
+  if (lod <= 2 && fineGround.far !== world && !fineGround.pending) { // get the near-view ground and its fields ready in the background, then show them in the far picture
+    fineGround.pending = true; const w = world;
+    const step = () => {
+      try {
+        if (world !== w) { fineGround.pending = false; requestDraw(); return; }
+        const first = fineGround.world !== w; ensureTerrainCache(); ensureFineGround(); const done = fineFarms(20);
+        if (first || done) { terrainCache.year = -1; requestDraw(); }
+        if (!done) { setTimeout(step, 40); return; }
+        fineGround.far = w;
+      } catch (e) { console.error('fine ground', e); fineGround.far = w; }
+      fineGround.pending = false;
+    };
+    setTimeout(step, 400);
   }
   if (lod === 5) { // the town view has its own renderer
     safeDraw(TownView.draw, now); ctx.globalAlpha = 1; ctx.imageSmoothingEnabled = true;
     flushText(); if (SETTINGS.cityNames) safeDraw(drawCityNames, lod); if (SETTINGS.nationLabels) safeDraw(drawLabels);
     return;
   }
-  if (lod <= 2) drawTerrainCache(); // far and mid views: the whole map is one cached picture, redrawn only when a year passes
+  const fine = lod >= 3 || (s >= 3 && fineGround.world === world);
+  if (!fine) drawTerrainCache(); // far view: the whole map is one cached picture, redrawn only when a year passes
   else {
     ensureTerrainCache();
-    const tintLayer = drawGroundCache(Math.min(1, (lod === 4 ? 0.2 : 0.3) * SETTINGS.tint)); // plain ground comes from the cache; the nation tint goes over the ground details
-    const built = builtTiles();
-    for (let y = y0; y < y1; y++) {
-      for (let x = x0; x < x1; x++) {
-        const t = world.tiles[y][x];
-        if (((t === T.FOREST && s >= SETTINGS.treeZoom) || (lod === 4 && t === T.PLAIN)) && !built.has(y * size + x)) drawDetail(t, (x - cam.x) * s + W / 2, (y - cam.y) * s + H / 2, s, y * size + x, lod); // trees, grass
-      }
-    }
-    if (s >= SETTINGS.treeZoom) drawForest(x0, x1, y0, y1, s, lod, built);
-    tintLayer(); // the nation's see-through colour goes over the ground and the trees alike
-    drawBorderPieces(s, bt);
+    const tintLayer = drawGroundCache(Math.min(1, [0, 0, 0.36, 0.3, 0.16][lod] * SETTINGS.tint)); // ground and fields come from the cache; the nation tint goes over them and the trees alike
+    if (lod === 3 && s >= SETTINGS.treeZoom) safeDraw(drawForest, x0, x1, y0, y1, s, lod, builtTiles());
+    tintLayer(); drawBorderPieces(s, bt);
   }
   ctx.imageSmoothingEnabled = true;
-  drawRivers(lod, now); drawRoutes(lod, now);
-  const art = lod >= 3; // objects go through the pixel-art layer in the near views
-  if (art) { drawCities(lod, now, 'ground'); beginArt(s); }
-  // Every object pass is guarded: a bug in one of them must never leave `ctx` pointing at the pixel-art layer (that froze
-  // the map for good, even after a new world, until the page was reloaded). The error is reported once and the rest is drawn.
-  try {
-    if (art) safeDraw(drawRoadBridges, lod, now);
-    safeDraw(drawFires, lod, now); safeDraw(drawCities, lod, now, art ? 'objects' : 'all'); safeDraw(drawCastles, lod, now); safeDraw(drawCamps, lod, now);
-    safeDraw(drawCaravans, lod, now); safeDraw(drawShips, lod, now); safeDraw(drawWrecks, lod, now); safeDraw(drawArmies, lod, now);
-    safeDraw(drawFades, lod, now); safeDraw(drawLandings, lod, now); if (SETTINGS.effects) safeDraw(drawEffects, lod, now);
-  } finally {
-    if (artOn) endArt();
-    ctx.globalAlpha = 1;
+  if (!fine || lod >= 4) drawRivers(lod, now); drawRoutes(lod, now);
+  if (lod === 4) { // close-up: the town view's own people, armies and ships, small, with the shrunk towns and trees
+    safeDraw(TownMini.update, 32); safeDraw(TownMini.draw, 'g', 32); PX = s / ART; safeDraw(drawRoadBridges, lod, now); PX = 1;
+    safeDraw(TownLife.under, now); if (s >= SETTINGS.treeZoom) safeDraw(drawForest, x0, x1, y0, y1, s, lod, builtTiles());
+    safeDraw(TownMini.draw, 'o', 32); safeDraw(TownLife.over, now); ctx.globalAlpha = 1; ctx.imageSmoothingEnabled = true;
+  } else {
+    if (lod === 1) safeDraw(drawCities, lod, now); else { safeDraw(TownMini.update, 16); safeDraw(TownMini.draw, 'm', 16); ctx.imageSmoothingEnabled = true; }
+    if (lod === 3) safeDraw(TownLife.far, now);
+    const art = lod === 3; if (art) beginArt(s); // small things go through the pixel-art layer in the near view
+    // Every object pass is guarded: a bug in one of them must never leave `ctx` pointing at the pixel-art layer (that froze
+    // the map for good, even after a new world, until the page was reloaded). The error is reported once and the rest is drawn.
+    try {
+      if (art) safeDraw(drawRoadBridges, lod, now);
+      safeDraw(drawFires, lod, now); safeDraw(drawCamps, lod, now); safeDraw(drawCaravans, lod, now);
+      if (!art) { safeDraw(drawShips, lod, now); safeDraw(drawWrecks, lod, now); }
+      safeDraw(drawArmies, lod, now); safeDraw(drawFades, lod, now); safeDraw(drawLandings, lod, now); if (SETTINGS.effects) safeDraw(drawEffects, lod, now);
+    } finally {
+      if (artOn) endArt();
+      ctx.globalAlpha = 1;
+    }
   }
   flushText(); if (SETTINGS.cityNames) safeDraw(drawCityNames, lod); if (SETTINGS.nationLabels) safeDraw(drawLabels);
   if (lod === 4) safeDraw(TownView.prebake);
