@@ -54,7 +54,7 @@ function villageWay(world, state, v) {
   let end = path.findIndex((t, k) => k > 0 && town.has(t)); if (end < 0) end = path.length - 1; path.length = end + 1; if (path.length < 2) return false;
   const old = v.track, had = new Set(old ? old.path.slice(0, Math.floor(old.laid)) : []), road = (t) => (state.roadTiles.get(t) || 0) > (had.has(t) ? 1 : 0); let own = path.length - 1; while (own > 1 && road(path[own - 1])) own--; // from where on the roads of others lead all the way to the town
   v.path = path; const mine = path.slice(0, own + 1); if (old && old.path.length === mine.length && old.city === c && old.path.every((t, k) => t === mine[k])) return true;
-  let laid = 0; while (laid < mine.length && had.has(mine[laid])) laid++; v.track = { path: mine, laid, rural: true, city: c }; v.cart = null; return true;
+  let laid = 0; while (laid < mine.length && had.has(mine[laid])) laid++; if (old) leaveTrace(state, old, new Set(path)); v.track = { path: mine, laid, rural: true, city: c }; v.cart = null; return true;
 }
 
 function burnVillage(state, v, by) {
@@ -89,7 +89,7 @@ function stepRural(world, state) {
     v.stock = Math.min(40, v.stock + v.pop * VILLAGE_YIELD * (1 - v.ruin));
     stepCart(state, v);
   }
-  if (list.some(v => v.dead)) state.villages = list.filter(v => !v.dead);
+  if (list.some(v => v.dead)) { for (const v of list) if (v.dead && v.track) leaveTrace(state, v.track); state.villages = list.filter(v => !v.dead); } // its track lies on for a while
   // enemy armies on the march burn what they pass
   for (const a of state.corps) {
     if (a.mode !== 'march' || a.fight || a.troops < 60) continue;
