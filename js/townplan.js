@@ -9,6 +9,10 @@ const TOWN_ART = 64;
 const TownPlan = (() => {
   const A = TOWN_ART, { h2, mul, mix, hex, box, gable, gableY, hip, drum, dome, frame, pt, line, dot, poly, MAT } = Pix3D;
   const plans = new WeakMap();
+  // Every place with a plan: the cities, and each village as a tiny city object of its own (render-only, made from the village once a year)
+  const hamlets = new WeakMap(); let townList = [], townState = null, townYear = -1, townCount = -1;
+  function hamlet(v) { let c = hamlets.get(v); if (!c) hamlets.set(v, c = { village: v, streets: [], styles: [], ruins: new Map(), castle: null, dock: null, capital: false, industry: v.kind, name: '' }); c.x = v.x; c.y = v.y; c.footprint = v.ground; c.size = villageSize(v); c.pop = v.pop; if (c.sore !== v.ruin) { c.sore = v.ruin; c.ruins = new Map(v.ruin > 0.06 ? v.ground.filter(t => h2(t, 9) < v.ruin * 1.1).map(t => [t, 1]) : []); } return c; }
+  function towns() { if (townState !== state || townYear !== state.year || townCount !== state.cities.length) { townState = state; townYear = state.year; townCount = state.cities.length; townList = state.cities.concat((state.villages || []).map(hamlet)); } return townList; }
   // ---- surroundings decide what a town is built of ----
   const STYLES = {
     plain: { walls: ['timber', 'timber', 'plaster', 'brick', 'timber'], base: ['#efe2c4', '#e8d6ae', '#f3ead6', '#dcc59a', '#e6cfc0'], trim: ['#5b3b22', '#4a2f1c', '#6d4a2c'], roofs: ['#a8482f', '#b75a37', '#8f3d2b', '#9b6a3c', '#7d4a35'], rk: 'tile', thatch: 0.3, pave: '#a39c8f', dirt: '#b39a6b', stone: '#b5ad9d' },
@@ -194,6 +198,8 @@ const TownPlan = (() => {
     park: [40, 36, 16, 6, (f, e) => { const g = e.rk === 'flat' ? 0x9ab05c : 0x74aa50; box(f, -20, -18, 20, 18, 0, 0.3, null, (u, v) => { const a = Math.abs(u - 20), b = Math.abs(v - 18), d = Math.hypot(a, b * 1.1); return a < 1.6 || b < 1.6 || (d > 8 && d < 11) ? (h2(u | 0, v | 0) < 0.2 ? 0xcdb98e : 0xd9c79c) : d < 8 ? (h2(u | 0, v | 0) < 0.07 ? 0xbfe4ee : 0x58a2c4) : h2(u | 0, v | 0) < 0.05 ? [0xe06a6a, 0xf0d060, 0xe8e8f4, 0xb070c0][(u + v) & 3] : h2(u / 2 | 0, v / 2 | 0) < 0.3 ? mul(g, 0.92) : g; }); for (const [x, y] of [[-15, -13], [15, -13], [-15, 13], [15, 13], [-16, 1], [16, 0], [0, -15]]) tree(f, x, y, e.tree, (x * 7 + y) & 15); for (const [x, y] of [[-9, 14], [9, 14]]) box(f, x - 3, y - 1, x + 3, y + 1, 0, 2.4, 0x7a5a38, 0x9a7548); drum(f, 0, 0, 1.6, 1.2, 8, 0, 6, 0xd8d0bd); dome(f, 0, 0, 2.6, 6, 1.4, 0xbfe4ee); }],
     garden: [30, 30, 30, 5, (f) => { box(f, -15, -15, 15, 15, 0, 0.3, null, (u, v) => (h2(u | 0, v | 0) < 0.15 ? 0xcdb98e : 0xd9c79c)); for (let i = 0; i < 2; i++) for (let j = 0; j < 2; j++) { const x = -13 + i * 15, y = -13 + j * 15, hg = 0x3f7a3a; for (const [a, b, c, d] of [[0, 0, 11, 1.6], [0, 9.4, 11, 11], [0, 0, 1.6, 11], [9.4, 0, 11, 11], [3.6, 3.6, 7.4, 7.4]]) box(f, x + a, y + b, x + c, y + d, 0, 3, mul(hg, 0.85), hg); for (let q = 0; q < 14; q++) { const p = pt(f, x + 2 + h2(q, i, 1) * 7, y + 2 + h2(q, j, 2) * 7, 0); dot(p[0], p[1], 1, [0xe05a5a, 0xf0d060, 0xffffff, 0xc070c0][(i + j * 2 + q % 2) & 3]); } } }],
     cemetery: [30, 24, 10, 6, (f) => { box(f, -15, -12, 15, 12, 0, 0.3, null, (u, v) => (h2(u / 2 | 0, v / 2 | 0) < 0.3 ? 0x6d9450 : 0x7ba35a)); for (let x = -12; x < 13; x += 5) for (let y = -8; y < 9; y += 5) if (h2(x, y) < 0.8) { box(f, x, y, x + 2, y + 0.8, 0, 3, 0xb4b0a6, 0xd0ccc0); } for (const s of [-1, 1]) { box(f, -15, s * 12 - 0.6, 15, s * 12 + 0.6, 0, 3, 0x8d887c, 0xa8a294); box(f, s * 15 - 0.6, -12, s * 15 + 0.6, 12, 0, 3, 0x8d887c, 0xa8a294); } tree(f, 10, -6, 'cypress', 3); tree(f, -11, 7, 'cypress', 5); }],
+    quarry: [40, 30, 0, 12, (f) => { box(f, -19, -13, 8, 6, 0, 0.3, null, (u, v) => (h2(u / 2 | 0, v / 2 | 0) < 0.3 ? 0x8f897c : 0xa9a292)); for (const [x, y, w, h] of [[-19, -13, 27, 9], [-19, -8, 9, 6], [2, -8, 6, 4]]) box(f, x, y, x + w, y + 5, 0, h, MAT.stripes(0xa9a292, 0x8f897c, 3), 0xc2bbaa); for (let q = 0; q < 7; q++) { const x = -14 + (q % 4) * 7, y = 2 + (q >> 2) * 6; box(f, x, y, x + 5, y + 3.4, 0, 3, 0xb5ae9e, 0xd2ccbc); if (q % 3 === 0) box(f, x + 0.6, y, x + 4.6, y + 3, 3, 5.6, 0xb5ae9e, 0xd2ccbc); } line(pt(f, 14, 2, 0), pt(f, 14, 2, 17), 0x6b4b2c, 2); line(pt(f, 14, 2, 17), pt(f, 3, 4, 13), 0x7a5a38, 2); line(pt(f, 3, 4, 13), pt(f, 3, 4, 6), 0xd8c8a0); line(pt(f, 18, 8, 0), pt(f, 14, 2, 15), 0x6b4b2c); }],
+    saltworks: [46, 30, 0, 5, (f) => { for (let i = 0; i < 4; i++) for (let j = 0; j < 2; j++) { const x = -22 + i * 11.4, y = -14 + j * 11; box(f, x, y, x + 10.4, y + 10, 0, 1, 0xb79a68, (u, v) => { const e = Math.min(u - 0.6, v - 0.6, 9.8 - u, 9.4 - v); return e < 1 ? 0xc9ad78 : (i + j) & 1 ? (h2(u | 0, v | 0, i) < 0.45 ? 0xffffff : 0xdfe9ea) : h2(u | 0, v | 0, i) < 0.12 ? 0xeaf6f8 : 0x9fc6cf; }); } for (let q = 0; q < 5; q++) drum(f, -18 + q * 9, 11, 3.2, 0.5, 10, 0, 4.4, 0xf4f4ee); }],
     aqueduct: [58, 10, 44, 24, (f, e) => { box(f, -29, -2.5, 29, 2.5, 0, 24, (u, v) => { const a = ((u % 9.67) + 9.67) % 9.67 - 4.83; return v < 15 && Math.abs(a) < 3.2 && (v < 11 || a * a + (v - 11) * (v - 11) < 10) ? (v < 1 ? 0x4a4238 : 0x57503f) : (v | 0) % 4 === 3 ? 0xa59a80 : v > 20 ? 0xd9ceb2 : 0xc6baa0; }, 0x5aa6c8); }],
     monument: [16, 16, 18, 26, (f, e, n) => { box(f, -6, -6, 6, 6, 0, 3, 0xc9c0aa, 0xdcd4c0); box(f, -3.5, -3.5, 3.5, 3.5, 3, 9, 0xd8d0bd, 0xe8e0cc); drum(f, 0, 0, 1.8, 1.4, 8, 9, 22, 0xd0c8b4); const p = pt(f, 0, 0, 0); dot(p[0], p[1], 25, 0x6f9a86, 3); dot(p[0], p[1], 28, 0x7fae98, 2); line([p[0] + 2, p[1], 24], [p[0] + 4, p[1], 30], 0xd8b24a); }],
     cistern: [18, 18, 20, 22, (f) => { for (const [x, y] of [[-4, -4], [4, -4], [-4, 4], [4, 4]]) line(pt(f, x, y, 0), pt(f, x, y, 13), 0x5a3f26, 2); line(pt(f, -4, 4, 2), pt(f, 4, 4, 12), 0x6b4b2c); drum(f, 0, 0, 6.6, 6.6, 12, 13, 21, W({ k: 'plank', base: 0x94704a, trim: 0x4f3822, w: 42, noWin: 1 })); drum(f, 0, 0, 7.6, 0, 12, 21, 26, R('tile', 0x6a5648)); }],
@@ -225,8 +231,8 @@ const TownPlan = (() => {
   }
   let roadYear = -1, roadState = null, roadsAt = null; // which roads run over a town's ground (looked up once a year)
   function roadsOf(c) {
-    if (roadYear !== state.year || roadState !== state) { roadYear = state.year; roadState = state; roadsAt = new Map(); for (const r of state.routes) for (const t of r.path) { let l = roadsAt.get(t); if (!l) roadsAt.set(t, l = []); if (!l.includes(r)) l.push(r); } }
-    const out = new Set(), sub = suburb(c); for (const t of sub ? c.footprint.concat([...sub.set.keys()]) : c.footprint) { const l = roadsAt.get(t); if (l) for (const r of l) out.add(r); } return out;
+    if (roadYear !== state.year || roadState !== state) { roadYear = state.year; roadState = state; roadsAt = new Map(); for (const r of roadLines()) for (const t of r.path) { let l = roadsAt.get(t); if (!l) roadsAt.set(t, l = []); if (!l.includes(r)) l.push(r); } }
+    const out = new Set(), sub = suburb(c); for (const t of sub ? c.footprint.concat([...sub.set.keys()]) : c.footprint) { const l = roadsAt.get(t); if (l) for (const r of l) if (!r.rural || c.village) out.add(r); } return out;
   }
   function planKey(c) {
     let touch = 0;
@@ -242,6 +248,8 @@ const TownPlan = (() => {
     return p;
   }
   let revs = 0;
+  // where the streets of a city cross on footprint tile k (art pixels)
+  function corner(c, k) { const N = world.size, t = c.footprint[k], seed = (c.x * 977 + c.y * 31) | 0, st = c.styles[k], j = k === 0 || world.river[t] || (c.castle && c.castle.segs.some(g => g.i === t)) ? 0 : st === 'G' ? 4 : st === 'R' ? 12 : 26; return [(t % N + 0.5) * A + (h2(t, 1, seed) - 0.5) * j, (((t / N) | 0) + 0.5) * A + (h2(t, 2, seed) - 0.5) * j]; }
   // The city's street graph joins nearly every tile with all its neighbours in places (the rings of a radial town), which leaves a net of
   // paving and no room for houses. Kept are the streets that join each tile to the town (so every size of it hangs together) and those
   // that save a long way round; never two that cross. Returns a flag per street piece.
@@ -317,6 +325,7 @@ const TownPlan = (() => {
     const items = [], tileK = (x, y) => idx.get(((y / A) | 0) * N + ((x / A) | 0));
     const cx = P[0][0], cy = P[0][1];
     const put = (kind, x, y, a, k) => { const m = MODELS[kind]; items.push({ t: 'lm', kind, x, y, a, w: m[0], d: m[1], h: m[3], k, min: m[2], big: Math.max(m[0], m[1]) }); };
+    if (c.village) return villagePlan(c, { N, seed, e, env, disc, fits, take, items, put, P, gw, gh, ox, oy, occ, topOf: () => top, pave: hex(S.pave), dirt: hex(S.dirt), box: [x0 * A, y0 * A, x1 * A, y1 * A] });
     const harbor = TownHarbor.plan(c, seed, e, items, put); // first, so that no house stands on the quay
     if (harbor) for (const q of harbor.quay) for (let u = 0; u <= 1; u += 0.05) disc(q.a[0] + (q.b[0] - q.a[0]) * u, q.a[1] + (q.b[1] - q.a[1]) * u, 10, SOLID);
     // the middle: the main square with a fountain or monument, and the town hall or palace beside it (north of it when there is room)
@@ -388,6 +397,37 @@ const TownPlan = (() => {
     for (const l of lanes) walks.push({ pts: l.pts, len: l.len, k: 0, sub: l.sub, sd: 200 + l.sd });
     return { c, env, e, seed, lanes, P, streets: streets.filter(s => !s.closed), items, plaza, mid: mid && [mid[0], mid[1], cm[0] / 2 + 5, cm[1] / 2 + 5], walks, occ, gw, gh, ox, oy, harbor, pave: hex(S.pave), dirt: hex(S.dirt), box: [x0 * A, y0 * A, x1 * A, y1 * A] };
   }
+  // A village: lanes from tile to tile, cottages with gardens strung loosely along them and along the track, a well, and what the people live
+  // from: a mill and barns, a cattle yard, a sawmill, kilns, fishing huts, salt pans, a quarry, a pit. Items carry `k`, the tile that must be settled.
+  const WORKPLACES = { rice: ['granary', 'watermill'], grain: ['windmill', 'granary'], orchard: ['granary', 'market'], cattle: ['ranch', 'stable'], spice: ['greenhouse', 'warehouse'], timber: ['sawmill', 'sawmill'], charcoal: ['kiln', 'kiln'], fish: ['fishery', 'fishery'], salt: ['saltworks', 'saltworks'], quarry: ['quarry', 'quarry'], mine: ['mine', 'smithy'] };
+  function villagePlan(c, o) {
+    const { N, seed, e, env, disc, fits, take, items, put, P } = o, fp = c.footprint, n = fp.length, lanes = [], ways = [];
+    const at = (x, y) => fp.indexOf(((y / A) | 0) * N + ((x / A) | 0));
+    for (const r of roadsOf(c)) { const cv = routeCurve(r); let run = null; for (let u = 0; u <= cv.length - 1; u += 0.125) { const q = routePoint(cv, u), x = q[0] * A, y = q[1] * A; if (at(x, y) < 0) { run = null; continue; } if (!run) ways.push(run = { pts: [], w: 8 }); run.pts.push([x, y]); } }
+    const line2 = (a, b, k, sd) => { const dx = b[0] - a[0], dy = b[1] - a[1], len = Math.hypot(dx, dy) || 1, bend = (h2(k, sd, seed) - 0.5) * 24, mx = (a[0] + b[0]) / 2 - dy / len * bend, my = (a[1] + b[1]) / 2 + dx / len * bend, pts = []; for (let q = 0; q <= 8; q++) { const t = q / 8, u = 1 - t; pts.push([a[0] * u * u + 2 * mx * u * t + b[0] * t * t, a[1] * u * u + 2 * my * u * t + b[1] * t * t]); } const l = { pts, len, w: 6, k, sd }; lanes.push(l); ways.push(l); };
+    const covered = (p) => ways.some(w => w.w === 8 && w.pts.some(q => Math.hypot(q[0] - p[0], q[1] - p[1]) < 16)); // a road leads there already
+    for (let k = 1; k < n; k++) { let b = 0, bd = 1e9; for (let j = 0; j < k; j++) { const d = Math.hypot(P[j][0] - P[k][0], P[j][1] - P[k][1]); if (d < bd) { bd = d; b = j; } } if (!covered(P[k])) line2(P[b], P[k], k, 1); }
+    { const a = h2(seed, 41) * 6.283; for (let j = 0; j < 8; j++) { const an = a + j * 2.4, q = [P[0][0] + Math.cos(an) * 28, P[0][1] + Math.sin(an) * 28]; if (at(q[0], q[1]) >= 0 && !covered(q)) { line2(P[0], q, 0, 2); break; } } } // the first houses stand on a short lane of their own
+    for (const l of lanes) for (let k = 0; k < 8; k++) for (let j = 0; j < 4; j++) disc(l.pts[k][0] + (l.pts[k + 1][0] - l.pts[k][0]) * j / 4, l.pts[k][1] + (l.pts[k + 1][1] - l.pts[k][1]) * j / 4, 4, STREET);
+    const add = (it) => { items.push(it); return true; };
+    // the places of work, the first in the middle of things
+    const work = WORKPLACES[c.village.kind].map((kind, q) => [kind, q ? 2 : 0]).concat([['well', 1], [env === 'desert' ? 'mosque' : 'church', 4]]);
+    let door = null; work.forEach(([kind, from], q) => { const m = MODELS[kind]; let best = null, bv = 1e9; for (let t = 0; t < 130; t++) { const k = Math.min(n - 1, from + (h2(t, q, seed + 2) * 2 | 0)), x = P[k][0] + (h2(t, q, seed + 3) - 0.5) * 100, y = P[k][1] + (h2(t, q, seed + 4) - 0.5) * 100, v = Math.hypot(x - P[k][0], y - P[k][1]) + k * 20; if (v < bv && at(x, y) >= 0 && fits(x, y, 0, m[0] + 4, m[1] + 5, FREE)) { bv = v; best = [x, y, Math.max(from, o.topOf())]; } } if (!best || best[2] > from + 2) return; fits(best[0], best[1], 0, m[0] + 3, m[1] + 4, FREE); take(); put(kind, best[0], best[1], 0, best[2]); items[items.length - 1].min = 0; if (!q) door = [best[0], best[1] + m[1] / 2 + 6]; });
+    const home = (x, y, a, sd, dist) => {
+      const w = 13 + (h2(sd, 1, seed) * 7 | 0), d = 12 + (h2(sd, 2, seed) * 5 | 0); if (at(x, y) < 0 || !fits(x, y, a, w + 5, d + 5, FREE)) return; take(); const k = Math.max(at(x, y), o.topOf()), r = [h2(sd, 1), h2(sd, 2), h2(sd, 3), 0.2, h2(sd, 5)]; add({ t: 'house', x, y, a, w, d, k, sd, r, sh: (h2(sd, 6) * SHAPES) | 0, dist: 9, big: Math.max(w, d), h: 24 });
+      for (let t = 0, got = 0; t < 4 && got < 2; t++) { const g = a + [-Math.PI / 2, 0, Math.PI, Math.PI / 2][t], gw = 13 + (h2(sd, t, seed + 21) * 13 | 0), gd = 11 + (h2(sd, t, seed + 22) * 9 | 0), R = 5 + Math.max(w, d) / 2 + Math.max(gw, gd) / 2, X = x + Math.cos(g) * R, Y = y + Math.sin(g) * R; if (at(X, Y) >= 0 && h2(sd, t, seed + 23) < 0.7 && fits(X, Y, 0, gw + 2, gd + 2, FREE)) { take(); got++; add({ t: 'plot', x: X, y: Y, a: 0, w: gw, d: gd, k: Math.max(k, o.topOf()), sd: sd * 7 + t, big: gw, h: 2, v: (h2(sd, t, seed + 24) * 5) | 0 }); } }
+    };
+    let id = 0; for (const w of ways) for (const sg of [1, -1]) for (let k = 0; k < w.pts.length - 1; k++) {
+      const p = w.pts[k], q = w.pts[k + 1]; id++; if (h2(id, sg, seed + 31) > 0.62) continue; const a = Math.atan2(q[1] - p[1], q[0] - p[0]), off = w.w / 2 + 11 + h2(id, sg, seed + 32) * 8;
+      home(p[0] - Math.sin(a) * off * sg, p[1] + Math.cos(a) * off * sg, Math.round((a + (sg > 0 ? Math.PI : 0) + (h2(id, 5, seed) - 0.5) * 0.4) / (Math.PI / 24)) * (Math.PI / 24), (id * 131 + seed * 7 + (sg > 0 ? 1 : 0)) | 0);
+    }
+    fp.forEach((t, k) => { const tx = (t % N) * A, ty = ((t / N) | 0) * A; for (let q = 0; q < 3; q++) if (h2(t, q, seed + 41) < 0.5) home(tx + h2(t, q, 2) * A, ty + h2(t, q, 3) * A, (Math.round((h2(t, q, 4) - 0.5) * 6)) * Math.PI / 24, (t * 13 + q) | 0);
+      for (let q = 0; q < 12; q++) { const x = tx + h2(t, q, 51) * A, y = ty + h2(t, q, 52) * A, r = h2(t, q, 53); if (!fits(x, y, 0, 6, 6, FREE)) continue; take(); add({ t: 'prop', x, y, a: 0, w: 5, d: 5, k: Math.max(k, o.topOf()), sd: t * 7 + q, big: 14, h: r < 0.6 ? 0 : 3, v: r < 0.6 ? r * 0.8 : 0.55 + (r - 0.6) }); } });
+    items.sort((a, b) => a.y - b.y);
+    const walks = ways.filter(w => w.pts.length > 3).map((w, q) => { let len = 0; for (let k = 1; k < w.pts.length; k++) len += Math.hypot(w.pts[k][0] - w.pts[k - 1][0], w.pts[k][1] - w.pts[k - 1][1]); return { pts: w.pts, len, k: w.k || 0, sd: q * 5 + (seed & 31) }; });
+    return { c, env, e, seed, lanes, P, streets: [], items, plaza: null, mid: null, door: door && [[P[0][0] / A, P[0][1] / A], [(P[0][0] + door[0]) / 2 / A, (P[0][1] + door[1]) / 2 / A], [door[0] / A, door[1] / A]], walks, occ: o.occ, gw: o.gw, gh: o.gh, ox: o.ox, oy: o.oy, harbor: null, pave: o.pave, dirt: o.dirt, box: o.box };
+  }
+  const laneShown = (c, l) => (l.sub === undefined ? l.k < c.size : l.sub <= level(c));
   // The suburbs: cottages with gardens strung along the roads from the gates, a few back lanes, an inn and a mill, thinner with every step from
   // the wall. Everything carries `sub`, the level (see `level`) from which it stands.
   function suburbPlan(c, sub, { N, seed, e, env, disc, fits, take, items, put, house }) {
@@ -459,28 +499,28 @@ const TownPlan = (() => {
     for (let q = 0; q < 7; q++) { const x = (r(q, 11) - 0.5) * (w + 3), y = (r(q, 12) - 0.5) * (d + 3), z = 0.8 + r(q, 13); box(f, x - z, y - z * 0.7, x + z, y + z * 0.7, 0, 0.8 + r(q, 14) * 1.6, mul(base, 0.8), mul(base, 1.05)); }
     if (r(4, 1) < 0.5) for (let q = 0; q < 5; q++) { const c = pt(f, (r(q, 15) - 0.5) * w, hd - 1 + r(q, 16) * 2, 0.6); dot(c[0], c[1], c[2], q & 1 ? 0x6f9a4a : 0x86b456, 1); } // weeds take over
   }
-  // Farmland: fields on the open land around a town. Tile -> town plan entry; grain towns have the most, with great paddies
-  const FIELD = { Grain: 5.2, Cattle: 3.6, Spice: 3.4 };
+  // Farmland: fields on the open land around the villages, and a belt of them round every town. Tile -> { ind (what is grown), seed, wet, city }
+  const FIELD = { Grain: 2.6, Cattle: 1.8, Spice: 1.7 }, CROPS = { rice: 'Rice', grain: 'Corn', orchard: 'Orchard', cattle: 'Cattle', spice: 'Spice' };
   let farmYear = -1, farmSub = 0, farmState = null, farms = null;
   function farmland() {
     if (farms && farmState === state && farmSub === subVer && (farmYear === state.year || state.year - farmYear < 12)) return farms;
     const N = world.size, out = new Map(), built = builtTiles();
-    for (const c of state.cities) {
-      const o = state.owner[c.y * N + c.x]; if (o < 0) continue;
-      const max = Math.round(c.size * (FIELD[c.industry] || 1.5)) + 3; let left = max;
+    for (const c of towns().slice().sort((a, b) => !!b.village - !!a.village)) { // the villages first: the land is theirs
+      const o = state.owner[c.y * N + c.x], v = c.village; if (o < 0 || (v && !CROPS[v.kind])) continue; const ind = v ? CROPS[v.kind] : c.industry, seed = (c.x * 977 + c.y * 31) | 0;
+      const max = v ? Math.round(VILLAGE_TRADES[v.kind].land * (0.45 + 0.55 * Math.min(1, v.pop / 250))) : Math.round(c.size * (FIELD[c.industry] || 0.8)) + 3; let left = max;
       const seen = new Set(), qu = []; for (let k = 0; k < c.size; k++) { seen.add(c.footprint[k]); qu.push(c.footprint[k]); }
       for (let q = 0; q < qu.length && left > 0; q++) {
         const x = qu[q] % N, y = (qu[q] / N) | 0;
         for (const [dx, dy] of DIRS) {
           const X = x + dx, Y = y + dy, j = Y * N + X; if (X < 0 || Y < 0 || X >= N || Y >= N || seen.has(j)) continue; seen.add(j);
-          if (world.tiles[Y][X] !== T.PLAIN || state.owner[j] !== o || built.has(j)) { if (state.roadTiles.has(j)) qu.push(j); continue; }
+          if (world.tiles[Y][X] !== T.PLAIN || state.owner[j] !== o || built.has(j) || out.has(j)) { if (state.roadTiles.has(j)) qu.push(j); continue; }
           qu.push(j); if (world.river[j] || left-- <= 0) continue;
-          out.set(j, { ind: c.industry, seed: (c.x * 977 + c.y * 31) | 0, wet: c.industry === 'Grain' || riverNear(world, X, Y, 2) > 0, city: c });
+          out.set(j, { ind, seed, wet: ind === 'Rice' || c.industry === 'Grain' || (!v && riverNear(world, X, Y, 2) > 0), city: c });
         }
       }
     }
     farms = out; farmYear = state.year; farmState = state; farmSub = subVer;
     return out;
   }
-  return { get, drawItem, taken, farmland, level, shown, burnt, suburb, MODELS, STYLES };
+  return { get, towns, hamlet, corner, laneShown, drawItem, taken, farmland, level, shown, burnt, suburb, MODELS, STYLES };
 })();
