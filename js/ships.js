@@ -733,6 +733,7 @@ function stepCities(world, state) {
   if (state.year % 10 === 0 && Math.random() < 0.5) riverTrade(world, state);
   layLanes(world, state);
   stepCaravans(world, state);
+  stepRural(world, state);
   stepShips(world, state);
   indexCities(state); assignCapitals(state); // cities may have changed hands this year: one capital per nation, always
 }
