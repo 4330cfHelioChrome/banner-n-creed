@@ -7,8 +7,8 @@ Plain HTML + JavaScript + Canvas. **No build step, no npm, no libraries.**
 
 ## Run it
 - Open `index.html` in a browser (double click works), or serve the folder with any static server.
-- It deploys to Vercel as a static site. `index.html` loads Vercel Analytics and Speed Insights from `/_vercel/...`;
-  those files only exist once deployed, so locally they 404 harmlessly.
+- Deploy target is GitHub Pages through GitHub Actions (`.github/workflows/pages.yml`, no build step, files are only copied): a push to
+  `main` or `dev` publishes both, `main` at `https://4330cfheliochrome.github.io/banner-n-creed/` and `dev` (preview) at `.../banner-n-creed/dev/`.
 
 ## Controls
 | control | what it does |
