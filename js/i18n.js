@@ -22,7 +22,7 @@ const I18N = {
     topCities: 'Top cities', citiesLine: 'Cities: {c} ({p} ports), Ships: {w} war, {m} merchant', allies: 'Allies', atWar: 'At war', trade: 'Trade',
     tradeShip: 'Trade ship', riverBarge: 'River barge', settlerShip: 'Settler ship', invasionShip: 'Invasion ship', troopTransport: 'Troop transport', warship: 'Warship',
     soldiers: 'Soldiers', from: 'From', to: 'To', built: 'Built', builtYear: 'year {y}', inSeaBattle: 'in a sea battle', newLand: 'new land {p}',
-    onGuard: 'on guard at {p}', itsPort: 'its port', near: 'near {c}', armyT: 'Army', armyMoving: 'Army on the move', inBattleNear: 'in battle near {c}',
+    training: 'In training: {n} recruits, {k} training grounds', onGuard: 'on guard at {p}', itsPort: 'its port', near: 'near {c}', armyT: 'Army', armyMoving: 'Army on the move', inBattleNear: 'in battle near {c}',
     homeNearest: 'home (the nearest own city)', cutOff: 'cut off, no way home', sortie: 'sortie against the besiegers', frontNear: 'front near {c}', vs: 'vs {n}',
   }, ['None', 'Fish', 'Timber', 'Grain', 'Cattle', 'Iron', 'Gold', 'Spice', 'Crafts', 'Trade']),
   ko: withTerms({
@@ -44,7 +44,7 @@ const I18N = {
     topCities: '주요 도시', citiesLine: '도시: {c} (항구 {p}), 배: 군함 {w}, 상선 {m}', allies: '동맹', atWar: '전쟁 중', trade: '무역',
     tradeShip: '무역선', riverBarge: '강 바지선', settlerShip: '개척선', invasionShip: '침략선', troopTransport: '병력 수송선', warship: '군함',
     soldiers: '병력', from: '출발지', to: '목적지', built: '건조', builtYear: '{y}년', inSeaBattle: '해전 중', newLand: '새 땅 {p}',
-    onGuard: '{p} 경비 중', itsPort: '모항', near: '{c} 근처', armyT: '군대', armyMoving: '이동 중인 군대', inBattleNear: '{c} 근처에서 전투 중',
+    training: '훈련 중: 신병 {n}명, 훈련소 {k}곳', onGuard: '{p} 경비 중', itsPort: '모항', near: '{c} 근처', armyT: '군대', armyMoving: '이동 중인 군대', inBattleNear: '{c} 근처에서 전투 중',
     homeNearest: '귀환 (가장 가까운 자국 도시)', cutOff: '고립됨, 돌아갈 길 없음', sortie: '포위군에 맞선 출격', frontNear: '{c} 근처 전선', vs: '상대: {n}',
   }, ['없음', '생선', '목재', '곡물', '가축', '철', '금', '향신료', '수공업', '무역']),
   es: withTerms({
@@ -66,7 +66,7 @@ const I18N = {
     topCities: 'Ciudades principales', citiesLine: 'Ciudades: {c} ({p} puertos), Barcos: {w} de guerra, {m} mercantes', allies: 'Aliados', atWar: 'En guerra', trade: 'Comercio',
     tradeShip: 'Barco mercante', riverBarge: 'Barcaza fluvial', settlerShip: 'Barco de colonos', invasionShip: 'Barco de invasión', troopTransport: 'Transporte de tropas', warship: 'Buque de guerra',
     soldiers: 'Soldados', from: 'Origen', to: 'Destino', built: 'Construido', builtYear: 'año {y}', inSeaBattle: 'en una batalla naval', newLand: 'nueva tierra {p}',
-    onGuard: 'de guardia en {p}', itsPort: 'su puerto', near: 'cerca de {c}', armyT: 'Ejército', armyMoving: 'Ejército en marcha', inBattleNear: 'en batalla cerca de {c}',
+    training: 'En instrucción: {n} reclutas, {k} campos de entrenamiento', onGuard: 'de guardia en {p}', itsPort: 'su puerto', near: 'cerca de {c}', armyT: 'Ejército', armyMoving: 'Ejército en marcha', inBattleNear: 'en batalla cerca de {c}',
     homeNearest: 'a casa (la ciudad propia más cercana)', cutOff: 'aislado, sin camino a casa', sortie: 'salida contra los sitiadores', frontNear: 'frente cerca de {c}', vs: 'contra {n}',
   }, ['Ninguno', 'Pescado', 'Madera', 'Grano', 'Ganado', 'Hierro', 'Oro', 'Especias', 'Artesanía', 'Comercio']),
   ja: withTerms({
@@ -88,7 +88,7 @@ const I18N = {
     topCities: '主要都市', citiesLine: '都市: {c}(港 {p})、船: 軍艦 {w}、商船 {m}', allies: '同盟', atWar: '交戦中', trade: '交易',
     tradeShip: '交易船', riverBarge: '川船', settlerShip: '開拓船', invasionShip: '侵攻船', troopTransport: '兵員輸送船', warship: '軍艦',
     soldiers: '兵数', from: '出発地', to: '目的地', built: '建造', builtYear: '{y}年', inSeaBattle: '海戦中', newLand: '新天地 {p}',
-    onGuard: '{p}で警備中', itsPort: '母港', near: '{c}付近', armyT: '軍', armyMoving: '移動中の軍', inBattleNear: '{c}付近で戦闘中',
+    training: '訓練中: 新兵{n}人、訓練場{k}か所', onGuard: '{p}で警備中', itsPort: '母港', near: '{c}付近', armyT: '軍', armyMoving: '移動中の軍', inBattleNear: '{c}付近で戦闘中',
     homeNearest: '帰還中(最寄りの自国都市)', cutOff: '孤立、帰る道なし', sortie: '包囲軍への出撃', frontNear: '{c}付近の前線', vs: '対 {n}',
   }, ['なし', '魚', '木材', '穀物', '家畜', '鉄', '金', '香辛料', '工芸', '交易']),
   fr: withTerms({
@@ -110,7 +110,7 @@ const I18N = {
     topCities: 'Villes principales', citiesLine: 'Villes : {c} ({p} ports), Navires : {w} de guerre, {m} marchands', allies: 'Alliés', atWar: 'En guerre', trade: 'Commerce',
     tradeShip: 'Navire marchand', riverBarge: 'Barge fluviale', settlerShip: 'Navire de colons', invasionShip: 'Navire d’invasion', troopTransport: 'Transport de troupes', warship: 'Navire de guerre',
     soldiers: 'Soldats', from: 'Départ', to: 'Destination', built: 'Construit', builtYear: 'an {y}', inSeaBattle: 'en bataille navale', newLand: 'nouvelle terre {p}',
-    onGuard: 'en garde à {p}', itsPort: 'son port', near: 'près de {c}', armyT: 'Armée', armyMoving: 'Armée en marche', inBattleNear: 'au combat près de {c}',
+    training: 'À l’entraînement : {n} recrues, {k} terrains d’exercice', onGuard: 'en garde à {p}', itsPort: 'son port', near: 'près de {c}', armyT: 'Armée', armyMoving: 'Armée en marche', inBattleNear: 'au combat près de {c}',
     homeNearest: 'retour (sa ville la plus proche)', cutOff: 'coupée, sans chemin de retour', sortie: 'sortie contre les assiégeants', frontNear: 'front près de {c}', vs: 'contre {n}',
   }, ['Aucune', 'Poisson', 'Bois', 'Céréales', 'Bétail', 'Fer', 'Or', 'Épices', 'Artisanat', 'Commerce']),
   de: withTerms({
@@ -132,7 +132,7 @@ const I18N = {
     topCities: 'Größte Städte', citiesLine: 'Städte: {c} ({p} Häfen), Schiffe: {w} Kriegs-, {m} Handelsschiffe', allies: 'Verbündete', atWar: 'Im Krieg', trade: 'Handel',
     tradeShip: 'Handelsschiff', riverBarge: 'Flusskahn', settlerShip: 'Siedlerschiff', invasionShip: 'Invasionsschiff', troopTransport: 'Truppentransporter', warship: 'Kriegsschiff',
     soldiers: 'Soldaten', from: 'Von', to: 'Nach', built: 'Gebaut', builtYear: 'Jahr {y}', inSeaBattle: 'in einer Seeschlacht', newLand: 'neues Land {p}',
-    onGuard: 'auf Wache bei {p}', itsPort: 'seinem Hafen', near: 'bei {c}', armyT: 'Armee', armyMoving: 'Armee auf dem Marsch', inBattleNear: 'im Kampf bei {c}',
+    training: 'In Ausbildung: {n} Rekruten, {k} Übungsplätze', onGuard: 'auf Wache bei {p}', itsPort: 'seinem Hafen', near: 'bei {c}', armyT: 'Armee', armyMoving: 'Armee auf dem Marsch', inBattleNear: 'im Kampf bei {c}',
     homeNearest: 'heimwärts (nächste eigene Stadt)', cutOff: 'abgeschnitten, kein Heimweg', sortie: 'Ausfall gegen die Belagerer', frontNear: 'Front bei {c}', vs: 'gegen {n}',
   }, ['Keine', 'Fisch', 'Holz', 'Getreide', 'Vieh', 'Eisen', 'Gold', 'Gewürze', 'Handwerk', 'Handel']),
   pt: withTerms({
@@ -154,7 +154,7 @@ const I18N = {
     topCities: 'Maiores cidades', citiesLine: 'Cidades: {c} ({p} portos), Navios: {w} de guerra, {m} mercantes', allies: 'Aliados', atWar: 'Em guerra', trade: 'Comércio',
     tradeShip: 'Navio mercante', riverBarge: 'Barcaça fluvial', settlerShip: 'Navio de colonos', invasionShip: 'Navio de invasão', troopTransport: 'Transporte de tropas', warship: 'Navio de guerra',
     soldiers: 'Soldados', from: 'Origem', to: 'Destino', built: 'Construído', builtYear: 'ano {y}', inSeaBattle: 'em batalha naval', newLand: 'nova terra {p}',
-    onGuard: 'de guarda em {p}', itsPort: 'seu porto', near: 'perto de {c}', armyT: 'Exército', armyMoving: 'Exército em marcha', inBattleNear: 'em batalha perto de {c}',
+    training: 'Em treinamento: {n} recrutas, {k} campos de treino', onGuard: 'de guarda em {p}', itsPort: 'seu porto', near: 'perto de {c}', armyT: 'Exército', armyMoving: 'Exército em marcha', inBattleNear: 'em batalha perto de {c}',
     homeNearest: 'para casa (a cidade própria mais próxima)', cutOff: 'isolado, sem caminho de volta', sortie: 'investida contra os sitiantes', frontNear: 'frente perto de {c}', vs: 'contra {n}',
   }, ['Nenhum', 'Peixe', 'Madeira', 'Grãos', 'Gado', 'Ferro', 'Ouro', 'Especiarias', 'Artesanato', 'Comércio']),
   zh: withTerms({
@@ -176,7 +176,7 @@ const I18N = {
     topCities: '主要城市', citiesLine: '城市:{c}(港口 {p}),船只:战舰 {w},商船 {m}', allies: '盟友', atWar: '交战中', trade: '贸易',
     tradeShip: '商船', riverBarge: '内河驳船', settlerShip: '移民船', invasionShip: '入侵船', troopTransport: '运兵船', warship: '战舰',
     soldiers: '士兵', from: '出发地', to: '目的地', built: '建造', builtYear: '第 {y} 年', inSeaBattle: '正在海战', newLand: '新土地 {p}',
-    onGuard: '驻守{p}', itsPort: '母港', near: '{c}附近', armyT: '军队', armyMoving: '行军中的军队', inBattleNear: '在{c}附近交战',
+    training: '训练中:新兵{n}人,训练场{k}处', onGuard: '驻守{p}', itsPort: '母港', near: '{c}附近', armyT: '军队', armyMoving: '行军中的军队', inBattleNear: '在{c}附近交战',
     homeNearest: '回国(最近的本国城市)', cutOff: '被切断,无路可归', sortie: '出城突击围城者', frontNear: '{c}附近的前线', vs: '对阵 {n}',
   }, ['无', '鱼', '木材', '粮食', '牲畜', '铁', '金', '香料', '手工业', '贸易']),
 };
