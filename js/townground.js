@@ -25,8 +25,15 @@ const TownGround = (() => {
     for (let k = 0; k < l.length; k += 3) { const dx = l[k] - x, dy = l[k + 1] - y, r = l[k + 2] + m; if (dx * dx + dy * dy < r * r) return true; }
     return false;
   }
-  function ready() { ensureTerrainCache(); landReady(); if (fineGround.world !== world) ensureFineGround(); if (gen.world !== world) { gen.world = world; const N = world.size, sd = world.seed | 0; gen.a = noiseGrid(N, 2.3, sd + 41); gen.b = noiseGrid(N, 8, sd + 43); gen.c = noiseGrid(N, 0.9, sd + 47); gen.d = noiseGrid(N, 19, sd + 53); gen.stand = noiseGrid(N * 2, 0.2, sd + 59); gen.grove = noiseGrid(N * 2, 0.5, sd + 61); climate(); chunks.clear(); } }
+  function ready() { ensureTerrainCache(); landReady(); if (fineGround.world !== world) ensureFineGround(); fields(); }
+  function fields() { if (gen.world !== world) { gen.world = world; const N = world.size, sd = world.seed | 0; gen.a = noiseGrid(N, 2.3, sd + 41); gen.b = noiseGrid(N, 8, sd + 43); gen.c = noiseGrid(N, 0.9, sd + 47); gen.d = noiseGrid(N, 19, sd + 53); gen.stand = noiseGrid(N * 2, 0.2, sd + 59); gen.grove = noiseGrid(N * 2, 0.5, sd + 61); climate(); chunks.clear(); } }
   const gen = { world: null }, chunks = new Map();
+  // How thick the woods of a mountain stand at a place (tiles), 0-1: dense at the foot, thinning out in clumps up to the tree line. Trees
+  // grow only where there is soil (SOIL or more); the ground there is painted as alpine meadow, not as rock (`soilTone`).
+  const SOIL = 0.09, ALP = [0x8b8468, 0x86925a, 0x7a9450, 0x6b8547];
+  function woodland(x, y, snow) { fields(); const hg = (landHeight(x, y) - mtnLo) / (mtnHi - mtnLo), up = clamp((hg + (gridNoise(gen.a, x, y) - 0.5) * 0.35) / 0.62); return (snow ? 0.3 : 0.62) * (1 - up) ** 1.6 * (0.35 + gridNoise(gen.grove, x + 33, y + 11) * 1.3); }
+  // 0 = bare rock, 1 = thin earth between stones, 2 = alpine grass, 3 = thick grass, 4 = the floor of the wood. fray: 0-1, breaks up the edges
+  const soilTone = (x, y, fray) => { const v = woodland(x, y, false) + (fray - 0.5) * 0.05; return v < SOIL - 0.035 ? 0 : v < SOIL ? 1 : v < 0.2 ? 2 : v < 0.36 ? 3 : 4; };
   let G = null, O = null, OZ = null, shp = null; // buffers of the chunk being painted
 
   // which town plans reach into this rectangle (art pixels)?
@@ -146,8 +153,8 @@ const TownGround = (() => {
         if (t === T.PLAIN || t === T.FOREST) { m = (t === T.PLAIN ? 0.93 : 0.96) + lv * 0.038; const g2 = h2(wx, wy >> 1, 9); if (g2 < 0.07) m *= 1.12; else if (g2 > 0.94) m *= 0.87; if (t === T.FOREST && r < 0.03) col = 0xff3c5c7a; }
         else if (t === T.BEACH || t === T.DESERT) { const rip = Math.sin(wx * 0.32 + wy * 0.85 + n1 * 16); m = 0.98 + lv * 0.02 + (t === T.DESERT ? (rip > 0.72 ? 0.07 : rip < -0.8 ? -0.07 : 0) : 0); if (r < 0.02) m *= 0.86; if (w > 0.3) m *= 0.84; }
         else if (t === T.MOUNTAIN || t === T.SNOW) { // smooth rock or snow: colour by height, light by slope, in small steps
-          if (t === T.MOUNTAIN) { const c0 = rock[clamp(Math.floor(f(6) * 15.99 + (by - 0.5) * 0.8), 0, 15)]; col = (0xff000000 | c0[2] << 16 | c0[1] << 8 | c0[0]) >>> 0; }
-          m = 1 + Math.floor((f(5) + (n2 - 0.5) * 3) / 6 + 0.5 + (by - 0.5) * 0.45) * 0.06 + (r < 0.006 ? -0.1 : 0);
+          let r2 = 1; if (t === T.MOUNTAIN) { const c0 = rock[clamp(Math.floor(f(6) * 15.99 + (by - 0.5) * 0.8), 0, 15)]; col = (0xff000000 | c0[2] << 16 | c0[1] << 8 | c0[0]) >>> 0; const st = soilTone((wx + 0.5) / A, (wy + 0.5) / A, by * 0.6 + n2 * 0.4); if (st) { col = pack(ALP[st - 1], 1); const g2 = h2(wx, wy >> 1, 9); if (st > 1) { if (g2 < 0.07) r2 = 1.1; else if (g2 > 0.94) r2 = 0.89; } else if (r < 0.06) r2 = 0.88; } }
+          m = r2 + Math.floor((f(5) + (n2 - 0.5) * 3) / 6 + 0.5 + (by - 0.5) * 0.45) * 0.06 + (r < 0.006 ? -0.1 : 0);
         }
         if (riv && riv[p] < 1.35) {
           const d = riv[p] + (n2 - 0.5) * 0.22;
@@ -305,8 +312,8 @@ const TownGround = (() => {
     } else if (t === T.DESERT) { const oasis = 1 - clamp(smooth(clim.water, X, Y) / 1.8); kind = r < oasis * 0.22 ? 'palm' : r < 0.04 + (gridNoise(gen.grove, X, Y) > 0.6 ? 0.07 : 0) ? 'cactus' : r > 0.95 ? 'sandrock' : r > 0.94 ? 'dead' : null; }
     else if (t === T.BEACH) { const temp = smooth(clim.snow, X, Y) < 6 ? 0 : smooth(clim.hot, X, Y) < 9 ? 2 : 1; kind = r < 0.05 ? (temp === 0 ? 'spruce1' : temp === 2 || gridNoise(gen.stand, X + 60, Y) > 0.6 ? 'palm' : k < 0.45 ? 'pine1' : 'bush') : r < 0.08 ? 'rock' : null; }
     else if (t >= T.MOUNTAIN) { // woods at the foot, thinning out in clumps and growing smaller up to the tree line, bare rock above
-      const hg = (landHeight(X, Y) - mtnLo) / (mtnHi - mtnLo), up = clamp((hg + (gridNoise(gen.a, X, Y) - 0.5) * 0.35) / 0.62), wood = (t === T.SNOW ? 0.3 : 0.62) * (1 - up) ** 1.6 * (0.35 + gridNoise(gen.grove, X + 33, Y + 11) * 1.3), stone = 0.03 + up * 0.05;
-      if (r < wood) { if (k < 0.03 + up * 0.2) kind = 'dead'; else { kind = t === T.SNOW ? 'snowspruce' + clamp(Math.round((2.6 - up * 2.4) * (0.6 + a * 0.6)), 0, 3) : treeFor(X, Y, 0.6, 0, k, a, up * 0.8 + 0.2); if (up > 0.12 ? !/^(snow|spruce|pine)/.test(kind) : /^(willow|dry)/.test(kind)) kind = (gridNoise(gen.grove, X, Y + 60) > 0.6 ? 'pine' : 'spruce') + kind.slice(-1); if (kind.startsWith('snow') && smooth(clim.snow, X, Y) > 1.2 + a * 2) kind = kind.slice(4); } }
+      const hg = (landHeight(X, Y) - mtnLo) / (mtnHi - mtnLo), up = clamp((hg + (gridNoise(gen.a, X, Y) - 0.5) * 0.35) / 0.62), wood = woodland(X, Y, t === T.SNOW), stone = 0.03 + up * 0.05;
+      if (r < wood && wood > (t === T.SNOW ? 0.05 : SOIL + 0.015)) { if (k < 0.03 + up * 0.2) kind = 'dead'; else { kind = t === T.SNOW ? 'snowspruce' + clamp(Math.round((2.6 - up * 2.4) * (0.6 + a * 0.6)), 0, 3) : treeFor(X, Y, 0.6, 0, k, a, up * 0.8 + 0.2); if (up > 0.12 ? !/^(snow|spruce|pine)/.test(kind) : /^(willow|dry)/.test(kind)) kind = (gridNoise(gen.grove, X, Y + 60) > 0.6 ? 'pine' : 'spruce') + kind.slice(-1); if (kind.startsWith('snow') && smooth(clim.snow, X, Y) > 1.2 + a * 2) kind = kind.slice(4); } }
       else if (r > 1 - stone) kind = t === T.SNOW ? 'snowrock' : 'rock';
     }
     return { kind, s, x, y };
@@ -383,5 +390,5 @@ const TownGround = (() => {
     ctx.imageSmoothingEnabled = s < 50; ctx.imageSmoothingQuality = 'medium'; // shrunk pictures are smoothed, or thin lines break up
     for (let y = v.y0; y <= v.y1; y++) for (let x = v.x0; x <= v.x1; x++) { const ch = chunks.get(y * 1024 + x); if (!ch || !ch.g) continue; const pic = layer === 'surf' ? ch.surf && ch.surf[3 - fr] : ch[layer]; if (!pic) continue; const X = Math.round(bx + x * z), Y = Math.round(by + y * z); ctx.drawImage(pic, X, Y, Math.round(bx + (x + 1) * z) - X, Math.round(by + (y + 1) * z) - Y); }
   }
-  return { update, draw, top, heights, version: () => ver, get whole() { return whole; }, wet, wetness, river, ready, visible, chunks, hexOf, CH, plant, STEP, snowNear, hotNear };
+  return { update, draw, top, heights, version: () => ver, get whole() { return whole; }, wet, wetness, river, ready, visible, chunks, hexOf, CH, plant, STEP, snowNear, hotNear, soilTone, ALP };
 })();
