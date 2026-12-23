@@ -18,7 +18,7 @@ const TownMini = (() => {
     return { W, H, out };
   }
   function signature(c) {
-    let h = c.size + TownPlan.level(c) * 1000 + (TownPlan.suburb(c)?.h || 0) | 0; const add = (v) => { h = Math.imul(h ^ v, 16777619) + 13 | 0; }, n = state.nations[state.owner[c.y * world.size + c.x]];
+    let h = (c.village ? c.village.id * 64 : 0) + c.size + TownPlan.level(c) * 1000 + (TownPlan.suburb(c)?.h || 0) | 0; const add = (v) => { h = Math.imul(h ^ v, 16777619) + 13 | 0; }, n = state.nations[state.owner[c.y * world.size + c.x]];
     add(n ? n.id * 997 + n.color.charCodeAt(2) * 7 + n.color.charCodeAt(4) : 0); add(c.dock ? c.dock.x * 256 + c.dock.y : c.lakeDock ? 1 : 0); for (const t of c.ruins.keys()) add(t);
     if (c.laneLaid) { let l = 0; for (const v of c.laneLaid) l += v > 0.5 ? 1 : 0; add(l); }
     if (c.castle) for (const g of c.castle.segs) add(g.i * 9 + (g.on ? 1 + (g.hp <= 0 ? 0 : Math.ceil(g.hp / g.max * 3)) : 0)); return h;
@@ -44,8 +44,8 @@ const TownMini = (() => {
     if (c.castle) for (const [r, col] of [[8, 0x7d6a48], [6, 0x286892]]) TownCastle.moat(p, (x, y) => { if (dry(x, y)) disc(x, y, r, col, 0.9); });
     for (const main of [false, true]) for (const pass of [0, 1]) for (const s of p.streets) if (s.main === main && s.k < c.size && laneLaid(c, s.e * 3) > 0.05) for (let k = 0; k < 8; k++) for (let j = 0; j < 4; j++) {
       const x = s.pts[k][0] + (s.pts[k + 1][0] - s.pts[k][0]) * j / 4, y = s.pts[k][1] + (s.pts[k + 1][1] - s.pts[k][1]) * j / 4; if (TownGround.wetness(x, y) > 0.5) continue; disc(x, y, s.w / 2 + (pass ? 0 : 2), s.main ? p.pave : mul(p.dirt, 1.06), pass ? 0.96 : 0.72, TownGround.river(x, y, 1)); }
-    for (const l of p.lanes) if (l.sub <= TownPlan.level(c)) for (let k = 0; k < 8; k++) for (let j = 0; j < 4; j++) { const x = l.pts[k][0] + (l.pts[k + 1][0] - l.pts[k][0]) * j / 4, y = l.pts[k][1] + (l.pts[k + 1][1] - l.pts[k][1]) * j / 4; if (dry(x, y)) disc(x, y, 3.2, 0x9a8156, 0.92); }
-    const q = p.plaza; for (let y = -q.ry; y <= q.ry; y += f) for (let x = -q.rx; x <= q.rx; x += f) if (Math.abs(x / q.rx) ** 3 + Math.abs(y / q.ry) ** 3 <= 1 && dry(q.x + x, q.y + y)) put(Math.floor((q.x + x - x0) / f), Math.floor((q.y + y - y0) / f), p.pave, 1.04);
+    for (const l of p.lanes) if (TownPlan.laneShown(c, l)) for (let k = 0; k < 8; k++) for (let j = 0; j < 4; j++) { const x = l.pts[k][0] + (l.pts[k + 1][0] - l.pts[k][0]) * j / 4, y = l.pts[k][1] + (l.pts[k + 1][1] - l.pts[k][1]) * j / 4; if (dry(x, y)) disc(x, y, 3.2, 0x9a8156, 0.92); }
+    const q = p.plaza; if (q) for (let y = -q.ry; y <= q.ry; y += f) for (let x = -q.rx; x <= q.rx; x += f) if (Math.abs(x / q.rx) ** 3 + Math.abs(y / q.ry) ** 3 <= 1 && dry(q.x + x, q.y + y)) put(Math.floor((q.x + x - x0) / f), Math.floor((q.y + y - y0) / f), p.pave, 1.04);
     const sx = 8 / f, sy = 2 / f | 0; for (let y = sy; y < H; y++) for (let x = sx; x < W; x++) { const i = y * W + x; if (out[i]) continue; let s = false; for (let k = 1; k <= sx && !s; k++) if (out[i - k] || out[i - sy * W - k]) s = true; if (!s || !dry(x0 + (x + 0.5) * f, y0 + (y + 0.5) * f)) continue; const v = g[i]; g[i] = v ? (0xff000000 | (((v >>> 16) & 255) * 0.68 << 16) | (((v >>> 8) & 255) * 0.68 << 8) | ((v & 255) * 0.68)) >>> 0 : 0x50101408; } // shadows fall to the east
     const P = { x: x0 / A, y: y0 / A, w: w / A, h: h / A, R, sig: signature(c), at: performance.now() };
     if (R === 32) { P.g = toCanvas(W, H, g); P.o = toCanvas(W, H, out); const zz = P.z = new Uint8Array(W * H); P.W = W; P.H = H; P.f = f; P.x0 = x0; P.y0 = y0; for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) if (out[y * W + x]) zz[y * W + x] = Math.max(hi[y * f * w + x * f], hi[(y * f + 1) * w + x * f + 1], 1); }
@@ -61,20 +61,20 @@ const TownMini = (() => {
     TownGround.ready(); if (forState !== state) { pics.clear(); forState = state; } stamp++;
     const now = performance.now(), check = checkedYear !== state.year && now - checkedAt > 700, N = world.size; if (check) { checkedYear = state.year; checkedAt = now; }
     let best = null, bd = 1e9, missing = 0;
-    for (const c of state.cities) {
-      if (state.owner[c.y * N + c.x] < 0 || !sees(c)) continue; const p = pics.get(key(c, R)); if (p) { p.used = stamp; if (check) p.old = signature(c) !== p.sig; if (!p.old || now - p.at < 5000) continue; } else missing++;
-      const d = Math.hypot(c.x - cam.x, c.y - cam.y) + (p ? 1000 : 0); if (d < bd) { bd = d; best = c; }
+    for (const c of TownPlan.towns()) {
+      if (state.owner[c.y * N + c.x] < 0 || !sees(c, c.village ? 4 : 11) || (c.village && cam.scale < 5)) continue; const p = pics.get(key(c, R)); if (p) { p.used = stamp; if (check) p.old = signature(c) !== p.sig; if (!p.old || now - p.at < 5000) continue; } else missing++;
+      const d = Math.hypot(c.x - cam.x, c.y - cam.y) + (p ? 1000 : 0) + (c.village ? 60 : 0); if (d < bd) { bd = d; best = c; }
     }
     if (best && now >= waitTill) {
       try { const p = bake(best, R); p.used = stamp; pics.set(key(best, R), p); } catch (e) { pics.set(key(best, R), { bad: true, sig: signature(best), at: now, used: stamp }); console.error('town picture', e); }
       ver++; const t = performance.now(); waitTill = t + (t - now) * (missing ? 1 : R === 16 ? 16 : 8);
-      const cap = R === 32 ? 24 : 130; let l = [...pics].filter(e => (e[1].R || R) === R); if (l.length > cap) { l = l.sort((a, b) => a[1].used - b[1].used); for (let k = 0; k < l.length - cap; k++) if (l[k][1].used !== stamp) pics.delete(l[k][0]); }
+      const cap = R === 32 ? 40 : 260; let l = [...pics].filter(e => (e[1].R || R) === R); if (l.length > cap) { l = l.sort((a, b) => a[1].used - b[1].used); for (let k = 0; k < l.length - cap; k++) if (l[k][1].used !== stamp) pics.delete(l[k][0]); }
     }
     gaps = missing; if (missing && !timer) timer = setTimeout(() => { timer = 0; requestDraw(); }, Math.max(16, waitTill - performance.now()));
   }
   const get = (c, R) => { const p = pics.get(key(c, R)); return p && !p.bad ? p : null; };
   function draw(layer, R) { // 'g', 'o' or 'm' (everything)
-    const s = cam.scale, N = world.size, bx = canvas.width / 2 - cam.x * s, by = canvas.height / 2 - cam.y * s, list = state.cities.filter(c => state.owner[c.y * N + c.x] >= 0 && sees(c)).sort((a, b) => a.y - b.y);
+    const s = cam.scale, N = world.size, bx = canvas.width / 2 - cam.x * s, by = canvas.height / 2 - cam.y * s, list = TownPlan.towns().filter(c => state.owner[c.y * N + c.x] >= 0 && sees(c, c.village ? 4 : 11)).sort((a, b) => a.y - b.y);
     ctx.imageSmoothingEnabled = s !== R; ctx.imageSmoothingQuality = 'medium';
     for (const c of list) {
       let p = get(c, R), cv = p && p[layer]; if (!p) { p = get(c, 48 - R); if (p) { if (p.m) cv = layer === 'g' ? null : p.m; else if (layer === 'm') { ctx.drawImage(p.g, bx + p.x * s, by + p.y * s, p.w * s, p.h * s); cv = p.o; } else cv = p[layer]; } else if (layer !== 'o') blocks(c, s, bx, by); }
