@@ -305,10 +305,13 @@ const TownLife = (() => {
   function army(a, now, late) {
     const col = colOf(a.nation), fx = a.vfx, fy = a.vfy, nx = -fy, ny = fx, fight = a.fight, w = walker(a, now), moving = w.go = Math.hypot(w.dx, w.dy) > (w.go ? 0.1 : 0.3) * w.dt, line = a.front && a.mode === 'march' && !a.sortie && a.nx !== undefined, mixr = MIXES[a.nation % 3], left = fx < -0.05 || (Math.abs(fx) <= 0.05 && a.id & 1);
     const total = Math.round(clamp(Math.sqrt(a.vtr) * 12, 14, 500) * crowd), G = 5.2 / A, D = 6.4 / A; let width = 11 * G, shift = 0;
-    if (line || fight) { const want = line ? a.front * clamp(a.vtr / Math.max(a.vtr, a.peak || a.vtr), 0.15, 1) : 2.2, rm = lineRoom(a.vx, a.vy, nx, ny, want / 2, a.nation, a.enemy ?? -1); width = Math.max(1, rm[0] + rm[1]); shift = (rm[1] - rm[0]) / 2; }
+    if (line || fight) { const own = line ? a.front * clamp(a.vtr / Math.max(a.vtr, a.peak || a.vtr), 0.15, 1) : 2.2, want = fight ? Math.max(own, Math.min(4.2, Math.sqrt(total) * 0.19)) : own, rm = lineRoom(a.vx, a.vy, nx, ny, want / 2, a.nation, a.enemy ?? -1); width = Math.max(1, rm[0] + rm[1]); shift = (rm[1] - rm[0]) / 2; }
     let ahead = 0; if (fight) { const e = fight.a === a ? fight.b : fight.a; ahead = Math.max(0, Math.hypot((e.vx ?? e.x) - a.vx, (e.vy ?? e.y) - a.vy) / 2 - 0.1); }
     if (!w.cols) { w.width = width; w.shift = shift; w.ahead = ahead; } const ease = 1 - Math.exp(-w.dt / 0.7); width = w.width += (width - w.width) * ease; shift = w.shift += (shift - w.shift) * ease; ahead = w.ahead += (ahead - w.ahead) * ease; // the shape changes, it does not switch
-    const slots = ranks(w, a, total, Math.max(4, Math.min(Math.round(width / G), Math.ceil(total / 3))), mixr, Math.atan2(fy, fx)), cols = w.cols, gl = line || fight ? Math.min(G * 1.6, width / cols) : G; if (fight) fallenField(fight, a, cols * gl, now);
+    // the formation (tactics.js): each man's place in the plain line is moved by it; the men walk there themselves
+    const form = corpsForm(state, a), tac = fight ? (fight.a === a ? fight.ta : fight.tb) : '', wing = a.id & 1 ? 1 : -1, ring = form === 'square' || form === 'circle'; let pr = fight ? clamp((state.year - fight.start) / fight.dur) : 0; pr = w.pr = fight && w.fight === fight ? w.pr + (pr - w.pr) * (1 - Math.exp(-w.dt / 0.6)) : pr; w.fight = fight;
+    const rout = fight && fight.loser === a ? clamp((pr - 0.8) / 0.2) * 0.5 : 0;
+    const slots = ranks(w, a, total, form === 'column' ? 7 : Math.max(4, Math.min(Math.round(width / G), Math.ceil(total / (form === 'wall' ? 6 : 3)))), mixr, Math.atan2(fy, fx)), cols = w.cols, gl = line || fight ? Math.min(G * 1.6, width / cols) : G; if (fight) fallenField(fight, a, cols * gl, now);
     blocked = TownPlan.towns().filter(q => Math.hypot(q.x - a.vx, q.y - a.vy) < 9 + (q.castle ? q.castle.R : 5)).map(solidGround);
     const near = castlesNear(a, 9), shut = near.filter(q => state.owner[q.y * world.size + q.x] !== a.nation).map(keep).filter(k => !inKeep(k, a.vx, a.vy));
     const pose = fight ? 2 : 0, all = [], stranded = a.mode === 'stranded'; if (stranded) ctx.globalAlpha = 0.6;
@@ -317,10 +320,12 @@ const TownLife = (() => {
     const add = (i, x, y, kind, hh, r, o) => { for (let q = 0; q < 14 && shut.some(k => inKeep(k, x, y)); q++) { x += (a.vx - x) * 0.14; y += (a.vy - y) * 0.14; } const k = walk(w, a, i, x, y, now, left, o); all.push([w.m[k], w.m[k + 1], kind, hh, r, k]); };
     for (let q = 0; q < total; q++) {
       const [r, c, kind] = slots[q], hh = h2(a.id, q), h3 = h2(a.id, q, 2), beat = Math.floor(now / (450 + h3 * 900) + hh * 20), rush = fight && r < 3 ? (h2(q, beat, 28) - 0.45) * 0.2 : 0; // each man steps in and back at his own moments
-      const [x, y] = at2(c * gl, -r * D - (line || fight ? 0 : Math.floor(r / 5) * 0.12) + rush); add(q, x, y, kind, hh, r, foot);
+      if (ring && total > 30) { const o = ringPlace(form, q, total, G * 1.15), [x, y] = at2(o[0], o[1] - (fight ? 0.35 : 0) + rush - rout); add(q, x, y, r < 1 ? 'pike' : kind, hh, r, foot); continue; }
+      const o = line || fight ? formShape(form, c * gl * 2 / Math.max(0.1, cols * gl), pr, wing, cols * gl / 2, !!fight) : ZERO, thin = form === 'loose' && fight ? 0.55 : 0; // skirmishers stand far apart
+      const [x, y] = at2(c * gl + o[0] + (hh - 0.5) * thin, -r * D * (thin ? 1.7 : 1) - (line || fight ? 0 : Math.floor(r / 5) * 0.12) + rush + o[1] + (h3 - 0.5) * thin - rout); add(q, x, y, kind, hh, r, foot);
     }
-    const horses = Math.round(Math.min(30, total * 0.12)), half = cols * gl / 2 + 0.2; // cavalry on both wings, in front of a marching column
-    for (let q = 0; q < horses; q++) { const s = q & 1 ? 1 : -1, k = q >> 1, [x, y] = line || fight ? at2(s * (half + (k % 4) * 0.2), -(k >> 2) * 0.28 + (fight ? (h2(q, Math.floor(now / (900 + h2(a.id, q, 5) * 900)), 29) - 0.5) * 0.3 : 0)) : at2(((q % 6) - 2.5) * 0.17, 0.35 + ((q / 6) | 0) * 0.3); add(600 + q, x, y, 'horse', h2(a.id, q, 3), 1, ride); }
+    const horses = Math.round(Math.min(tac === 'charge' ? 70 : 30, total * (tac === 'charge' ? 0.3 : 0.12))), half = cols * gl / 2 + 0.2; // cavalry on both wings, in front of a marching column
+    for (let q = 0; q < horses; q++) { const s = q & 1 ? 1 : -1, k = q >> 1, o = line || fight ? formShape(form, s, pr, wing, half, !!fight) : ZERO, ox = o[0], oy = o[1] - rout, [x, y] = ring ? at2(((q % 6) - 2.5) * 0.15, ((q / 6) | 0) * 0.2 - 0.5) : tac === 'charge' ? at2(((q % 14) - 6.5) * 0.17, 0.55 + 0.45 * Math.sin(now / 1500 + a.id + (q % 14) * 0.12) - ((q / 14) | 0) * 0.24 - rout) : line || fight ? at2(ox + s * (half + (k % 4) * 0.2), oy - (k >> 2) * 0.28 + (fight ? (h2(q, Math.floor(now / (900 + h2(a.id, q, 5) * 900)), 29) - 0.5) * 0.3 : 0)) : at2(((q % 6) - 2.5) * 0.17, 0.35 + ((q / 6) | 0) * 0.3); add(600 + q, x, y, 'horse', h2(a.id, q, 3), 1, ride); }
     const guns = Math.min(8, Math.floor(a.vtr / 220)); for (let q = 0; q < guns; q++) { const [x, y] = at2((q - (guns - 1) / 2) * Math.max(0.42, half * 1.6 / guns), line || fight ? 0.12 - (fight ? 0.7 : 0) : -Math.ceil(total / cols) * D - 0.7 - (q >> 1) * 0.3); add(700 + q, x, y, 'cannon', h2(a.id, q, 4), q, roll); }
     const chiefs = ['banner', 'officer', 'drum', 'banner', 'drum']; for (let q = 0; q < Math.min(5, 1 + (total / 50 | 0)); q++) { const [x, y] = at2((q - 1) * 0.55, 0.14 - (fight ? 0.35 : 0)); add(720 + q, x, y, chiefs[q], 0.3 + q * 0.13, 0, foot); }
     all.sort((p, q) => p[1] - q[1]);
@@ -332,10 +337,12 @@ const TownLife = (() => {
       if (fight && kind === 'gun') { const u = (now / 2600 + hh) % 1; if (u < 0.04) late.push(() => put(flash(), x + (left ? -0.18 : 0.18), y, 9, left)); if (u < 0.45) late.push(() => smoke(x + (left ? -0.26 : 0.26), y, 9, u * 2.2, puffs, 2)); }
       if (fight && kind === 'bow') { const u = (now / 1900 + hh) % 1; if (u < 0.6) late.push(() => shoot(x, y, x + fx * (1.4 + hh) + nx * (hh - 0.5) * 0.6, y + fy * (1.4 + hh) + ny * (hh - 0.5) * 0.6, 10, u / 0.6, 34)); }
     }
+    if (tac === 'night') for (let q = 0; q < Math.min(14, total / 8); q++) { const k = q * 7 * MF; if (q * 7 < total && w.m[k + 6]) { const x = w.m[k], y = w.m[k + 1]; late.push(() => { put(flame(Math.floor(now / 110 + q) % 5), x + 0.05, y, 12); }); } } // torches of the night raid
     ctx.globalAlpha = 1;
     if (a.engines) siegeCrew(a, now, late);
     if (SETTINGS.armyCounts) textJobs.push({ size: 15, text: Math.round(a.vtr).toString(), x: CX + a.vx * S, y: CY + (a.vy - 0.65) * S });
   }
+  const ZERO = [0, 0];
   function fallenField(f, a, width, now) { // the dead between the two lines: more of them as the battle goes on
     if (f.a !== a) return; const lost = clamp((f.a0 + f.b0 - f.a.troops - f.b.troops) / Math.max(1, f.a0 + f.b0)), n = Math.round(lost * 150 * crowd) + 4, b = f.b, mx = (a.vx + (b.vx ?? b.x)) / 2, my = (a.vy + (b.vy ?? b.y)) / 2, nx = -a.vfy, ny = a.vfx, ca = colOf(a.nation), cb = colOf(b.nation);
     for (let q = 0; q < n; q++) { const u = (h2(q, a.id, 11) - 0.5) * width, v = (h2(q, a.id, 12) - 0.5) * 1.5, x = mx + nx * u + a.vfx * v, y = my + ny * u + a.vfy * v; if (seen(x, y) && TownGround.wetness(x * A, y * A) < 0.4) put(soldier(q % 9 ? 'pike' : 'horse', v < 0 ? ca : cb, 4), x, y, 0, q & 1); }
@@ -511,6 +518,16 @@ const TownLife = (() => {
   // and the powder smoke stays between the lines. Returns how the ship shakes (sideways in tiles, height in art pixels).
   const GUNS = { flag: 9, galleon: 8, caravel: 5, cog: 3, sloop: 3, longship: 0, barge: 1, boat: 0 };
   const volley = (id, now) => { const T = 3300 + h2(id, 5, 101) * 1300, c = now / T + h2(id, 6, 101); return [Math.floor(c), (c % 1) * T / 1000, T / 1000]; };
+  // Boarding: ropes with grapples between the two hulls, and men who climb over them with sword and axe
+  function boarders(b, m, now, top) {
+    const F = b.foe, fx = (F.px ?? F.vx) + 0.5, fy = (F.py ?? F.vy) + 0.6; if (Math.hypot(fx - b.x, fy - b.y) > 1.5) return;
+    top.push(() => {
+      const n = Math.max(3, Math.round(m.L / 14)), z = m.z * 0.6;
+      for (let q = 0; q < n; q++) { const v = (q / (n - 1) - 0.5) * m.L * 0.55, c = Math.cos(b.a), s = Math.sin(b.a), x0 = b.x + v * c / A, y0 = b.y + v * s / A, x1 = fx + (h2(q, b.id, 111) - 0.5) * 0.15, y1 = fy + v * 0.8 * Math.sin(b.a) / A;
+        ctx.fillStyle = '#4a3a28'; const N = 14; for (let i = 0; i <= N; i++) { const u = i / N, w = Math.max(1, Math.round(S / A)); ctx.fillRect(Math.round(CX + (x0 + (x1 - x0) * u) * S), Math.round(CY + (y0 + (y1 - y0) * u) * S - (z - Math.sin(u * Math.PI) * 3) * S / A), w, w); }
+        const u = (now / (2300 + h2(q, b.id, 112) * 1400) + h2(q, b.id, 113)) % 1; put(soldier(q & 1 ? 'axe' : 'sword', b.col, u > 0.8 ? 2 + (Math.floor(now / 160 + q) & 1) : Math.floor(now / 140 + q) & 1), x0 + (x1 - x0) * u, y0 + (y1 - y0) * u, z + 2, fx < b.x); }
+    });
+  }
   function broadside(b, m, now, top) {
     const n = GUNS[b.type] ?? 2, c = Math.cos(b.a), s = Math.sin(b.a), out = Math.sign(-s * b.side) || 1, hot = b.war ? 1 : 0.5; let kick = 0, shake = 0; // out: which side of the hull looks at the enemy
     const F = b.foe, fx = F ? (F.px ?? F.vx) + 0.5 : b.x + b.side * 1.6, fy = F ? (F.py ?? F.vy) + 0.6 : b.y, [cy, t, T] = volley(b.id, now), fm = SHIP[(F && F.type) || 'cog'] || SHIP.cog;
@@ -627,8 +644,8 @@ const TownLife = (() => {
       if (!bt && !sh.river && sh.home && sh.x === sh.home.x && sh.y === sh.home.y) for (const p of plans) if (p.harbor && p.c.dock && p.c.dock.x === sh.home.x && p.c.dock.y === sh.home.y) { const L = p.harbor.slots.filter(s => !s.small && s.min <= p.c.size), taken = used.get(p) || new Set(); used.set(p, taken); for (let q = 0; q < L.length; q++) { const i = (sh.id + q) % L.length; if (!taken.has(i) && L[i].L >= Math.min(58, (SHIP[sh.type] || SHIP.sloop).L * 0.5)) { taken.add(i); berth = L[i]; break; } } break; }
       let e = spots.get(sh); if (berth) { if (!e) e = { u: 0, t: now, b: berth }; if (e.b !== berth && e.u > 0.5) berth = e.b; } if (e) { e.u = clamp(e.u + (berth ? 1 : -1) * Math.min(100, now - e.t) / 6000); e.t = now; if (berth) e.b = berth; spots.set(sh, e); const q = e.u * e.u * (3 - 2 * e.u); x += (e.b.x / A - x) * q; y += (e.b.y / A - y) * q; ang += angleOff(e.b.a, ang) * q; }
       const type = war && sh.type === 'galleon' ? 'flag' : sh.type; let dmg = 0; if (bt) { const p = clamp((state.year - bt.start) / bt.dur); dmg = sh === bt.loser ? p : p * 0.45; scars.set(sh, { t: now, d: dmg }); } else { const c = scars.get(sh); if (c && now - c.t < 14000) dmg = c.d * (1 - (now - c.t) / 14000); } // the winner still smokes for a while
-      const side = bt ? (sh === bt.a ? 1 : -1) : 0, foe = bt && (sh === bt.a ? bt.b : bt.a), wound = (d) => (d > 0.72 ? 2 : d > 0.3 ? 1 : 0);
-      add(x, y, sh.river ? 'barge' : type, col, ang, war, { key: sh, alpha, v: e && e.u > 0.3 ? 0 : shipSpeed(sh), furl: e && e.u > 0.7, bt, foe, foeId: foe && foe.id, dmg, hurt: wound(dmg), id: sh.id || 0, side }); if (e && e.u > 0.5) return; (sh.mates || []).forEach((m, q) => add(m.px + 0.5, m.py + 0.6, m.type, col, m.hx === undefined ? ang : Math.atan2(m.hy, m.hx), war, { key: m, alpha, v: shipSpeed(m), bt, foe: foe && ((foe.mates || [])[q] || foe), foeId: foe && (foe.id || 0) * 5 + q + 1, dmg: dmg * 0.75, hurt: wound(dmg * 0.75), id: (sh.id || 0) * 5 + q + 1, side, rear: q > 1 }));
+      const side = bt ? (sh === bt.a ? 1 : -1) : 0, foe = bt && (sh === bt.a ? bt.b : bt.a), tac = bt ? (sh === bt.a ? bt.ta : bt.tb) : '', burn = tac === 'fire' ? clamp((state.year - bt.start) / bt.dur * 4 - 0.4) : 0, wound = (d) => (d > 0.72 ? 2 : d > 0.3 ? 1 : 0);
+      add(x, y, sh.river ? 'barge' : type, col, ang, war, { key: sh, alpha, v: e && e.u > 0.3 ? 0 : shipSpeed(sh), furl: e && e.u > 0.7, bt, foe, foeId: foe && foe.id, dmg, hurt: wound(dmg), id: sh.id || 0, side, tac }); if (e && e.u > 0.5) return; (sh.mates || []).forEach((m, q) => add(m.px + 0.5, m.py + 0.6, m.type, col, m.hx === undefined ? ang : Math.atan2(m.hy, m.hx), war, { key: m, alpha, v: shipSpeed(m), bt, foe: foe && ((foe.mates || [])[q] || foe), foeId: foe && (foe.id || 0) * 5 + q + 1, dmg: q === 0 && burn ? Math.max(burn, 0.3) : dmg * 0.75, hurt: q === 0 && burn ? wound(burn) : wound(dmg * 0.75), id: (sh.id || 0) * 5 + q + 1, side, rear: q > 1, tac: q < 1 && burn ? 'burning' : tac }));
     };
     for (const sh of state.ships) one(sh, colOf(sh.nation), easeFade((now - (shipFirst.get(sh) ?? -Infinity)) / SHIP_FADE));
     for (let g = shipGhosts.length - 1; g >= 0; g--) { const G = shipGhosts[g], u = (now - G.t0) / SHIP_FADE; if (u >= 1) shipGhosts.splice(g, 1); else one(G.sh, TownGround.hexOf(G.col), 1 - easeFade(u)); }
@@ -654,7 +671,7 @@ const TownLife = (() => {
     for (const b of all) {
       if (b.wreck) { b.wreck(top); continue; }
       const m = SHIP[b.type] || SHIP.sloop, big = m.L / 116, roll = Math.sin(now / (1500 + big * 900) + b.id) * (0.5 + big * 0.5); if (b.alpha !== undefined && b.alpha < 1) ctx.globalAlpha = Math.max(0.02, b.alpha);
-      let x = b.x, y = b.y, z = roll; if (b.bt) { const q = broadside(b, m, now, top); x += q[0]; z += q[1]; }
+      let x = b.x, y = b.y, z = roll; if (b.bt && b.tac === 'board' && b.foe) boarders(b, m, now, top); if (b.bt && b.tac !== 'burning') { const q = broadside(b, m, now, top); x += q[0]; z += q[1]; }
       if (b.dmg > 0.25) glow(x, y, 20 + b.dmg * 40, 0.35 * b.dmg, now, b.id);
       put(ship(SHIP[b.type] ? b.type : 'sloop', b.col, b.k, b.war, b.furl, b.hurt), x, y, z); ctx.globalAlpha = 1;
       if (b.dmg > 0.2) blaze(x, y, z, b.a, m, (b.dmg - 0.2) / 0.8, now, b.id, top);
