@@ -405,7 +405,7 @@ const TownPlan = (() => {
           const X = x + dx, Y = y + dy, j = Y * N + X; if (X < 0 || Y < 0 || X >= N || Y >= N || seen.has(j)) continue; seen.add(j);
           if (world.tiles[Y][X] !== T.PLAIN || state.owner[j] !== o || built.has(j)) { if (state.roadTiles.has(j)) qu.push(j); continue; }
           qu.push(j); if (world.river[j] || left-- <= 0) continue;
-          out.set(j, { ind: c.industry, seed: (c.x * 977 + c.y * 31) | 0, wet: c.industry === 'Grain' || riverNear(world, X, Y, 2) > 0, env: 0 });
+          out.set(j, { ind: c.industry, seed: (c.x * 977 + c.y * 31) | 0, wet: c.industry === 'Grain' || riverNear(world, X, Y, 2) > 0, city: c });
         }
       }
     }
