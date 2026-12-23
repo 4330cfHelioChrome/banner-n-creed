@@ -16,7 +16,7 @@ Plain HTML + JavaScript + Canvas. **No build step, no npm, no libraries.**
 | Seed box + **Generate** | build the world for that seed (a number, or any text). The same seed gives the same map |
 | **Random** | build a world with a random seed |
 | Drag / one finger | pan the map |
-| Mouse wheel / two-finger pinch | zoom (up to 200 pixels per tile) |
+| Mouse wheel / two-finger pinch | zoom (up to 320 pixels per tile) |
 | Hover over a ship or an army | a tooltip: ship type (trade ship, warship, settler ship, invasion ship ...), soldiers, where it comes from, where it goes, the year it was built; for armies the soldiers, home city and goal |
 | Click or tap | select a nation (and the city under the cursor); details show in the side panel |
 | **Pause** / **Resume** | stop or continue time |
@@ -65,13 +65,14 @@ allies, wars, trade partners, colony ties), the list of nations with their flags
 ## Sound
 Every sound is made live in the browser (Web Audio, no sound files). Land battles mix swords, shields, spears, arrows, war cries, drums, horns and hooves; sieges add rams, catapults, ballistae, falling masonry and alarm bells; fire crackles; ships fire cannon and sink. Towns have bells, smiths, taverns, mills and animals, harbours have gulls and ship bells, caravans creak, roads ring with picks and axes, and forests and fields have their own small sounds. Sound follows the camera (quiet when zoomed out, left and right by screen position) and starts after the first click or key press. The gear button has switches and volumes for all of it.
 
-## Four levels of detail
+## Five levels of detail
 | LOD | zoom (pixels per tile) | what you see |
 |---|---|---|
 | 1 far | under 1.6 | terrain, borders, city markers, flags |
 | 2 mid | 1.6 to 6 | single tiles, rivers, city footprints, army dots |
 | 3 near | 6 to 16 | houses, roads, trees, harbors, ship fleets, soldiers |
-| 4 close-up | 16 and more | each tile split into 4x4 voxels, detailed buildings, people, pixel trees, naval battles |
+| 4 close-up | 16 to 56 | each tile split into 4x4 voxels, detailed buildings, people, pixel trees, naval battles |
+| 5 | 56 and more | whole towns with streets, squares, churches, town halls, courts, markets and some 40 kinds of public buildings, farmland, forests with animals, harbours full of ships, castles with moats, and armies of hundreds of soldiers |
 
 The extra detail is decoration drawn from simulation results. It never changes the outcome of the simulation.
 LOD 1 and 2 use one cached picture of the whole map that is rebuilt once per simulated year, which keeps them fast.
@@ -132,7 +133,8 @@ banner-n-creed/
 | `js/i18n.js` | interface texts in 8 languages (buttons, panels, tooltips, settings) |
 | `js/i18n-log.js` | the event log in the same languages: each English log line is matched by a pattern and shown in the chosen language |
 | `js/sprites.js` | hand-made pixel-art sprites (ships, every kind of building, soldiers, townsfolk, trees), written as rows of letters |
-| `js/render.js` | all drawing (4 levels of detail), terrain cache, the pixel-art layer (outlined pixel look), ship flow, labels |
+| `js/render.js` | all drawing (levels of detail 1-4), terrain cache, the pixel-art layer (outlined pixel look), ship flow, labels |
+| `js/pix3d.js`, `js/flora.js`, `js/townplan.js`, `js/townworks.js`, `js/townground.js`, `js/townlife.js`, `js/townview.js` | the town view (level 5): 3D-to-pixel painter, plants, town plans, harbours and castles, ground chunks, moving things, layers |
 | `js/main.js` | setup, input (mouse and touch), tooltips, settings panel, event loop, side panels |
 
 ### Other
