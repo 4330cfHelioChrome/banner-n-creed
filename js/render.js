@@ -519,20 +519,30 @@ function drawBridgeSprite(px, py, s, tile) {
   if (f < 0.97) sp = spriteScaled(sp, f);
   drawSprite(sp, px + s / 2 - sp.w * PX / 2, py + s / 2 - sp.h * PX / 2, PX, d === 3);
 }
-// Bridges of the roads between cities (pixel-art layer)
-function drawRoadBridges(lod, now) {
-  if (lod < 3) return;
-  const W = canvas.width, H = canvas.height, s = cam.scale, size = world.size;
-  if (lod === 3) drawRoadWorks(lod, now);
-  for (const r of state.routes) {
-    if (!r.bridgeTiles) r.bridgeTiles = r.path.filter(t => world.river[t]);
-    for (const t of r.bridgeTiles) {
-      if (!roadDone(r) && !roadTileLaid(r, r.path.indexOf(t))) continue; // not built yet
-      const bx = ((t % size) - cam.x) * s + W / 2, by = (((t / size) | 0) - cam.y) * s + H / 2;
-      if (bx < -s * 2 || by < -s * 2 || bx > W + s * 2 || by > H + s * 2) continue;
-      drawBridgeSprite(bx, by, s, t);
-    }
+// Bridges of the roads between cities: a deck of planks as wide as the road, only over the drawn water and its banks (as in the town
+// view, where the road itself turns to planks there), in the road's own muted tone, so that they do not stand out on the map.
+const bridgeDecks = new WeakMap(); // route -> [{ t: path index, pts }], render-only
+function roadDecks(r) {
+  let m = bridgeDecks.get(r); if (m && m.w === world && m.n === r.path.length) return m.list;
+  const cv = routeCurve(r), n = r.path.length - 1, list = []; let cur = null;
+  if (r.path.some(t => world.river[t])) for (let u = 0; u <= n; u += 0.06) {
+    const k = Math.round(u), near = world.river[r.path[k]] || world.river[r.path[Math.max(0, k - 1)]] || world.river[r.path[Math.min(n, k + 1)]], q = near ? routePoint(cv, u) : null;
+    if (q && TownGround.river(q[0] * TOWN_ART, q[1] * TOWN_ART, 3)) { if (!cur) list.push(cur = { t: k, pts: [] }); cur.pts.push(q); } else cur = null;
   }
+  for (const d of list) if (d.pts.length === 1) d.pts.push([d.pts[0][0] + 0.05, d.pts[0][1]]);
+  bridgeDecks.set(r, { w: world, n: r.path.length, list }); return list;
+}
+function drawRoadBridges(lod) {
+  if (lod < 3) return;
+  const W = canvas.width, H = canvas.height, s = cam.scale, wide = lod === 3 ? Math.min(8, Math.max(1.5, s * 0.14)) : s * 3 / ART; ctx.save(); ctx.lineCap = 'butt';
+  for (const r of state.routes) for (const d of roadDecks(r)) {
+    if (!roadDone(r) && !roadTileLaid(r, d.t)) continue; // not built yet
+    const X = (d.pts[0][0] - cam.x) * s + W / 2, Y = (d.pts[0][1] - cam.y) * s + H / 2; if (X < -s * 3 || Y < -s * 3 || X > W + s * 3 || Y > H + s * 3) continue;
+    ctx.beginPath(); d.pts.forEach((q, k) => { const x = (q[0] - cam.x) * s + W / 2, y = (q[1] - cam.y) * s + H / 2; if (k) ctx.lineTo(x, y); else ctx.moveTo(x, y); });
+    ctx.strokeStyle = '#6f5a3c'; ctx.lineWidth = wide + Math.max(1, s * 0.045); ctx.stroke(); ctx.strokeStyle = '#a48a5e'; ctx.lineWidth = wide; ctx.stroke();
+    if (s >= 20) { ctx.strokeStyle = 'rgba(90,70,44,0.45)'; ctx.setLineDash([Math.max(1, s / 26), s / 13]); ctx.stroke(); ctx.setLineDash([]); } // the planks
+  }
+  ctx.restore();
 }
 // What a caravan carries on this leg (render-only, kept per caravan until it turns round): the good the city it left has
 // most to spare and the other city is short of; a covered wagon when there is nothing in particular (or it goes home)
@@ -1047,17 +1057,18 @@ function draw() {
   ctx.imageSmoothingEnabled = true;
   if (!fine || lod >= 4) drawRivers(lod, now); drawRoutes(lod, now);
   if (lod === 4) { // close-up: the town view's own people, armies and ships, small, with the shrunk towns and trees
-    safeDraw(TownMini.update, 32); safeDraw(TownMini.draw, 'g', 32); PX = s / ART; safeDraw(drawRoadBridges, lod, now); PX = 1;
+    safeDraw(TownMini.update, 32); safeDraw(TownMini.draw, 'g', 32); safeDraw(drawRoadBridges, lod);
     safeDraw(TownLife.under, now);
     safeDraw(drawStill, 'tall', forestVer + '|' + SETTINGS.treeZoom + '|' + TownMini.version(), () => { if (s >= SETTINGS.treeZoom) safeDraw(drawForest, x0, x1, y0, y1, s, lod); safeDraw(TownMini.draw, 'o', 32); }, 400); safeDraw(TownLife.over, now); ctx.globalAlpha = 1; ctx.imageSmoothingEnabled = true;
   } else {
+    if (lod === 3) safeDraw(drawRoadBridges, lod);
     if (lod === 1) safeDraw(drawCities, lod, now); else { safeDraw(TownMini.update, 16); safeDraw(drawStill, 'towns', TownMini.version(), () => TownMini.draw('m', 16)); ctx.imageSmoothingEnabled = true; }
     if (lod === 3) safeDraw(TownLife.far, now);
     const art = lod === 3; if (art) beginArt(s); // small things go through the pixel-art layer in the near view
     // Every object pass is guarded: a bug in one of them must never leave `ctx` pointing at the pixel-art layer (that froze
     // the map for good, even after a new world, until the page was reloaded). The error is reported once and the rest is drawn.
     try {
-      if (art) safeDraw(drawRoadBridges, lod, now);
+      if (art) safeDraw(drawRoadWorks, lod, now);
       safeDraw(drawFires, lod, now); safeDraw(drawCamps, lod, now); safeDraw(drawCaravans, lod, now);
       if (!art) { safeDraw(drawShips, lod, now); safeDraw(drawWrecks, lod, now); }
       safeDraw(drawArmies, lod, now); safeDraw(drawFades, lod, now); safeDraw(drawLandings, lod, now); if (SETTINGS.effects) safeDraw(drawEffects, lod, now);
@@ -1953,12 +1964,12 @@ function pixWake(x0, wy, sw, now, seed) {
 // In a battle both sides form a line and trade broadsides. Everything is kept in `shipMoves` (a WeakMap), so saves stay clean.
 const FLEET_SLOTS = [[-2.1, 0.9], [2.3, 1.0], [-0.7, -1.8], [1.9, -1.6]]; // places at rest, tiles from the leader
 const BATTLE_SLOTS = [[0.15, 2.1], [0.2, -2.1], [1.7, 1.1], [1.7, -1.1]];  // places in the line of battle: away from the enemy, along the line
-const SHIP_WAY = 3.2, SHIP_TURN = 1.9, shipMoves = new WeakMap();         // stiffness of the spring (1/s), quickest turn (rad/s)
+const SHIP_WAY = 3.2, SHIP_TURN = 1.15, shipMoves = new WeakMap();         // stiffness of the spring (1/s), quickest turn (rad/s)
 const shipSpeed = (o) => (shipMoves.get(o) || { v: 0 }).v;                 // tiles per second a ship or an escort is making on screen
 const shipOnView = (sh, m) => Math.abs(sh.x - cam.x) * cam.scale < canvas.width / 2 + m * cam.scale && Math.abs(sh.y - cam.y) * cam.scale < canvas.height / 2 + m * cam.scale;
 const angleOff = (a, b) => { const d = (a - b) % (2 * Math.PI); return d > Math.PI ? d - 2 * Math.PI : d < -Math.PI ? d + 2 * Math.PI : d; };
 
-function newShipMove(o, x, y, a) { const m = { tr: [x, y, 0], u: 0, v: 0, a, w: 0, x, y, ox: 0, oy: 0, fx: 0, fy: 0, cx: 0, cy: 0, st: 0, bt: 0, seen: -1e9 }; shipMoves.set(o, m); return m; }
+function newShipMove(o, x, y, a) { const m = { tr: [x, y, 0], u: 0, v: 0, gv: 0, a, w: 0, x, y, ox: 0, oy: 0, fx: 0, fy: 0, cx: 0, cy: 0, st: 0, bt: 0, seen: -1e9 }; shipMoves.set(o, m); return m; }
 function trailAt(tr, u, out) { // the point u tiles along the trail
   let i = tr.length - 6; if (i < 0 || u >= tr[tr.length - 1]) { out[0] = tr[tr.length - 3]; out[1] = tr[tr.length - 2]; return; }
   while (i > 0 && tr[i + 2] > u) i -= 3;
@@ -1974,6 +1985,18 @@ function steer(m, to, dt, max) { // the bow swings toward an angle: it starts an
 }
 
 const shipQ = [0, 0], shipR = [0, 0];
+// A ship goes only where its bow points. It is told a place (gx, gy) that moves along its course, turns toward it at a limited rate and makes
+// way ahead; pointing the wrong way it slows down and comes round first. Close to its place it lies still, so nothing slides sideways.
+function sail(r, x, y, gx, gy, dt) { // moves r.x, r.y from x, y
+  if (!dt) { r.x = x; r.y = y; return; }
+  const f = 1 - Math.exp(-dt / 0.18); if (r.px === undefined || r.idle) { r.px = gx; r.py = gy; r.gx = r.gy = 0; r.idle = false; }
+  r.gx += ((gx - r.px) / dt - r.gx) * f; r.gy += ((gy - r.py) / dt - r.gy) * f; r.px = gx; r.py = gy;
+  const dx = gx - x, dy = gy - y, d = Math.hypot(dx, dy), g = Math.hypot(r.gx, r.gy); r.under = r.under ? d > 0.25 || g > 0.2 : d > 0.75 || g > 0.45;
+  const ux = r.gx + dx * 1.3, uy = r.gy + dy * 1.3, u = r.under ? Math.hypot(ux, uy) : 0, most = Math.max(SHIP_TURN, Math.min(9, g / 3.2)); let way = 0;
+  if (u > 0.05) { const to = Math.atan2(uy, ux), e = angleOff(to, r.a); steer(r, to, dt, most); way = Math.min(u, g * 1.7 + 2.2) * Math.max(0.16, Math.cos(e)); } else steer(r, r.a, dt, 1);
+  r.v += (way - r.v) * (1 - Math.exp(-dt * 3)); if (r.v < 0.01) r.v = 0;
+  r.x = x + Math.cos(r.a) * r.v * dt; r.y = y + Math.sin(r.a) * r.v * dt;
+}
 function updateShipVisual(sh, now) {
   const dt = Math.min(0.25, Math.max(0, (now - (sh.vt || now)) / 1000)); sh.vt = now;
   const trade = sh.kind === 'trade', id = sh.id || 0, bt = sh.battle;
@@ -1991,50 +2014,51 @@ function updateShipVisual(sh, now) {
     go(sh.x, sh.y);
     if (tr.length > 120) tr.splice(0, 45);
   }
-  // way along it
+  // way along it: a point runs along the trail like a mass on a spring, the ship steers after it
   const L = tr[tr.length - 1];
-  for (let left = dt; left > 0; left -= 0.05) { const h = Math.min(0.05, left); m.v += (SHIP_WAY * SHIP_WAY * (L - m.u) - 2 * SHIP_WAY * m.v) * h; m.u += m.v * h; }
-  if (m.u > L) { m.u = L; m.v = 0; } if (m.u < L - 14) m.u = L - 14;
+  for (let left = dt; left > 0; left -= 0.05) { const h = Math.min(0.05, left); m.gv += (SHIP_WAY * SHIP_WAY * (L - m.u) - 2 * SHIP_WAY * m.gv) * h; m.u += m.gv * h; }
+  if (m.u > L) { m.u = L; m.gv = 0; } if (m.u < L - 14) m.u = L - 14;
   const near = shipOnView(sh, 16);
   m.bt += ((bt ? 1 : 0) - m.bt) * (1 - Math.exp(-dt * 1.6));
   if (!near || cam.scale < 6) { // out of sight or a dot on the far map: only the place
     trailAt(tr, m.u, shipQ); sh.vx = shipQ[0]; sh.vy = shipQ[1]; if (bt) { sh.vx += (bt.cx + (sh === bt.a ? -0.8 : 0.8) - sh.vx) * m.bt; sh.vy += (bt.cy - sh.vy) * m.bt; }
     trailAt(tr, m.u - 1.5, shipR); if (Math.hypot(shipQ[0] - shipR[0], shipQ[1] - shipR[1]) > 0.2) { m.a = Math.atan2(shipQ[1] - shipR[1], shipQ[0] - shipR[0]); m.w = 0; }
-    m.x = sh.vx; m.y = sh.vy; sh.hx = Math.cos(m.a); sh.hy = Math.sin(m.a); return;
+    m.v = m.gv; m.idle = true; m.x = sh.vx; m.y = sh.vy; sh.hx = Math.cos(m.a); sh.hy = Math.sin(m.a); return;
   }
   const fresh = now - m.seen > 1000; m.seen = now;
-  trailSmooth(tr, m.u, shipQ); let x = shipQ[0], y = shipQ[1];
   const side = bt ? (sh === bt.a ? -1 : 1) : 0;
   if (bt && !m.along) m.along = Math.sin(m.a) >= 0 ? 1 : -1; else if (!bt) m.along = 0; // sails up or down the line, whichever is nearer to its course
   if (bt) { m.sx = bt.cx + side * (0.85 + 0.12 * Math.sin(now / 2900 + id)); m.sy = bt.cy + 0.45 * Math.sin(now / 4300 + id) * m.along; }
-  if (m.bt > 0.01 && m.sx !== undefined) { x += (m.sx - x) * m.bt; y += (m.sy - y) * m.bt; }
-  // the hull stays off the shore: the pull away from it comes and goes softly
-  const shore = (r, bx, by, dx, dy, sc) => {
-    let t = 1; if (!hullOnWater(sh, dx, dy, sc)) { let lo = 0, hi = 1; for (let k = 0; k < 6; k++) { const q = (lo + hi) / 2; if (hullOnWater(sh, bx + (dx - bx) * q, by + (dy - by) * q, sc)) lo = q; else hi = q; } t = lo; }
-    const k = fresh ? 1 : 1 - Math.exp(-dt * 5); r.cx += ((bx - dx) * (1 - t) - r.cx) * k; r.cy += ((by - dy) * (1 - t) - r.cy) * k; return [dx + r.cx, dy + r.cy];
-  };
-  [x, y] = shore(m, sh.x, sh.y, x + m.ox, y + m.oy, 1);
-  if (bt) steer(m, m.along * Math.PI / 2 + 0.2 * Math.sin(now / 3100 + id * 2), dt, 1.1);
-  else if (m.v > 0.35) { trailSmooth(tr, m.u + 0.5, shipQ); trailSmooth(tr, m.u - 0.5, shipR); const dx = shipQ[0] - shipR[0], dy = shipQ[1] - shipR[1]; if (Math.hypot(dx, dy) > 0.15) steer(m, Math.atan2(dy, dx), dt, SHIP_TURN); }
-  else steer(m, m.a, dt, 1);
-  if (fresh && m.v > 0.35) { m.a = Math.atan2(shipQ[1] - shipR[1], shipQ[0] - shipR[0]); m.w = 0; }
-  sh.vx = m.x = x; sh.vy = m.y = y; sh.hx = Math.cos(m.a); sh.hy = Math.sin(m.a);
+  // a place on land is drawn back toward the open water (bx, by) until the whole hull floats
+  const afloat = (bx, by, gx, gy, sc) => { if (hullOnWater(sh, gx, gy, sc)) return [gx, gy]; let lo = 0, hi = 1; for (let k = 0; k < 5; k++) { const q = (lo + hi) / 2; if (hullOnWater(sh, bx + (gx - bx) * q, by + (gy - by) * q, sc)) lo = q; else hi = q; } return [bx + (gx - bx) * lo, by + (gy - by) * lo]; };
+  const slip = (r, gx, gy, most) => { const dx = gx - r.x, dy = gy - r.y, d = Math.hypot(dx, dy), q = Math.min(1, most * dt / (d || 1)) * Math.min(1, d * 2); r.x += dx * q; r.y += dy * q; }; // a slow drift, whatever way the bow points
+  trailSmooth(tr, m.u, shipQ); let [x, y] = afloat(sh.x, sh.y, shipQ[0] + m.ox, shipQ[1] + m.oy, 1);
+  if (fresh) { trailSmooth(tr, m.u - 0.8, shipR); if (Math.hypot(shipQ[0] - shipR[0], shipQ[1] - shipR[1]) > 0.2) m.a = Math.atan2(shipQ[1] - shipR[1], shipQ[0] - shipR[0]); m.w = 0; m.v = m.gv; m.x = x; m.y = y; m.idle = true; }
+  if (bt && Math.hypot(m.sx - m.x, m.sy - m.y) < 1.1) { // in the line of battle: broadside to the enemy, drifting along
+    steer(m, m.along * Math.PI / 2 + 0.2 * Math.sin(now / 3100 + id * 2), dt, 0.9); m.v *= Math.exp(-dt * 1.5); m.x += Math.cos(m.a) * m.v * dt; m.y += Math.sin(m.a) * m.v * dt; slip(m, m.sx, m.sy, 0.3); m.idle = true;
+  } else if (bt) sail(m, m.x, m.y, m.sx, m.sy, dt); else sail(m, m.x, m.y, x, y, dt);
+  const ashore = (r, u, sc) => { r.off = (r.off || 0) + ((hullOnWater(sh, r.x, r.y, sc) ? 0 : 1) - (r.off || 0)) * (1 - Math.exp(-dt / 0.35)); if (r.off > 0.02) { trailAt(tr, u, shipR); slip(r, shipR[0], shipR[1], (0.8 + r.v * 0.6) * r.off); } }; // too near the shore: eased off it, softly on and off
+  ashore(m, m.u, 1);
+  if (Math.hypot(m.x - x, m.y - y) > 9 && !bt) { m.x = x; m.y = y; }
+  x = sh.vx = m.x; y = sh.vy = m.y; sh.hx = Math.cos(m.a); sh.hy = Math.sin(m.a);
   const ang = m.a, cur = sh.vdir; if (cur === undefined || Math.abs(angleOff(ang, cur * Math.PI / 4)) > Math.PI / 8 + 0.12) sh.vdir = dir8(sh.hx, sh.hy); // a little past the half-way angle, so it does not flip back and forth
   // escorts: st = 1 in line astern, 0 at their places round the leader
-  const st = bt ? 0 : Math.min(1, m.v / 1.6); m.st = fresh ? st : m.st + (st - m.st) * (1 - Math.exp(-dt * (st > m.st ? 1.3 : 0.5)));
+  const st = bt ? 0 : Math.min(1, m.gv / 1.6); m.st = fresh ? st : m.st + (st - m.st) * (1 - Math.exp(-dt * (st > m.st ? 1.3 : 0.5)));
   const f = m.st * m.st * (3 - 2 * m.st);
   sh.mates.forEach((e, k) => {
-    const r = shipMoves.get(e) || newShipMove(e, e.px, e.py, m.a), ph = id * 1.7 + k * 2.3, B = BATTLE_SLOTS[k];
-    const gx = e.slot[0] + 0.14 * Math.sin(now / 5300 + ph), gy = e.slot[1] + 0.14 * Math.sin(now / 6100 + ph * 1.3), q = m.bt;
-    let tx = x + gx + ((side || (m.sx > x ? -1 : 1)) * B[0] - gx) * q, ty = y + gy + (B[1] - gy) * q;
+    const r = shipMoves.get(e) || newShipMove(e, e.px, e.py, m.a), ph = id * 1.7 + k * 2.3, B = BATTLE_SLOTS[k], q = m.bt;
+    let tx = x + e.slot[0] + ((side || (m.sx > x ? -1 : 1)) * B[0] - e.slot[0]) * q, ty = y + e.slot[1] + (B[1] - e.slot[1]) * q;
     if (f > 0.001) {
       const d = 1.9 + k * 1.75 + 0.25 * Math.sin(now / 7000 + ph), u = m.u - d; trailSmooth(tr, u, shipQ); trailSmooth(tr, u - 0.6, shipR);
       const dx = shipQ[0] - shipR[0], dy = shipQ[1] - shipR[1], l = Math.hypot(dx, dy) || 1, lat = (k & 1 ? 0.5 : -0.5) * Math.min(1, l * 2); tx += (shipQ[0] - dy / l * lat - tx) * f; ty += (shipQ[1] + dx / l * lat - ty) * f;
     }
-    const ox = e.px, oy = e.py; [tx, ty] = shore(r, x, y, tx + r.ox, ty + r.oy, 0.8);
-    if (fresh || Math.hypot(tx - ox, ty - oy) > 9) { e.px = tx; e.py = ty; r.vx = r.vy = 0; r.a = m.a; r.v = m.v; return; }
-    const w = 3.5, ex = Math.exp(-w * dt); for (const [K, V, T] of [['px', 'vx', tx], ['py', 'vy', ty]]) { const D = e[K] - T, g = ((r[V] || 0) + w * D) * dt; r[V] = ((r[V] || 0) - w * g) * ex; e[K] = T + (D + g) * ex; } // weight of its own
-    r.v = Math.hypot(r.vx, r.vy); steer(r, bt ? m.a : r.v > 0.45 ? Math.atan2(r.vy, r.vx) : m.a, dt, bt || r.v > 0.45 ? SHIP_TURN : 0.35);
+    [tx, ty] = afloat(sh.x, sh.y, tx + r.ox, ty + r.oy, 0.8);
+    if (fresh || Math.hypot(tx - e.px, ty - e.py) > 9) { e.px = r.x = tx; e.py = r.y = ty; r.a = m.a; r.w = 0; r.v = m.v; r.idle = true; }
+    else {
+      sail(r, e.px, e.py, tx, ty, dt); if (bt && r.v < 0.5) steer(r, m.a, dt, 0.5);
+      ashore(r, m.u - 1.5, 0.8);
+      e.px = r.x; e.py = r.y;
+    }
     e.hx = Math.cos(r.a); e.hy = Math.sin(r.a);
   });
 }
