@@ -1745,7 +1745,7 @@ function drawCamps(lod, now) {
     const t = clamp((state.year - v.born + 1) / 2, 0.35, 1), h = hash(v.x * 131 + v.y * 7);
     if (v.kind === 'barricade') {
       const east = v.dx > 0, south = v.dy > 0, vert = v.dx !== 0;
-      ctx.strokeStyle = '#6b4a2b'; ctx.lineWidth = Math.max(PX, s * 0.07);
+      ctx.strokeStyle = { stone: '#8d877a', sand: '#c2a872', gabion: '#94713f', bank: '#75583a', abatis: '#5c5a32' }[TownLife.barrier(v).main] || '#6b4a2b'; ctx.lineWidth = Math.max(PX, s * (0.05 + (h & 3) * 0.015));
       ctx.beginPath();
       if (vert) { const x = px + s * (east ? 0.86 : 0.14); ctx.moveTo(x, py + s * 0.05); ctx.lineTo(x, py + s * (0.05 + 0.9 * t)); for (let k = 0; k < 3; k++) { const y = py + s * (0.2 + k * 0.3); if (0.2 + k * 0.3 < t) { ctx.moveTo(x - s * 0.1, y - s * 0.1); ctx.lineTo(x + s * 0.1, y + s * 0.1); ctx.moveTo(x + s * 0.1, y - s * 0.1); ctx.lineTo(x - s * 0.1, y + s * 0.1); } } }
       else { const y = py + s * (south ? 0.88 : 0.12); ctx.moveTo(px + s * 0.05, y); ctx.lineTo(px + s * (0.05 + 0.9 * t), y); for (let k = 0; k < 3; k++) { const x = px + s * (0.2 + k * 0.3); if (0.2 + k * 0.3 < t) { ctx.moveTo(x - s * 0.1, y - s * 0.1); ctx.lineTo(x + s * 0.1, y + s * 0.1); ctx.moveTo(x + s * 0.1, y - s * 0.1); ctx.lineTo(x - s * 0.1, y + s * 0.1); } } }
@@ -2202,6 +2202,32 @@ function drawWrecks(lod, now) {
   }
 }
 
+// How the armies move on the map (render-only: a.vx, a.vy place, a.vfx, a.vfy facing, a.vtr soldiers). A corps is drawn walking along the
+// very path it took in the simulation, so it never cuts a corner over water or a wall and never jumps; it speeds up and slows down
+// like people do, and turns at a limited rate: into its way while it walks, to the enemy when it stands.
+const armyMoves = new WeakMap();
+const ARMY_TURN = 2.2; // radians per second at most
+function moveArmies(now) {
+  for (const a of state.corps) {
+    let m = armyMoves.get(a);
+    if (!m || now - m.t > 1500) { // new, or out of sight for a while
+      const f = Math.atan2(a.fy, a.fx) || 0; m = { t: now, pts: [], v: 0, a: f, w: 0 }; armyMoves.set(a, m);
+      a.vx = a.x; a.vy = a.y; a.vtr = a.troops; a.vfx = Math.cos(f); a.vfy = Math.sin(f); continue;
+    }
+    const dt = Math.min(0.25, (now - m.t) / 1000), pts = m.pts, n = pts.length; m.t = now;
+    if (n ? pts[n - 1][0] !== a.x || pts[n - 1][1] !== a.y : a.vx !== a.x || a.vy !== a.y) pts.push([a.x, a.y]);
+    let left = 0, px = a.vx, py = a.vy; for (const q of pts) { left += Math.hypot(q[0] - px, q[1] - py); px = q[0]; py = q[1]; }
+    m.v += (left / 0.45 - m.v) * (1 - Math.exp(-dt / 0.22));
+    let go = Math.min(left, Math.max(m.v, 0.15) * dt);
+    while (pts.length && go > 0) { const q = pts[0], d = Math.hypot(q[0] - a.vx, q[1] - a.vy); if (d <= go + 1e-6) { a.vx = q[0]; a.vy = q[1]; go -= d; pts.shift(); } else { a.vx += (q[0] - a.vx) / d * go; a.vy += (q[1] - a.vy) / d * go; go = 0; } }
+    let tx = a.fx, ty = a.fy; const o = a.fight && (a.fight.a === a ? a.fight.b : a.fight.a);
+    if (o) { tx = (o.vx ?? o.x) - a.vx; ty = (o.vy ?? o.y) - a.vy; }
+    else if (left > 0.5) { let ax = a.vx, ay = a.vy, far = 0; for (const q of pts) { ax = q[0]; ay = q[1]; far = Math.hypot(ax - a.vx, ay - a.vy); if (far > 2.2) break; } if (far > 0.3) { tx = ax - a.vx; ty = ay - a.vy; } } // the way it walks
+    if (tx || ty) { const e = Math.atan2(ty, tx) - m.a, d = Math.atan2(Math.sin(e), Math.cos(e)), want = Math.abs(d) < 0.02 ? 0 : clamp(d * 3, -ARMY_TURN, ARMY_TURN); m.w += (want - m.w) * (1 - Math.exp(-dt / 0.18)); m.a += m.w * dt; }
+    a.vfx = Math.cos(m.a); a.vfy = Math.sin(m.a);
+    a.vtr += (a.troops - a.vtr) * (1 - Math.exp(-dt / 0.4)); // the soldiers drawn follow the real number smoothly
+  }
+}
 // ---------- armies on the front ----------
 function drawSoldier(x, y, s, col, fx, fy, fine, leader, now, h) {
   const u = Math.max(3, s * 0.28);
@@ -2237,22 +2263,17 @@ function drawSoldier(x, y, s, col, fx, fy, fine, leader, now, h) {
 function pixGap(dx, dy) { return 1.05 / Math.max(Math.abs(dx) * ART / 6, Math.abs(dy) * ART / 9, 0.01); }
 // Corps (field armies from corps.js): they march in a column, and two enemy corps that meet stand face to face and fight.
 // More troops show more soldiers. Positions glide between ticks (render-only fields vx, vy).
+function easedFront(a, now) { // the width of a battle line grows and shrinks, it does not switch
+  const m = armyMoves.get(a); if (!m) return a.front;
+  if (m.fr === undefined || now - m.ft > 1500) m.fr = Math.min(1.2, a.front); else m.fr += (a.front - m.fr) * (1 - Math.exp(-(now - m.ft) / 900));
+  m.ft = now; return m.fr;
+}
 function drawArmies(lod, now) {
   const corps = state.corps;
   if (lod < 2 || !corps || !corps.length) return;
   const W = canvas.width, H = canvas.height, s = cam.scale;
+  moveArmies(now);
   for (const a of corps) {
-    if (a.vx === undefined) { a.vx = a.x; a.vy = a.y; a.vt = now; }
-    const k = 1 - Math.exp(-Math.min(250, now - a.vt) / 400); a.vt = now;
-    a.vx += (a.x - a.vx) * k; a.vy += (a.y - a.vy) * k;
-    // the way the corps faces (render-only): it turns smoothly and both the far bar and the soldiers use the same direction
-    const l0 = Math.hypot(a.fx, a.fy) || 1, tx = a.fx / l0, ty = a.fy / l0;
-    if (a.vfx === undefined) { a.vfx = tx; a.vfy = ty; }
-    a.vfx += (tx - a.vfx) * k; a.vfy += (ty - a.vfy) * k;
-    const lf = Math.hypot(a.vfx, a.vfy);
-    if (lf < 0.2) { a.vfx = tx; a.vfy = ty; } else { a.vfx /= lf; a.vfy /= lf; }
-    if (a.vtr === undefined) a.vtr = a.troops;
-    a.vtr += (a.troops - a.vtr) * k; // the soldiers drawn follow the real number smoothly: a fighting line gets shorter as men fall
     const cx0 = (a.vx - cam.x) * s + W / 2, cy0 = (a.vy - cam.y) * s + H / 2;
     if (cx0 < -s * 3 || cy0 < -s * 3 || cx0 > W + s * 3 || cy0 > H + s * 3) continue;
     const col = state.nations[a.nation].color, fighting = !!a.fight, stranded = a.mode === 'stranded';
@@ -2261,7 +2282,7 @@ function drawArmies(lod, now) {
       const d = Math.max(3, Math.min(s * 1.4, s * 0.5 + Math.sqrt(a.vtr) * s * 0.012));
       let wide = d, sh = 0;
       if (a.front && a.mode === 'march' && !a.sortie && a.nx !== undefined) { // in a battle line: stretched along the border, but only over land
-        const half = a.front * clamp(a.vtr / Math.max(a.vtr, a.peak || a.vtr), 0.15, 1) / 2, rm = lineRoom(a.vx, a.vy, -a.vfy, a.vfx, half, a.nation, a.enemy ?? -1);
+        const half = easedFront(a, now) * clamp(a.vtr / Math.max(a.vtr, a.peak || a.vtr), 0.15, 1) / 2, rm = lineRoom(a.vx, a.vy, -a.vfy, a.vfx, half, a.nation, a.enemy ?? -1);
         wide = Math.max(d, (rm[0] + rm[1]) * s); sh = (rm[1] - rm[0]) / 2 * s;
       }
       if (wide > d) {
@@ -2280,7 +2301,7 @@ function drawArmies(lod, now) {
     }
     const fx = a.vfx, fy = a.vfy, nx = -fy, ny = fx;
     const fine = lod === 4;
-    let front = a.front && a.mode === 'march' && !a.sortie && a.nx !== undefined ? a.front : 0; // in a battle line the soldiers stand in long, close rows along the border
+    let front = a.front && a.mode === 'march' && !a.sortie && a.nx !== undefined ? easedFront(a, now) : 0; // in a battle line the soldiers stand in long, close rows along the border
     const shrink = clamp(a.vtr / Math.max(a.vtr, a.peak || a.vtr), 0.15, 1);
     let fw = front * shrink, shift = 0; // a line that lost men is shorter
     if (front) { // the line keeps to the land: no soldiers in the sea, in an unbridged river or on a castle wall
