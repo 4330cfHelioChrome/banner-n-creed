@@ -88,6 +88,6 @@ function finishLoadedState(state) {
     n.canvas = makeFlagCanvas(n.flag);
     n.url = n.canvas ? n.canvas.toDataURL() : '';
   }
-  state.effects = state.effects || []; state.wrecks = state.wrecks || []; state.fades = state.fades || [];
+  state.effects = state.effects || []; state.wrecks = state.wrecks || []; state.fades = state.fades || []; state.villages = state.villages || [];
   return state;
 }
