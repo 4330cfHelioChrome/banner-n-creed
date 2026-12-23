@@ -6,9 +6,9 @@ no direct control. Plain HTML + JavaScript + Canvas. **No build step, no npm, no
 
 ## Run it
 - Open `index.html` in a browser (double click works), or serve the folder with any static server.
-- Deploy target is Vercel (static). `index.html` loads Vercel Analytics and Speed Insights from `/_vercel/...`;
-  those files only exist once deployed, so locally they 404 harmlessly.
-- The same code also runs on itch.io (HTML game). The upload zip holds index.html (at the zip root), css, js, images, fonts and LICENSE, no docs; the Vercel scripts just 404 there.
+- Deploy target is GitHub Pages through GitHub Actions (`.github/workflows/pages.yml`, no build step, files are only copied): a push to
+  `main` or `dev` publishes both, `main` at `https://4330cfheliochrome.github.io/banner-n-creed/` and `dev` (preview) at `.../banner-n-creed/dev/`.
+- The same code also runs on itch.io (HTML game). The upload zip holds index.html (at the zip root), css, js, images, fonts and LICENSE, no docs.
 - The footer says "Made by 4330cfHelioChrome" and links to `https://github.com/4330cfHelioChrome/banner-n-creed` (the name and the URL now match).
 
 ## Files and load order (styles live in `css/style.css`; all scripts live in `js/`; order matters: classic `<script>` tags, everything is global)
