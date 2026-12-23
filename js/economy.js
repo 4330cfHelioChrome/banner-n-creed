@@ -59,7 +59,7 @@ function exchangeGoods(a, b) {
 
 // ---------- roads between cities ----------
 const ROAD_COST = { [T.BEACH]: 1, [T.PLAIN]: 1, [T.FOREST]: 1.6, [T.DESERT]: 1.4, [T.MOUNTAIN]: 4, [T.SNOW]: 5 };
-function landPath(world, state, a, b) {
+function landPath(world, state, a, b, bend = null) { // bend: makes some ground dearer, so that another way is found
   const size = world.size, start = a.y * size + a.x, goal = b.y * size + b.x;
   const heap = new MinHeap(), best = new Map([[start, 0]]), from = new Map(), done = new Set();
   heap.push(0, start);
@@ -77,7 +77,7 @@ function landPath(world, state, a, b) {
       if (j !== goal && state.wallBlock && state.wallBlock.has(j)) continue; // walls: roads only pass through gates
       let c = ROAD_COST[world.tiles[ny][nx]] || 3;
       if (world.river[j]) c += 6;                 // crossing a river needs a bridge
-      if (state.roadTiles.has(j)) c *= 0.4;       // existing roads are cheap to reuse, so roads form a network
+      if (bend) c *= bend(j); else if (state.roadTiles.has(j)) c *= 0.4;       // existing roads are cheap to reuse, so roads form a network
       const g = key + c;
       if (!best.has(j) || g < best.get(j)) { best.set(j, g); from.set(j, i); heap.push(g, j); }
     }
@@ -131,15 +131,74 @@ function layRoads(state) {
 function rebuildRoadTiles(state) {
   const m = new Map();
   for (const r of state.routes) for (let k = 0; k < r.path.length; k++) if (roadTileLaid(r, k)) m.set(r.path[k], (m.get(r.path[k]) || 0) + 1);
+  for (const r of state.routes) if (r.next) for (let k = 0; k < r.next.path.length; k++) if (roadTileLaid(r.next, k)) m.set(r.next.path[k], (m.get(r.next.path[k]) || 0) + 1); // a new way being laid
   for (const v of state.villages || []) if (v.track) for (let k = 0; k < v.track.path.length && k < v.track.laid; k++) m.set(v.track.path[k], (m.get(v.track.path[k]) || 0) + 1); // the tracks of the villages
   state.roadTiles = m;
+}
+
+// ---------- roads grow old ----------
+// `r.wear` (1 = well trodden, missing = 1) falls while no caravan can use the road (no trade, war) and comes back when it is used
+// again. A road worn away is given up; so is one whose city is gone. What is left of it lies on in `state.traces` ({ path, wear,
+// rural, old }): only a fading picture on the ground, no road any more (no bridge, no cheap way), until the woods have closed over it.
+const WEAR_GAIN = 0.03, WEAR_LOSS = 0.008, ROAD_GONE = 0.3, TRACE_MAX = 140, DETOUR = 0.004, DETOUR_AGE = 60;
+const roadWear = (r) => (r.wear === undefined ? 1 : r.wear);
+function townTiles(state) {
+  const s = new Set();
+  for (const c of state.cities) { for (let k = 0; k < c.size && k < c.footprint.length; k++) s.add(c.footprint[k]); if (c.castle) { for (const t of c.castle.region) s.add(t); for (const g of c.castle.segs) s.add(g.i); } }
+  return s;
+}
+function leaveTrace(state, r, keep = null) { // keep: tiles where a road goes on
+  const town = townTiles(state), list = state.traces || (state.traces = []); let run = [];
+  const flush = () => { if (run.length > 2) list.push({ path: run, wear: roadWear(r), rural: !!r.rural, old: true }); run = []; };
+  for (let k = 0; k < r.path.length; k++) {
+    const t = r.path[k], go = (r.old || roadTileLaid(r, k)) && !town.has(t);
+    if (go && !(keep && keep.has(t))) { if (!run.length && k && keep && keep.has(r.path[k - 1]) && !town.has(r.path[k - 1])) run.push(r.path[k - 1]); run.push(t); } // it still branches off the road
+    else { if (go && run.length) run.push(t); flush(); }
+  }
+  flush();
+}
+// Now and then an old road is given another way through the country (not near its two cities, where houses stand along it): the new
+// piece is laid while the old one is still in use, then the old one is left to the weeds.
+function findDetour(world, state, r) {
+  const N = state.size, far = (t, c) => Math.hypot(t % N - c.x, ((t / N) | 0) - c.y) > Math.sqrt(c.footprint.length) * 0.9 + 8, p = r.path;
+  let i = 0, j = p.length - 1; while (i < j && !far(p[i], r.a)) i++; while (j > i && !far(p[j], r.b)) j--;
+  if (j - i < 10) return null;
+  const era = (Math.random() * 1e6) | 0, bend = (t) => 0.7 + ((hash(Math.imul((t % N / 5) | 0, 92821) ^ Math.imul((t / N / 5) | 0, 68917) ^ era) >>> 4) & 255) / 255; // wood grown thick here, a slide or a washed-out bank there
+  const at = (t) => ({ x: t % N, y: (t / N) | 0 }), mid = landPath(world, state, at(p[i]), at(p[j]), bend); if (!mid || mid.length > (j - i) * 1.3 + 3) return null;
+  const old = new Set(p), ends = new Set(p.slice(0, i).concat(p.slice(j + 1))), wet = (l) => l.reduce((s, t) => s + (world.river[t] ? 1 : 0), 0), path = p.slice(0, i).concat(mid, p.slice(j + 1));
+  if (mid.some(t => ends.has(t)) || path.length > 140 || mid.filter(t => !old.has(t)).length < 8 || wet(mid) > wet(p.slice(i, j + 1))) return null;
+  let same = 0; while (same < path.length && path[same] === p[same]) same++; let back = 0; while (back < path.length - same && path[path.length - 1 - back] === p[p.length - 1 - back]) back++;
+  return { a: r.a, b: r.b, path, laid: Math.min(same, back) * 2 };
+}
+function stepRoadAge(world, state) {
+  const gone = [];
+  for (const r of state.routes) {
+    if (!roadDone(r)) continue;
+    r.age = (r.age || 0) + 1; r.wear = Math.max(0, Math.min(1, roadWear(r) + (r.active || r.caravan ? WEAR_GAIN : -WEAR_LOSS)));
+    if (r.wear < ROAD_GONE) { gone.push(r); continue; }
+    if (r.next) {
+      const nx = r.next; if (!r.active && r.wear < 0.7) { leaveTrace(state, nx, new Set(r.path)); r.next = null; continue; } // trade has stopped: the work is given up
+      nx.laid = Math.min(nx.path.length, nx.laid + ROAD_PACE);
+      if (roadDone(nx) && (!r.caravan || r.caravan.i === 0)) { // done: everybody takes the new way (a caravan at its next start)
+        leaveTrace(state, r, new Set(nx.path)); r.path = nx.path; r.next = null; r.age = 0; if (r.caravan) r.caravan.idx = r.caravan.dir > 0 ? 0 : r.path.length - 1;
+      }
+    } else if (r.active && r.age > DETOUR_AGE && Math.random() < DETOUR) r.next = findDetour(world, state, r);
+  }
+  if (gone.length) { for (const r of gone) leaveTrace(state, r); state.routes = state.routes.filter(r => !gone.includes(r)); }
+  if (!state.traces || !state.traces.length) return;
+  for (const t of state.traces) t.wear -= WEAR_LOSS;
+  if (state.year % 10 === 0) { // towns grow over them, new roads take them up again
+    const l = state.traces, roads = new Set(state.roadTiles.keys()), town = townTiles(state); state.traces = [];
+    for (const t of l) if (t.path.some((q, k) => town.has(q) || (k && k < t.path.length - 1 && roads.has(q)))) leaveTrace(state, t, roads); else state.traces.push(t);
+  }
+  state.traces = state.traces.filter(t => t.wear > 0.02); if (state.traces.length > TRACE_MAX) state.traces = state.traces.sort((a, b) => b.wear - a.wear).slice(0, TRACE_MAX);
 }
 
 // One caravan at a time walks each active road, carries goods between the two cities and trades them on arrival.
 function stepCaravans(world, state) {
   const { owner, size } = state, rnd = Math.random;
   // a road whose city is gone (destroyed, merged) is dropped, and its caravan with it (it would trade with a city that no longer exists)
-  state.routes = state.routes.filter(r => { const ok = state.cities.includes(r.a) && state.cities.includes(r.b); if (!ok && r.caravan) r.caravan.dead = true; return ok; });
+  state.routes = state.routes.filter(r => { const ok = state.cities.includes(r.a) && state.cities.includes(r.b); if (!ok) { if (r.caravan) r.caravan.dead = true; leaveTrace(state, r); } return ok; });
   layRoads(state);
   rebuildRoadTiles(state);
   for (const r of state.routes) {
@@ -152,6 +211,7 @@ function stepCaravans(world, state) {
     }
     if (r.active && !r.caravan && rnd() < 0.03) { r.caravan = { route: r, dir: 1, i: 0, acc: 0, idx: 0 }; state.caravans.push(r.caravan); }
   }
+  stepRoadAge(world, state);
   for (const car of state.caravans) {
     const r = car.route, n = r.path.length - 1;
     if (!r.active && !car.returning) { // trade is cut (war, no trade deal, siege): the caravan turns round and walks to the nearest city
