@@ -171,31 +171,49 @@ const TownLife = (() => {
       a.vx += (a.x - a.vx) * k; a.vy += (a.y - a.vy) * k; const l0 = Math.hypot(a.fx, a.fy) || 1, tx = a.fx / l0, ty = a.fy / l0; if (a.vfx === undefined) { a.vfx = tx; a.vfy = ty; } a.vfx += (tx - a.vfx) * k; a.vfy += (ty - a.vfy) * k; const lf = Math.hypot(a.vfx, a.vfy); if (lf < 0.2) { a.vfx = tx; a.vfy = ty; } else { a.vfx /= lf; a.vfy /= lf; }
       if (a.vtr === undefined) a.vtr = a.troops; a.vtr += (a.troops - a.vtr) * k; if (!seen(a.vx, a.vy, 5)) continue; list.push(a); vis += Math.min(500, Math.sqrt(a.vtr) * 12);
     }
-    crowd = Math.min(1, (S < TOWN_ZOOM ? 1800 : 2800) / Math.max(1, vis));
+    crowd = Math.ceil(Math.min(1, (S < TOWN_ZOOM ? 1800 : 2800) / Math.max(1, vis)) * 8) / 8; // in steps, so that ranks do not reform with every nudge of the camera
     for (const a of list.sort((p, q) => p.vy - q.vy)) army(a, now, jobs);
     return jobs;
   }
+  // Every man walks by himself: his place in the ranks is only where he wants to be. He follows it like a weight on a spring, some men
+  // quick and some slow, stands a little off it, shifts now and then, and his legs move with the ground he really covers.
+  const MEN = 740, MF = 7, walkers = new WeakMap(); // per man: x, y, speed x, speed y, steps walked, faces left, known
+  function walker(a, now) { let w = walkers.get(a); if (!w) walkers.set(a, w = { m: new Float32Array(MEN * MF), t: now, dt: 0 }); const gap = now - w.t; w.dt = clamp(gap / 1000, 0, 0.25); if (gap > 1500) w.m.fill(0); w.t = now; return w; }
+  function walk(w, a, i, tx, ty, now, left, o) { // o: loose = how far off his place, every = ms between shifts, w0/w1 = slowest and quickest follower, far = longest lag
+    const m = w.m, k = i * MF, h = h2(a.id, i, 21), g = h2(a.id, i, 22), ep = Math.floor(now / (o.every * (0.6 + g)) + h * 9);
+    tx += ((h2(a.id, i, 23) - 0.5) + (h2(i, ep, 24) - 0.5) * 0.8) * o.loose; ty += ((h2(a.id, i, 25) - 0.5) + (h2(i, ep, 26) - 0.5) * 0.8) * o.loose;
+    if (!m[k + 6]) { m[k] = tx; m[k + 1] = ty; m[k + 2] = m[k + 3] = 0; m[k + 4] = h * 8; m[k + 5] = left ? 1 : 0; m[k + 6] = 1; return k; }
+    const f = o.w0 + (o.w1 - o.w0) * g, dt = w.dt, e = Math.exp(-f * dt), x0 = m[k], y0 = m[k + 1];
+    for (let j = 0; j < 2; j++) { const t = j ? ty : tx, d = m[k + j] - t, q = (m[k + 2 + j] + f * d) * dt; m[k + 2 + j] = (m[k + 2 + j] - f * q) * e; m[k + j] = t + (d + q) * e; } // critically damped spring, exact for any frame time
+    const dx = m[k] - tx, dy = m[k + 1] - ty, l = Math.hypot(dx, dy), far = o.far * (0.5 + h); if (l > far) { m[k] = tx + dx / l * far; m[k + 1] = ty + dy / l * far; }
+    const v = Math.hypot(m[k] - x0, m[k + 1] - y0); m[k + 4] = (m[k + 4] + Math.min(v / (0.045 + g * 0.015), dt * (6 + h * 3))) % 1024; // steps, never a blur of legs
+    const vx = m[k + 2]; if (Math.abs(vx) > 0.25 && !o.hold) m[k + 5] = vx < 0 ? 1 : 0; else if (h2(i, ep, 27) < 0.5 || o.hold) m[k + 5] = left ? 1 : 0;
+    return k;
+  }
   function army(a, now, late) {
-    const col = colOf(a.nation), fx = a.vfx, fy = a.vfy, nx = -fy, ny = fx, st = Math.floor(now / 190), fight = a.fight, moving = Math.hypot(a.x - a.vx, a.y - a.vy) > 0.05, line = a.front && a.mode === 'march' && !a.sortie && a.nx !== undefined, mixr = MIXES[a.nation % 3], left = fx < -0.05 || (Math.abs(fx) <= 0.05 && a.id & 1);
+    const col = colOf(a.nation), fx = a.vfx, fy = a.vfy, nx = -fy, ny = fx, fight = a.fight, moving = Math.hypot(a.x - a.vx, a.y - a.vy) > 0.05, line = a.front && a.mode === 'march' && !a.sortie && a.nx !== undefined, mixr = MIXES[a.nation % 3], left = fx < -0.05 || (Math.abs(fx) <= 0.05 && a.id & 1);
     const total = Math.round(clamp(Math.sqrt(a.vtr) * 12, 14, 500) * crowd), G = 5.2 / A, D = 6.4 / A; let width = 11 * G, shift = 0;
     if (line || fight) { const want = line ? a.front * clamp(a.vtr / Math.max(a.vtr, a.peak || a.vtr), 0.15, 1) : 2.2, rm = lineRoom(a.vx, a.vy, nx, ny, want / 2, a.nation, a.enemy ?? -1); width = Math.max(1, rm[0] + rm[1]); shift = (rm[1] - rm[0]) / 2; }
     const cols = Math.max(4, Math.min(Math.round(width / G), Math.ceil(total / 3))), gl = line || fight ? Math.min(G * 1.6, width / cols) : G; let ahead = 0;
     if (fight) { const e = fight.a === a ? fight.b : fight.a; ahead = Math.max(0, Math.hypot((e.vx ?? e.x) - a.vx, (e.vy ?? e.y) - a.vy) / 2 - 0.1); fallenField(fight, a, cols * gl, now); }
     const pose = fight ? 2 : 0, all = [], stranded = a.mode === 'stranded'; if (stranded) ctx.globalAlpha = 0.6;
     const at2 = (lat, dep) => [a.vx + nx * (lat + shift) + fx * (dep + ahead), a.vy + ny * (lat + shift) + fy * (dep + ahead)];
+    const w = walker(a, now), foot = fight ? { loose: 0.035, every: 900, w0: 4, w1: 10, far: 0.4, hold: true } : moving ? { loose: 0.07, every: 1500, w0: 2.4, w1: 6.5, far: 0.5 } : { loose: line ? 0.035 : 0.055, every: 5200, w0: 2.6, w1: 6, far: 0.5 }, ride = { ...foot, loose: foot.loose * 2, w0: 2.2, w1: 5 }, roll = { loose: 0, every: 9999, w0: 2, w1: 3, far: 0.4, hold: true };
+    const add = (i, x, y, kind, hh, r, o) => { const k = walk(w, a, i, x, y, now, left, o); all.push([w.m[k], w.m[k + 1], kind, hh, r, k]); };
     for (let q = 0; q < total; q++) {
-      const r = (q / cols) | 0, c = q % cols, inRow = Math.min(cols, total - r * cols), hh = h2(a.id, q), h3 = h2(a.id, q, 2), rush = fight && r < 3 ? Math.sin(now / (170 + hh * 90) + hh * 20) * 0.05 + (h3 - 0.5) * 0.12 : 0;
-      const [x, y] = at2((c - (inRow - 1) / 2) * gl + (hh - 0.5) * (fight ? 0.05 : 0.015), -r * D - (line || fight ? 0 : Math.floor(r / 5) * 0.12) + rush); all.push([x, y, mixr[Math.min(5, line || fight ? r : (r / 2 | 0) % 6)], hh, r, c]);
+      const r = (q / cols) | 0, c = q % cols, inRow = Math.min(cols, total - r * cols), hh = h2(a.id, q), h3 = h2(a.id, q, 2), beat = Math.floor(now / (450 + h3 * 900) + hh * 20), rush = fight && r < 3 ? (h2(q, beat, 28) - 0.45) * 0.2 : 0; // each man steps in and back at his own moments
+      const [x, y] = at2((c - (inRow - 1) / 2) * gl, -r * D - (line || fight ? 0 : Math.floor(r / 5) * 0.12) + rush); add(q, x, y, mixr[Math.min(5, line || fight ? r : (r / 2 | 0) % 6)], hh, r, foot);
     }
     const horses = Math.round(Math.min(30, total * 0.12)), half = cols * gl / 2 + 0.2; // cavalry on both wings, in front of a marching column
-    for (let q = 0; q < horses; q++) { const s = q & 1 ? 1 : -1, k = q >> 1, [x, y] = line || fight ? at2(s * (half + (k % 4) * 0.2), -(k >> 2) * 0.28 + (fight ? Math.sin(now / 500 + q) * 0.12 : 0)) : at2(((q % 6) - 2.5) * 0.17, 0.35 + ((q / 6) | 0) * 0.3); all.push([x, y, 'horse', h2(a.id, q, 3), 1, 0]); }
-    const guns = Math.min(8, Math.floor(a.vtr / 220)); for (let q = 0; q < guns; q++) { const [x, y] = at2((q - (guns - 1) / 2) * Math.max(0.42, half * 1.6 / guns), line || fight ? 0.12 - (fight ? 0.7 : 0) : -Math.ceil(total / cols) * D - 0.7 - (q >> 1) * 0.3); all.push([x, y, 'cannon', h2(a.id, q, 4), q, 0]); }
-    const chiefs = ['banner', 'officer', 'drum', 'banner', 'drum']; for (let q = 0; q < Math.min(5, 1 + (total / 50 | 0)); q++) { const [x, y] = at2((q - 1) * 0.55, 0.14 - (fight ? 0.35 : 0)); all.push([x, y, chiefs[q], 0.3 + q * 0.13, 0, 0]); }
+    for (let q = 0; q < horses; q++) { const s = q & 1 ? 1 : -1, k = q >> 1, [x, y] = line || fight ? at2(s * (half + (k % 4) * 0.2), -(k >> 2) * 0.28 + (fight ? (h2(q, Math.floor(now / (900 + h2(a.id, q, 5) * 900)), 29) - 0.5) * 0.3 : 0)) : at2(((q % 6) - 2.5) * 0.17, 0.35 + ((q / 6) | 0) * 0.3); add(600 + q, x, y, 'horse', h2(a.id, q, 3), 1, ride); }
+    const guns = Math.min(8, Math.floor(a.vtr / 220)); for (let q = 0; q < guns; q++) { const [x, y] = at2((q - (guns - 1) / 2) * Math.max(0.42, half * 1.6 / guns), line || fight ? 0.12 - (fight ? 0.7 : 0) : -Math.ceil(total / cols) * D - 0.7 - (q >> 1) * 0.3); add(700 + q, x, y, 'cannon', h2(a.id, q, 4), q, roll); }
+    const chiefs = ['banner', 'officer', 'drum', 'banner', 'drum']; for (let q = 0; q < Math.min(5, 1 + (total / 50 | 0)); q++) { const [x, y] = at2((q - 1) * 0.55, 0.14 - (fight ? 0.35 : 0)); add(720 + q, x, y, chiefs[q], 0.3 + q * 0.13, 0, foot); }
     all.sort((p, q) => p[1] - q[1]);
-    for (const [x, y, kind, hh, r] of all) {
+    for (const [x, y, kind, hh, r, k] of all) {
       if (!seen(x, y, 0.5) || TownGround.wetness(x * A, y * A) > 0.5 || (!a.ford && inRiver(x, y))) continue;
       if (kind === 'cannon') { put(cannon(head16(fx, fy)), x, y); if (fight) { const u = (now / 3800 + hh) % 1; if (u < 0.03) late.push(() => put(flash(), x + fx * 0.2, y + fy * 0.2, 7, left)); late.push(() => { smoke(x + fx * 0.22, y + fy * 0.22, 8, u * 2.4); shoot(x + fx * 0.2, y + fy * 0.2, x + fx * 3.4 + nx * (hh - 0.5), y + fy * 3.4 + ny * (hh - 0.5), 8, u * 6, 14, 3); if (u > 0.166 && u < 0.36) put(boom(Math.floor((u - 0.166) * 60), Math.floor(hh * 3)), x + fx * 3.4 + nx * (hh - 0.5), y + fy * 3.4 + ny * (hh - 0.5)); }); } continue; }
-      const ps = fight ? 2 + (Math.floor(now / 210 + hh * 9) & 1) : moving ? st + Math.floor(hh * 7) & 1 : 0; put(soldier(kind, col, ps), x, y, 0, left);
+      const walks = Math.hypot(w.m[k + 2], w.m[k + 3]) > 0.045, step = Math.floor(w.m[k + 4]) & 1, blow = Math.floor(now / (170 + hh * 150) + hh * 9);
+      put(soldier(kind, col, fight ? 2 + (blow & 1 && h2(blow >> 2, r * 31 + (hh * 997 | 0), 30) < 0.75 ? 1 : 0) : walks ? step : 0), x, y, walks && step && !fight ? 1 : 0, w.m[k + 5] > 0);
       if (fight && kind === 'gun') { const u = (now / 2600 + hh) % 1; if (u < 0.04) late.push(() => put(flash(), x + (left ? -0.18 : 0.18), y, 9, left)); if (u < 0.45) late.push(() => smoke(x + (left ? -0.26 : 0.26), y, 9, u * 2.2, puffs, 2)); }
       if (fight && kind === 'bow') { const u = (now / 1900 + hh) % 1; if (u < 0.6) late.push(() => shoot(x, y, x + fx * (1.4 + hh) + nx * (hh - 0.5) * 0.6, y + fy * (1.4 + hh) + ny * (hh - 0.5) * 0.6, 10, u / 0.6, 34)); }
     }
