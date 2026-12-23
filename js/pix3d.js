@@ -67,10 +67,9 @@ const Pix3D = (() => {
     }
   }
   // Dark outline round everything, and a darker line where something near stands before something further back
-  function outline(w = W, h = H, c = C, z = Z) {
+  function outline(w = W, h = H, c = C, z = Z, src = c.slice(), y0 = 0, y1 = h) { // (src = the picture before, y0..y1 = only these rows)
     const dark = (v, f) => (0xff000000 | (((v >>> 16) & 255) * f << 16) | (((v >>> 8) & 255) * f << 8) | ((v & 255) * f)) >>> 0;
-    const src = c.slice();
-    for (let y = 0, i = 0; y < h; y++) for (let x = 0; x < w; x++, i++) {
+    for (let y = y0, i = y0 * w; y < y1; y++) for (let x = 0; x < w; x++, i++) {
       const v = src[i], l = x > 0 ? i - 1 : i, r = x < w - 1 ? i + 1 : i, u = y > 0 ? i - w : i, d = y < h - 1 ? i + w : i;
       if (v === 0) { const o = src[u] || src[d] || src[l] || src[r]; if (o) c[i] = dark(o, 0.3); continue; }
       const m = z[i] + 5;
