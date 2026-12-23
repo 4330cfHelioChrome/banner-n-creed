@@ -230,6 +230,21 @@ const TownPlan = (() => {
     return p;
   }
   let revs = 0;
+  // The city's street graph joins nearly every tile with all its neighbours in places (the rings of a radial town), which leaves a net of
+  // paving and no room for houses. Kept are the streets that join each tile to the town (so every size of it hangs together) and those
+  // that save a long way round; never two that cross. Returns a flag per street piece.
+  function thinStreets(c, N) {
+    const n = c.footprint.length, m = c.streets.length / 3, keep = new Uint8Array(m), from = new Int32Array(n).map((_, i) => i), root = (i) => { while (from[i] !== i) i = from[i] = from[from[i]]; return i; }, adj = Array.from({ length: n }, () => []), X = (k) => c.footprint[k] % N, Y = (k) => (c.footprint[k] / N) | 0, cross = new Set();
+    const list = []; for (let e = 0; e < m; e++) { const a = c.streets[e * 3], b = c.streets[e * 3 + 1], l = Math.hypot(X(a) - X(b), Y(a) - Y(b)); list.push({ e, a, b, l, k: Math.max(a, b), diag: l > 1.2 && l < 1.6 ? Math.min(X(a), X(b)) + ',' + Math.min(Y(a), Y(b)) : null, main: c.streets[e * 3 + 2] === 1 }); }
+    list.sort((p, q) => p.k - q.k || p.l - q.l || q.main - p.main || p.e - q.e);
+    const add = (s) => { keep[s.e] = 1; adj[s.a].push([s.b, s.l]); adj[s.b].push([s.a, s.l]); if (s.diag) cross.add(s.diag); };
+    for (const s of list) { const a = root(s.a), b = root(s.b); if (a !== b) { from[a] = b; add(s); } }
+    const far = (a, b, max) => { // is the way from a to b longer than max?
+      const best = new Map([[a, 0]]), todo = [[a, 0]]; while (todo.length) { const [i, d] = todo.shift(); for (const [j, l] of adj[i]) { const v = d + l; if (v >= max || v >= (best.get(j) ?? 1e9)) continue; if (j === b) return false; best.set(j, v); todo.push([j, v]); } } return true;
+    };
+    for (const s of list) if (!keep[s.e] && !(s.diag && cross.has(s.diag)) && far(s.a, s.b, s.main ? 6.5 : 7.5)) add(s);
+    return keep;
+  }
   function make(c) {
     const N = world.size, fp = c.footprint, n = fp.length, seed = (c.x * 977 + c.y * 31) | 0, env = surroundings(c), S = STYLES[env];
     const e = Object.assign({ name: env }, S, { baseC: S.base.map(hex), trimC: S.trim.map(hex), roofC: S.roofs.map(hex), stoneC: hex(S.stone), tree: env === 'desert' ? 'palm' : env === 'snow' || env === 'mountain' ? 'spruce' : 'oak' });
@@ -249,8 +264,9 @@ const TownPlan = (() => {
       const st = c.styles[k], j = k === 0 || world.river[t] || wallT.has(t) ? 0 : st === 'G' ? 4 : st === 'R' ? 12 : 26;
       return [(t % N + 0.5) * A + (h2(t, 1, seed) - 0.5) * j, (((t / N) | 0) + 0.5) * A + (h2(t, 2, seed) - 0.5) * j];
     });
-    const streets = [];
+    const streets = [], keep = thinStreets(c, N);
     for (let q = 0; q < c.streets.length; q += 3) {
+      if (!keep[q / 3]) continue;
       const a = c.streets[q], b = c.streets[q + 1], main = c.streets[q + 2] === 1, p = P[a], r = P[b], dx = r[0] - p[0], dy = r[1] - p[1], len = Math.hypot(dx, dy) || 1;
       const bend = c.styles[a] === 'G' && c.styles[b] === 'G' ? 0 : (h2(a, b, seed) - 0.5) * 18, mx = (p[0] + r[0]) / 2 - dy / len * bend, my = (p[1] + r[1]) / 2 + dx / len * bend;
       const pts = []; for (let k = 0; k <= 8; k++) { const t = k / 8, u = 1 - t; pts.push([p[0] * u * u + 2 * mx * u * t + r[0] * t * t, p[1] * u * u + 2 * my * u * t + r[1] * t * t]); }
@@ -339,10 +355,10 @@ const TownPlan = (() => {
     // the inside of the blocks: back houses, sheds, gardens, trees, wood piles, washing lines
     for (let k = 1; k < n; k++) {
       const t = fp[k], tx = (t % N) * A, ty = ((t / N) | 0) * A, dist = Math.hypot((t % N) - c.x, ((t / N) | 0) - c.y);
-      for (let q = 0; q < 46; q++) {
+      for (let q = 0; q < 53; q++) {
         const x = tx + h2(t, q, 11) * A, y = ty + h2(t, q, 12) * A, r = h2(t, q, 13);
-        if (q < 9) { if (dist < 7 && r < 0.75) { const w = 11 + (h2(t, q, 14) * 6 | 0), d = 11 + (h2(t, q, 15) * 4 | 0), a = (h2(t, q, 16) < 0.5 ? 0 : Math.PI) + (Math.round((h2(t, q, 17) - 0.5) * 6) * Math.PI / 24); if (fits(x, y, a, w + 2, d + 3, FREE)) { take(); house(x, y, a, w, d, Math.max(k, top), 9000 + q, dist + 2); } } }
-        else if (q < 16) { const w = 9 + (r * 9 | 0), d = 8 + (h2(t, q, 14) * 8 | 0); if (fits(x, y, 0, w + 1, d + 1, FREE)) { take(); items.push({ t: 'plot', x, y, a: 0, w, d, k: Math.max(k, top), sd: t * 7 + q, big: w, h: 2, v: (h2(t, q, 15) * 5) | 0 }); } }
+        if (q < 16) { if (r < (dist < 7 ? 0.9 : dist < 11 ? 0.6 : 0.35)) { const w = 11 + (h2(t, q, 14) * 6 | 0), d = 11 + (h2(t, q, 15) * 4 | 0), a = (h2(t, q, 16) < 0.5 ? 0 : Math.PI) + (Math.round((h2(t, q, 17) - 0.5) * 6) * Math.PI / 24); if (fits(x, y, a, w + 2, d + 3, FREE)) { take(); house(x, y, a, w, d, Math.max(k, top), 9000 + q, dist + 2); } } }
+        else if (q < 23) { const w = 9 + (r * 9 | 0), d = 8 + (h2(t, q, 14) * 8 | 0); if (fits(x, y, 0, w + 1, d + 1, FREE)) { take(); items.push({ t: 'plot', x, y, a: 0, w, d, k: Math.max(k, top), sd: t * 7 + q, big: w, h: 2, v: (h2(t, q, 15) * 5) | 0 }); } }
         else if (fits(x, y, 0, 5, 5, FREE)) { take(); items.push({ t: 'prop', x, y, a: 0, w: 5, d: 5, k: Math.max(k, top), sd: t * 7 + q, big: 14, h: r < 0.55 ? 0 : 3, v: r }); }
       }
     }
@@ -382,12 +398,17 @@ const TownPlan = (() => {
       else { drum(f, 0, 0, 1.4, 1.4, 7, 0, 3, 0x8a5a30, 0x4a86a8); }
     }
   }
-  function ruin(f, w, d, sd) { // burnt out: broken walls, charred beams, rubble
-    const st = MAT.wall({ k: 'stone', base: 0x7d7266, trim: 0x55493f, w, noWin: 1, seed: sd }), hw = w / 2, hd = d / 2;
-    box(f, -hw, -hd, hw, hd, 0, 0.4, null, (u, v) => (h2(u | 0, v | 0, sd) < 0.3 ? 0x2a221c : h2(u / 2 | 0, v / 2 | 0, sd) < 0.3 ? 0x5b5048 : 0x3f352c));
-    for (let q = 0; q < 4; q++) { const h = 3 + h2(sd, q, 5) * 8, a = -hw + q * w / 4, b = a + w / 4; box(f, a, -hd, b, -hd + 1.6, 0, h, st, 0x55493f); if (h2(sd, q, 6) < 0.55) box(f, a, hd - 1.6, b, hd, 0, h * 0.6, st, 0x55493f); }
-    box(f, -hw, -hd, -hw + 1.6, 0, 0, 5 + h2(sd, 9) * 6, st, 0x55493f);
-    for (let q = 0; q < 3; q++) line(pt(f, (h2(sd, q, 7) - 0.5) * w, -hd + 1, 7), pt(f, (h2(sd, q, 8) - 0.5) * w, hd * 0.6, 0.5), 0x1d1814, 2);
+  function ruin(f, w, d, sd) { // burnt out: the shell of the house with soot above its holes, ash and rubble inside, a few thin charred rafters
+    const r = (q, k) => h2(sd, q, k), pick = (r(1, 1) * 4) | 0, base = [0x9a8c78, 0xb9a684, 0x94604c, 0x7a5a3e][pick], hw = w / 2, hd = d / 2, wall = MAT.wall({ k: ['stone', 'plaster', 'brick', 'log'][pick], base, trim: mul(base, 0.75), w, noWin: 1, seed: sd });
+    const sooty = (top) => (u, v) => { const c = wall(u, v), t = v / top; return mul(c, t > 0.75 ? 0.62 : t > 0.45 && h2(u | 0, v | 0, sd) < 0.4 ? 0.72 : 0.92); };
+    box(f, -hw, -hd, hw, hd, 0, 0.4, null, (u, v) => { const g = h2(u | 0, v | 0, sd), m = h2(u / 3 | 0, v / 3 | 0, sd + 1); return m < 0.34 ? (g < 0.5 ? 0x6a5f52 : 0x5c5247) : m < 0.6 ? (g < 0.4 ? 0x83786a : 0x756a5d) : g < 0.15 ? 0xa1978a : 0x5f5346; });
+    // walls in short lengths of uneven height: high at the corners, broken down in between
+    const run = (x0, y0, x1, y1, id, low) => { const l = Math.hypot(x1 - x0, y1 - y0), m = Math.max(2, Math.round(l / 2.2)), gap = 0.25 + r(id, 5) * 0.5; for (let q = 0; q < m; q++) { const u = (q + 0.5) / m, c = Math.abs(u - gap) * 2, h = Math.max(1, (2 + Math.min(1, c) * 9 + (r(id * 20 + q, 6) - 0.5) * 3) * low); if (h < 2.2 && r(id * 20 + q, 7) < 0.5) continue; const a = q / m, b = (q + 1) / m, X0 = x0 + (x1 - x0) * a, X1 = x0 + (x1 - x0) * b, Y0 = y0 + (y1 - y0) * a, Y1 = y0 + (y1 - y0) * b, g = x0 === x1 ? 0.7 : 0, k = x0 === x1 ? 0 : 0.7; box(f, X0 - g, Y0 - k, X1 + g, Y1 + k, 0, h, sooty(h), mul(base, 1.08)); } };
+    run(-hw + 0.7, -hd + 0.7, hw - 0.7, -hd + 0.7, 1, 1); run(-hw + 0.7, -hd, -hw + 0.7, hd, 2, 0.85); run(hw - 0.7, -hd, hw - 0.7, hd, 3, 0.85); run(-hw + 0.7, hd - 0.7, hw - 0.7, hd - 0.7, 4, 0.5);
+    if (r(2, 1) < 0.55) { const x = (r(2, 2) - 0.5) * w * 0.5; box(f, x - 1.6, -hd + 0.6, x + 1.6, -hd + 3.4, 0, 15 + r(2, 3) * 4, MAT.wall({ k: 'brick', base: 0x8a6250, trim: 0x8a6250, w: 4, noWin: 1, seed: sd }), 0x4a3c34); } // the chimney still stands
+    for (let q = 0; q < 2 + (r(3, 1) * 2 | 0); q++) { const x = -hw + 2.5 + r(q, 7) * (w - 5); line(pt(f, x, -hd + 1.5, 6 + r(q, 8) * 3), pt(f, x + (r(q, 9) - 0.5) * 6, hd * (0.1 + r(q, 10) * 0.5), 1), q & 1 ? 0x4a3a2e : 0x5a4636); } // fallen rafters
+    for (let q = 0; q < 7; q++) { const x = (r(q, 11) - 0.5) * (w + 3), y = (r(q, 12) - 0.5) * (d + 3), z = 0.8 + r(q, 13); box(f, x - z, y - z * 0.7, x + z, y + z * 0.7, 0, 0.8 + r(q, 14) * 1.6, mul(base, 0.8), mul(base, 1.05)); }
+    if (r(4, 1) < 0.5) for (let q = 0; q < 5; q++) { const c = pt(f, (r(q, 15) - 0.5) * w, hd - 1 + r(q, 16) * 2, 0.6); dot(c[0], c[1], c[2], q & 1 ? 0x6f9a4a : 0x86b456, 1); } // weeds take over
   }
   // Farmland: fields on the open land around a town. Tile -> town plan entry; grain towns have the most, with great paddies
   const FIELD = { Grain: 5.2, Cattle: 3.6, Spice: 3.4 };
