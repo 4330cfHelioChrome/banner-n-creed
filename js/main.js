@@ -453,11 +453,11 @@ window.addEventListener('load', () => { resize(); draw(); });
 let lastAnim = 0;
 function animLoop(now) {
   requestAnimationFrame(animLoop);
-  const gapMs = Math.max(lodOf(cam.scale) === 5 ? 33 : cam.scale >= 16 ? 90 : 70, drawMs * (lodOf(cam.scale) === 5 ? 2 : 3)); // a slow draw spaces the animation out (at most about a third of the time is spent drawing)
+  const gapMs = Math.max([90, 90, 70, 50, 40, 33][lodOf(cam.scale)], drawMs * (lodOf(cam.scale) === 5 ? 2 : 3)); // a slow draw spaces the animation out (at most about a third of the time is spent drawing)
   if (!state || now - lastAnim < gapMs || now - lastDrawAt < gapMs * 0.6 || document.hidden) return;
   refreshTip(); // an open tooltip follows the numbers as they change (the drawn army count eases between years)
   const lod = lodOf(cam.scale), t = performance.now();
   state.effects = state.effects.filter(e => t - e.t0 < EFFECT_LIFE[e.kind]);
-  if (lod >= 4 || (lod === 3 && (state.effects.length || state.armies.length || state.fades.length)) || (lod >= 2 && (state.effects.length || state.corps.length || state.fades.length || state.fires.size || state.wrecks.length || state.battles.length))) { lastAnim = now; timedDraw(); }
+  if (lod >= 4 || (lod === 3 && (state.ships.length || state.effects.length || state.armies.length || state.fades.length)) || (lod >= 2 && (state.effects.length || state.corps.length || state.fades.length || state.fires.size || state.wrecks.length || state.battles.length))) { lastAnim = now; timedDraw(); }
 }
 requestAnimationFrame(animLoop);
