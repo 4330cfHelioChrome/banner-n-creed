@@ -247,22 +247,33 @@ const TownPlan = (() => {
   }
   let roadYear = -1, roadState = null, roadsAt = null; // which roads run over a town's ground (looked up once a year)
   function roadsOf(c) {
-    if (roadYear !== state.year || roadState !== state) { roadYear = state.year; roadState = state; roadsAt = new Map(); for (const r of roadLines()) for (const t of r.path) { let l = roadsAt.get(t); if (!l) roadsAt.set(t, l = []); if (!l.includes(r)) l.push(r); } }
+    if (roadYear !== state.year || roadState !== state) { roadYear = state.year; roadState = state; roadsAt = new Map(); for (const r of roadLines()) if (!r.old && !(r.a && !state.routes.includes(r))) for (const t of r.path) { let l = roadsAt.get(t); if (!l) roadsAt.set(t, l = []); if (!l.includes(r)) l.push(r); } }
     const out = new Set(), sub = suburb(c); for (const t of sub ? c.footprint.concat([...sub.set.keys()]) : c.footprint) { const l = roadsAt.get(t); if (l) for (const r of l) if (!r.rural || c.village) out.add(r); } return out;
   }
   function planKey(c) {
-    let touch = 0;
-    for (const r of roadsOf(c)) touch = touch + Math.imul(r.path[0] * 31 + r.path[r.path.length - 1], r.path.length + r.path[r.path.length >> 1]) | 0;
+    let touch = 0; const sub = suburb(c), here = new Set(c.footprint); if (sub) for (const t of sub.set.keys()) here.add(t);
+    for (const r of roadsOf(c)) { let h = 7; for (const t of r.path) if (here.has(t)) h = Math.imul(h ^ t, 16777619) | 0; touch = touch + h | 0; } // only the part of the road in this town: elsewhere it may change its way
     return c.x + ',' + c.y + ',' + c.footprint.length + ',' + c.footprint[c.footprint.length - 1] + ',' + c.streets.length + ',' + (c.castle ? c.castle.segs.length : 0) + ',' + (suburb(c)?.h || 0) + ',' + touch + ',' + (c.capital ? 1 : 0) + ',' + c.industry + ',' + (c.dock ? c.dock.x + '/' + c.dock.y : c.lakeDock ? 'l' + c.lakeDock.x + '/' + c.lakeDock.y : '');
   }
   function get(c) {
     let p = plans.get(c);
     if (p && (p.year === state.year || p.world !== world)) { if (p.world === world) return p; p = null; }
     const key = planKey(c);
-    if (!p || p.key !== key) { p = make(c); p.key = key; p.world = world; p.rev = ++revs; plans.set(c, p); }
+    if (!p || p.key !== key) { const d = start(c, key); while (!d.run.next().done); p = plans.get(c); }
     p.year = state.year;
     return p;
   }
+  // A plan is made piece by piece (`make` is a generator). `get` finishes it at once, `need` goes on step by step, `peek` gives what is
+  // there (the plan of last year, or null) and has a new one made in the background.
+  const doing = new WeakMap();
+  function start(c, key) { let d = doing.get(c); if (!d || d.key !== key || d.world !== world) doing.set(c, d = { key, world, run: build(c, key) }); d.year = state.year; return d; }
+  function* build(c, key) { const w = world, p = yield* make(c); p.key = key; p.world = w; p.rev = ++revs; if (w === world) plans.set(c, p); doing.delete(c); }
+  function current(c) { // is the plan of this town up to date? (else its new key)
+    const p = plans.get(c); if (p && p.world === world && p.year === state.year) return true; const d = doing.get(c); if (d && d.world === world && d.year === state.year) return d.key;
+    const key = planKey(c); if (p && p.world === world && p.key === key) { p.year = state.year; return true; } start(c, key); return key;
+  }
+  function* need(c) { for (let q = 0; q < 1e5; q++) { const key = current(c); if (key === true) return; const d = start(c, key); try { if (!d.run.next().done) yield; } catch (e) { doing.delete(c); if (q > 3000) throw e; yield; } } }
+  function peek(c) { if (current(c) !== true) later(c, () => need(c)); const p = plans.get(c); return p && p.world === world ? p : null; }
   let revs = 0;
   // where the streets of a city cross on footprint tile k (art pixels)
   function corner(c, k) { const N = world.size, t = c.footprint[k], seed = (c.x * 977 + c.y * 31) | 0, st = c.styles[k], j = k === 0 || world.river[t] || (c.castle && c.castle.segs.some(g => g.i === t)) ? 0 : st === 'G' ? 4 : st === 'R' ? 12 : 26; return [(t % N + 0.5) * A + (h2(t, 1, seed) - 0.5) * j, (((t / N) | 0) + 0.5) * A + (h2(t, 2, seed) - 0.5) * j]; }
@@ -281,7 +292,7 @@ const TownPlan = (() => {
     for (const s of list) if (!keep[s.e] && !(s.diag && cross.has(s.diag)) && far(s.a, s.b, s.main ? 6.5 : 7.5)) add(s);
     return keep;
   }
-  function make(c) {
+  function* make(c) {
     const N = world.size, fp = c.footprint, n = fp.length, seed = (c.x * 977 + c.y * 31) | 0, env = surroundings(c), S = STYLES[env];
     const e = Object.assign({ name: env }, S, { baseC: S.base.map(hex), trimC: S.trim.map(hex), roofC: S.roofs.map(hex), stoneC: hex(S.stone), tree: env === 'desert' ? 'palm' : env === 'snow' || env === 'mountain' ? 'spruce' : 'oak' });
     let x0 = 1e9, y0 = 1e9, x1 = 0, y1 = 0;
@@ -291,17 +302,18 @@ const TownPlan = (() => {
     const gw = (x1 - x0) * A / Q, gh = (y1 - y0) * A / Q, occ = new Uint8Array(gw * gh), ox = x0 * A, oy = y0 * A, idx = new Map(fp.map((t, k) => [t, k]));
     const wallT = new Set(c.castle ? c.castle.segs.map(g => g.i) : []);
     // ground that cannot be built on: water, rivers, castle walls and everything outside the footprint
-    for (let gy = 0; gy < gh; gy++) for (let gx = 0; gx < gw; gx++) {
+    for (let gy = 0; gy < gh; gy++) { if ((gy & 15) === 15) yield; for (let gx = 0; gx < gw; gx++) {
       const wx = ox + gx * Q + 1, wy = oy + gy * Q + 1, t = ((wy / A) | 0) * N + ((wx / A) | 0);
       if ((!idx.has(t) && !sub.has(t)) || wallT.has(t) || (gx % 4 === 0 && gy % 4 === 0 ? false : occ[(gy - gy % 4) * gw + gx - gx % 4] === BLOCK)) { occ[gy * gw + gx] = BLOCK; continue; }
       if ((gx % 4 === 0 && gy % 4 === 0 && TownGround.wet(wx + 3, wy + 3)) || TownGround.river(wx, wy, 5)) occ[gy * gw + gx] = BLOCK;
-    }
+    } }
+    yield;
     // streets: the city's own street graph, with crossings moved off the tile grid and bent in between
     const P = fp.map((t, k) => {
       const st = c.styles[k], j = k === 0 || world.river[t] || wallT.has(t) ? 0 : st === 'G' ? 4 : st === 'R' ? 12 : 26;
       return [(t % N + 0.5) * A + (h2(t, 1, seed) - 0.5) * j, (((t / N) | 0) + 0.5) * A + (h2(t, 2, seed) - 0.5) * j];
     });
-    const streets = [], keep = thinStreets(c, N);
+    const streets = [], keep = thinStreets(c, N); yield;
     for (let q = 0; q < c.streets.length; q += 3) {
       if (!keep[q / 3]) continue;
       const a = c.streets[q], b = c.streets[q + 1], main = c.streets[q + 2] === 1, p = P[a], r = P[b], dx = r[0] - p[0], dy = r[1] - p[1], len = Math.hypot(dx, dy) || 1;
@@ -311,16 +323,18 @@ const TownPlan = (() => {
     }
     streets.sort((a, b) => a.k - b.k || a.e - b.e);
     const disc = (x, y, r, v) => { const gx0 = Math.max(0, ((x - r - ox) / Q) | 0), gx1 = Math.min(gw - 1, ((x + r - ox) / Q) | 0), gy0 = Math.max(0, ((y - r - oy) / Q) | 0), gy1 = Math.min(gh - 1, ((y + r - oy) / Q) | 0); for (let gy = gy0; gy <= gy1; gy++) for (let gx = gx0; gx <= gx1; gx++) if (Math.hypot(ox + gx * Q + 1 - x, oy + gy * Q + 1 - y) <= r && occ[gy * gw + gx] !== BLOCK) occ[gy * gw + gx] = v; };
-    for (const main of [false, true]) for (const s of streets) if (s.main === main) for (let k = 0; k < 8; k++) for (let j = 0; j < 4; j++) { const t = j / 4; disc(s.pts[k][0] + (s.pts[k + 1][0] - s.pts[k][0]) * t, s.pts[k][1] + (s.pts[k + 1][1] - s.pts[k][1]) * t, s.w / 2 + 1, s.main ? MAIN : STREET); }
+    for (const main of [false, true]) for (const s of streets) if (s.main === main) { if ((s.e & 15) === 0) yield; for (let k = 0; k < 8; k++) for (let j = 0; j < 4; j++) { const t = j / 4; disc(s.pts[k][0] + (s.pts[k + 1][0] - s.pts[k][0]) * t, s.pts[k][1] + (s.pts[k + 1][1] - s.pts[k][1]) * t, s.w / 2 + 1, s.main ? MAIN : STREET); } }
+    yield;
     for (const r of roadsOf(c)) { // country roads keep their way through the town
       const cv = routeCurve(r); for (let k = 0; k < cv.length - 1; k++) { if (!idx.has(r.path[k]) && !sub.has(r.path[k])) continue; for (let j = 0; j < 8; j++) { const q = routePoint(cv, k + j / 8); disc(q[0] * A, q[1] * A, 7, ROAD); } }
     }
     // does a turned rectangle fit? (allow = highest cell value it may cover)
-    const cells = []; let top = 0; // the cells of the last fit, and the last of the tiles under it to be built
+    const PROBE = [[0, 0], [-0.6, -0.6], [0.6, 0.6], [0.6, -0.6], [-0.6, 0.6]], cells = []; let top = 0; // the cells of the last fit, and the last of the tiles under it to be built
     const fits = (x, y, a, w, d, allow) => {
       const cs = Math.cos(a), sn = Math.sin(a), hw = w / 2, hd = d / 2, ex = Math.abs(hw * cs) + Math.abs(hd * sn), ey = Math.abs(hw * sn) + Math.abs(hd * cs);
       const gx0 = Math.floor((x - ex - ox) / Q), gx1 = Math.floor((x + ex - ox) / Q), gy0 = Math.floor((y - ey - oy) / Q), gy1 = Math.floor((y + ey - oy) / Q);
       cells.length = 0; top = 0; if (gx0 < 0 || gy0 < 0 || gx1 >= gw || gy1 >= gh) return false;
+      if (hw > 4 && hd > 4) for (const [i, j] of PROBE) { const px = x + i * hw * cs - j * hd * sn, py = y + i * hw * sn + j * hd * cs; if (occ[(((py - oy) / Q) | 0) * gw + (((px - ox) / Q) | 0)] > allow) return false; } // most places are taken: seen at once
       for (let gy = gy0; gy <= gy1; gy++) for (let gx = gx0; gx <= gx1; gx++) {
         const px = ox + gx * Q + 1 - x, py = oy + gy * Q + 1 - y;
         if (Math.abs(px * cs + py * sn) > hw || Math.abs(-px * sn + py * cs) > hd) continue;
@@ -342,7 +356,7 @@ const TownPlan = (() => {
     const cx = P[0][0], cy = P[0][1];
     const put = (kind, x, y, a, k) => { const m = MODELS[kind]; items.push({ t: 'lm', kind, x, y, a, w: m[0], d: m[1], h: m[3], k, min: m[2], big: Math.max(m[0], m[1]) }); };
     if (c.village) return villagePlan(c, { N, seed, e, env, disc, fits, take, items, put, P, gw, gh, ox, oy, occ, topOf: () => top, pave: hex(S.pave), dirt: hex(S.dirt), box: [x0 * A, y0 * A, x1 * A, y1 * A] });
-    const harbor = TownHarbor.plan(c, seed, e, items, put); // first, so that no house stands on the quay
+    yield; const harbor = TownHarbor.plan(c, seed, e, items, put); yield; // first, so that no house stands on the quay
     if (harbor) for (const q of harbor.quay) for (let u = 0; u <= 1; u += 0.05) disc(q.a[0] + (q.b[0] - q.a[0]) * u, q.a[1] + (q.b[1] - q.a[1]) * u, 10, SOLID);
     // the middle: the main square with a fountain or monument, and the town hall or palace beside it (north of it when there is room)
     const plaza = { x: cx, y: cy + 8, rx: 34, ry: 26, k: 0 };
@@ -374,11 +388,11 @@ const TownPlan = (() => {
       if (!best) return kind === 'drill' ? place(['drillS', dist], q) : undefined; // no room for the big training ground: a small one
       fits(best[0], best[1], 0, m[0] + 2, m[1] + 2, STREET); take(); put(kind, best[0], best[1], 0, Math.max(best[2], 0));
     };
-    want.forEach(place);
+    for (let q = 0; q < want.length; q++) { place(want[q], q); yield; }
     // houses along both sides of every street, the front door to the street
     const house = (x, y, a, w, d, k, q, dist) => { const sd = (Math.imul(k + 1, 7919) + q * 131 + seed) | 0, r = [h2(sd, 1), h2(sd, 2), h2(sd, 3), h2(sd, 4), h2(sd, 5)]; items.push({ t: 'house', x, y, a, w, d, k, sd, r, sh: (h2(sd, 6) * SHAPES) | 0, dist, big: Math.max(w, d), h: 24 }); };
     for (const s of streets) {
-      if (s.closed) continue;
+      if (s.closed) continue; if ((s.e & 7) === 0) yield;
       const t = fp[s.k], dist = Math.hypot((t % N) - c.x, ((t / N) | 0) - c.y), core = dist < 3.2, gapM = core ? 1.2 : dist < 6 ? 4 : 11;
       for (const sg of [1, -1]) {
         let u = 5 + h2(s.e, sg, seed) * 5, q = 0;
@@ -393,7 +407,7 @@ const TownPlan = (() => {
     }
     // the inside of the blocks: back houses, sheds, gardens, trees, wood piles, washing lines
     for (let k = 1; k < n; k++) {
-      const t = fp[k], tx = (t % N) * A, ty = ((t / N) | 0) * A, dist = Math.hypot((t % N) - c.x, ((t / N) | 0) - c.y);
+      if ((k & 3) === 0) yield; const t = fp[k], tx = (t % N) * A, ty = ((t / N) | 0) * A, dist = Math.hypot((t % N) - c.x, ((t / N) | 0) - c.y);
       for (let q = 0; q < 53; q++) {
         const x = tx + h2(t, q, 11) * A, y = ty + h2(t, q, 12) * A, r = h2(t, q, 13);
         if (q < 16) { if (r < (dist < 7 ? 0.9 : dist < 11 ? 0.6 : 0.35)) { const w = 11 + (h2(t, q, 14) * 6 | 0), d = 11 + (h2(t, q, 15) * 4 | 0), a = (h2(t, q, 16) < 0.5 ? 0 : Math.PI) + (Math.round((h2(t, q, 17) - 0.5) * 6) * Math.PI / 24); if (fits(x, y, a, w + 2, d + 3, FREE)) { take(); house(x, y, a, w, d, Math.max(k, top), 9000 + q, dist + 2); } } }
@@ -401,7 +415,7 @@ const TownPlan = (() => {
         else if (fits(x, y, 0, 5, 5, FREE)) { take(); items.push({ t: 'prop', x, y, a: 0, w: 5, d: 5, k: Math.max(k, top), sd: t * 7 + q, big: 14, h: r < 0.55 ? 0 : 3, v: r }); }
       }
     }
-    const lanes = sub.size ? suburbPlan(c, sub, { N, seed, e, env, disc, fits, take, items, put, house }) : [];
+    yield; const lanes = sub.size ? suburbPlan(c, sub, { N, seed, e, env, disc, fits, take, items, put, house }) : []; yield;
     items.sort((a, b) => a.y - b.y);
     // walks through the streets for the townsfolk: each is a chain of street pieces
     const adj = new Map(); for (const s of streets) if (!s.closed) { for (const [p, q] of [[s.a, s.b], [s.b, s.a]]) { if (!adj.has(p)) adj.set(p, []); adj.get(p).push([s, q]); } }
@@ -539,5 +553,5 @@ const TownPlan = (() => {
     farms = out; farmYear = state.year; farmState = state; farmSub = subVer;
     return out;
   }
-  return { get, towns, hamlet, corner, laneShown, drawItem, taken, farmland, level, shown, burnt, suburb, MODELS, STYLES };
+  return { get, peek, need, towns, hamlet, corner, laneShown, drawItem, taken, farmland, level, shown, burnt, suburb, MODELS, STYLES };
 })();
