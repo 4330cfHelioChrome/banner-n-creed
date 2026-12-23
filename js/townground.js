@@ -11,6 +11,20 @@ const TownGround = (() => {
   const wetAt = (X, Y) => { const W = world.size * FINE_K; return X < 0 || Y < 0 || X >= W || Y >= W || fineGround.grp[Y * W + X] === 0 ? 1 : 0; };
   function wetness(x, y) { const fx = x / 8 - 0.5, fy = y / 8 - 0.5, X = Math.floor(fx), Y = Math.floor(fy), u = fx - X, v = fy - Y; return (wetAt(X, Y) * (1 - u) + wetAt(X + 1, Y) * u) * (1 - v) + (wetAt(X, Y + 1) * (1 - u) + wetAt(X + 1, Y + 1) * u) * v; }
   const wet = (x, y) => { ready(); return wetness(x, y) > 0.5; };
+  // Rivers in art pixels: discs along the drawn courses, listed per tile. Is (x, y) on the water, or within m pixels of it?
+  let rivers = null, riversOf = null;
+  function river(x, y, m = 0) {
+    if (riversOf !== world) {
+      riversOf = world; rivers = new Map(); const N = world.size;
+      for (const c of riverCourses()) for (let k = 0; k < c.pts.length - 1; k++) for (let j = 0; j < 20; j++) {
+        const f = j / 20, q = routePoint(c.pts, k + f), r = (c.wd[k] + (c.wd[k + 1] - c.wd[k]) * f) / 2 * A, X = q[0] * A, Y = q[1] * A, e = r + 12;
+        for (let b = Math.floor((Y - e) / A); b <= (Y + e) / A; b++) for (let a = Math.floor((X - e) / A); a <= (X + e) / A; a++) { const i = b * N + a; let l = rivers.get(i); if (!l) rivers.set(i, l = []); l.push(X, Y, r * 1.1); }
+      }
+    }
+    const l = rivers.get(Math.floor(y / A) * world.size + Math.floor(x / A)); if (!l) return false;
+    for (let k = 0; k < l.length; k += 3) { const dx = l[k] - x, dy = l[k + 1] - y, r = l[k + 2] + m; if (dx * dx + dy * dy < r * r) return true; }
+    return false;
+  }
   function ready() { ensureTerrainCache(); if (fineGround.world !== world) ensureFineGround(); if (gen.world !== world) { gen.world = world; const N = world.size, sd = world.seed | 0; gen.a = noiseGrid(N, 2.3, sd + 41); gen.b = noiseGrid(N, 8, sd + 43); gen.c = noiseGrid(N, 0.9, sd + 47); gen.d = noiseGrid(N, 19, sd + 53); chunks.clear(); } }
   const gen = { world: null }, chunks = new Map();
   let G = null, O = null, OZ = null, shp = null; // buffers of the chunk being painted
@@ -46,6 +60,7 @@ const TownGround = (() => {
       if (state.loss.size && state.loss.has(i)) add(i * 5 + ((burntShare(i) * 4 + 0.99) | 0));
       if (state.roadTiles.has(i)) add(i * 3 + 1);
     }
+    { const bt = builtTiles(), t = world.tiles; for (let y = Math.max(0, y0 - 3); y < Math.min(N, y0 + CH + 3); y++) for (let x = Math.max(0, x0 - 3); x < Math.min(N, x0 + CH + 3); x++) if (t[y][x] >= T.MOUNTAIN && bt.has(y * N + x)) add(y * N + x + 7); } // peaks make room for roads and houses
     for (const p of plansIn(x0 * A, y0 * A, (x0 + CH) * A, (y0 + CH) * A)) {
       const c = p.c; add(planPart(p, cx, cy)); add((c.size > 9) + (c.size > 34) * 2); const o = state.nations[state.owner[c.y * N + c.x]]; add(o ? o.id + (o.color.charCodeAt(2) << 8) : 0);
       for (const t of c.ruins.keys()) { const x = t % N, y = (t / N) | 0; if (x >= x0 - 1 && y >= y0 - 1 && x <= x0 + CH && y <= y0 + CH) add(t); }
@@ -129,7 +144,7 @@ const TownGround = (() => {
         const lv = Math.floor((n1 * 0.6 + n2 * 0.55) * 5 + by) - 2.6;
         if (t === T.PLAIN || t === T.FOREST) { m = (t === T.PLAIN ? 0.93 : 0.96) + lv * 0.038; const g2 = h2(wx, wy >> 1, 9); if (g2 < 0.07) m *= 1.12; else if (g2 > 0.94) m *= 0.87; if (t === T.FOREST && r < 0.03) col = 0xff3c5c7a; }
         else if (t === T.BEACH || t === T.DESERT) { const rip = Math.sin(wx * 0.32 + wy * 0.85 + n1 * 16); m = 0.98 + lv * 0.02 + (t === T.DESERT ? (rip > 0.72 ? 0.07 : rip < -0.8 ? -0.07 : 0) : 0); if (r < 0.02) m *= 0.86; if (w > 0.3) m *= 0.84; }
-        else if (t === T.MOUNTAIN || t === T.SNOW) { const sl = -f(5) * 2.3, sn = f(6) + (n2 - 0.5) * 0.35 - Math.abs(f(5)) * 0.4, q = Math.floor(sl * 6 + by) / 6; if (sn > 0.52) { col = 0xfff8f4f0; m = 0.92 + clamp(q, -0.3, 0.1) * 0.75; } else { col = 0xff7f8a90; m = 0.88 + clamp(q, -0.5, 0.55) * 0.8 + (r < 0.05 ? -0.12 : 0); } }
+        else if (t === T.MOUNTAIN || t === T.SNOW) { const sn = f(6) + (n2 - 0.5) * 0.4 + (n1 - 0.5) * 0.25, g = h2(wx >> 1, wy >> 1, 8); if (sn > 0.52) { col = 0xfff6f0ea; m = 0.95 + lv * 0.022 + (g < 0.02 ? -0.12 : 0); } else { const gr = sn < 0.3 && n1 + n2 * 0.7 + (by - 0.5) * 0.12 > 1.02; col = gr ? 0xff52806f : 0xff6c7a83; m = 0.93 + lv * 0.035 + (gr ? 0 : g < 0.05 ? -0.16 : g > 0.96 ? 0.14 : 0); } }
         if (riv && riv[p] < 1.35) {
           const d = riv[p] + (n2 - 0.5) * 0.22;
           if (d < 1) { const q = d < 0.45 ? 2 : d < 0.75 ? 3 : 4; G[p] = pack(SEA[q], 1.02 + (r < 0.03 ? 0.14 : 0)); land[p] = 2; continue; }
@@ -145,6 +160,7 @@ const TownGround = (() => {
       }
     }
     const dab = (wx, wy, col, b) => { const x = Math.floor(wx) - ox, y = Math.floor(wy) - oy; if (x >= 0 && y >= 0 && x < S && y < S && land[y * S + x]) G[y * S + x] = pack(col, b); };
+    const onPeak = peaks(ctw, cth, ox, oy, land, farms);
     // country roads
     const seg = (pts, w, col, stone) => { // a strip of road along a curve (art pixels): edge, surface, ruts or cobbles
       for (let pass = 0; pass < 2; pass++) for (let k = 0; k < pts.length - 1; k++) {
@@ -161,10 +177,11 @@ const TownGround = (() => {
         }
       }
     };
+    const way = []; // points of the roads, so that nothing grows on them
     for (const r of state.routes) {
       if (!r.path.some(t => { const x = t % N, y = (t / N) | 0; return x >= ctw - 1 && y >= cth - 1 && x <= ctw + CH && y <= cth + CH; })) continue;
       const cv = routeCurve(r), t0 = r.path[0]; let run = [];
-      const flush = () => { if (run.length > 1) seg(run, 9, world.tiles[(t0 / N) | 0][t0 % N] === T.DESERT ? 0xcfae72 : 0xb59d6e, false); run = []; };
+      const flush = () => { for (const q of run) way.push(q); if (run.length > 1) seg(run, 9, world.tiles[(t0 / N) | 0][t0 % N] === T.DESERT ? 0xcfae72 : 0xb59d6e, false); run = []; };
       for (let k = 0; k < cv.length; k++) { const x = r.path[k] % N, y = (r.path[k] / N) | 0; if (!roadTileLaid(r, k) || x < ctw - 2 || y < cth - 2 || x > ctw + CH + 1 || y > cth + CH + 1) { flush(); continue; } if (run.length) for (const u of [0.25, 0.5, 0.75]) { const q = routePoint(cv, k - 1 + u); run.push([q[0] * A, q[1] * A]); } run.push([cv[k][0] * A, cv[k][1] * A]); }
       flush();
     }
@@ -175,7 +192,7 @@ const TownGround = (() => {
       for (const s of list) if (s.main) seg(s.pts, s.w, p.pave, true);
       const z = p.plaza;
       for (let y = Math.max(0, Math.floor(z.y - z.ry - oy)); y <= Math.min(S - 1, z.y + z.ry - oy); y++) for (let x = Math.max(0, Math.floor(z.x - z.rx - ox)); x <= Math.min(S - 1, z.x + z.rx - ox); x++) {
-        const X = x + ox, Y = y + oy, a = (X - z.x) / z.rx, b = (Y - z.y) / z.ry, d = Math.abs(a) ** 3 + Math.abs(b) ** 3; if (d > 1 || !land[y * S + x]) continue;
+        const X = x + ox, Y = y + oy, a = (X - z.x) / z.rx, b = (Y - z.y) / z.ry, d = Math.abs(a) ** 3 + Math.abs(b) ** 3; if (d > 1 || !land[y * S + x] || land[y * S + x] === 2) continue;
         const ring = Math.hypot(X - z.x, (Y - z.y) * 1.2), tile = (((X >> 2) + (Y >> 2)) & 1); G[y * S + x] = pack(p.pave, d > 0.86 ? 0.78 : Math.abs(ring - 20) < 1.5 ? 1.16 : (X & 3) === 0 || (Y & 3) === 0 ? 0.95 : tile ? 1.08 : 1.02 + h2(X >> 2, Y >> 2) * 0.05);
       }
     }
@@ -197,7 +214,7 @@ const TownGround = (() => {
       if (p.harbor) TownHarbor.draw(p, ox, oy, S);
       if (c.castle) TownCastle.draw(p, ox, oy, S, castBox, na);
     }
-    wild(ctw, cth, plans, farms, ox, oy, dab);
+    wild(ctw, cth, plans, farms, ox, oy, dab, way, onPeak);
     for (let p = 0; p < S * S; p++) if (shp[p] && land[p]) G[p] = shade(G[p], 0.68);
     Pix3D.outline(S, S, O, OZ);
     // into the canvases
@@ -230,8 +247,45 @@ const TownGround = (() => {
     return pack(q === 0 ? cr[1] : r < 0.22 ? cr[2] : cr[0], 0.95 + r * 0.08);
   }
 
+  // Mountains: overlapping peaks painted onto the ground (so armies and caravans walk over them), back to front. Each peak has a lit
+  // west face and a dark east face along a crooked ridge, gullies running down from the summit, scree at the foot and snow on top
+  // where it is high or cold. A tile decides its own peak, and only where nothing but mountain is around, so chunks agree.
+  const vn = (a, s) => { const i = Math.floor(a), f = a - i, u = f * f * (3 - 2 * f); return h2(i, s, 17) * (1 - u) + h2(i + 1, s, 17) * u; };
+  const ROCK = [0x453f3c, 0x5a524c, 0x71675d, 0x8b8072, 0xa69986, 0xc0b39c, 0xd8ccb4], SNOW = [0x8ba0b8, 0xa6b9cc, 0xc3d2e0, 0xdfe8f0, 0xf2f6fa, 0xffffff, 0xffffff];
+  function peakOf(tx, ty, farms, built) {
+    const N = world.size; if (tx < 1 || ty < 1 || tx >= N - 1 || ty >= N - 1) return null;
+    const t = world.tiles[ty][tx], i = ty * N + tx; if (t < T.MOUNTAIN) return null;
+    const r = h2(i, 3, 101), hg = clamp((world.height[i] - mtnLo) / (mtnHi - mtnLo)), sd = (i * 7 + world.seed) | 0; if (r > 0.86) return null;
+    const x = (tx + 0.5 + (h2(i, 4, 101) - 0.5) * 0.7) * A, y = (ty + 0.7 + (h2(i, 5, 101) - 0.5) * 0.95) * A; let k = 1;
+    for (let b = -1; b <= 1; b++) for (let a = -1; a <= 1; a++) { const X = tx + a, Y = ty + b, j = Y * N + X; if (built.has(j) || world.river[j] || farms.has(j)) return null; if (world.tiles[Y][X] < T.MOUNTAIN) k = Math.min(k, a && b ? 0.75 : 0.5); }
+    let h = (30 + hg * 34 + h2(i, 6, 101) * 34) * k, w = h * (0.72 + h2(i, 7, 101) * 0.3);
+    for (const [a, b] of [[0, -h], [-w * 0.5, -h * 0.5], [w * 0.5, -h * 0.5], [-w, 0], [w, 0]]) { const X = clamp(Math.floor((x + a) / A), 0, N - 1), Y = clamp(Math.floor((y + b) / A), 0, N - 1), j = Y * N + X; if (built.has(j) || world.river[j] || farms.has(j) || world.tiles[Y][X] <= T.SHALLOW) { h *= 0.5; w *= 0.5; break; } }
+    return { x, y, h, w, sd, snow: t === T.SNOW ? 0.12 + h2(i, 8, 101) * 0.2 : 1.12 - hg * 0.5 - h / 330 };
+  }
+  function peaks(tx0, ty0, ox, oy, land, farms) {
+    const list = [], built = builtTiles();
+    for (let ty = ty0 - 1; ty < ty0 + CH + 3; ty++) for (let tx = tx0 - 2; tx < tx0 + CH + 2; tx++) { const p = peakOf(tx, ty, farms, built); if (p) list.push(p); }
+    list.sort((a, b) => a.y - b.y || a.x - b.x);
+    for (const p of list) {
+      const { h, w, sd } = p, rid = (t) => (vn(t * 4.5, sd) - 0.5) * 0.62 * (1 - t); // where the ridge runs, as a share of the half width
+      for (let x = Math.max(0, Math.floor(p.x - w - ox)); x <= Math.min(S - 1, p.x + w - ox); x++) {
+        const wx = x + ox, u = (wx + 0.5 - p.x) / w, au = Math.abs(u); if (au >= 1) continue;
+        const crest = h * Math.min(1, (1 - Math.pow(au, 0.88)) + (vn(wx / 5, sd + 1) - 0.5) * 0.16 * Math.min(1, au * 5) * (1 - au)), foot = (1 - au * au) * h * 0.1;
+        for (let y = Math.max(0, Math.ceil(p.y - crest - oy)); y <= Math.min(S - 1, p.y + foot - oy); y++) {
+          const q = y * S + x; if (land[q] !== 1) continue; const wy = y + oy, up = p.y - wy, t = clamp(up / h), by = (B[(wy & 3) * 4 + (wx & 3)] + 0.5) / 16, e = (up + foot) / (h * 0.2);
+          if (e < by * (0.6 + vn(wx / 6, sd + 2) * 0.8)) continue; // the foot runs out into scree
+          const wide = 1 - t + 0.06, s = u / wide, lit = u < rid(t), g = vn(s * 4.6 + t * 1.2 + 40, sd + 3), g2 = vn(s * 4.6 + t * 1.2 + 40.35, sd + 3), slope = (g2 - g) * (lit ? 2.6 : 2.1), fine = (vn(s * 13 + t * 3 + 90, sd + 4) - 0.5) * 0.9;
+          let v = (lit ? 4.5 : 1.7) + slope + fine + (t - 0.4) * 0.8; if (Math.abs(u - rid(t)) * w < 1.1) v = 5.6; // the sharp edge of the ridge
+          const top = up > crest - 1.3, sn = t > p.snow + (g - 0.5) * 0.42 + (lit ? 0 : 0.07), pal = sn ? SNOW : ROCK, c = clamp(Math.floor(v + (by - 0.5) * 0.7), sn && lit ? 3 : 0, 6);
+          G[q] = pack(top ? (sn ? 0x7c90a8 : 0x3b3532) : pal[c], 1);
+        }
+      }
+    }
+    return (x, y) => list.some(p => { const u = Math.abs(x - p.x) / p.w, up = p.y - y; return u < 1 && up > p.h * 0.16 && up < p.h * (1 - u) + 2; }); // is this spot on the steep part of a peak?
+  }
+
   // Trees, bushes, rocks, haystacks... outside the towns; every spot is decided by its own tile, so chunks agree
-  function wild(tx0, ty0, plans, farms, ox, oy, dab) {
+  function wild(tx0, ty0, plans, farms, ox, oy, dab, way, onPeak) {
     const N = world.size, built = builtTiles();
     const spots = [];
     for (let ty = ty0 - 1; ty <= ty0 + CH + 1; ty++) for (let tx = tx0 - 1; tx <= tx0 + CH; tx++) {
@@ -242,7 +296,7 @@ const TownGround = (() => {
       for (let gy = 0; gy < A; gy += step) for (let gx = 0; gx < A; gx += step) {
         const q = gy * A + gx, r = h2(i, q, 71), x = tx * A + gx + h2(i, q, 72) * step, y = ty * A + gy + h2(i, q, 73) * step, k = h2(i, q, 74), s = i * 131 + q;
         if (wetness(x, y) > 0.35) continue;
-        const rv = onRiver(x / A, y / A); if (rv) continue;
+        if (river(x, y, 5) || onPeak(x, y)) continue;
         let kind = null;
         if (farm) { if (r < 0.012) kind = 'hay'; else if (r < 0.018) kind = 'scare'; else if (r < 0.03) kind = 'poplar'; }
         else if (t === T.FOREST || t === T.PLAIN) {
@@ -260,13 +314,13 @@ const TownGround = (() => {
           }
         } else if (t === T.DESERT) kind = r < 0.05 ? 'cactus' : r < 0.1 ? 'sandrock' : r < 0.115 ? 'dead' : null;
         else if (t === T.BEACH) kind = r < 0.05 ? (cold ? 'spruce' : gridNoise(gen.d, tx, ty) > 0.5 ? 'palm' : k < 0.5 ? 'pine' : 'bush') : r < 0.09 ? 'rock' : null;
-        else if (t === T.SNOW) kind = r < 0.1 ? 'snowspruce' : r < 0.2 ? 'snowrock' : null;
-        else if (t === T.MOUNTAIN) kind = r < 0.16 ? 'rock' : r < 0.24 ? (k < 0.7 ? 'spruce' : 'dead') : null;
+        else if (t === T.SNOW) kind = r < 0.14 ? 'snowspruce' : r < 0.2 ? 'snowrock' : null;
+        else if (t === T.MOUNTAIN) kind = r < 0.09 ? 'rock' : r < 0.25 ? (k < 0.85 ? 'spruce' : 'dead') : null;
         if (kind) spots.push([kind, s, x, y]);
       }
     }
     spots.sort((a, b) => a[3] - b[3]);
-    for (const [kind, s, x, y] of spots) { let ok = true; for (const p of plans) if (p.harbor && TownHarbor.near(p, x, y)) { ok = false; break; } if (!ok) continue; const sp = Flora.put(kind, s, x, y); if (sp.h > 8) fillShadow(ovalAt(x + sp.shadow * 0.8, y - 1, sp.shadow, sp.shadow * 0.45), ox, oy); }
+    for (const [kind, s, x, y] of spots) { let ok = true; for (const p of plans) if ((p.harbor && TownHarbor.near(p, x, y)) || (p.c.castle && TownCastle.close(p.c, x, y, 24)) || (p.mid && Math.abs(x - p.mid[0]) < p.mid[2] && Math.abs(y - p.mid[1]) < p.mid[3]) || (Math.abs(x - p.plaza.x) < 36 && Math.abs(y - p.plaza.y) < 28)) { ok = false; break; } if (!ok || way.some(q => Math.abs(q[0] - x) < 9 && Math.abs(q[1] - y) < 9)) continue; const sp = Flora.put(kind, s, x, y); if (sp.h > 8) fillShadow(ovalAt(x + sp.shadow * 0.8, y - 1, sp.shadow, sp.shadow * 0.45), ox, oy); }
   }
   const near = (x, y, f) => { const N = world.size; for (let dy = -2; dy <= 2; dy += 2) for (let dx = -2; dx <= 2; dx += 2) { const X = x + dx, Y = y + dy; if (X >= 0 && Y >= 0 && X < N && Y < N && f(world.tiles[Y][X])) return true; } return false; };
   const snowNear = (x, y) => near(x, y, t => t === T.SNOW), hotNear = (x, y) => near(x, y, t => t === T.DESERT);
@@ -315,5 +369,5 @@ const TownGround = (() => {
     ctx.imageSmoothingEnabled = false;
     for (let y = v.y0; y <= v.y1; y++) for (let x = v.x0; x <= v.x1; x++) { const ch = chunks.get(y * 1024 + x); if (!ch || !ch.g) continue; const pic = layer === 'surf' ? ch.surf && ch.surf[3 - fr] : ch[layer]; if (!pic) continue; const X = Math.round(bx + x * z), Y = Math.round(by + y * z); ctx.drawImage(pic, X, Y, Math.round(bx + (x + 1) * z) - X, Math.round(by + (y + 1) * z) - Y); }
   }
-  return { update, draw, wet, wetness, ready, visible, chunks, hexOf, CH };
+  return { update, draw, wet, wetness, river, ready, visible, chunks, hexOf, CH };
 })();
