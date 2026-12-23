@@ -429,7 +429,7 @@ function builtTiles() {
   const set = new Set(state.roadTiles.keys()); // roads between cities too
   for (const c of state.cities) {
     for (let k = 0; k < c.size && k < c.footprint.length; k++) set.add(c.footprint[k]);
-    if (c.castle) for (const t of c.castle.region) set.add(t);
+    if (c.castle) { for (const t of c.castle.region) set.add(t); const sub = TownPlan.suburb(c); if (sub) for (const t of sub.set.keys()) set.add(t); }
   }
   builtSet = set; builtState = state; builtYear = state.year; builtCities = state.cities.length; builtRoads = state.roadTiles.size;
   return set;
