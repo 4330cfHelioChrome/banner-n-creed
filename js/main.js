@@ -1,6 +1,6 @@
 const MAP_SIZE = 256;
 const TICK_MS = 100; // 1 tick = 1 year
-const MAX_SCALE = 200; // zoom range reaches the close-up level (LOD 4)
+const MAX_SCALE = 320; // zoom range reaches the town view (LOD 5)
 
 const canvas = document.getElementById('map');
 let ctx = canvas.getContext('2d'); // render.js points this at the pixel-art layer while it draws the objects
@@ -49,7 +49,7 @@ function timedDraw() {
   draw();
   const t1 = performance.now();
   drawMs += (Math.min(200, t1 - t0) - drawMs) * 0.25; lastDrawAt = t1;
-  if (cam.scale >= 8) { // zoomed in: if frames stay slow, draw the pixel-art layer coarser; go back to fine art once it is clearly fast
+  if (cam.scale >= 8 && cam.scale < TOWN_ZOOM) { // zoomed in: if frames stay slow, draw the pixel-art layer coarser; go back to fine art once it is clearly fast
     slowRun = t1 - t0 > 30 ? slowRun + 1 : t1 - t0 < 11 ? Math.max(-80, slowRun - 1) : Math.max(0, slowRun - 1);
     if (!artLow && slowRun >= 6) { artLow = true; slowRun = 0; } else if (artLow && slowRun <= -60) { artLow = false; slowRun = 0; }
   }
@@ -453,11 +453,11 @@ window.addEventListener('load', () => { resize(); draw(); });
 let lastAnim = 0;
 function animLoop(now) {
   requestAnimationFrame(animLoop);
-  const gapMs = Math.max(cam.scale >= 16 ? 90 : 70, drawMs * 3); // a slow draw spaces the animation out (at most about a third of the time is spent drawing)
+  const gapMs = Math.max(lodOf(cam.scale) === 5 ? 33 : cam.scale >= 16 ? 90 : 70, drawMs * (lodOf(cam.scale) === 5 ? 2 : 3)); // a slow draw spaces the animation out (at most about a third of the time is spent drawing)
   if (!state || now - lastAnim < gapMs || now - lastDrawAt < gapMs * 0.6 || document.hidden) return;
   refreshTip(); // an open tooltip follows the numbers as they change (the drawn army count eases between years)
   const lod = lodOf(cam.scale), t = performance.now();
   state.effects = state.effects.filter(e => t - e.t0 < EFFECT_LIFE[e.kind]);
-  if (lod === 4 || (lod === 3 && (state.effects.length || state.armies.length || state.fades.length)) || (lod >= 2 && (state.effects.length || state.corps.length || state.fades.length || state.fires.size || state.wrecks.length || state.battles.length))) { lastAnim = now; timedDraw(); }
+  if (lod >= 4 || (lod === 3 && (state.effects.length || state.armies.length || state.fades.length)) || (lod >= 2 && (state.effects.length || state.corps.length || state.fades.length || state.fires.size || state.wrecks.length || state.battles.length))) { lastAnim = now; timedDraw(); }
 }
 requestAnimationFrame(animLoop);
