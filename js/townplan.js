@@ -173,6 +173,22 @@ const TownPlan = (() => {
       box(f, -16, -12, 16, 12, 0, 11, colW(e, 32, { door: 2.5, dh: 8 }), 0xd9d0ba); parapet(f, -16, -12, 16, 12, 11, 0xe6dfcd);
       dome(f, -8, -3, 6, 11, 6, 0x4f9a96); dome(f, 7, -3, 7.5, 11, 8, 0x4f9a96); box(f, -13, 4, 13, 10, 11, 11.2, null, (u, v) => (h2(u | 0, v | 0) < 0.2 ? 0xa8dce8 : 0x5fb4cc)); columns(f, -14, 14, 11, 0, 11, 6);
     }],
+    drill: [72, 48, 7, 4, (f, e, n) => { // the training ground: sand, a rail, dummies along the back, archery butts on the right, racks of weapons
+      box(f, -36, -24, 36, 24, 0, 0.3, null, (u, v) => { const r = h2(u | 0, v | 0); return u < 1.5 || v < 1.5 || u > 70.5 || v > 46.5 ? 0x9a8458 : r < 0.1 ? 0xa58d62 : r > 0.95 ? 0xcdb888 : (v | 0) % 9 === 4 && u > 12 && u < 52 && v > 14 && h2(u >> 2, v | 0) < 0.6 ? 0xad9566 : 0xb99f70; });
+      const rail = (x0, y0, x1, y1) => { const m = Math.round(Math.hypot(x1 - x0, y1 - y0) / 6); for (let q = 0; q <= m; q++) { const x = x0 + (x1 - x0) * q / m, y = y0 + (y1 - y0) * q / m; line(pt(f, x, y, 0), pt(f, x, y, 4), 0x5f4428); } line(pt(f, x0, y0, 3), pt(f, x1, y1, 3), 0x7a5a38); };
+      rail(-35, -23, 35, -23); rail(-35, -23, -35, 23); rail(35, -23, 35, 23); rail(-35, 23, -8, 23); rail(8, 23, 35, 23);
+      for (let x = -24; x < 16; x += 8) { line(pt(f, x, -17, 0), pt(f, x, -17, 8), 0x6b4b2c); line(pt(f, x - 3, -17, 6), pt(f, x + 3, -17, 6), 0x8a6236); const p = pt(f, x, -17, 3); dot(p[0], p[1], 7, 0xd8b878, 2); }
+      for (const y of [-14, -4, 6]) { box(f, 28, y - 3, 31, y + 3, 0, 7, 0xd8bc72, 0xe4cc88); const p = pt(f, 28, y, 4); dot(p[0], p[1], 5, 0xf0ece0, 1.6); dot(p[0], p[1], 6, 0xc23a2e, 0.8); }
+      for (const y of [-8, 6]) { line(pt(f, -32, y, 0), pt(f, -32, y, 5), 0x5f4428); line(pt(f, -32, y + 8, 0), pt(f, -32, y + 8, 5), 0x5f4428); line(pt(f, -32, y, 4), pt(f, -32, y + 8, 4), 0x7a5a38); for (let q = 1; q < 8; q += 2) line(pt(f, -31, y + q, 0), pt(f, -32, y + q, 9), 0xb8c0c8); }
+      pole(f, -12, 22, 0, 22, n.col); pole(f, 12, 22, 0, 22, n.col);
+    }],
+    drillS: [44, 32, 7, 4, (f, e, n) => { // a small one: sand, a rail, three dummies and one butt
+      box(f, -22, -16, 22, 16, 0, 0.3, null, (u, v) => { const r = h2(u | 0, v | 0); return u < 1.5 || v < 1.5 || u > 42.5 || v > 30.5 ? 0x9a8458 : r < 0.1 ? 0xa58d62 : r > 0.95 ? 0xcdb888 : 0xb99f70; });
+      const rail = (x0, y0, x1, y1) => { const m = Math.round(Math.hypot(x1 - x0, y1 - y0) / 6); for (let q = 0; q <= m; q++) { const x = x0 + (x1 - x0) * q / m, y = y0 + (y1 - y0) * q / m; line(pt(f, x, y, 0), pt(f, x, y, 4), 0x5f4428); } line(pt(f, x0, y0, 3), pt(f, x1, y1, 3), 0x7a5a38); };
+      rail(-21, -15, 21, -15); rail(-21, -15, -21, 15); rail(21, -15, 21, 15); rail(-21, 15, -6, 15); rail(6, 15, 21, 15);
+      for (let x = -14; x < 8; x += 8) { line(pt(f, x, -10, 0), pt(f, x, -10, 8), 0x6b4b2c); line(pt(f, x - 3, -10, 6), pt(f, x + 3, -10, 6), 0x8a6236); const p = pt(f, x, -10, 3); dot(p[0], p[1], 7, 0xd8b878, 2); }
+      box(f, 15, -11, 18, -5, 0, 7, 0xd8bc72, 0xe4cc88); const p = pt(f, 15, -8, 4); dot(p[0], p[1], 5, 0xf0ece0, 1.6); dot(p[0], p[1], 6, 0xc23a2e, 0.8); pole(f, -8, 14, 0, 20, n.col);
+    }],
     barracks: [44, 30, 20, 18, (f, e, n) => {
       const w = stoneW(e, 44, { fh: 9 }), rf = roofOf(e, 0.9, 15);
       box(f, -22, -15, 22, -5, 0, 14, w, null); gable(f, -22, -15, 22, -5, 14, 6, 1.4, rf, w); box(f, -22, -5, -14, 13, 0, 11, w, null); gableY(f, -22, -5, -14, 13, 11, 5, 1.2, rf, w);
@@ -342,8 +358,8 @@ const TownPlan = (() => {
     const want = [[env === 'desert' ? 'mosque' : 'church', 60], ['market', 50], ['inn', 55], ['well', 70], ['smithy', 90], ['guildhall', 60]];
     want.push(...INDUSTRY[c.industry].map((k, q) => [k, 130 + q * 50]));
     if (c.dock) want.push(['customs', 70], ['warehouse', 90], ['warehouse', 110], ['fishery', 120]);
-    want.push(['stable', 120], ['cemetery', 150], ['park', 90], ['barracks', 130], ['brewery', 110], ['court', 70], [env === 'desert' ? 'mosque' : 'cathedral', 75], ['well', 160], ['hospital', 140], ['cistern', 150], ['garden', 110], ['prison', 170], ['library', 100], ['mint', 80], ['gallows', 150], ['baths', 110], ['aqueduct', 170], ['inn', 190], ['arena', 180], ['granary', 200], ['monument', 160], [env === 'desert' ? 'mosque' : 'church', 220], ['observatory', 230], ['park', 220], ['smithy', 240], ['cemetery', 260], ['stable', 250]);
-    want.forEach(([kind, dist], q) => {
+    want.unshift(['drill', 120]); want.push(['drill', 210], ['drill', 290], ['stable', 120], ['cemetery', 150], ['park', 90], ['barracks', 130], ['brewery', 110], ['court', 70], [env === 'desert' ? 'mosque' : 'cathedral', 75], ['well', 160], ['hospital', 140], ['cistern', 150], ['garden', 110], ['prison', 170], ['library', 100], ['mint', 80], ['gallows', 150], ['baths', 110], ['aqueduct', 170], ['inn', 190], ['arena', 180], ['granary', 200], ['monument', 160], [env === 'desert' ? 'mosque' : 'church', 220], ['observatory', 230], ['park', 220], ['smithy', 240], ['cemetery', 260], ['stable', 250]);
+    const place = ([kind, dist], q) => {
       const m = MODELS[kind], a0 = h2(q, 3, seed) * 6.283; let best = null, bv = 1e9;
       for (let ring = 0; ring < 9; ring++) for (let j = 0; j < 14; j++) {
         const rr = 34 + ring * 26, an = a0 + j / 14 * 6.283 + ring * 0.3, x = cx + Math.cos(an) * rr, y = cy + Math.sin(an) * rr, tk = tileK(x, y);
@@ -355,9 +371,10 @@ const TownPlan = (() => {
         const x = ((fp[k] % N) + 0.2 + (j % 3) * 0.3) * A, y = (((fp[k] / N) | 0) + 0.2 + ((j / 3) | 0) * 0.3) * A;
         const lanes = m[0] > 26 && k > 4; if (fits(x, y, 0, m[0] + 2, m[1] + 2, lanes ? STREET : FREE) && (!lanes || closeLanes(x, y, m[0] + 2, m[1] + 2))) { best = [x, y, Math.max(k, top)]; break; }
       }
-      if (!best) return;
+      if (!best) return kind === 'drill' ? place(['drillS', dist], q) : undefined; // no room for the big training ground: a small one
       fits(best[0], best[1], 0, m[0] + 2, m[1] + 2, STREET); take(); put(kind, best[0], best[1], 0, Math.max(best[2], 0));
-    });
+    };
+    want.forEach(place);
     // houses along both sides of every street, the front door to the street
     const house = (x, y, a, w, d, k, q, dist) => { const sd = (Math.imul(k + 1, 7919) + q * 131 + seed) | 0, r = [h2(sd, 1), h2(sd, 2), h2(sd, 3), h2(sd, 4), h2(sd, 5)]; items.push({ t: 'house', x, y, a, w, d, k, sd, r, sh: (h2(sd, 6) * SHAPES) | 0, dist, big: Math.max(w, d), h: 24 }); };
     for (const s of streets) {
