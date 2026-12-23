@@ -137,6 +137,27 @@ const TownLife = (() => {
       const z = p.plaza; if (z && !siege && seen(z.x / A, z.y / A, 1)) for (let q = 0; q < Math.min(22, 3 + c.size / 4); q++) { const m = roam(p.seed + q * 91, now, 0.75, 0.7), X = z.x / A + m.x * 1.15, Y = z.y / A + m.y * 0.75; stand(person((q * 11 + p.seed & 63) % 40, m.go ? st & 1 : 0), X, Y, 0, m.left); }
     }
   }
+  // The training grounds: recruits in rows that thrust and step in time (not quite together), men at the dummies, archers at the butts,
+  // a drill master and a drummer. How many there are comes from the recruits of the city.
+  function drills(now) {
+    for (const p of plans) {
+      const c = p.c; if (c.village || !(c.recruits > 1) || castleBesieged(state, c)) continue;
+      let yards = drillOf.get(p); if (!yards) drillOf.set(p, yards = p.items.filter(i => i.kind === 'drill' || i.kind === 'drillS')); const open = yards.filter(i => TownPlan.shown(c, i)).slice(0, Math.max(1, trainingYards(c))); if (!open.length) continue;
+      const col = colOf(state.owner[c.y * world.size + c.x]), men = Math.round(clamp(Math.sqrt(c.recruits / open.length) * 2.6, 5, 30));
+      open.forEach((i, y) => {
+        const small = i.kind === 'drillS', row = small ? 4 : 6, team = small ? Math.min(8, Math.ceil(men / 3)) : men, X = i.x / A, Y = i.y / A; if (!seen(X, Y, 1.2)) return; const sd = p.seed + y * 57, ep = Math.floor(now / 14000 + h2(sd, 1) * 9), task = Math.floor(h2(sd, ep, 2) * 3), beat = now / 900 + h2(sd, 3) * 5;
+        for (let q = 0; q < team; q++) { // the ranks: pike thrusts, sword cuts, or marching to and fro
+          const r = Math.floor(q / row), h = h2(sd, q), b = beat - h * 0.16 - r * 0.04, f = b % 1, k = q % row; let x = (small ? -12 : -18) + k * 7 + (h - 0.5), yy = (small ? 0 : -6) + r * 6.6 + (h2(sd, q, 4) - 0.5), pose = 0, left = false;
+          if (task === 2) { const t = (now / 7000 + h2(sd, 5)) % 2, u = t > 1 ? 2 - t : t; left = t > 1; x += (u - 0.5) * (small ? 6 : 12); pose = Math.floor(now / 230 + h * 0.8) & 1; } else { pose = f < 0.35 ? 3 : 2; x += f < 0.35 ? 1.2 : 0; }
+          stand(soldier(task === 1 ? 'sword' : 'pike', col, pose), X + x / A, Y + yy / A, 0, left);
+        }
+        for (let q = 0; q < (small ? Math.min(2, team >> 2) : Math.min(5, 1 + (men >> 3))); q++) { const b = now / (620 + h2(sd, q, 6) * 300) + h2(sd, q, 7); stand(soldier(q & 1 ? 'axe' : 'sword', col, b % 1 < 0.4 ? 3 : 2), X + ((small ? -18.5 : -28.5) + q * 8) / A, Y - (small ? 8 : 15) / A, 0, false); }
+        for (let q = 0; q < (small ? 0 : 3); q++) { const u = (now / 3400 + h2(sd, q, 8)) % 1, ay = Y + (-13.5 + q * 10) / A, ax = X + 27 / A; stand(soldier('bow', col, u < 0.12 ? 3 : 2), ax - 0.02 - 0.03 * q, Y + (18 - q * 0.5) / A - 0.02 + q * 0.03, 0, false); if (u < 0.12) late2.push(() => shoot(ax - 0.02, Y + 17 / A, X + 28 / A, ay + 0.03, 8, u / 0.12, 10)); }
+        stand(soldier('officer', col, 0), X + (small ? 0.22 : 0.4), Y + 2 / A, 0, true); stand(soldier('drum', col, Math.floor(beat * 2) & 1), X - (small ? 0.26 : 0.44), Y + (small ? 11 : 17) / A, 0, false);
+      });
+    }
+  }
+  const drillOf = new WeakMap(); let late2 = [];
   function caravans(now) {
     for (const car of state.caravans) {
       const n = car.route.path.length - 1, u = clamp(car.idx + car.dir * car.acc, 0, n); let e = ease.get(car); if (!e) ease.set(car, e = { u, t: now }); e.u += (u - e.u) * Math.min(1, (now - e.t) / 400); if (Math.abs(u - e.u) > 3) e.u = u; e.t = now;
@@ -659,9 +680,9 @@ const TownLife = (() => {
   function under(now) {
     stood = [];
     view(); plans.length = 0; const N = world.size; for (const c of TownPlan.towns()) if (state.owner[c.y * N + c.x] >= 0 && seen(c.x, c.y, c.village ? 5 : 18)) plans.push(TownPlan.get(c));
-    if (S >= TOWN_ZOOM) { safeDraw(sea, now); safeDraw(animals, now); } safeDraw(townsfolk, now); safeDraw(caravans, now); safeDraw(camps, now); safeDraw(fallen, now); late = []; safeDraw((t) => { late = armies(t); }, now);
+    if (S >= TOWN_ZOOM) { safeDraw(sea, now); safeDraw(animals, now); } safeDraw(townsfolk, now); late2 = []; safeDraw(drills, now); safeDraw(caravans, now); safeDraw(camps, now); safeDraw(fallen, now); late = []; safeDraw((t) => { late = armies(t); }, now);
   }
-  function over(now) { view(); safeDraw(drawStood); stood = []; safeDraw(roofs, now); safeDraw(ships, now); safeDraw(garrisons, now); for (const f of late) f(); late = []; ctx.globalAlpha = 1; safeDraw(fires, now); safeDraw(effects, now); if (S >= TOWN_ZOOM) safeDraw(birds, now); }
+  function over(now) { view(); safeDraw(drawStood); stood = []; safeDraw(roofs, now); safeDraw(ships, now); safeDraw(garrisons, now); for (const f of late) f(); late = []; for (const f of late2) f(); late2 = []; ctx.globalAlpha = 1; safeDraw(fires, now); safeDraw(effects, now); if (S >= TOWN_ZOOM) safeDraw(birds, now); }
   function far(now) { view(); plans.length = 0; for (const c of state.cities) if (state.owner[c.y * world.size + c.x] >= 0 && seen(c.x, c.y, 18) && TownMini.get(c, 16)) plans.push(TownPlan.get(c)); safeDraw(ships, now); ctx.globalAlpha = 1; ctx.imageSmoothingEnabled = true; } // LOD 3: ships only
   return { under, over, far, sails, pics, barrier };
 })();
