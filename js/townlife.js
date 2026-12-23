@@ -46,7 +46,7 @@ const TownLife = (() => {
     for (const m of close) { const X = Math.floor((x - m.x0) / m.f), Y = Math.floor((y - m.y0) / m.f); if (X >= 0 && Y >= 0 && X < m.W && Y < m.H) v = m.z[Y * m.W + X] || v; } return v;
   }
   function drawStood() {
-    minis = S >= TOWN_ZOOM ? [] : state.cities.filter(c => seen(c.x, c.y, 18)).map(c => TownMini.get(c, 32)).filter(m => m && m.z); stood.sort((a, b) => a.y - b.y);
+    minis = S >= TOWN_ZOOM ? [] : TownPlan.towns().filter(c => seen(c.x, c.y, c.village ? 5 : 18)).map(c => TownMini.get(c, 32)).filter(m => m && m.z); stood.sort((a, b) => a.y - b.y);
     for (const { p, x, y, z, flip, al } of stood) {
       ctx.globalAlpha = al; const foot = y * A + 1.5, x0 = Math.round(x * A - (flip ? p.w - p.ax : p.ax)), y0 = Math.round(y * A - p.ay - z), hid = (px, py) => { const t = topAt(px, py); return t > 0 && py + t > foot; };
       if (S < TOWN_ZOOM) { close = minis.filter(m => x0 + p.w > m.x0 && x0 < m.x0 + m.W * m.f && y0 + p.h > m.y0 && y0 < m.y0 + m.H * m.f); if (!close.length) { put(p, x, y, z, flip); continue; } }
@@ -134,7 +134,7 @@ const TownLife = (() => {
           if (wheel) { const oct = (Math.round(Math.atan2(back ? -dy : dy, back ? -dx : dx) / (Math.PI / 4)) + 8) & 7; stand(cart(CARAVAN_CARGO[sd % 8], CARAVAN_VIEW[oct]), X, Y, 0, oct >= 3 && oct <= 5); } else if (sd % 23 === 4) stand(beast(['dog', 'hen', 'pig'][sd % 3], st & 1), X, Y, 0, !left); else stand(person(sd % 40, st + sd & 1), X, Y, 0, left);
         }
       }
-      const z = p.plaza; if (!siege && seen(z.x / A, z.y / A, 1)) for (let q = 0; q < Math.min(22, 3 + c.size / 4); q++) { const m = roam(p.seed + q * 91, now, 0.75, 0.7), X = z.x / A + m.x * 1.15, Y = z.y / A + m.y * 0.75; stand(person((q * 11 + p.seed & 63) % 40, m.go ? st & 1 : 0), X, Y, 0, m.left); }
+      const z = p.plaza; if (z && !siege && seen(z.x / A, z.y / A, 1)) for (let q = 0; q < Math.min(22, 3 + c.size / 4); q++) { const m = roam(p.seed + q * 91, now, 0.75, 0.7), X = z.x / A + m.x * 1.15, Y = z.y / A + m.y * 0.75; stand(person((q * 11 + p.seed & 63) % 40, m.go ? st & 1 : 0), X, Y, 0, m.left); }
     }
   }
   function caravans(now) {
@@ -144,7 +144,15 @@ const TownLife = (() => {
       for (let k = 0; k < 3; k++) { const q = routePoint(cv, clamp(e.u - car.dir * k * 0.42, 0, n)); stand(cart(caravanCargo(car), CARAVAN_VIEW[oct]), q[0], q[1], 0, oct >= 3 && oct <= 5); }
       const g = routePoint(cv, clamp(e.u + car.dir * 0.4, 0, n)); stand(person(7, Math.floor(now / 160) & 1), g[0], g[1] + 0.04, 0, b[0] < a[0]);
     }
-    for (const r of state.routes) { if (roadDone(r)) continue; const n = r.path.length, l = Math.floor(r.laid), cv = routeCurve(r); for (const u of [Math.ceil(l / 2) - 0.3, n - 1 - Math.floor(l / 2) + 0.3]) { if (u < 0 || u > n - 1) continue; const q = routePoint(cv, u); if (seen(q[0], q[1])) for (let k = 0; k < 4; k++) stand(worker(Math.floor(now / 300 + k * 0.4) & 1), q[0] + (h2(k, 1) - 0.5) * 0.4, q[1] + (h2(k, 2) - 0.5) * 0.3, 0, k & 1); } }
+    // the carts of the villages: the one that sells in the town, and others that bring the harvest in from the fields
+    const load = (cg, pts, u, dir, man) => { const n = pts.length - 1, a = routePoint(pts, clamp(u, 0, n)); if (!seen(a[0], a[1])) return; const b = routePoint(pts, clamp(u + dir * 0.35, 0, n)), oct = (Math.round(Math.atan2(b[1] - a[1], b[0] - a[0]) / (Math.PI / 4)) + 8) & 7; stand(cart(cg, CARAVAN_VIEW[oct]), a[0], a[1], 0, oct >= 3 && oct <= 5); if (man !== undefined) stand(worker(man), a[0] + 0.14, a[1] - 0.05, 0, false); };
+    for (const v of state.villages || []) {
+      if (!seen(v.x, v.y, 26)) continue; const c = villageCart(v), st = Math.floor(now / 300) & 1;
+      if (c) { let e = ease.get(v); if (!e || e.pts !== c.pts) ease.set(v, e = { u: c.u, t: now, pts: c.pts }); e.u += (c.u - e.u) * Math.min(1, (now - e.t) / 400); if (Math.abs(c.u - e.u) > 6) e.u = c.u; e.t = now; load(c.cargo, c.pts, e.u, c.dir, v.cart.at === 'field' && Math.abs(v.cart.t / CART_LOADING - 0.5) < 0.12 ? st : undefined); }
+      if (v.ruin > 0.5 || !seen(v.x, v.y, 9)) continue;
+      Farm.cartWays(v).forEach((way, k) => { if (!k || k > 4) return; const n = way.length - 1, T = n * 5200 + 9000, w = ((now + h2(v.id, k) * T * 2) % (T * 2)) / T, f = w > 1 ? 2 - w : w, g = clamp((f * T - 4500) / (n * 5200)); load(w > 1 ? VILLAGE_CARGO[v.kind] : 'empty', way, g * n, w > 1 ? -1 : 1, g > 0.999 ? st : undefined); });
+    }
+    for (const r of roadLines()) { if (roadDone(r)) continue; const n = r.path.length, l = Math.floor(r.laid), cv = routeCurve(r); for (const u of r.rural ? [l - 1] : [Math.ceil(l / 2) - 0.3, n - 1 - Math.floor(l / 2) + 0.3]) { if (u < 0 || u > n - 1) continue; const q = routePoint(cv, u); if (seen(q[0], q[1])) for (let k = 0; k < 4; k++) stand(worker(Math.floor(now / 300 + k * 0.4) & 1), q[0] + (h2(k, 1) - 0.5) * 0.4, q[1] + (h2(k, 2) - 0.5) * 0.3, 0, k & 1); } }
   }
   const ease = new WeakMap();
 
@@ -280,7 +288,7 @@ const TownLife = (() => {
     let ahead = 0; if (fight) { const e = fight.a === a ? fight.b : fight.a; ahead = Math.max(0, Math.hypot((e.vx ?? e.x) - a.vx, (e.vy ?? e.y) - a.vy) / 2 - 0.1); }
     if (!w.cols) { w.width = width; w.shift = shift; w.ahead = ahead; } const ease = 1 - Math.exp(-w.dt / 0.7); width = w.width += (width - w.width) * ease; shift = w.shift += (shift - w.shift) * ease; ahead = w.ahead += (ahead - w.ahead) * ease; // the shape changes, it does not switch
     const slots = ranks(w, a, total, Math.max(4, Math.min(Math.round(width / G), Math.ceil(total / 3))), mixr, Math.atan2(fy, fx)), cols = w.cols, gl = line || fight ? Math.min(G * 1.6, width / cols) : G; if (fight) fallenField(fight, a, cols * gl, now);
-    blocked = state.cities.filter(q => Math.hypot(q.x - a.vx, q.y - a.vy) < 9 + (q.castle ? q.castle.R : 5)).map(solidGround);
+    blocked = TownPlan.towns().filter(q => Math.hypot(q.x - a.vx, q.y - a.vy) < 9 + (q.castle ? q.castle.R : 5)).map(solidGround);
     const near = castlesNear(a, 9), shut = near.filter(q => state.owner[q.y * world.size + q.x] !== a.nation).map(keep).filter(k => !inKeep(k, a.vx, a.vy));
     const pose = fight ? 2 : 0, all = [], stranded = a.mode === 'stranded'; if (stranded) ctx.globalAlpha = 0.6;
     const at2 = (lat, dep) => [a.vx + nx * (lat + shift) + fx * (dep + ahead), a.vy + ny * (lat + shift) + fy * (dep + ahead)];
@@ -650,7 +658,7 @@ const TownLife = (() => {
   let late = [];
   function under(now) {
     stood = [];
-    view(); plans.length = 0; const N = world.size; for (const c of state.cities) if (state.owner[c.y * N + c.x] >= 0 && seen(c.x, c.y, 18)) plans.push(TownPlan.get(c));
+    view(); plans.length = 0; const N = world.size; for (const c of TownPlan.towns()) if (state.owner[c.y * N + c.x] >= 0 && seen(c.x, c.y, c.village ? 5 : 18)) plans.push(TownPlan.get(c));
     if (S >= TOWN_ZOOM) { safeDraw(sea, now); safeDraw(animals, now); } safeDraw(townsfolk, now); safeDraw(caravans, now); safeDraw(camps, now); safeDraw(fallen, now); late = []; safeDraw((t) => { late = armies(t); }, now);
   }
   function over(now) { view(); safeDraw(drawStood); stood = []; safeDraw(roofs, now); safeDraw(ships, now); safeDraw(garrisons, now); for (const f of late) f(); late = []; ctx.globalAlpha = 1; safeDraw(fires, now); safeDraw(effects, now); if (S >= TOWN_ZOOM) safeDraw(birds, now); }
