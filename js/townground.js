@@ -28,12 +28,24 @@ const TownGround = (() => {
   function ready() { ensureTerrainCache(); landReady(); if (fineGround.world !== world) ensureFineGround(); fields(); }
   function fields() { if (gen.world !== world) { gen.world = world; const N = world.size, sd = world.seed | 0; gen.a = noiseGrid(N, 2.3, sd + 41); gen.b = noiseGrid(N, 8, sd + 43); gen.c = noiseGrid(N, 0.9, sd + 47); gen.d = noiseGrid(N, 19, sd + 53); gen.stand = noiseGrid(N * 2, 0.2, sd + 59); gen.grove = noiseGrid(N * 2, 0.5, sd + 61); climate(); chunks.clear(); } }
   const gen = { world: null }, chunks = new Map();
-  // How thick the woods of a mountain stand at a place (tiles), 0-1: dense at the foot, thinning out in clumps up to the tree line. Trees
-  // grow only where there is soil (SOIL or more); the ground there is painted as alpine meadow, not as rock (`soilTone`).
-  const SOIL = 0.09, ALP = [0x8b8468, 0x86925a, 0x7a9450, 0x6b8547];
-  function woodland(x, y, snow) { fields(); const hg = (landHeight(x, y) - mtnLo) / (mtnHi - mtnLo), up = clamp((hg + (gridNoise(gen.a, x, y) - 0.5) * 0.35) / 0.62); return (snow ? 0.3 : 0.62) * (1 - up) ** 1.6 * (0.35 + gridNoise(gen.grove, x + 33, y + 11) * 1.3); }
-  // 0 = bare rock, 1 = thin earth between stones, 2 = alpine grass, 3 = thick grass, 4 = the floor of the wood. fray: 0-1, breaks up the edges
-  const soilTone = (x, y, fray) => { const v = woodland(x, y, false) + (fray - 0.5) * 0.05; return v < SOIL - 0.035 ? 0 : v < SOIL ? 1 : v < 0.2 ? 2 : v < 0.36 ? 3 : 4; };
+  // How much soil a mountain has at a place (tiles), 0-1: deep at the foot, thinning out in clumps up to the tree line. Trees grow only
+  // where there is SOIL or more (`woodland`), and hardly any do by a desert (`dryness`); next to open meadow the wood begins loosely.
+  const SOIL = 0.09, ALP = [0x86925a, 0x7a9450, 0x6b8547].map(c => [c >> 16, (c >> 8) & 255, c & 255]), DUST = [[0xa8, 0x93, 0x70], [0xbd, 0xa0, 0x68]];
+  function soilAt(x, y) { fields(); const hg = (landHeight(x, y) - mtnLo) / (mtnHi - mtnLo), up = clamp((hg + (gridNoise(gen.a, x, y) - 0.5) * 0.35) / 0.62); return 0.62 * (1 - up) ** 1.6 * (0.35 + gridNoise(gen.grove, x + 33, y + 11) * 1.3); }
+  // 0 = green country around, 1 = desert around; changes slowly over the tiles where the two meet
+  function dryness(x, y) { fields(); const hot = smooth(clim.hot, x, y); return hot > 11 ? 0 : clamp(0.5 + (smooth(clim.mild, x, y) - hot + (gridNoise(gen.b, x, y) - 0.5) * 2) / 5) * clamp((11 - hot) / 4); }
+  const woodland = (x, y, snow) => soilAt(x, y) * (snow ? 0.48 : (1 - dryness(x, y)) ** 1.5 * (0.25 + 0.75 * Math.max(clamp((smooth(clim.low, x, y) - 0.4) / 2.2), 1 - clamp(smooth(clim.wood, x, y) / 2.5))));
+  // How strongly a mountain's slopes are lit: at its edge like the land beside it, full after 3 tiles, so no dark rim runs along the foot
+  const flank = (x, y) => { fields(); return 0.4 + 0.6 * clamp((smooth(clim.low, x, y) - 0.5) / 2.8); };
+  // The ground of a mountain: the country around it (its colour, whatever it is) runs up the foot and fades into alpine grass, or into
+  // dry scree by a desert, and that into bare rock. Leaves the colour in FOOT and returns its share (0 = bare rock). fray: 0-1, breaks up the steps
+  const FOOT = [0, 0, 0], step = (v, fray) => Math.floor(clamp(v) * 14 + fray) / 14;
+  function footOf(x, y, fray) {
+    const v = soilAt(x, y), dry = dryness(x, y), low = 1 - clamp((landHeight(x, y) - mtnLo) / (mtnHi - mtnLo) / 0.55), e = step((1.9 - smooth(clim.low, x, y) + (gridNoise(gen.a, x, y) - 0.5) * 0.9) / 1.5, fray), g = step(Math.max((v - 0.02) / 0.2, low * (0.5 + dry * 0.4)), fray), k = 1 - (1 - e) * (1 - g); if (k <= 0) return 0;
+    const t = clamp((v - 0.1) / 0.3) * 1.999, i = t | 0, u = t - i, w = g * (1 - e) / k;
+    for (let c = 0; c < 3; c++) { const green = ALP[i][c] * (1 - u) + ALP[i + 1][c] * u, dust = DUST[0][c] + (DUST[1][c] - DUST[0][c]) * t / 2; FOOT[c] = smooth(clim.rgb[c], x, y) * e / k + (green + (dust - green) * dry) * w; }
+    return k;
+  }
   let G = null, O = null, OZ = null, shp = null; // buffers of the chunk being painted
 
   // which town plans reach into this rectangle (art pixels)?
@@ -154,7 +166,7 @@ const TownGround = (() => {
         if (t === T.PLAIN || t === T.FOREST) { m = (t === T.PLAIN ? 0.93 : 0.96) + lv * 0.038; const g2 = h2(wx, wy >> 1, 9); if (g2 < 0.07) m *= 1.12; else if (g2 > 0.94) m *= 0.87; if (t === T.FOREST && r < 0.03) col = 0xff3c5c7a; }
         else if (t === T.BEACH || t === T.DESERT) { const rip = Math.sin(wx * 0.32 + wy * 0.85 + n1 * 16); m = 0.98 + lv * 0.02 + (t === T.DESERT ? (rip > 0.72 ? 0.07 : rip < -0.8 ? -0.07 : 0) : 0); if (r < 0.02) m *= 0.86; if (w > 0.3) m *= 0.84; }
         else if (t === T.MOUNTAIN || t === T.SNOW) { // smooth rock or snow: colour by height, light by slope, in small steps
-          let r2 = 1; if (t === T.MOUNTAIN) { const c0 = rock[clamp(Math.floor(f(6) * 15.99 + (by - 0.5) * 0.8), 0, 15)]; col = (0xff000000 | c0[2] << 16 | c0[1] << 8 | c0[0]) >>> 0; const st = soilTone((wx + 0.5) / A, (wy + 0.5) / A, by * 0.6 + n2 * 0.4); if (st) { col = pack(ALP[st - 1], 1); const g2 = h2(wx, wy >> 1, 9); if (st > 1) { if (g2 < 0.07) r2 = 1.1; else if (g2 > 0.94) r2 = 0.89; } else if (r < 0.06) r2 = 0.88; } }
+          let r2 = 1; if (t === T.MOUNTAIN) { const c0 = rock[clamp(Math.floor(f(6) * 15.99 + (by - 0.5) * 0.8), 0, 15)]; col = (0xff000000 | c0[2] << 16 | c0[1] << 8 | c0[0]) >>> 0; const k = footOf((wx + 0.5) / A, (wy + 0.5) / A, by); if (k > 0) { const z = (c) => c0[c] + (FOOT[c] - c0[c]) * k; col = (0xff000000 | z(2) << 16 | z(1) << 8 | z(0)) >>> 0; const g2 = h2(wx, wy >> 1, 9), w = 0.11 * k; if (g2 < 0.07) r2 = 1 + w; else if (g2 > 0.94) r2 = 1 - w; } }
           m = r2 + Math.floor((f(5) + (n2 - 0.5) * 3) / 6 + 0.5 + (by - 0.5) * 0.45) * 0.06 + (r < 0.006 ? -0.1 : 0);
         }
         if (riv && riv[p] < 1.35) {
@@ -255,7 +267,18 @@ const TownGround = (() => {
       const d = new Float32Array(N * N).fill(max); let ring = []; for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) if (is(t[y][x], y * N + x)) { d[y * N + x] = 0; ring.push(y * N + x); }
       for (let r = 1; r < max && ring.length; r++) { const next = []; for (const i of ring) { const x = i % N; for (const j of [x ? i - 1 : -1, x < N - 1 ? i + 1 : -1, i - N, i + N]) if (j >= 0 && j < N * N && d[j] > r) { d[j] = r; next.push(j); } } ring = next; } return d;
     };
-    clim = { snow: field(v => v === T.SNOW, 14), hot: field(v => v === T.DESERT, 12), water: field((v, i) => v <= T.SHALLOW || world.river[i], 9), deep: field(v => v !== T.FOREST, 7), wood: field(v => v === T.FOREST, 6) };
+    clim = { snow: field(v => v === T.SNOW, 14), hot: field(v => v === T.DESERT, 12), water: field((v, i) => v <= T.SHALLOW || world.river[i], 9), deep: field(v => v !== T.FOREST, 7), wood: field(v => v === T.FOREST, 6), mild: field(v => v === T.PLAIN || v === T.FOREST, 14), low: field(v => v > T.SHALLOW && v !== T.MOUNTAIN, 6) };
+    clim.rgb = lowland();
+  }
+  function lowland() { // the ground colour of every tile that is no mountain, carried a few tiles into the mountains (3 fields: red, green, blue)
+    const N = world.size, out = [0, 1, 2].map(() => new Float32Array(N * N)), known = new Uint8Array(N * N), left = []; const own = {}; for (const k of [T.BEACH, T.PLAIN, T.DESERT, T.SNOW]) own[k] = rgbOfColor(COLORS[k]); const woods = FOREST_SHADE.map(rgbOfColor);
+    for (let i = 0; i < N * N; i++) { const t = world.tiles[(i / N) | 0][i % N], c = t === T.FOREST ? woods[world.dens[i] >> 5] : own[t] || own[T.PLAIN]; for (let k = 0; k < 3; k++) out[k][i] = c[k]; if (t > T.SHALLOW && t !== T.MOUNTAIN) known[i] = 1; else left.push(i); }
+    let todo = left; for (let ring = 0; ring < 5; ring++) {
+      const got = [], rest = [];
+      for (const i of todo) { let n = 0; const c = [0, 0, 0], x = i % N, y = (i / N) | 0; for (let b = Math.max(0, y - 1); b <= Math.min(N - 1, y + 1); b++) for (let a = Math.max(0, x - 1); a <= Math.min(N - 1, x + 1); a++) { const j = b * N + a; if (known[j]) { n++; for (let k = 0; k < 3; k++) c[k] += out[k][j]; } } if (n) got.push([i, c, n]); else rest.push(i); }
+      for (const [i, c, n] of got) { known[i] = 1; for (let k = 0; k < 3; k++) out[k][i] = c[k] / n; } todo = rest;
+    }
+    return out;
   }
   function smooth(d, x, y) { const N = world.size, fx = clamp(x - 0.5, 0, N - 1.001), fy = clamp(y - 0.5, 0, N - 1.001), X = fx | 0, Y = fy | 0, u = fx - X, v = fy - Y, i = Y * N + X, r = X < N - 1 ? 1 : 0, b = Y < N - 1 ? N : 0; return (d[i] * (1 - u) + d[i + r] * u) * (1 - v) + (d[i + b] * (1 - u) + d[i + b + r] * u) * v; }
   // The trees and what they like. temp 0 (snow line) - 1 (desert), wet 0-1: best value and how much they put up with. light: how much
@@ -314,9 +337,10 @@ const TownGround = (() => {
     } else if (t === T.DESERT) { const oasis = 1 - clamp(smooth(clim.water, X, Y) / 1.8); kind = r < oasis * 0.22 ? 'palm' : r < 0.04 + (gridNoise(gen.grove, X, Y) > 0.6 ? 0.07 : 0) ? 'cactus' : r > 0.95 ? 'sandrock' : r > 0.94 ? 'dead' : null; }
     else if (t === T.BEACH) { const temp = smooth(clim.snow, X, Y) < 6 ? 0 : smooth(clim.hot, X, Y) < 9 ? 2 : 1; kind = r < 0.05 ? (temp === 0 ? 'spruce1' : temp === 2 || gridNoise(gen.stand, X + 60, Y) > 0.6 ? 'palm' : k < 0.45 ? 'pine1' : 'bush') : r < 0.08 ? 'rock' : null; }
     else if (t >= T.MOUNTAIN) { // woods at the foot, thinning out in clumps and growing smaller up to the tree line, bare rock above
-      const hg = (landHeight(X, Y) - mtnLo) / (mtnHi - mtnLo), up = clamp((hg + (gridNoise(gen.a, X, Y) - 0.5) * 0.35) / 0.62), wood = woodland(X, Y, t === T.SNOW), stone = 0.03 + up * 0.05;
-      if (r < wood && wood > (t === T.SNOW ? 0.05 : SOIL + 0.015)) { if (k < 0.03 + up * 0.2) kind = 'dead'; else { kind = t === T.SNOW ? 'snowspruce' + clamp(Math.round((2.6 - up * 2.4) * (0.6 + a * 0.6)), 0, 3) : treeFor(X, Y, 0.6, 0, k, a, up * 0.8 + 0.2); if (up > 0.12 ? !/^(snow|spruce|pine)/.test(kind) : /^(willow|dry)/.test(kind)) kind = (gridNoise(gen.grove, X, Y + 60) > 0.6 ? 'pine' : 'spruce') + kind.slice(-1); if (kind.startsWith('snow') && smooth(clim.snow, X, Y) > 1.2 + a * 2) kind = kind.slice(4); } }
-      else if (r > 1 - stone) kind = t === T.SNOW ? 'snowrock' : 'rock';
+      const hg = (landHeight(X, Y) - mtnLo) / (mtnHi - mtnLo), up = clamp((hg + (gridNoise(gen.a, X, Y) - 0.5) * 0.35) / 0.62), dry = t === T.SNOW ? 0 : dryness(X, Y), wood = woodland(X, Y, t === T.SNOW), stone = 0.03 + up * 0.05;
+      if (r < wood && wood > (t === T.SNOW ? 0.05 : SOIL + 0.015)) { if (k < 0.03 + up * 0.2) kind = 'dead'; else { kind = t === T.SNOW ? 'snowspruce' + clamp(Math.round((2.6 - up * 2.4) * (0.6 + a * 0.6)), 0, 3) : treeFor(X, Y, 0.6, 0, k, a, up * 0.8 + 0.2); if (up > 0.12 ? !/^(snow|spruce|pine)/.test(kind) : /^(willow|dry)/.test(kind)) kind = (gridNoise(gen.grove, X, Y + 60) > 0.6 ? 'pine' : 'spruce') + kind.slice(-1); if (kind.startsWith('snow') && smooth(clim.snow, X, Y) > 1.2 + a * 2) kind = kind.slice(4); if (dry > 0.35 && t !== T.SNOW) kind = (a < 0.5 ? 'dry' : 'pine') + kind.slice(-1); } }
+      else if (dry > 0.3 && r < wood + 0.06 * dry * (1 - up)) kind = k < 0.55 ? 'cactus' : k < 0.75 ? 'dead' : 'bush'; // what grows on dry slopes
+      else if (r > 1 - stone) kind = t === T.SNOW ? 'snowrock' : dry > 0.5 && up < 0.5 ? 'sandrock' : 'rock';
     }
     return { kind, s, x, y };
   }
@@ -392,5 +416,5 @@ const TownGround = (() => {
     ctx.imageSmoothingEnabled = s < 50; ctx.imageSmoothingQuality = 'medium'; // shrunk pictures are smoothed, or thin lines break up
     for (let y = v.y0; y <= v.y1; y++) for (let x = v.x0; x <= v.x1; x++) { const ch = chunks.get(y * 1024 + x); if (!ch || !ch.g) continue; const pic = layer === 'surf' ? ch.surf && ch.surf[3 - fr] : ch[layer]; if (!pic) continue; const X = Math.round(bx + x * z), Y = Math.round(by + y * z); ctx.drawImage(pic, X, Y, Math.round(bx + (x + 1) * z) - X, Math.round(by + (y + 1) * z) - Y); }
   }
-  return { update, draw, top, heights, version: () => ver, get whole() { return whole; }, wet, wetness, river, ready, visible, chunks, hexOf, CH, plant, STEP, snowNear, hotNear, soilTone, ALP };
+  return { update, draw, top, heights, version: () => ver, get whole() { return whole; }, wet, wetness, river, ready, visible, chunks, hexOf, CH, plant, STEP, snowNear, hotNear, footOf, FOOT, flank };
 })();
