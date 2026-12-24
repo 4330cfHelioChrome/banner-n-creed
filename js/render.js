@@ -2085,6 +2085,9 @@ const TACTIC_SLOTS = {
   crescent: [[-0.2, 2.3], [-0.2, -2.3], [-1.1, 3.1], [-1.1, -3.1]], ram: [[0.9, 1.1], [0.9, -1.1], [1.9, 1.9], [1.9, -1.9]],
   board: [[0.1, 1.7], [0.1, -1.7], [1.3, 1.0], [1.3, -1.0]], cross: [[1.8, 0.1], [-1.8, 0.1], [2.9, 0.9], [-2.9, 0.9]], fire: [[1.5, 1.2], [0.4, -2.1], [1.7, 1.9], [1.7, -1.1]],
 };
+// How fast a ship may be seen to sail (tiles a second): the simulation takes it over five a second, which close by looks like a dash. It stays behind then,
+// and leaves out what it cannot make up: a loop in its course (it is where it will be again), or, far behind, it fades and comes up again farther on
+const shipPace = () => 2.6 * Traffic.warp() * (1 + clamp(Math.log2(40 / cam.scale) / 2.3, 0, 1)); let sailMost = 9;
 const SHIP_WAY = 3.2, SHIP_TURN = 1.15, shipMoves = new WeakMap();         // stiffness of the spring (1/s), quickest turn (rad/s)
 const shipBerths = new WeakMap();                                          // ship -> its berth in the port it lies in { x, y, a } (set by TownLife)
 const shipSpeed = (o) => (shipMoves.get(o) || { v: 0 }).v;                 // tiles per second a ship or an escort is making on screen
@@ -2120,7 +2123,7 @@ function sail(r, x, y, gx, gy, dt) { // moves r.x, r.y from x, y
   r.gx += ((gx - r.px) / dt - r.gx) * f; r.gy += ((gy - r.py) / dt - r.gy) * f; r.px = gx; r.py = gy;
   const dx = gx - x, dy = gy - y, d = Math.hypot(dx, dy), g = Math.hypot(r.gx, r.gy); r.under = r.under ? d > 0.25 || g > 0.2 : d > 0.75 || g > 0.45;
   const ux = r.gx + dx * 1.3, uy = r.gy + dy * 1.3, u = r.under ? Math.hypot(ux, uy) : 0, most = Math.max(SHIP_TURN, Math.min(9, g / 3.2)); let way = 0;
-  if (u > 0.05) { const to = Math.atan2(uy, ux), e = angleOff(to, r.a); steer(r, to, dt, most); way = Math.min(u, g * 1.7 + 2.2) * Math.max(0.16, Math.cos(e)); } else steer(r, r.a, dt, 1);
+  if (u > 0.05) { const to = Math.atan2(uy, ux), e = angleOff(to, r.a); steer(r, to, dt, most); way = Math.min(u, g * 1.7 + 2.2, sailMost) * Math.max(0.16, Math.cos(e)); } else steer(r, r.a, dt, 1);
   r.v += (way - r.v) * (1 - Math.exp(-dt * 3)); if (r.v < 0.01) r.v = 0;
   r.x = x + Math.cos(r.a) * r.v * dt; r.y = y + Math.sin(r.a) * r.v * dt;
 }
@@ -2134,6 +2137,7 @@ function updateShipVisual(sh, now) {
   }
   const m = shipMoves.get(sh) || newShipMove(sh, sh.x, sh.y, sh.hx === undefined ? (id % 2 ? Math.PI : 0) : Math.atan2(sh.hy, sh.hx)), tr = m.tr;
   // the trail: every tile the ship has been on (several years between two pictures: also the tiles of its route in between)
+  if (m.leap && m.al <= 0.02) { m.leap = false; m.seen = -1e9; m.end = true; }
   const near = shipOnView(sh, 16), port = near && cam.scale >= 6 && portCharts.length > 0 && !sh.river, fresh = near && cam.scale >= 6 && now - m.seen > 1000;
   if (m.hold > now) { m.seen = now; return; } // it is still sliding down the slipway (TownLife)
   let lx = tr[tr.length - 3], ly = tr[tr.length - 2];
@@ -2159,8 +2163,14 @@ function updateShipVisual(sh, now) {
   if (m.wait && now - m.wait > 1200) rest(sh.x, sh.y);
   // way along it: a point runs along the trail like a mass on a spring, the ship steers after it
   const L = tr[tr.length - 1];
-  for (let left = dt; left > 0; left -= 0.05) { const h = Math.min(0.05, left); m.gv += (SHIP_WAY * SHIP_WAY * (L - m.u) - 2 * SHIP_WAY * m.gv) * h; m.u += m.gv * h; }
-  if (m.u > L) { m.u = L; m.gv = 0; } if (m.u < L - 14) m.u = L - 14; if (port && L - m.u < 8 && m.gv > 1.7) { trailAt(tr, m.u, shipQ); m.gv += (1.7 - m.gv) * clamp((90 - portRoom(shipQ[0], shipQ[1])) / 40, 0, 1); } // slowly among the piers
+  const close = near && cam.scale >= 6, most = close ? shipPace() * (bt ? 1.9 : 1) : 99; sailMost = most * 1.3;
+  for (let left = dt; left > 0; left -= 0.05) { const h = Math.min(0.05, left); m.gv = Math.min(most, m.gv + (SHIP_WAY * SHIP_WAY * (L - m.u) - 2 * SHIP_WAY * m.gv) * h); m.u += m.gv * h; }
+  if (m.u > L) { m.u = L; m.gv = 0; } if (!close) { m.al = 1; m.leap = false; if (m.u < L - 14) m.u = L - 14; }
+  else {
+    if (m.end) { m.u = L; m.gv = 0; m.end = false; } if (L - m.u > 5 && now > (m.cut || 0)) { m.cut = now + 400; trailAt(tr, m.u, shipQ); for (let i = tr.length - 3; i > 0 && tr[i + 2] > m.u + 3; i -= 3) if (Math.hypot(tr[i] - shipQ[0], tr[i + 1] - shipQ[1]) < 0.7) { m.u = tr[i + 2]; break; } }
+    if (L - m.u > (bt ? 9 : 30)) m.leap = true; m.al = clamp((m.al ?? 1) + (m.leap ? -dt : dt) * (bt ? 2.5 : 1.1), 0, 1);
+  }
+  if (port && L - m.u < 8 && m.gv > 1.7) { trailAt(tr, m.u, shipQ); m.gv += (1.7 - m.gv) * clamp((90 - portRoom(shipQ[0], shipQ[1])) / 40, 0, 1); } // slowly among the piers
   m.bt += ((bt ? 1 : 0) - m.bt) * (1 - Math.exp(-dt * 1.6));
   if (!near || cam.scale < 6) { // out of sight or a dot on the far map: only the place
     trailAt(tr, m.u, shipQ); sh.vx = shipQ[0]; sh.vy = shipQ[1]; if (bt) { sh.vx += (bt.cx + (sh === bt.a ? -0.8 : 0.8) - sh.vx) * m.bt; sh.vy += (bt.cy - sh.vy) * m.bt; }
@@ -2195,7 +2205,7 @@ function updateShipVisual(sh, now) {
   } else if (bt) sail(m, m.x, m.y, m.sx, m.sy, dt); else sail(m, m.x, m.y, x, y, dt);
   const ashore = (r, u, sc) => { r.off = (r.off || 0) + ((swims(r.x, r.y, sc) ? 0 : 1) - (r.off || 0)) * (1 - Math.exp(-dt / 0.35)); if (r.off > 0.02) { trailAt(tr, u, shipR); slip(r, shipR[0], shipR[1], (0.8 + r.v * 0.6) * r.off); } }; // too near the shore: eased off it, softly on and off
   if (!ties) ashore(m, m.u, 1);
-  if (Math.hypot(m.x - x, m.y - y) > 9 && !bt) { m.x = x; m.y = y; }
+  if (Math.hypot(m.x - (bt ? m.sx : x), m.y - (bt ? m.sy : y)) > 9) m.leap = true;
   x = sh.vx = m.x; y = sh.vy = m.y; sh.hx = Math.cos(m.a); sh.hy = Math.sin(m.a);
   const ang = m.a, cur = sh.vdir; if (cur === undefined || Math.abs(angleOff(ang, cur * Math.PI / 4)) > Math.PI / 8 + 0.12) sh.vdir = dir8(sh.hx, sh.hy); // a little past the half-way angle, so it does not flip back and forth
   // escorts: st = 1 in line astern, 0 at their places round the leader
@@ -2210,7 +2220,8 @@ function updateShipVisual(sh, now) {
       const dx = shipQ[0] - shipR[0], dy = shipQ[1] - shipR[1], l = Math.hypot(dx, dy) || 1, lat = (k & 1 ? 1 : -1) * Math.min(port ? portSlack(shipQ[0], shipQ[1]) : 9, (form === 'wedge' ? pair * 1.15 : form === 'abreast' ? pair * 1.6 : 0.5) * Math.min(1, l * 2)); tx += (shipQ[0] - dy / l * lat - tx) * f; ty += (shipQ[1] + dx / l * lat - ty) * f;
     }
     const rd = drift(r, tx, ty); [tx, ty] = afloat(sh.x, sh.y, tx + r.ox * rd, ty + r.oy * rd, 0.8);
-    if (fresh || m.hide > 0.95 || Math.hypot(tx - e.px, ty - e.py) > 9) { e.px = r.x = tx; e.py = r.y = ty; r.a = m.a; r.w = 0; r.v = m.v; r.idle = true; }
+    const dry = near && cam.scale >= 6 && TownGround.wetness((e.px + 0.5) * 64, (e.py + 0.6) * 64) < 0.5, lost = dry || Math.hypot(tx - e.px, ty - e.py) > 5; r.al = fresh || m.hide > 0.95 ? (dry ? 0 : 1) : clamp((r.al ?? 1) + (lost ? -dt : dt) * 1.4, 0, 1);
+    if (fresh || m.hide > 0.95 || (lost && r.al <= 0.02)) { e.px = r.x = tx; e.py = r.y = ty; r.a = m.a; r.w = 0; r.v = m.v; r.idle = true; }
     else {
       sail(r, e.px, e.py, tx, ty, dt); if (bt && r.v < 0.5) steer(r, m.a, dt, 0.5);
       ashore(r, m.u - 1.5, 0.8);
