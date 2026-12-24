@@ -53,6 +53,7 @@ function generateMap(size, seed) {
   const tiles = [];
   const height = new Float32Array(size * size);
   const dens = new Uint8Array(size * size); // forest density 0-255
+  const moist = new Float32Array(size * size), temp = new Float32Array(size * size); // (forest.js: woods and deserts move with the climate)
   const k = 128 / size; // keeps continent shapes the same at any map size
 
   for (let y = 0; y < size; y++) {
@@ -72,6 +73,7 @@ function generateMap(size, seed) {
       const lat = 1 - Math.abs(dy);
       const t = clamp(lat * 0.75 + fbm(tempNoise, x * 0.05 * k, y * 0.05 * k, 3) * 0.3 - Math.max(0, h - 0.6) * 0.8);
 
+      moist[y * size + x] = m; temp[y * size + x] = t;
       let terrain;
       if (h < 0.36) terrain = T.DEEP;
       else if (h < 0.43) terrain = T.SHALLOW;
@@ -94,7 +96,7 @@ function generateMap(size, seed) {
   const res = makeResources(tiles, size, rand);
   const water = labelWater(tiles, size);
   const rcomp = labelRivers(river, size);
-  return { size, seed, tiles, height, river, riverList, res, dens, waterComp: water.comp, waterSize: water.sizes, riverComp: rcomp.comp, riverSize: rcomp.sizes, riverDown, riverFlow };
+  return { size, seed, tiles, height, river, riverList, res, dens, moist, temp, waterComp: water.comp, waterSize: water.sizes, riverComp: rcomp.comp, riverSize: rcomp.sizes, riverDown, riverFlow };
 }
 
 // Resources (local specialties)
