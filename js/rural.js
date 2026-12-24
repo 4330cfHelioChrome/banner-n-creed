@@ -11,7 +11,8 @@ const VILLAGE_TRADES = { // res: what the cart brings, land: tiles of farmland r
 const VILLAGE_MAX = 230, VILLAGE_GAP = 5.5, VILLAGE_YIELD = 1 / 1100; // goods per head and year
 const CART_SPEED = 0.5, CART_LOADING = 24; // tiles a year; years for the way to the fields, the loading there and the way back
 
-function villageLimit(c) { return Math.min(5, 1 + Math.floor(c.pop / 9000)); }
+function villageLimit(c) { if (c.fort) return 2; return Math.min(5, 1 + Math.floor(c.pop / 9000)); }
+const MINE_TOWN = 1700; // people of a mining town
 const villageSize = (v) => Math.min(v.ground.length, 1 + Math.floor(v.pop / 110)); // tiles with houses on them
 const villageOwner = (state, v) => state.owner[v.y * state.size + v.x];
 
@@ -29,6 +30,36 @@ function villageTrade(world, state, x, y, others) {
   let r = Math.random() * sum; if (!sum) return null; for (const k in w) if (w[k] && (r -= w[k]) <= 0) return { kind: k, res: k === 'mine' && res[6] > res[5] ? 6 : VILLAGE_TRADES[k].res, rich: Math.min(1, sum / 5) }; return null;
 }
 const villageLand = (world, state, i) => { const N = world.size, t = world.tiles[(i / N) | 0][i % N]; return (t === T.PLAIN || t === T.FOREST || t === T.BEACH || t === T.DESERT) && !world.river[i] && !(state.wallBlock && state.wallBlock.has(i)) && !(state.castleZone && state.castleZone.has(i)); };
+
+// A village on a given place (a town that has wasted away, a mining town). `want`: how many tiles its houses may take.
+function makeVillage(world, state, x, y, city, tiles, trade, want = 6) {
+  const N = world.size, i0 = y * N + x, own = state.owner[i0], ground = [i0], seen = new Set(ground);
+  if (x < 5 || y < 5 || x >= N - 5 || y >= N - 5 || !villageLand(world, state, i0) || state.villages.some(v => Math.hypot(v.x - x, v.y - y) < 4)) return null;
+  const t = trade || villageTrade(world, state, x, y, []); if (!t) return null;
+  for (let q = 0; q < ground.length && ground.length < want; q++) for (const [dx, dy] of DIRS8) { const j = ground[q] + dy * N + dx; if (ground.length >= want || seen.has(j)) continue; seen.add(j); if (villageLand(world, state, j) && !state.roadTiles.has(j) && state.owner[j] === own) ground.push(j); }
+  if (ground.length < 2) return null;
+  const v = { id: state.villageId = (state.villageId || 0) + 1, x, y, kind: t.kind, res: t.res, rich: t.rich, city, pop: 60, born: state.year, ground, path: null, track: null, stock: 0, cart: null, ruin: 0 };
+  if (!villageWay(world, state, v)) return null;
+  state.villages.push(v); return v;
+}
+// Mining towns: a few places in the hills where a rich vein draws hundreds of people. They live as long as the vein (`v.vein`: the year it runs out).
+function stepMines(world, state) {
+  const { owner, size: N, nations } = state, rnd = Math.random, towns = state.villages.filter(v => v.town);
+  for (const v of towns) if (state.year > v.vein) { v.dead = true; logEvent(state, `The mines of ${v.name} are exhausted and its people leave`); if (v.city) v.city.pop += v.pop * 0.7; state.cityNames.delete(v.name); }
+  if (towns.length >= clamp(Math.round(nations.filter(n => n.tiles > 250).length * 0.7), 3, 8) || rnd() > 0.35) return;
+  const ore = new Map(); let best = null, bv = 0;
+  for (let t = 0; t < 900; t++) {
+    const x = 6 + Math.floor(rnd() * (N - 12)), y = 6 + Math.floor(rnd() * (N - 12)), i = y * N + x; if (owner[i] < 0 || state.roadTiles.has(i) || !villageLand(world, state, i)) continue;
+    let rock = 0, vein = 0, gold = 0; for (let dy = -4; dy <= 4; dy++) for (let dx = -4; dx <= 4; dx++) { const j = i + dy * N + dx, tt = world.tiles[y + dy][x + dx], near = Math.max(Math.abs(dx), Math.abs(dy)) <= 2; if (near && (tt === T.MOUNTAIN || tt === T.SNOW)) rock++; if (world.res[j] === 5) vein++; if (world.res[j] === 6) { vein++; gold++; } }
+    if (rock < 5) continue; const v = 3 + vein * 2 + rock * 0.2 + rnd() * 4; if (v <= bv) continue;
+    if (state.cities.some(c => Math.hypot(c.x - x, c.y - y) < 9 + Math.sqrt(c.size) * 0.5) || state.villages.some(o => Math.hypot(o.x - x, o.y - y) < (o.town ? 30 : 5))) continue;
+    let c = null, cd = 34; for (const q of state.cities) { const d = Math.hypot(q.x - x, q.y - y); if (!q.fort && d < cd && owner[q.y * N + q.x] === owner[i]) { cd = d; c = q; } } if (!c) continue;
+    bv = v; best = { x, y, c, gold: gold > 0 && gold * 2 >= vein, rich: Math.min(1, 0.5 + vein * 0.1) };
+  }
+  if (!best) return; const v = makeVillage(world, state, best.x, best.y, best.c, null, { kind: 'mine', res: best.gold ? 6 : 5, rich: best.rich }, 9); if (!v) return;
+  v.town = true; v.name = cityName(state); v.pop = 120; v.vein = state.year + 220 + Math.floor(rnd() * 260);
+  logEvent(state, `${nations[owner[v.y * N + v.x]].name} founds the mining town ${v.name} near ${v.city.name}`);
+}
 
 function foundVillage(world, state, c, near, taken) {
   const N = world.size, own = state.owner[c.y * N + c.x], mine = near.filter(v => v.city === c), a0 = Math.random() * 6.283; let best = null, bv = 0;
@@ -84,12 +115,13 @@ function stepRural(world, state) {
     if (stale && !villageWay(world, state, v)) { v.dead = true; continue; }
     if (v.track.laid < v.track.path.length) v.track.laid = Math.min(v.track.path.length, v.track.laid + 1);
     // people and harvest
-    const cap = VILLAGE_TRADES[v.kind].cap * (0.55 + 0.45 * v.rich); v.ruin = Math.max(0, v.ruin - 0.02);
+    const cap = (v.town ? MINE_TOWN : VILLAGE_TRADES[v.kind].cap) * (0.55 + 0.45 * v.rich); v.ruin = Math.max(0, v.ruin - 0.02);
     v.pop += v.pop * 0.035 * (1 - v.pop / cap) * (1 - 0.7 * v.ruin) + (rnd() - 0.5) * 2; v.pop = Math.max(20, v.pop);
     v.stock = Math.min(40, v.stock + v.pop * VILLAGE_YIELD * (1 - v.ruin));
     stepCart(state, v);
   }
-  if (list.some(v => v.dead)) { for (const v of list) if (v.dead && v.track) leaveTrace(state, v.track); state.villages = list.filter(v => !v.dead); } // its track lies on for a while
+  if (state.year % 12 === 5) stepMines(world, state);
+  if (list.some(v => v.dead)) { for (const v of list) if (v.dead && v.track) leaveTrace(state, v.track); state.villages = state.villages.filter(v => !v.dead); } // its track lies on for a while
   // enemy armies on the march burn what they pass
   for (const a of state.corps) {
     if (a.mode !== 'march' || a.fight || a.troops < 60) continue;
