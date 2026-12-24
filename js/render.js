@@ -822,7 +822,7 @@ function drawFires(lod, now) {
 }
 
 // Rivers. Far view: one pixel per river tile. Mid view: the smooth river courses (riverCourses) as lines, wider downstream.
-// Near and close-up: the rivers are part of the fine ground picture; the close-up adds a few glints drifting downstream.
+// Near and close-up: the rivers are part of the fine ground picture; the current over them is drawn by RiverFlow (flow.js).
 function drawRivers(lod, now) {
   const W = canvas.width, H = canvas.height, s = cam.scale, size = world.size;
   if (lod === 1) {
@@ -847,18 +847,6 @@ function drawRivers(lod, now) {
       ctx.stroke();
     }
     return;
-  }
-  if (lod < 4) return;
-  const q = s / ART, ox = W / 2 - cam.x * s, oy = H / 2 - cam.y * s;
-  for (const c of riverCourses()) for (let k = 0; k < c.pts.length - 1; k++) {
-    if (!vis(c.pts[k])) continue;
-    const h = hash(c.tiles[k] * 31), ph = (now / 2600 + (h & 255) / 255) % 1, pt = routePoint(c.pts, k + ph);
-    const off = ((h >>> 8) % 5 - 2) / 2 * c.wd[k] * 0.4, nxt = routePoint(c.pts, Math.min(c.pts.length - 1, k + ph + 0.1));
-    const dx = nxt[0] - pt[0], dy = nxt[1] - pt[1], l = Math.hypot(dx, dy) || 1;
-    const ax = Math.round((pt[0] - dy / l * off) * ART), ay = Math.round((pt[1] + dx / l * off) * ART), len = 2 + ((h >>> 12) & 1);
-    ctx.fillStyle = ph < 0.5 ? 'rgba(200,230,242,0.8)' : 'rgba(160,205,226,0.6)';
-    const along = Math.abs(dx) >= Math.abs(dy);
-    ctx.fillRect(Math.round(ox + ax * q), Math.round(oy + ay * q), Math.ceil((along ? len : 1) * q), Math.ceil((along ? 1 : len) * q));
   }
 }
 
@@ -1216,7 +1204,7 @@ function draw() {
     const N = world.size; ctx.imageSmoothingEnabled = false; ctx.globalAlpha = Math.min(1, tintAt(s) * SETTINGS.tint); ctx.drawImage(terrainCache.tint.cv, W / 2 - cam.x * s, H / 2 - cam.y * s, N * s, N * s); ctx.globalAlpha = 1; drawBorderPieces(s, bt);
   }
   ctx.imageSmoothingEnabled = true;
-  if (!fine || lod >= 4) drawRivers(lod, now); drawRoutes(lod, now);
+  if (fine) safeDraw(RiverFlow.draw, lod, now); else drawRivers(lod, now); drawRoutes(lod, now);
   if (lod === 4) { // close-up: the town view's own people, armies and ships, small, with the shrunk towns and trees
     safeDraw(TownMini.update, true); safeDraw(drawStill, 'yards', TownMini.version(), () => TownMini.draw('g')); safeDraw(drawRoadBridges, lod);
     safeDraw(TownLife.under, now);
