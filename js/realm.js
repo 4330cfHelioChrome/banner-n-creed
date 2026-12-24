@@ -25,11 +25,12 @@ const realCities = (state, id) => (state.byNation.get(id) || []).filter(c => !c.
 // middle of the realm. Ports are looked for half of the time.
 function growCities(world, state) {
   const { nations, owner, cities, size } = state, rnd = Math.random, field = borderField(world, state);
+  const treks = state.treks || (state.treks = []);
   indexCities(state);
   for (const n of nations) {
     if (n.tiles === 0) continue;
     const mine = realCities(state, n.id);
-    if (mine.length >= cityLimit(n)) continue;
+    if (mine.length + treks.filter(t => t.nation === n.id).length >= cityLimit(n) || treks.filter(t => t.nation === n.id && !t.back).length > 4) continue;
     const wantPort = rnd() < 0.45, small = n.tiles < 260 || !mine.length, r0 = Math.sqrt(n.tiles);
     let best = null, bestScore = -Infinity, found = 0;
     for (let t = 0; t < 320 && found < 30; t++) {
@@ -40,14 +41,42 @@ function growCities(world, state) {
       const rv = riverNear(world, x, y, 3);
       let near = Infinity;
       for (const c of cities) near = Math.min(near, Math.hypot(c.x - x, c.y - y) + (c.fort ? 9 : 0));
+      for (const t of treks) near = Math.min(near, Math.hypot(t.x - x, t.y - y));
       if (near < (rv > 0 ? 17 : 24)) continue;
       if (wantPort && !findDock(world, x, y)) continue;
       found++;
       const score = Math.min(near, 45) * 0.7 + Math.min(rv, 8) * 3 + Math.min(field[i], 16) * 1.6 - (n.cx === undefined ? 0 : Math.hypot(x - n.cx, y - n.cy) / r0 * 12) + Math.min(citySuit(world, x, y), 12) * 1.2 + (state.roadTiles.has(i) ? 6 : 0) + rnd() * 6;
       if (score > bestScore) { bestScore = score; best = { x, y }; }
     }
-    if (best) addCity(world, state, best.x, best.y, 1);
+    if (best && !sendSettlers(world, state, n, mine, best)) addCity(world, state, best.x, best.y, 1); // (no town of theirs has a way there: people of the country round about gather)
   }
+}
+// ---- settlers ----
+// A new town does not spring up out of nothing: people leave a town of the nation with carts and cattle, walk there over land (state.treks: { from, nation,
+// x, y, path, i = tiles gone, people, back }) and begin with a camp and a few huts. When the land has been lost meanwhile, or somebody else has built there, they go home.
+const TREK_SPEED = 0.25, TREK_MAX = 110;
+function sendSettlers(world, state, n, mine, at) {
+  const home = mine.filter(c => !c.decline && c.pop > 1500 && !castleBesieged(state, c)).sort((a, b) => Math.hypot(a.x - at.x, a.y - at.y) - Math.hypot(b.x - at.x, b.y - at.y));
+  for (const c of home.slice(0, 2)) {
+    const path = landPath(world, state, c, at); if (!path || path.length > TREK_MAX || path.length < 3) continue;
+    const people = Math.min(350, Math.round(c.pop * 0.06)); c.pop -= people; state.treks.push({ from: c, nation: n.id, x: at.x, y: at.y, path, i: 0, people, back: false });
+    logEvent(state, `Settlers leave ${c.name} (${n.name}) to found a new town`); return true;
+  }
+  return false;
+}
+function stepTreks(world, state) {
+  const { owner, size, nations } = state; if (!state.treks || !state.treks.length) return;
+  state.treks = state.treks.filter(t => {
+    const last = t.path.length - 1, goal = t.path[last], home = state.cities.includes(t.from), id = owner[home ? t.from.y * size + t.from.x : goal]; t.nation = id;
+    if (id < 0) return false; if (!t.back && (owner[goal] !== id || state.cities.some(c => Math.hypot(c.x - t.x, c.y - t.y) < (c.fort ? 7 : 10)))) t.back = true;
+    const k = Math.max(0, Math.min(last, Math.round(t.i))), next = k + (t.back ? -1 : 1);
+    if (next >= 0 && next <= last && !crossOk(world, state, t.path[k], t.path[next])) { // a river: they lay a bridge of rafts as an army does
+      awaitBridge(world, state, { x: t.path[k] % size + 0.5, y: ((t.path[k] / size) | 0) + 0.5, nation: id }, t.back ? t.path.slice().reverse() : t.path, t.back ? last - next : next); t.i = k; return true;
+    }
+    t.i += t.back ? -TREK_SPEED : TREK_SPEED; if (t.back ? t.i > 0 : t.i < last) return true;
+    if (t.back) { if (home) t.from.pop += t.people; return false; }
+    const c = addCity(world, state, t.x, t.y, 1); c.pop += t.people; logEvent(state, `${nations[id].name}'s settlers from ${t.from.name} found the village ${c.name}`); t.city = c; return false;
+  });
 }
 
 // ---- decline ----
