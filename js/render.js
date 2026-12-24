@@ -765,10 +765,13 @@ function drawCityNames(lod) {
   ctx.textAlign = 'center'; ctx.lineJoin = 'round';
   for (const c of state.cities) {
     if (state.owner[c.y * size + c.x] < 0) continue;
-    if (lod === 2 && !(c.capital || c.size >= 22)) continue;
+    if ((lod === 2 && !(c.capital || c.size >= 22)) || (c.fort && lod < 3)) continue;
     const px = (c.x - cam.x) * s + W / 2 + s / 2, py = (c.y - cam.y) * s + H / 2 - s * (c.capital ? 0.75 : 0.35);
     if (px < -100 || py < -40 || px > W + 100 || py > H + 40) continue;
-    pixText(c.name, px, py, lod === 2 ? 10 : clamp(s * 0.8, 10, 15), c.capital ? '#ffe08a' : '#f4efe0', c.capital);
+    pixText(c.name, px, py, lod === 2 || c.fort ? 10 : clamp(s * 0.8, 10, 15), c.capital ? '#ffe08a' : c.fort ? '#c9d2dc' : '#f4efe0', c.capital);
+  }
+  if (lod >= 3) for (const v of state.villages || []) if (v.town) { // mining towns are the only places in the country with a name on the map
+    const px = (v.x - cam.x) * s + W / 2 + s / 2, py = (v.y - cam.y) * s + H / 2 - s * 0.35; if (px > -100 && py > -40 && px < W + 100 && py < H + 40) pixText(v.name, px, py, 10, '#e6d3b0');
   }
 }
 
@@ -869,7 +872,7 @@ function layer(tc, name, W) {
 function buildTerrainCache() {
   const N = world.size, K = TERRAIN_K, W = N * K, tc = terrainCache, owner = state.owner, nat = state.nations, wars = state.wars;
   const all = layer(tc, 'all', W), tint = layer(tc, 'tint', W), px = all.px, tp = tint.px, mix = Math.min(1, 0.45 * SETTINGS.tint), lo = fineGround.world === world ? fineGround.lo : null;
-  const WAR = packRgb(255, 42, 42), VASSAL = packRgb(224, 180, 60), PLAIN = packRgb(17, 17, 17), LINE = [0, PLAIN, WAR, VASSAL], borders = [], nc = nat.map(n => (n ? rgbOfColor(n.color) : [0, 0, 0])), look = nat.map(n => (n ? n.color : '')).join() + '|' + SETTINGS.tint;
+  const WAR = packRgb(255, 42, 42), VASSAL = packRgb(224, 180, 60), PLAIN = packRgb(17, 17, 17), REBEL = packRgb(255, 240, 214), LINE = [0, PLAIN, WAR, VASSAL, REBEL], borders = [], nc = nat.map(landColor), look = nat.map(n => (n ? n.color + (n.rebel ? 'r' : '') : '')).join() + '|' + SETTINGS.tint;
   let full = tc.world !== world || tc.state !== state || tc.look !== look || tc.lo !== lo || !tc.code;
   if (tc.world !== world || !tc.cols) { // the colours of the untouched land
     tc.base = new Uint32Array(N * N); tc.lost = new Set(); for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) { const i = y * N + x, t = world.tiles[y][x], c = rgbOfColor(t === T.FOREST ? FOREST_SHADE[world.dens[i] >> 5] : tileColorAt(x, y)); tc.base[i] = packRgb(c[0] | 0, c[1] | 0, c[2] | 0); }
@@ -881,10 +884,11 @@ function buildTerrainCache() {
   for (const i of lost) { const c = rgbOfColor(tileColorAt(i % N, (i / N) | 0)); paint(i, packRgb(c[0] | 0, c[1] | 0, c[2] | 0)); }
   const kind = new Uint8Array(129 * 129).fill(1); for (const k of wars) { const [p, q] = pairIds(k); kind[(p + 1) * 129 + q + 1] = kind[(q + 1) * 129 + p + 1] = 2; } // border between two owners: 1 plain, 2 war, 3 vassal
   for (const [v, l] of state.vassals) for (const [p, q] of [[v, l.lord], [l.lord, v]]) if (kind[(p + 1) * 129 + q + 1] !== 2) kind[(p + 1) * 129 + q + 1] = 3;
+  for (const n of nat) if (n && n.tiles > 0 && n.rebel) { const p = n.id, q = n.rebel.of.id; kind[(p + 1) * 129 + q + 1] = kind[(q + 1) * 129 + p + 1] = 4; } // a civil war: a dotted line, no border yet
   let x0 = N, y0 = N, x1 = -1, y1 = -1; const code = tc.code;
   for (let y = 0, i = 0; y < N; y++) for (let x = 0; x < N; x++, i++) {
     const o = owner[i], r = x + 1 < N ? owner[i + 1] : o, d = y + 1 < N ? owner[i + N] : o; let cd = o + 1;
-    if (r !== o) { const k = kind[(o + 1) * 129 + r + 1]; cd |= k << 8; borders.push(i, 0, k - 1); } if (d !== o) { const k = kind[(o + 1) * 129 + d + 1]; cd |= k << 10; borders.push(i, 1, k - 1); }
+    if (r !== o) { const k = kind[(o + 1) * 129 + r + 1]; cd |= k << 8; borders.push(i, 0, k - 1); } if (d !== o) { const k = kind[(o + 1) * 129 + d + 1]; cd |= k << 11; borders.push(i, 1, k - 1); }
     if (!full && cd === code[i] && !dirty[i]) continue;
     code[i] = cd; dirty[i] = 0; if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
     const p = y * K * W + x * K, g = cols[i], t = o >= 0 ? nc[o] : null, tv = t ? packRgb(t[0] | 0, t[1] | 0, t[2] | 0) : 0;
@@ -892,14 +896,17 @@ function buildTerrainCache() {
       const q = p + (e & 1) + (e >> 1) * W; let v = lo ? lo[q] : g; tp[q] = tv;
       if (t) { const R = v & 255, G = (v >>> 8) & 255, B = (v >>> 16) & 255; v = packRgb((R + (t[0] - R) * mix) | 0, (G + (t[1] - G) * mix) | 0, (B + (t[2] - B) * mix) | 0); } px[q] = v;
     }
-    if (r !== o) px[p + 1] = px[p + W + 1] = LINE[(cd >> 8) & 3]; if (d !== o) px[p + W] = px[p + W + 1] = LINE[(cd >> 10) & 3];
+    const kr = (cd >> 8) & 7, kd = (cd >> 11) & 7, dot = (x + y) & 1; // (a dotted line: every other tile)
+    if (r !== o && !(kr === 4 && dot)) px[p + 1] = px[p + W + 1] = LINE[kr]; if (d !== o && !(kd === 4 && dot)) px[p + W] = px[p + W + 1] = LINE[kd];
   }
   if (x1 >= 0) for (const l of [all, tint]) l.ctx.putImageData(l.img, 0, 0, x0 * K, y0 * K, (x1 - x0 + 1) * K, (y1 - y0 + 1) * K);
   tc.cv = all.cv; tc.borders = borders; tc.cols = cols; tc.lost = lost; tc.look = look; tc.lo = lo; tc.world = world;
   tc.state = state; tc.year = state.year; tc.tintSet = SETTINGS.tint;
 }
 function ensureTerrainCache() { if (terrainCache.state !== state || terrainCache.year !== state.year || terrainCache.tintSet !== SETTINGS.tint) buildTerrainCache(); }
-const BORDER_COLORS = ['#111', '#ff2a2a', '#e0b43c'];
+const BORDER_COLORS = ['#111', '#ff2a2a', '#e0b43c', '#fff0d6'];
+// the tint of a nation's land; rebels still show much of the colour of the realm they rise against
+function landColor(n) { if (!n) return [0, 0, 0]; const a = rgbOfColor(n.color); if (!n.rebel) return a; const b = rgbOfColor(n.rebel.of.color); return a.map((v, k) => v * 0.4 + b[k] * 0.6); }
 // Near and close-up views: the fine ground picture (rivers included) and the nation tint from the cache, so the tile loop
 // only paints details. Only the part of the ground picture on screen is drawn.
 function drawGroundCache(only) { // only < 0: just bring the picture up to date
@@ -920,6 +927,7 @@ function drawBorderPieces(bs, bt) {
     if (s >= 16) { const j = b[k + 1] ? i + N : i + 1; if (isWater(world, i % N, (i / N) | 0) || isWater(world, j % N, (j / N) | 0)) continue; } // no lines along the shore up close
     if (px < -s || py < -s || px > W + s || py > H + s) continue;
     ctx.fillStyle = BORDER_COLORS[b[k + 2]];
+    if (b[k + 2] === 3) { const w = Math.max(bt, 2), h = Math.max(2, bs * 0.45); if (s < 6 && ((i % N) + ((i / N) | 0)) & 1) continue; if (b[k + 1] === 0) ctx.fillRect(px + bs - w, py + bs * 0.25, w, h); else ctx.fillRect(px + bs * 0.25, py + bs - w, h, w); continue; }
     if (b[k + 1] === 0) ctx.fillRect(px + bs - bt, py, bt, bs); else ctx.fillRect(px, py + bs - bt, bs, bt);
   }
 }
@@ -1551,7 +1559,7 @@ function pixSeg(ax, ay, bx, by, wd, s) {
 
 // Cities occupy a terrain-shaped footprint with roads and different kinds of buildings
 // How much of street piece e (index into c.streets) is laid, 0..1 (layLanes in cities.js)
-const laneLaid = (c, e) => (c.laneLaid && c.laneLaid.length === c.streets.length / 3 ? c.laneLaid[e / 3] : 1);
+const laneLaid = (c, e) => (c.laneLaid && c.laneLaid.length === c.streets.length / 3 ? c.laneLaid[e / 3] ?? 1 : 1); // (streets that only the town plan has are always there)
 // How far a battle line can stretch to each side of (x, y) along (nx, ny), up to `half` tiles, before its soldiers would stand
 // in the sea, in a river without a bridge, on a castle wall, on mountains or in the land of a third country (neither the corps'
 // own nation nor the enemy it faces): [to the left, to the right]. The line is drawn only over that ground. Where the corps
@@ -2141,6 +2149,7 @@ function updateShipVisual(sh, now) {
   const m = shipMoves.get(sh) || newShipMove(sh, sh.x, sh.y, sh.hx === undefined ? (id % 2 ? Math.PI : 0) : Math.atan2(sh.hy, sh.hx)), tr = m.tr;
   // the trail: every tile the ship has been on (several years between two pictures: also the tiles of its route in between)
   const near = shipOnView(sh, 16), port = near && cam.scale >= 6 && portCharts.length > 0 && !sh.river, fresh = near && cam.scale >= 6 && now - m.seen > 1000;
+  if (m.hold > now) { m.seen = now; return; } // it is still sliding down the slipway (TownLife)
   let lx = tr[tr.length - 3], ly = tr[tr.length - 2];
   const add = (x, y) => { const d = Math.hypot(x - lx, y - ly); if (d > 0.01) { tr.push(x, y, tr[tr.length - 1] + d); lx = x; ly = y; } };
   const go = (x, y, stay) => { // in a port it goes round the piers and the mole; places close to them are passed over unless it stays there
@@ -2290,8 +2299,8 @@ function trackShips(now) {
   }
   if (state.year === shipPrevYear) return; // ships only come and go in a tick
   shipPrevYear = state.year;
-  const cur = new Set(state.ships), sunk = new Set(state.wrecks.map(w => w.ship));
-  for (const sh of shipPrev) if (!cur.has(sh) && !sunk.has(sh) && sh.vx !== undefined) shipGhosts.push({ sh, t0: now, col: (state.nations[sh.nation] || {}).color || '#888888' });
+  const broken = new Map((state.yards || []).filter(y => y.breaking).map(y => [y.id, y])), cur = new Set(state.ships), sunk = new Set(state.wrecks.map(w => w.ship));
+  for (const sh of shipPrev) if (!cur.has(sh) && !sunk.has(sh) && sh.vx !== undefined) shipGhosts.push({ sh, yard: broken.get(sh.id), t0: now, col: (state.nations[sh.nation] || {}).color || '#888888' });
   for (const sh of cur) if (!shipFirst.has(sh)) shipFirst.set(sh, now);
   if (shipGhosts.length > 80) shipGhosts.splice(0, shipGhosts.length - 80);
   shipPrev = cur;
@@ -2744,6 +2753,7 @@ function drawLabels() {
       ctx.fillStyle = '#16110c'; ctx.fillRect(fx - z, fy - z, fw + 2 * z, fh + 2 * z);
       ctx.imageSmoothingEnabled = false; ctx.drawImage(g.canvas, fx, fy, fw, fh); ctx.imageSmoothingEnabled = true;
       pixText(g.name, px, py + fs, fs, '#fff', true);
+      if (g.rebel && s >= 1.6) pixText('rebels against ' + g.rebel.of.name, px, py + fs + 13, 10, '#ffb08a');
       const lord = state.vassals.get(g.id);
       if (lord && s >= 1.6) {
         const txt = 'colony of ' + state.nations[lord.lord].name;
