@@ -374,6 +374,7 @@ function stepEvents(world, state) {
   }
 
   stepWarEffects(world, state, edges);
+  if (typeof Forest !== 'undefined') Forest.step(world, state);
 
   // Alliances between neighbors (more likely against a common enemy)
   for (const [key] of edges) {
