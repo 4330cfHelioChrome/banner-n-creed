@@ -303,8 +303,8 @@ function addCity(world, state, x, y, level) {
   const fp = buildFootprint(world, x, y, 90);
   const city = {
     x, y, level, born: state.year, footprint: fp.tiles, parents: fp.parents, name: cityName(state),
-    dock: findDock(world, x, y), suit: citySuit(world, x, y), size: level >= 3 ? 10 : 4,
-    pop: 800 + (level >= 3 ? 3000 : level * 700), army: 0, gold: 200, income: 0, capital: false,
+    dock: findDock(world, x, y), suit: citySuit(world, x, y), size: level >= 3 ? 10 : 1, // (a new town begins as a hamlet)
+    pop: level >= 3 ? 3800 : 260, army: 0, gold: 200, income: 0, capital: false,
     stock: new Array(8).fill(0), prod: new Array(8).fill(0), ruins: new Map(), damage: 0,
   };
   city.army = city.pop * 0.02;
@@ -480,7 +480,7 @@ const YARD_SIZES = [8, 26, 60]; // city sizes at which the first, second and thi
 const trainingYards = (c) => { let k = 0; while (k < YARD_SIZES.length && c.size >= YARD_SIZES[k]) k++; return k; };
 const trainingRoom = (c) => 8 + c.pop * (0.0025 + 0.0045 * trainingYards(c)); // recruits it can drill at once
 function trainRecruits(state, c, n, goal) {
-  if (c.drillOf !== n.name) { c.recruits = 0; c.drillOf = n.name; } // the city fell to another nation: its recruits ran home
+  if (c.drillOf !== n.name || !(c.recruits >= 0)) { c.recruits = 0; c.drillOf = n.name; } // the city fell to another nation: its recruits ran home (or it is brand new)
   if (typeof castleBesieged === 'function' && castleBesieged(state, c)) { c.army += c.recruits * 0.5; c.recruits *= 0.5; return; } // to the walls, trained or not
   const passed = c.recruits * 0.5;
   c.recruits -= passed; c.army += passed;
@@ -510,13 +510,13 @@ function updateCities(world, state) {
       const room = Math.round((4 + c.suit * 0.8) * (1 + 0.6 * (c.merged || 0))); // poor land cannot hold a big city
       const K = room * 3100 * (c.capital ? 1.3 : 1) * (IND_FACTOR[c.industry] || 1);
       const food = foodSatisfaction(c);
-      c.pop += c.pop * 0.03 * dt * (1 - c.pop / K) * (0.5 + 0.5 * food) * (1 - 0.5 * (c.damage || 0)) + c.pop * (Math.random() - 0.5) * 0.02;
+      c.pop += c.pop * (state.year - c.born < 60 && c.level < 3 ? 0.022 : 0.03) * dt * (1 - c.pop / K) * (0.5 + 0.5 * food) * (1 - 0.5 * (c.damage || 0)) + c.pop * (Math.random() - 0.5) * 0.02;
       c.pop = Math.max(50, c.pop);
       const armyGoal = Math.max(0, (c.pop * 0.02 * (c.capital ? 1.5 : 1) + (rural.get(c) || 0) * 0.02) * (1 - 0.7 * (c.damage || 0)) - (away.get(c) || 0));
       trainRecruits(state, c, n, armyGoal);
       updateCityEconomy(world, state, c, dt);
       if (c.decline && wasteAway(state, c, list)) { lost.push(c); continue; }
-      let want = c.decline ? c.size : Math.max(3, Math.min(c.footprint.length, Math.round(Math.sqrt(c.pop / 60)), room));
+      let want = c.decline ? c.size : Math.max(state.year - c.born < 150 ? 1 : 3, Math.min(c.footprint.length, Math.round(Math.sqrt(c.pop / 60)), room));
       if (c.castle && want > c.size) { // a castle city does not build outside its walls: it asks for bigger walls instead
         if (!castleHolds(c, c.size)) { want = c.size; c.castle.full = true; } else c.castle.full = false;
       }
