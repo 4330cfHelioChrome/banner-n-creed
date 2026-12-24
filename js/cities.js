@@ -298,7 +298,7 @@ function dryCentre(world, x, y) {
 function addCity(world, state, x, y, level) {
   [x, y] = dryCentre(world, x, y);
   // Never stack a second city on top of an existing one
-  const dup = state.cities.find(c => Math.hypot(c.x - x, c.y - y) < 10);
+  const dup = state.cities.find(c => Math.hypot(c.x - x, c.y - y) < 10 && !c.fort) || state.cities.find(c => c.fort && Math.hypot(c.x - x, c.y - y) < 7);
   if (dup) { dup.level = Math.max(dup.level, level); return dup; }
   const fp = buildFootprint(world, x, y, 90);
   const city = {
@@ -378,6 +378,11 @@ function capitalMove(state, n, list) {
   let big = null;
   for (const c of list) if (!big || c.pop > big.pop) big = c;
   const shrunk = big !== cap && cap.pop < 0.45 * big.pop;
+  const field = !threatened && !ruined && !shrunk && !foes.length && state.year % 10 === 0 && borderDist.state === state ? borderDist.d : null, deep = (c) => field[c.y * state.size + c.x]; // a capital on the border moves to the heart of the realm in peace
+  if (field && deep(cap) < 6) {
+    let to = null; for (const c of list) if (c !== cap && !c.decline && deep(c) >= 11 && c.pop >= 0.5 * cap.pop && (!to || c.pop > to.pop)) to = c;
+    if (to && state.year - (n.capMoved ?? -99) >= 60) return { to, why: 'the border is too close' };
+  }
   if (!threatened && !ruined && !shrunk) return null;
   if (state.year - (n.capMoved ?? -99) < (threatened ? 12 : 30)) return null;
   let best = null;
@@ -394,7 +399,7 @@ function assignCapitals(state) {
   }
   for (const n of nations) {
     if (n.tiles === 0) continue;
-    const list = state.byNation.get(n.id) || [];
+    const list = (state.byNation.get(n.id) || []).filter(c => !c.fort);
     if (n.capitalCity && list.includes(n.capitalCity)) {
       n.capitalCity.capital = true;
       const mv = state.corps && state.year % 2 === 0 ? capitalMove(state, n, list) : null;
@@ -496,18 +501,21 @@ function updateCities(world, state) {
   for (const c of cities) for (let k = 0; k < c.size; k++) if (!built.has(c.footprint[k])) built.set(c.footprint[k], c);
   const rural = new Map(); // people of the villages around each city: they send their young men to its training grounds
   for (const v of state.villages || []) if (v.city) rural.set(v.city, (rural.get(v.city) || 0) + v.pop);
+  const lost = [];
   for (const [id, list] of byNation) {
     const n = nations[id];
     for (const c of list) {
+      if (!c.fort) {
       const room = Math.round((4 + c.suit * 0.8) * (1 + 0.6 * (c.merged || 0))); // poor land cannot hold a big city
-      const K = room * 2500 * (c.capital ? 1.3 : 1) * (IND_FACTOR[c.industry] || 1);
+      const K = room * 3100 * (c.capital ? 1.3 : 1) * (IND_FACTOR[c.industry] || 1);
       const food = foodSatisfaction(c);
       c.pop += c.pop * 0.03 * dt * (1 - c.pop / K) * (0.5 + 0.5 * food) * (1 - 0.5 * (c.damage || 0)) + c.pop * (Math.random() - 0.5) * 0.02;
       c.pop = Math.max(50, c.pop);
       const armyGoal = Math.max(0, (c.pop * 0.02 * (c.capital ? 1.5 : 1) + (rural.get(c) || 0) * 0.02) * (1 - 0.7 * (c.damage || 0)) - (away.get(c) || 0));
       trainRecruits(state, c, n, armyGoal);
       updateCityEconomy(world, state, c, dt);
-      let want = Math.max(3, Math.min(c.footprint.length, Math.round(Math.sqrt(c.pop / 60)), room));
+      if (c.decline && wasteAway(state, c, list)) { lost.push(c); continue; }
+      let want = c.decline ? c.size : Math.max(3, Math.min(c.footprint.length, Math.round(Math.sqrt(c.pop / 60)), room));
       if (c.castle && want > c.size) { // a castle city does not build outside its walls: it asks for bigger walls instead
         if (!castleHolds(c, c.size)) { want = c.size; c.castle.full = true; } else c.castle.full = false;
       }
@@ -515,7 +523,7 @@ function updateCities(world, state) {
       if (want > c.size) built.set(c.footprint[c.size], c);
       c.size += Math.sign(want - c.size); // grows or shrinks one tile at a time
       // An inland city that has grown to the coast builds a harbor
-      if (!c.dock && !c.castle) { // (a castle city stays inland: walls and a harbor do not go together)
+      if (!c.dock && (!c.castle || c.castle.open)) { // (a castle city stays inland: walls and a harbor do not go together)
         for (let k = 0; k < c.size && !c.dock; k++) {
           const t = c.footprint[k], d = findDock(world, t % size, (t / size) | 0);
           if (!d) continue;
@@ -525,7 +533,7 @@ function updateCities(world, state) {
           if (c.size >= 10) logEvent(state, `${c.name}, a city of ${n.name}, has grown to the coast and built a harbor`);
         }
       }
-      if (!c.dock && !c.lakeDock && !c.castle) { // a city that has grown to a lake builds a fishing harbor
+      if (!c.dock && !c.lakeDock && (!c.castle || c.castle.open)) { // a city that has grown to a lake builds a fishing harbor
         for (let k = 0; k < c.size && !c.lakeDock; k++) {
           const t = c.footprint[k], d = findLakeDock(world, t % size, (t / size) | 0);
           if (!d) continue;
@@ -535,11 +543,14 @@ function updateCities(world, state) {
         }
       }
       if (!c.rdock) c.rdock = findRiverDock(world, c);
+      }
       // The nation that owns a city also owns the land around it (a city can sit across a border).
       // Not while a war is going on: then the land around a city can be conquered without taking the city.
-      for (let k = 1; k < c.size; k++) {
+      // The fields round the town belong to it as well: no border runs through them, unless another town is nearer.
+      for (let k = 1; k < Math.min(c.footprint.length, c.size + 26); k++) {
         const t = c.footprint[k], o = owner[t];
         if (o === id) continue;
+        if (k >= c.size && (o < 0 || cities.some(q => q !== c && owner[q.y * size + q.x] === o && Math.hypot(q.x - t % size, q.y - ((t / size) | 0)) <= Math.hypot(c.x - t % size, c.y - ((t / size) | 0)) + (q.fort ? 0 : 2)))) continue;
         if (o >= 0 && (atWar(state, id) || state.wars.has(pairKey(id, o)))) continue;
         if (o >= 0 && (nations[o].capital.y * size + nations[o].capital.x === t || centers.has(t))) continue; // never take another nation's capital or city center
         owner[t] = id;
@@ -551,6 +562,7 @@ function updateCities(world, state) {
       }
     }
   }
+  for (const c of lost) abandonCity(world, state, c);
   assignCapitals(state);
   // Cities of one nation whose built-up areas meet can grow together into a metropolis
   for (const [id, list] of byNation) {
@@ -558,36 +570,8 @@ function updateCities(world, state) {
     for (let i = 0; i < list.length && !merged; i++)
       for (let j = i + 1; j < list.length && !merged; j++) {
         const a = list[i], b = list[j];
-        if (a.castle || b.castle || a.size < 10 || b.size < 10 || Math.hypot(a.x - b.x, a.y - b.y) > 40 || !citiesTouch(a, b, size)) continue;
+        if (a.castle || b.castle || a.decline || b.decline || a.size < 10 || b.size < 10 || Math.hypot(a.x - b.x, a.y - b.y) > 40 || !citiesTouch(a, b, size)) continue;
         if (Math.random() < 0.3) { mergeCityPair(world, state, a, b); merged = true; }
       }
-  }
-}
-
-// New cities: pick the best of several candidates. Far from other cities is good,
-// being near a river is a big bonus (and allows cities to sit closer together).
-function growCities(world, state) {
-  const { nations, owner, cities, size } = state, rnd = Math.random;
-  for (const n of nations) {
-    if (n.tiles === 0) continue;
-    const mine = cities.filter(c => owner[c.y * size + c.x] === n.id).length;
-    if (mine >= Math.min(12, 1 + Math.floor(n.tiles / 350))) continue;
-    const wantPort = rnd() < 0.5;
-    let best = null, bestScore = -Infinity, found = 0;
-    for (let t = 0; t < 250 && found < 25; t++) {
-      const i = Math.floor(rnd() * size * size);
-      if (owner[i] !== n.id || world.river[i]) continue;
-      const x = i % size, y = (i / size) | 0, terr = world.tiles[y][x];
-      if (!(terr === T.PLAIN || terr === T.BEACH || terr === T.FOREST)) continue;
-      const rv = riverNear(world, x, y, 3);
-      let near = Infinity;
-      for (const c of cities) near = Math.min(near, Math.hypot(c.x - x, c.y - y));
-      if (near < (rv > 0 ? 12 : 20)) continue;
-      if (wantPort && !findDock(world, x, y)) continue;
-      found++;
-      const score = Math.min(near, 45) + Math.min(rv, 8) * 3 + rnd() * 5;
-      if (score > bestScore) { bestScore = score; best = { x, y }; }
-    }
-    if (best) addCity(world, state, best.x, best.y, 1);
   }
 }
