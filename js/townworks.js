@@ -47,17 +47,20 @@ const TownHarbor = (() => {
       for (let u = 6; u < 130 && ok; u += 8) for (const w of [-14, 0, 14]) { const [x, y] = side(u, w); if (!onMap(x, y)) ok = false; if (u < 60 ? wet(x, y) || TownGround.river(x, y, 6) : u > 92 && !wet(x, y)) ok = false; for (const p of piers) if (Math.hypot(...((c, n, t) => [x - p.x - c * t, y - p.y - n * t])(Math.cos(p.a), Math.sin(p.a), clamp((x - p.x) * Math.cos(p.a) + (y - p.y) * Math.sin(p.a), 0, p.l))) < p.w / 2 + 10) ok = false; if (c.castle && c.castle.segs.some(g => Math.hypot((g.x + 0.5) * A - x, (g.y + 0.5) * A - y) < 42)) ok = false; }
       if (ok && Math.hypot(s.x - (c.x + 0.5) * A, s.y - (c.y + 0.5) * A) > 60 && !slips.some(o => Math.hypot(o.x - s.x, o.y - s.y) < 46)) slips.push(s);
     }
+    // the quay stops on both sides of a slipway: the ramp runs down to the water between its two ends
+    const onRamp = (x, y, m) => slips.some(s => { const c = Math.cos(s.a), n = Math.sin(s.a), u = (x - s.x) * c + (y - s.y) * n; return u > -10 - m && u < s.l + 6 + m && Math.abs(-(x - s.x) * n + (y - s.y) * c) < 16 + m; });
+    for (const q of quay.splice(0)) { const at = (u) => [q.a[0] + (q.b[0] - q.a[0]) * u / 24, q.a[1] + (q.b[1] - q.a[1]) * u / 24]; let from = -1; for (let u = 0; u <= 25; u++) { const free = u < 25 && !onRamp(...at(u), 9); if (free && from < 0) from = u; if (!free && from >= 0) { if (u - 1 - from > 4) quay.push({ a: at(from), b: at(u - 1), min: q.min }); from = -1; } } }
     let mole = null; // a breakwater of rocks curving round the harbour, with a lighthouse at its head
     if (!lake) for (const s of [1, -1]) {
       const a = shore[span + s * span]; if (!a || mole) continue; const pts = [];
-      for (let u = 0; u <= 26; u++) { const k = u / 26, x = a[0] + vx * Math.sin(k * 1.5) * 210 + nx * s * (34 - k * k * 90), y = a[1] + vy * Math.sin(k * 1.5) * 210 + ny * s * (34 - k * k * 90); if ((!wet(x, y) && u > 2) || !onMap(x, y)) break; pts.push([x, y]); }
+      for (let u = 0; u <= 26; u++) { const k = u / 26, x = a[0] + vx * Math.sin(k * 1.5) * 210 + nx * s * (34 - k * k * 90), y = a[1] + vy * Math.sin(k * 1.5) * 210 + ny * s * (34 - k * k * 90); if ((!wet(x, y) && u > 2) || !onMap(x, y)) break; if (!onRamp(x, y, 14)) pts.push([x, y]); }
       if (pts.length > 14) { mole = { pts, min: 18 }; const h = pts[pts.length - 1]; put('lighthouse', h[0], h[1], 0, 0); items[items.length - 1].min = 18; items[items.length - 1].k = Math.min(17, c.footprint.length - 1); }
     }
     let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9; for (const p of piers) for (const u of [0, p.l]) { const x = p.x + Math.cos(p.a) * u, y = p.y + Math.sin(p.a) * u; x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
     if (mole) for (const [x, y] of mole.pts) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
     // berths: a ship lies where its whole hull is on open water, clear of every pier, of the mole and of the ships already placed
     const free = [], seg = (x, y, p) => { const c = Math.cos(p.a), s = Math.sin(p.a), u = clamp((x - p.x) * c + (y - p.y) * s, 0, p.l); return Math.hypot(x - p.x - c * u, y - p.y - s * u) - p.w / 2; };
-    const clear = (s, L, B) => { const c = Math.cos(s.a), n = Math.sin(s.a); for (let u = -L; u <= L; u += L / 4) { const x = s.x + c * u, y = s.y + n * u, b = B * (Math.abs(u) > L * 0.8 ? 0.5 : 1); if (!wet(x, y) || !wet(x - n * b, y + c * b) || !wet(x + n * b, y - c * b)) return false; for (const p of piers) if (seg(x, y, p) < b) return false; if (mole) for (const m of mole.pts) if (Math.hypot(m[0] - x, m[1] - y) < b + 14) return false; for (const q of slips) if (seg(x, y, { x: q.x, y: q.y, a: q.a, l: q.l + 34, w: 26 }) < b) return false; for (const f of free) if (seg(x, y, { x: f.x - Math.cos(f.a) * f.L, y: f.y - Math.sin(f.a) * f.L, a: f.a, l: f.L * 2, w: f.B * 2 }) < b + 1) return false; } return true; };
+    const clear = (s, L, B) => { const c = Math.cos(s.a), n = Math.sin(s.a); for (let u = -L; u <= L; u += L / 4) { const x = s.x + c * u, y = s.y + n * u, b = B * (Math.abs(u) > L * 0.8 ? 0.5 : 1); if (!wet(x, y) || !wet(x - n * b, y + c * b) || !wet(x + n * b, y - c * b)) return false; for (const p of piers) if (seg(x, y, p) < b) return false; if (mole) for (const m of mole.pts) if (Math.hypot(m[0] - x, m[1] - y) < b + 14) return false; for (const q of slips) if (seg(x, y, { x: q.x, y: q.y, a: q.a, l: q.l + 34, w: 26 }) < b) return false; for (const f of free) if (seg(x, y, { x: f.x - Math.cos(f.a) * f.L, y: f.y - Math.sin(f.a) * f.L, a: f.a, l: f.L * 2, w: f.B * 2 }) < b + 7) return false; } return true; };
     slots.sort((a, b) => a.min - b.min);
     for (const [small, L, B] of [[false, 58, 14], [false, 42, 11], [false, 31, 11], [true, 12, 4]]) for (const s of slots) if (s.small === small && !s.L && clear(s, L, B)) { s.L = L; s.B = B; free.push(s); }
     free.sort((a, b) => a.min - b.min);
@@ -65,6 +68,15 @@ const TownHarbor = (() => {
     return { piers, quay, slips, slots: free, decor, mole, lake, out: [vx, vy], box: [x0 - 40, y0 - 60, x1 + 40, y1 + 40] };
   }
   const near = (p, x, y) => p.harbor.slips.some(q => { const c = Math.cos(q.a), s = Math.sin(q.a), u = clamp((x - q.x) * c + (y - q.y) * s, 0, q.l); return Math.hypot(x - q.x - c * u, y - q.y - s * u) < 30; }) || p.harbor.quay.some(q => Math.hypot(x - (q.a[0] + q.b[0]) / 2, y - (q.a[1] + q.b[1]) / 2) < 34);
+  // The roadstead: places on open water before the port, well apart, for the ships that find no berth
+  const ROAD = 124;
+  function roads(p) {
+    const C = chart(p); if (C.roads) return C.roads; const d = p.c.dock, L = [], out = C.roads = [], X = (d.x + 0.5) * A, Y = (d.y + 0.5) * A, a = Math.atan2(p.harbor.out[1], p.harbor.out[0]), end = world.size * A - 60;
+    for (let i = 0; i < C.D.length; i++) if (C.sea[i] && C.D[i] >= 58) { const x = C.X0 + (i % C.w + 0.5) * CELL, y = C.Y0 + (((i / C.w) | 0) + 0.5) * CELL; if (x > 60 && y > 60 && x < end && y < end) L.push([Math.hypot(x - X, y - Y), x, y]); }
+    L.sort((q, r) => q[0] - r[0]); const slipway = p.harbor.slips.map(s => [s.x + Math.cos(s.a) * 152, s.y + Math.sin(s.a) * 152]);
+    for (const [, x, y] of L) { if (out.length >= 12) break; if (out.some(o => Math.hypot(o.x - x, o.y - y) < ROAD) || slipway.some(o => Math.hypot(o[0] - x, o[1] - y) < 100) || p.harbor.slots.some(s => Math.hypot(s.x - x, s.y - y) < 40 + s.L)) continue; out.push({ x, y, a: a + (h2(x | 0, y | 0, 3) - 0.5) * 0.5 }); }
+    return out;
+  }
   const DECK = MAT.planks(0xa9855a), FACE = (u, v) => (Math.floor(u) % 9 < 2 ? 0x4b3522 : 0x2f2a28);
   const portSize = (c) => (c.gone === undefined ? c.size : Math.max(0, Math.floor(c.size * (1 - (state.year - c.gone - 40) / 110)))); // the piers of a port that was given up go one after another
   function draw(p, ox, oy, S) {
@@ -127,7 +139,7 @@ const TownHarbor = (() => {
     while (heap.size) { const i = heap.pop(); if (i === g) break; const x = i % w, c0 = cost[i]; for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) { const j = i + dy * w + dx, X = x + dx; if (X < 0 || X >= w || j < 0 || j >= D.length || !C.sea[j]) continue; const c = c0 + (dx && dy ? 1.414 : 1) * (1 + Math.max(0, 80 - D[j]) / 6); if (c < cost[j] - 1e-4) { cost[j] = c; from[j] = i; heap.push(c + rest(j), j); } } }
     if (g !== s && from[g] < 0) return null; const l = []; for (let i = g, k = 0; i !== -1; i = i === s ? -1 : from[i], k++) if (k % 3 === 0 || i === s) l.push(placeOf(C, i)); return l.reverse();
   }
-  return { plan, draw, portSize, near, pierGap, onMole, chart, room, works, way, open, clearWay, HULL, FAR };
+  return { plan, draw, roads, portSize, near, pierGap, onMole, chart, room, works, way, open, clearWay, HULL, FAR };
 })();
 
 const TownCastle = (() => {
