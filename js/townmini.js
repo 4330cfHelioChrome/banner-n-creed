@@ -22,7 +22,7 @@ const TownMini = (() => {
     let h = (c.village ? c.village.id * 64 : 0) + c.size + TownPlan.level(c) * 1000 + (TownPlan.suburb(c)?.h || 0) | 0; const add = (v) => { h = Math.imul(h ^ v, 16777619) + 13 | 0; }, n = state.nations[state.owner[c.y * world.size + c.x]];
     add(n ? n.id * 997 + n.color.charCodeAt(2) * 7 + n.color.charCodeAt(4) : 0); add(c.dock ? c.dock.x * 256 + c.dock.y : c.lakeDock ? 1 : 0); if (c.homes && c.homes.size) { const y = Homes.when(c.x, c.y), s = Homes.step() * 2; for (const [t, m] of c.homes) add(t + m[1] * 7 + (m[1] === HOME_BURNT ? 0 : Math.floor((y - m[0]) / s) * 31)); } if (c.gone !== undefined) add(Math.floor((state.year - c.gone) / 24));
     add(TownPlan.peek(c)?.rev || 0); if (c.laneLaid) { let l = 0; for (const v of c.laneLaid) l += v > 0.5 ? 1 : 0; add(l); }
-    if (c.castle) for (const g of c.castle.segs) add(g.i * 9 + (g.on ? 1 + (g.hp <= 0 ? 0 : Math.ceil(g.hp / g.max * 3)) : 0)); return h;
+    if (c.castle) for (const g of c.castle.segs) add(g.i * 16 + (g.on ? 1 + (g.hp <= 0 ? 0 : Math.ceil(g.hp / g.max * 3)) : 6 + TownCastle.stage(c, g))); return h;
   }
   let BO = new Uint32Array(0), BZ = new Float32Array(0), BW = new Uint16Array(0); // (its own buffers: others paint while a town waits for the next frame)
   const R = 32;
@@ -68,7 +68,7 @@ const TownMini = (() => {
     const lay = (src, w, h, X, Y, To, W1, H1) => { const o = new To(W1 * H1), dx = (X - x0) / f / (W / W1 > 1.5 ? 2 : 1), dy = (Y - y0) / f / (W / W1 > 1.5 ? 2 : 1); for (let y = 0; y < h; y++) o.set(src.subarray(y * w, y * w + w), (y + dy) * W1 + dx); return o; };
     const full = (p) => ({ g: lay(p.px.g, p.W, p.H, p.x0, p.y0, Uint32Array, W, H), o: { c: lay(p.px.o.c, p.W, p.H, p.x0, p.y0, Uint32Array, W, H), who: lay(p.px.o.who, p.W, p.H, p.x0, p.y0, Uint16Array, W, H), z: lay(p.px.o.z, p.W, p.H, p.x0, p.y0, Uint8Array, W, H) } });
     const half = (p) => { const l = (a, To) => lay(a, p.px.mW, p.px.mH, p.x0, p.y0, To, W2, H2), m = p.px.m; return { c: l(m.c, Uint32Array), who: l(m.who, Uint16Array), z: l(m.z, Uint8Array) }; };
-    was.wait = true; /* stands still meanwhile */ const at = Morph.begin(), a = full(was); yield; const ma = half(was); yield; const b = full(P); yield; const mb = half(P); yield; const top = Morph.things(a.o, b.o, W * H, at); yield; const low = Morph.floor(a.g, b.g, a.o, b.o, W, H, x0, y0, f, at); yield; const all = Morph.floor(ma.c, mb.c, ma, mb, W2, H2, x0, y0, f * 2, at); yield;
+    was.wait = true; /* stands still meanwhile */ const at = Morph.begin(), L = was.turn && was.x0 === x0 && was.y0 === y0 && was.W === W && was.H === H ? was.turn.layers : [], a = full(was); yield; const ma = half(was); yield; const b = full(P); yield; const mb = half(P); yield; const top = Morph.things(a.o, b.o, W * H, at, L[0]); yield; const low = Morph.floor(a.g, b.g, a.o, b.o, W, H, x0, y0, f, at, L[1]); yield; const all = Morph.floor(ma.c, mb.c, ma, mb, W2, H2, x0, y0, f * 2, at, L[2]); yield;
     const cg = toCanvas(W, H, a.g); yield; const co = toCanvas(W, H, a.o.c); yield; const Q = { ...P, x: x0 / A, y: y0 / A, w: W * f / A, h: H * f / A, x0, y0, W, H, z: a.o.z, g: cg, o: co, m: toCanvas(W2, H2, ma.c), px: { g: a.g, o: a.o, m: ma, mW: W2, mH: H2 } }; if (top.n + low.n + all.n === 0) return P;
     Q.turn = { at, next: P, layers: [Morph.layer(Q.o, a.o.c, b.o.c, W, H, top, [[a.o.z, b.o.z], [a.o.who, b.o.who]]), Morph.layer(Q.g, a.g, b.g, W, H, low), Morph.layer(Q.m, ma.c, mb.c, W2, H2, all, [[ma.z, mb.z], [ma.who, mb.who]])] }; return Q;
   }
@@ -77,7 +77,7 @@ const TownMini = (() => {
   function turnOn(now) { // goes with every frame
     if (now - turnAt < (drawMs > 20 ? 260 : 120)) return; turnAt = now; let any = false, going = false; for (const [k, p] of pics) {
       if (p.wait && !(job && job.key === k)) p.wait = false; const t = p.turn; if (!t || p.wait) continue; const slot = Morph.slot(t.at);
-      if (slot >= Morph.SLOTS || p.used < stamp - 1) { const n = t.next; n.used = p.used; n.big = p.big; n.old = p.old; n.since = p.since; pics.set(k, n); any = true; continue; }
+      if (slot >= Morph.STEPS || p.used < stamp - 1) { const n = t.next; n.used = p.used; n.big = p.big; n.old = p.old; n.since = p.since; pics.set(k, n); any = true; continue; }
       going = true; for (const l of t.layers) if (Morph.step(l, slot)) any = true;
     } if (any) ver++; if (going) showSoon();
   }
