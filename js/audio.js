@@ -155,7 +155,7 @@ setInterval(bedStep, 500);
 // ---- what the town view shows is what is heard ----
 // The drawing code calls `heard(name, x, y)` for people, carts and beasts it draws; of all calls between two steps one place for each sound is kept by chance.
 const heardNow = new Map(), HEARD_RATE = { steps: 0.75, stepsdirt: 0.6, chat: 0.6, laugh: 0.12, children: 0.3, wheels: 0.8, clop: 0.8, plod: 0.7, cart: 0.8, crate: 0.6, build: 0.8, saw: 0.25, chop: 0.5, pick: 0.8, chicken: 0.3, pig: 0.2, dog: 0.12, cow: 0.2, sheep: 0.35, wolf: 0.3, snort: 0.12, neigh: 0.1, drill: 0.8, drum: 0.3, bow: 0.4, crow: 0.2, gull: 0.3, row: 0.4, armor: 0.3, blade: 0.25 };
-function heard(name, x, y) { if (!AC || !SETTINGS.sound) return; const h = heardNow.get(name); if (!h) heardNow.set(name, [x, y, 1]); else if (sndRand() * ++h[2] < 1) { h[0] = x; h[1] = y; } }
+function heard(name, x, y) { if (!AC || !SETTINGS.sound || paused) return; const h = heardNow.get(name); if (!h) heardNow.set(name, [x, y, 1]); else if (sndRand() * ++h[2] < 1) { h[0] = x; h[1] = y; } }
 
 // ---- what the camera hears of the simulation: battleStep (war, movement, fire) every 450 ms and lifeStep (towns, harbours, roads, news) every 600 ms ----
 // Both only read. What plays depends on what is in view and on the zoom (soundPlace makes far and wide shots quiet).
@@ -171,7 +171,7 @@ function onTheMove(u) { // has it changed its place within the last second and a
 }
 const soundReady = () => AC && SETTINGS.sound && AC.state === 'running' && !document.hidden && typeof state !== 'undefined' && state && typeof world !== 'undefined' && world && typeof cam !== 'undefined' && canvas;
 function battleStep() {
-  if (!soundReady()) return;
+  if (!soundReady() || paused) return; // (nothing moves while the game is paused)
   const inV = viewTest(), sp = () => (sndRand() - 0.5) * 3, zoom = Math.min(1, 0.3 + cam.scale / 10);
   if (SETTINGS.battleSounds) {
     // land battles: over the roar (bed `battle`) every fight in view makes its own mix; a bigger fight is busier. A new one opens with a horn or a roar
@@ -260,7 +260,7 @@ const placesOf = new WeakMap();
 function lifeStep() {
   if (!soundReady()) return;
   newsSounds();
-  const spots = [...heardNow]; heardNow.clear(); if (cam.scale < 5) return;
+  const spots = [...heardNow]; heardNow.clear(); if (cam.scale < 5 || paused) return;
   const inV = viewTest(), size = state.size, z = cam.scale, near = Math.min(1, z / 12), now = performance.now();
   spots.sort(() => sndRand() - 0.5); let few = sndRand() < 0.45 ? 2 : 1; for (const [name, [x, y, n]] of spots) if (few > 0 && sndRand() < (HEARD_RATE[name] || 0.3) * Math.min(0.8, 0.45 + n / 100) && playSound(name, x, y)) few--; // a few at a time, with pauses: a place is a murmur, not a din
   let budget = 1; const go = (name, x, y) => { if (budget > 0 && playSound(name, x, y)) budget--; };
