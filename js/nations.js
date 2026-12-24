@@ -113,6 +113,7 @@ function createNations(world) {
   indexCities(state);
   updateStats(world, state, false);
   assignCapitals(state);
+  if (typeof Forest !== 'undefined') Forest.begin(world, state);
   return state;
 }
 
