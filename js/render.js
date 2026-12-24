@@ -298,6 +298,9 @@ function finePixel(p, c) {
   return packRgb(Math.min(255, r) | 0, Math.min(255, g) | 0, Math.min(255, b) | 0);
 }
 // Paint the fine ground pixels of tiles x0..x1, y0..y1 (inclusive) from the tile colours
+const FARM_AT = [1.5, 2.5, 4.5, 1.5, 6.5, 4.5, 2.5, 6.5, 4.5, 4.5];
+// The colours of the nations lie strongly over the far map and fade evenly toward the town view, so no level looks like another country
+const tintAt = (s) => clamp(0.36 - 0.29 * (Math.log(s / 3) / Math.log(12)), 0.07, 0.36);
 function paintFine(cols, x0, y0, x1, y1) {
   const N = world.size, K = FINE_K, W = N * K, fg = fineGround, code = fg.code, px = fg.px;
   for (let py = y0 * K; py < (y1 + 1) * K; py++) {
@@ -306,7 +309,7 @@ function paintFine(cols, x0, y0, x1, y1) {
       const p = py * W + qx, cd = code[p];
       px[p] = finePixel(p, cols[(ty + ((cd / 3) | 0) - 1) * N + ((qx / K) | 0) + (cd % 3) - 1]);
       const tx = (qx / K) | 0; if (tx !== lastTx) { lastTx = tx; f = fg.farm[ty * N + tx] ? Farm.near(tx, ty) : null; }
-      if (f) { const v = Farm.pixel(f, (qx + 0.5) * 8, (py + 0.5) * 8, 0.5, 0.5, true); if (v) px[p] = v | 0; }
+      if (f) { let R = 0, G = 0, B = 0, n = 0; for (let k = 0; k < 5; k++) { const v = Farm.pixel(f, qx * 8 + FARM_AT[k * 2], py * 8 + FARM_AT[k * 2 + 1], 0.5, 0.5, false); if (v) { R += v & 255; G += (v >>> 8) & 255; B += (v >>> 16) & 255; n++; } } if (n > 2) px[p] = (0xff000000 | (B / n) << 16 | (G / n) << 8 | (R / n)) | 0; } // the mean of what the town view shows there
     }
   }
 }
@@ -325,13 +328,13 @@ function fineFarms(ms) {
     fg.farm.fill(0); for (const i of farms.keys()) for (let b = -1; b <= 1; b++) for (let a = -1; a <= 1; a++) fg.farm[i + b * N + a] = 1;
   }
   if (!fg.todo.size) return true;
-  Farm.fresh(); const X0 = cam.x - canvas.width / 2 / cam.scale, X1 = cam.x + canvas.width / 2 / cam.scale, Y0 = cam.y - canvas.height / 2 / cam.scale, Y1 = cam.y + canvas.height / 2 / cam.scale, done = [];
-  for (const seen of [true, false]) for (const i of fg.todo) { // what is on screen first
-    const x = i % N, y = (i / N) | 0; if (seen && (x < X0 - 1 || x > X1 || y < Y0 - 1 || y > Y1)) continue; if (performance.now() - t0 > ms) break;
+  Farm.fresh(); const X0 = cam.x - canvas.width / 2 / cam.scale, X1 = cam.x + canvas.width / 2 / cam.scale, Y0 = cam.y - canvas.height / 2 / cam.scale, Y1 = cam.y + canvas.height / 2 / cam.scale, done = []; let shown = 0;
+  for (const seen of [true, false]) for (const i of fg.todo) { // what is on screen first, the rest a little at a time
+    const x = i % N, y = (i / N) | 0; if (seen && (x < X0 - 1 || x > X1 || y < Y0 - 1 || y > Y1)) continue; if (performance.now() - t0 > (seen ? ms : ms > 15 ? ms : 2)) { if (seen) shown++; break; }
     fg.todo.delete(i); paintFine(fg.cols, x, y, x, y); lowFine(x, y, x, y); done.push(i);
   }
   showFine(done);
-  return !fg.todo.size;
+  return !fg.todo.size || (!shown && ms <= 15);
 }
 // Keep the fine ground up to date: built once per map, then only tiles whose colour changed (and their neighbours) repainted
 function ensureFineGround() {
@@ -364,7 +367,10 @@ function treeCover(x, y) { // 0..1: how many trees a tile carries (dense forest 
 // near views lag.
 // Pictures (woods, ground of the town view) are painted a few milliseconds per frame, more while the camera rests, and in the time left
 // between two frames: `idleWork(name, fn)` calls fn(ms) there as long as it returns true
-const paintTime = () => (stillFor > 3 ? (cam.scale >= TOWN_ZOOM && !TownGround.whole ? 28 : 20) : 9);
+const paintTime = () => (stillFor > 3 ? (cam.scale >= TOWN_ZOOM ? (TownGround.whole ? 9 : 26) : 16) : 8);
+// All who paint in a frame share that time (woods, towns, ground, fields, plans): each asks `share(ms)` and tells with `spent(t0)` what it took,
+// so they cannot add up to a long frame when all of them have something to do
+let paintUsed = 0; const share = (ms) => Math.max(1.2, Math.min(ms, paintTime() - paintUsed)), spent = (t0) => { paintUsed += performance.now() - t0; };
 const idleFns = new Map(); let idleOn = false;
 function idleWork(name, fn) {
   idleFns.set(name, fn); if (idleOn || typeof requestIdleCallback !== 'function') return; idleOn = true;
@@ -388,6 +394,7 @@ function runLater(ms) { // true while something is left to do
     if (r.done) { laterJobs.delete(key); TownGround.recheck(); showSoon(); } if (performance.now() - t0 >= ms) break;
   } return laterJobs.size > 0;
 }
+const runShare = () => { const t0 = performance.now(), more = runLater(share(paintTime() * 0.5)); spent(t0); return more; };
 const TREE_CHUNK = 16, treeChunks = { world: null, map: new Map(), scratch: null };
 function forestChunkSig(cx, cy, built) {
   const size = world.size, farms = TownPlan.farmland(); let h = 7;
@@ -401,7 +408,7 @@ function forestChunkSig(cx, cy, built) {
 // (TownMini.tree) and stamped into pictures of TREE_CHUNK x TREE_CHUNK tiles, painted a few milliseconds per frame.
 let forestVer = 0;
 function drawForest(x0, x1, y0, y1, s, lod, built, prepare) { // prepare: only bring the pictures up to date
-  const tc = treeChunks, size = world.size, CH = TREE_CHUNK, R = lod === 4 ? 32 : 16, dim = (CH + 2) * R, W = canvas.width, H = canvas.height, t0 = performance.now(), limit = prepare > 1 ? prepare : paintTime(); // prepare: true, or how many ms
+  const tc = treeChunks, size = world.size, CH = TREE_CHUNK, R = lod === 4 ? 32 : 16, dim = (CH + 2) * R, W = canvas.width, H = canvas.height, t0 = performance.now(), limit = prepare > 1 ? prepare : share(paintTime() * 0.7); // prepare: true, or how many ms
   TownGround.ready(); Farm.fresh(); if (tc.world !== world) { tc.map.clear(); tc.world = world; }
   if (!tc.scratch || tc.scratch.width !== dim) { tc.scratch = document.createElement('canvas'); tc.scratch.width = tc.scratch.height = dim; tc.sctx = tc.scratch.getContext('2d', { willReadFrequently: true }); }
   const last = Math.ceil(size / CH) - 1; let late = false, seen = 0;
@@ -426,7 +433,7 @@ function drawForest(x0, x1, y0, y1, s, lod, built, prepare) { // prepare: only b
       tc.map.delete(key); tc.map.set(key, ch); // most recently used last
       if (ch.n) ctx.drawImage(ch.cv, (cx * CH - 1 - cam.x) * s + W / 2, (cy * CH - 1 - cam.y) * s + H / 2, dim * s / R, dim * s / R);
     }
-  if (prepare) { if (late) { const w = world, z = cam.scale; (prepare === true ? unfinished : idleWork)('woods', ms => (world === w && cam.scale === z ? drawForest(x0, x1, y0, y1, s, lod, housedTiles(), Math.max(1.1, ms)) : false)); } return late; }
+  if (prepare === true) spent(t0); if (prepare) { if (late) { const w = world, z = cam.scale; (prepare === true ? unfinished : idleWork)('woods', ms => (world === w && cam.scale === z ? drawForest(x0, x1, y0, y1, s, lod, housedTiles(), Math.max(1.1, ms)) : false)); } return late; }
   while (tc.map.size > Math.max(60, seen)) tc.map.delete(tc.map.keys().next().value); // (the ones just drawn are the last)
   ctx.imageSmoothingEnabled = false;
 }
@@ -643,30 +650,10 @@ function cartWay(v) {
   cartWays.set(v, { path: v.path, pts, till: state.year + 10 }); return pts;
 }
 const VILLAGE_CARGO = { rice: 'grain', grain: 'grain', orchard: 'fruit', cattle: 'cattle', spice: 'spice', timber: 'timber', charcoal: 'charcoal', fish: 'fish', salt: 'salt', quarry: 'stone', mine: 'iron' };
-// Where the cart of a village is: { pts, u, dir, cargo }: out to the field and back on the lanes, or on the road to the town
-function villageCart(v) {
-  const c = v.cart; if (!c || !v.track) return null; const cargo = v.kind === 'mine' && v.res === 6 ? 'gold' : VILLAGE_CARGO[v.kind];
-  if (c.at === 'field') {
-    const way = Farm.cartWays(v)[0] || TownPlan.peek(TownPlan.hamlet(v))?.door; if (!way) return { pts: cartWay(v), u: 0, dir: 1, cargo: c.t > CART_LOADING * 0.6 ? cargo : 'empty' };
-    const n = way.length - 1, f = c.t / CART_LOADING; return { pts: way, u: f < 0.4 ? f / 0.4 * n : f < 0.6 ? n : (1 - f) / 0.4 * n, dir: f < 0.5 ? 1 : -1, cargo: f < 0.5 ? 'empty' : cargo };
-  }
-  return { pts: cartWay(v), u: c.i, dir: c.at === 'go' ? 1 : -1, cargo: c.at === 'go' ? cargo : 'empty' };
-}
-// What a caravan carries on this leg (render-only, kept per caravan until it turns round): the good the city it left has
-// most to spare and the other city is short of; a covered wagon when there is nothing in particular (or it goes home)
-const caravanLoads = new WeakMap();
-function caravanCargo(car) {
-  const m = caravanLoads.get(car);
-  if (m && m.dir === car.dir && m.ret === !!car.returning) return m.kind;
-  const from = car.dir > 0 ? car.route.a : car.route.b, to = car.dir > 0 ? car.route.b : car.route.a;
-  let best = 0, bs = 1;
-  if (!car.returning && from.stock && to.stock) for (let k = 1; k < 8; k++) {
-    const sc = (from.stock[k] - stockTarget(from, k)) - Math.max(0, to.stock[k] - stockTarget(to, k));
-    if (sc > bs) { bs = sc; best = k; }
-  }
-  const kind = CARAVAN_CARGO[best]; // same order as RES_NAMES (0 = nothing in particular)
-  caravanLoads.set(car, { dir: car.dir, ret: !!car.returning, kind });
-  return kind;
+// What a caravan carries on this leg (render-only): the good the city it leaves has most to spare and the other city is short of; a covered wagon when there is nothing in particular
+function caravanGoods(from, to) {
+  let best = 0, bs = 1; if (from.stock && to.stock) for (let k = 1; k < 8; k++) { const sc = (from.stock[k] - stockTarget(from, k)) - Math.max(0, to.stock[k] - stockTarget(to, k)); if (sc > bs) { bs = sc; best = k; } }
+  return CARAVAN_CARGO[best]; // same order as RES_NAMES (0 = nothing in particular)
 }
 // The drawn parts of a road (path positions): all of it once finished, else the stretch laid from each end (roadTileLaid)
 function roadSpans(r) {
@@ -701,45 +688,9 @@ function drawRoadWorks(lod, now) {
     }
   }
 }
-// Caravans: carts with an ox walking the roads at a constant pace
-// A wagon with its team in the pixel-art layer, about as big as a tile (x, y on the screen, going `a` radians)
-function drawFarCart(cargo, load, a, x, y, gone) { const f = 0.42 * Math.min(1, cam.scale / ART); let sp = spriteScaled(Wagons.small(cargo, a, load, Math.floor(gone * 6) & 1), f); drawSprite(sp, x - sp.w * PX / 2, y - sp.h * PX * 0.62, PX, false); }
-function drawCaravans(lod, now) {
-  if (lod < 2) return;
-  const W = canvas.width, H = canvas.height, s = cam.scale, size = world.size;
-  for (const car of state.caravans) {
-    const p = car.route.path, n = p.length - 1, a = p[car.idx], b = p[clamp(car.idx + car.dir, 0, n)], f = car.acc;
-    const cp = routePoint(routeCurve(car.route), clamp(car.idx + car.dir * f, 0, n)), tx = cp[0] - 0.5, ty = cp[1] - 0.5; // on the drawn road curve
-    const x = (tx - cam.x) * s + W / 2 + s / 2, y = (ty - cam.y) * s + H / 2 + s / 2;
-    if (x < -s || y < -s || x > W + s || y > H + s) continue;
-    if (lod === 2) { // zoomed out: a dot in the colour of the nation the caravan left from
-      const from = car.dir > 0 ? car.route.a : car.route.b, no = state.owner[from.y * size + from.x];
-      ctx.fillStyle = '#000'; ctx.fillRect(x - 2, y - 2, 4, 4); ctx.fillStyle = no >= 0 && state.nations[no] ? state.nations[no].color : '#e8c070'; ctx.fillRect(x - 1, y - 1, 2, 2); continue;
-    }
-    if (artOn) { // the pixel caravan: its look by what it carries (wagons.js)
-      const ah = routePoint(routeCurve(car.route), clamp(car.idx + car.dir * (f + 0.35), 0, n)), dx = ah[0] - cp[0], dy = ah[1] - cp[1];
-      drawFarCart(caravanCargo(car), 1, Math.atan2(dy, dx), x, y, car.idx + car.acc);
-      continue;
-    }
-    const face = ((b % size) - (a % size)) >= 0 ? 1 : -1;
-    ctx.fillStyle = '#7a5230'; ctx.fillRect(x - s * 0.2, y - s * 0.16, s * 0.34, s * 0.14);
-    ctx.fillStyle = '#efe6d0'; ctx.beginPath(); ctx.arc(x - s * 0.03, y - s * 0.17, s * 0.15, Math.PI, 0); ctx.fill();
-    ctx.fillStyle = '#2a2a2a'; disc(x - s * 0.12, y, s * 0.045); disc(x + s * 0.06, y, s * 0.045);
-    ctx.fillStyle = '#6b4a2b'; ctx.fillRect(x + face * s * 0.25 - s * 0.07, y - s * 0.12, s * 0.14, s * 0.1); // ox
-    ctx.fillStyle = '#d9d2c0'; ctx.fillRect(x + face * s * 0.34 - s * 0.01, y - s * 0.14, s * 0.04, s * 0.03);
-  }
-}
-
-// The carts of the villages in the pixel-art layer (LOD 3)
-function drawVillageCarts(lod) {
-  if (lod !== 3 || !artOn) return; const W = canvas.width, H = canvas.height, s = cam.scale;
-  for (const v of state.villages || []) {
-    if (Math.abs(v.x - cam.x) > W / 2 / s + 40 || Math.abs(v.y - cam.y) > H / 2 / s + 40) continue; const c = villageCart(v); if (!c) continue;
-    const a = routePoint(c.pts, c.u), x = (a[0] - cam.x) * s + W / 2, y = (a[1] - cam.y) * s + H / 2; if (x < -s || y < -s || x > W + s || y > H + s) continue;
-    const b = routePoint(c.pts, clamp(c.u + c.dir * 0.35, 0, c.pts.length - 1));
-    drawFarCart(c.cargo, c.cargo !== 'empty' ? 1 : 0, Math.atan2(b[1] - a[1], b[0] - a[0]), x, y, c.u);
-  }
-}
+// A wagon with its team in the pixel-art layer (x, y on the screen, going `a` radians): a little bigger than life, else it could not be seen
+function drawFarCart(cargo, load, a, x, y, gone) { const f = 0.24 * Math.min(1, cam.scale / ART), sp = spriteScaled(Wagons.small(cargo, a, load, Math.floor(gone * 6) & 1), f); drawSprite(sp, x - sp.w * PX / 2, y - sp.h * PX * 0.62, PX, false); }
+function drawCaravans(lod, now) { if (lod >= 2) Traffic.far(lod, now); } // the wagons on the roads (traffic.js)
 
 // Armies that landed from the sea camp on the beachhead
 function drawLandings(lod, now) {
@@ -909,7 +860,7 @@ function landColor(n) { if (!n) return [0, 0, 0]; const a = rgbOfColor(n.color);
 // only paints details. Only the part of the ground picture on screen is drawn.
 function drawGroundCache(only) { // only < 0: just bring the picture up to date
   const s = cam.scale, N = world.size, x = (0 - cam.x) * s + canvas.width / 2, y = (0 - cam.y) * s + canvas.height / 2, K = FINE_K;
-  ensureFineGround(); if (cam.scale >= TOWN_ZOOM) fineFarms(3); else if (!fineFarms(12)) requestDraw(); // (in the town view only what shows in the gaps)
+  ensureFineGround(); const t0 = performance.now(), all = fineFarms(share(cam.scale >= TOWN_ZOOM ? 2 : 8)); spent(t0); if (!all && cam.scale < TOWN_ZOOM) requestDraw(); // (in the town view only what shows in the gaps)
   if (only < 0) return;
   ctx.imageSmoothingEnabled = s < K; ctx.imageSmoothingQuality = s < 4 ? 'medium' : 'low'; // (medium makes a set of smaller copies of the whole picture first)
   const sx0 = Math.max(0, Math.floor((cam.x - canvas.width / 2 / s) * K) - 1), sy0 = Math.max(0, Math.floor((cam.y - canvas.height / 2 / s) * K) - 1);
@@ -1145,7 +1096,7 @@ function draw() {
   const W = canvas.width, H = canvas.height, s = cam.scale, size = world.size, now = performance.now();
   ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = 1; // start clean even if an earlier frame failed half-way
   ctx.fillStyle = '#0f1316'; ctx.fillRect(0, 0, W, H);
-  stillFrame();
+  stillFrame(); paintUsed = 0;
   const lod = lodOf(s), step = lod === 1 ? 4 : s < 3 ? 2 : 1, bs = step * s, half = step >> 1, bt = bs < 5 ? 1 : 2;
   const x0 = Math.max(0, Math.floor(cam.x - W / 2 / s)), x1 = Math.min(size, Math.ceil(cam.x + W / 2 / s));
   const y0 = Math.max(0, Math.floor(cam.y - H / 2 / s)), y1 = Math.min(size, Math.ceil(cam.y + H / 2 / s));
@@ -1166,7 +1117,7 @@ function draw() {
     };
     setTimeout(step, 400);
   }
-  if (lod >= 2 && laterJobs.size && (lod < 5 || TownGround.whole) && runLater(paintTime() * 0.7)) unfinished('later', ms => (cam.scale < TOWN_ZOOM || TownGround.whole) && runLater(ms)); // (the town view has its ground made first)
+  if (lod >= 2 && laterJobs.size && (lod < 5 || TownGround.whole) && runShare()) unfinished('later', ms => (cam.scale < TOWN_ZOOM || TownGround.whole) && runLater(ms)); // (the town view has its ground made first)
   if (lod === 5) { // the town view has its own renderer
     safeDraw(TownView.draw, now); ctx.globalAlpha = 1; ctx.imageSmoothingEnabled = true;
     flushText(); if (SETTINGS.cityNames) safeDraw(drawCityNames, lod); if (SETTINGS.nationLabels) safeDraw(drawLabels);
@@ -1179,24 +1130,24 @@ function draw() {
     drawGroundCache(-1); const trees = lod >= 3 && s >= SETTINGS.treeZoom; if (trees) safeDraw(drawForest, x0, x1, y0, y1, s, lod, housedTiles(), true); // bring the pictures up to date
     // ground and fields come from the cache; the nation tint goes over them and the trees alike
     drawStill('ground', fineGround.ver + '|' + (lod === 3 && trees ? forestVer : ''), () => { drawGroundCache(0); if (lod === 3 && trees) safeDraw(drawForest, x0, x1, y0, y1, s, lod); }, 400);
-    const N = world.size; ctx.imageSmoothingEnabled = false; ctx.globalAlpha = Math.min(1, [0, 0, 0.36, 0.3, 0.16][lod] * SETTINGS.tint); ctx.drawImage(terrainCache.tint.cv, W / 2 - cam.x * s, H / 2 - cam.y * s, N * s, N * s); ctx.globalAlpha = 1; drawBorderPieces(s, bt);
+    const N = world.size; ctx.imageSmoothingEnabled = false; ctx.globalAlpha = Math.min(1, tintAt(s) * SETTINGS.tint); ctx.drawImage(terrainCache.tint.cv, W / 2 - cam.x * s, H / 2 - cam.y * s, N * s, N * s); ctx.globalAlpha = 1; drawBorderPieces(s, bt);
   }
   ctx.imageSmoothingEnabled = true;
   if (!fine || lod >= 4) drawRivers(lod, now); drawRoutes(lod, now);
   if (lod === 4) { // close-up: the town view's own people, armies and ships, small, with the shrunk towns and trees
-    safeDraw(TownMini.update, 32); safeDraw(TownMini.draw, 'g', 32); safeDraw(drawRoadBridges, lod);
+    safeDraw(TownMini.update, true); safeDraw(TownMini.draw, 'g'); safeDraw(drawRoadBridges, lod);
     safeDraw(TownLife.under, now);
-    safeDraw(drawStill, 'tall', forestVer + '|' + SETTINGS.treeZoom + '|' + TownMini.version(), () => { if (s >= SETTINGS.treeZoom) safeDraw(drawForest, x0, x1, y0, y1, s, lod); safeDraw(TownMini.draw, 'o', 32); }, 400); safeDraw(TownLife.over, now); ctx.globalAlpha = 1; ctx.imageSmoothingEnabled = true;
+    safeDraw(drawStill, 'tall', forestVer + '|' + SETTINGS.treeZoom + '|' + TownMini.version(), () => { if (s >= SETTINGS.treeZoom) safeDraw(drawForest, x0, x1, y0, y1, s, lod); safeDraw(TownMini.draw, 'o'); }, 400); safeDraw(TownLife.over, now); ctx.globalAlpha = 1; ctx.imageSmoothingEnabled = true;
   } else {
     if (lod === 3) safeDraw(drawRoadBridges, lod);
-    if (lod === 1) safeDraw(drawCities, lod, now); else { safeDraw(TownMini.update, 16); safeDraw(drawStill, 'towns', TownMini.version(), () => TownMini.draw('m', 16)); ctx.imageSmoothingEnabled = true; }
+    if (lod === 1) safeDraw(drawCities, lod, now); else { safeDraw(TownMini.update, false); safeDraw(drawStill, 'towns', TownMini.version(), () => TownMini.draw('m')); ctx.imageSmoothingEnabled = true; }
     if (lod === 3) safeDraw(TownLife.far, now);
     const art = lod === 3; if (art) beginArt(s); // small things go through the pixel-art layer in the near view
     // Every object pass is guarded: a bug in one of them must never leave `ctx` pointing at the pixel-art layer (that froze
     // the map for good, even after a new world, until the page was reloaded). The error is reported once and the rest is drawn.
     try {
       if (art) safeDraw(drawRoadWorks, lod, now);
-      safeDraw(drawFires, lod, now); safeDraw(drawCamps, lod, now); safeDraw(drawCaravans, lod, now); safeDraw(drawVillageCarts, lod);
+      safeDraw(drawFires, lod, now); safeDraw(drawCamps, lod, now); safeDraw(drawCaravans, lod, now);
       if (!art) { safeDraw(drawShips, lod, now); safeDraw(drawWrecks, lod, now); }
       safeDraw(drawArmies, lod, now); safeDraw(drawFades, lod, now); safeDraw(drawLandings, lod, now); if (SETTINGS.effects) safeDraw(drawEffects, lod, now);
     } finally {
