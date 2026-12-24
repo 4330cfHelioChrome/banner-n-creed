@@ -513,10 +513,15 @@ const TownGround = (() => {
   function gaps() { // the part of the screen without pictures yet, as a path
     const v = visible(), s = cam.scale, bx = canvas.width / 2 - cam.x * s, by = canvas.height / 2 - cam.y * s, z = CH * s, p = new Path2D(); for (let y = v.y0; y <= v.y1; y++) for (let x = v.x0; x <= v.x1; x++) if (!chunks.get(y * 1024 + x)?.g || chunks.get(y * 1024 + x).stale) p.rect(Math.floor(bx + x * z), Math.floor(by + y * z), Math.ceil(z) + 1, Math.ceil(z) + 1); return p;
   }
+  let wetCh = null, wetKey = -1, wetVer = -1; // the chunk asked for last
+  function watery(x, y) { // is there open water in the picture at this place (tiles)? Not on a bridge
+    const cx = Math.floor(x / CH), cy = Math.floor(y / CH), key = cy * 1024 + cx; if (key !== wetKey || wetVer !== stamp) { wetKey = key; wetVer = stamp; wetCh = chunks.get(key); if (wetCh && (wetCh.stale || !wetCh.px)) wetCh = null; }
+    if (!wetCh) return false; const c = wetCh.px.g[Math.floor((y - cy * CH) * A) * S + Math.floor((x - cx * CH) * A)]; return ((c >> 16) & 255) > (c & 255) + 40;
+  }
   function draw(layer, now) { // 'g' ground, 'o' objects, 'surf'
     const v = visible(), s = cam.scale, bx = canvas.width / 2 - cam.x * s, by = canvas.height / 2 - cam.y * s, z = CH * s, fr = Math.floor(now / 420) % 4;
     ctx.imageSmoothingEnabled = s < 50; ctx.imageSmoothingQuality = 'medium'; // shrunk pictures are smoothed, or thin lines break up
     for (let y = v.y0; y <= v.y1; y++) for (let x = v.x0; x <= v.x1; x++) { const ch = chunks.get(y * 1024 + x); if (!ch || !ch.g || ch.stale) continue; const pic = layer === 'surf' ? ch.surf && ch.surf[3 - fr] : ch[layer]; if (!pic) continue; const X = Math.round(bx + x * z), Y = Math.round(by + y * z); ctx.drawImage(pic, X, Y, Math.round(bx + (x + 1) * z) - X, Math.round(by + (y + 1) * z) - Y); }
   }
-  return { h2, update, ahead, draw, gaps, recheck, top, heights, version: () => ver, get whole() { return whole; }, wet, wetness, river, roadSeen, wears, shows, hides, ready, visible, chunks, hexOf, CH, plant, trodden, grassy, STEP, snowNear, hotNear, footOf, FOOT, flank };
+  return { h2, update, ahead, draw, gaps, recheck, top, heights, watery, version: () => ver, get whole() { return whole; }, wet, wetness, river, roadSeen, wears, shows, hides, ready, visible, chunks, hexOf, CH, plant, trodden, grassy, STEP, snowNear, hotNear, footOf, FOOT, flank };
 })();
