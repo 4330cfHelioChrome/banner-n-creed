@@ -44,6 +44,12 @@ function fbm(noise, x, y, octaves) {
 }
 
 const clamp = (v, lo = 0, hi = 1) => Math.max(lo, Math.min(hi, v));
+// The clock of everything that moves on the map (people, carts, ships, armies, smoke, effects), in ms: it stands still while the game is paused and
+// runs faster at a higher game speed, less than in proportion (8x: 3.5 times), or one would only see flashes. Whatever measures how long the
+// computer works, and the pictures that are painted behind the scenes, go by performance.now()
+const playRate = () => (typeof speed !== 'number' ? 1 : paused ? 0 : clamp(Math.pow(speed, 0.6), 0.5, 3.5));
+let playAt = 0, playSeen = 0;
+function playNow() { const t = performance.now(); if (playSeen) playAt += (t - playSeen) * playRate(); else playAt = t; playSeen = t; return playAt; }
 
 // Returns { size, seed, tiles } where tiles[y][x] is a terrain id
 function generateMap(size, seed) {
