@@ -353,6 +353,7 @@ function newsSounds() { // events in the log that have a sound and a place: hear
     if ((m = / lays siege to (.+)$/.exec(line)) && (p = citySpot(m[1]))) { playSound('horn', p[0], p[1]); playSound('alarm', p[0], p[1]); }
     else if ((m = /The walls of (.+) are breached$/.exec(line)) && (p = citySpot(m[1]))) { playSound('crumble', p[0], p[1]); playSound('warcry', p[0], p[1]); }
     else if ((m = / storms and takes the castle of (.+?) from /.exec(line)) && (p = citySpot(m[1]))) { playSound('gate', p[0], p[1]); playSound('warcry', p[0], p[1]); }
+    else if ((m = /^\[Year \d+\] Civil war in .+?: (.+?) rises against /.exec(line)) && (p = nationSpot(m[1]))) playSound('horn', p[0], p[1]);
     else if ((m = /^\[Year \d+\] (.+?) declares war on /.exec(line)) && (p = nationSpot(m[1]))) playSound('horn', p[0], p[1]);
     else if ((m = /Plague strikes (.+)$/.exec(line)) && (p = nationSpot(m[1]))) playSound('toll', p[0], p[1]);
     else if ((m = /^\[Year \d+\] (.+) has fallen$/.exec(line)) && (p = nationSpot(m[1]))) playSound('toll', p[0], p[1]);
