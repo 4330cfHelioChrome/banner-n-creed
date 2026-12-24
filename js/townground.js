@@ -50,7 +50,7 @@ const TownGround = (() => {
     for (let c = 0; c < 3; c++) { const green = ALP[i][c] * (1 - u) + ALP[i + 1][c] * u, dust = DUST[0][c] + (DUST[1][c] - DUST[0][c]) * t / 2; FOOT[c] = smooth(clim.rgb[c], x, y) * e / k + (green + (dust - green) * dry) * w; }
     return k;
   }
-  let G = null, O = null, OZ = null, shp = null; // buffers of the chunk being painted
+  let G = null, O = null, OZ = null, OW = null, shp = null; // buffers of the chunk being painted
 
   // which town plans reach into this rectangle (art pixels)?
   const reaches = new WeakMap(); // how far a town goes from its middle (tiles), with its port, walls and suburbs
@@ -114,8 +114,8 @@ const TownGround = (() => {
   }
   function* paint(cx, cy, ch) { // a chunk piece by piece: every `yield` is a place where the frame may end (update)
     const N = world.size, ox = cx * S, oy = cy * S, ctw = cx * CH, cth = cy * CH, sd = world.seed | 0;
-    if (!G) { G = new Uint32Array(S * S); O = new Uint32Array(S * S); OZ = new Float32Array(S * S); shp = new Uint8Array(S * S); }
-    O.fill(0); OZ.fill(-1e9); shp.fill(0);
+    if (!G) { G = new Uint32Array(S * S); O = new Uint32Array(S * S); OZ = new Float32Array(S * S); OW = new Uint16Array(S * S); shp = new Uint8Array(S * S); }
+    O.fill(0); OZ.fill(-1e9); OW.fill(0); shp.fill(0);
     const plans = plansIn(ox - 60, oy - 60, ox + S + 60, oy + S + 60), farms = TownPlan.farmland(), cols = terrainCache.cols;
     // tile facts, with a border of two tiles
     const D = CH + 4, kind = new Uint8Array(D * D), town = new Float32Array(D * D), farm = new Array(D * D).fill(null), hgt = new Float32Array(D * D);
@@ -246,7 +246,7 @@ const TownGround = (() => {
       for (let y = Math.max(0, Math.floor(wy - r - 2 - oy)); y <= Math.min(S - 1, wy + r + 2 - oy); y++) for (let x = Math.max(0, Math.floor(wx - r - 2 - ox)); x <= Math.min(S - 1, wx + r + 2 - ox); x++) { const d = Math.hypot(x + ox + 0.5 - wx, y + oy + 0.5 - wy), q = y * S + x; if (d > r + 2 || !land[q] || land[q] === 4) continue; if (d < r) { land[q] = 4; G[q] = pack(SEA[4], 0.86 + h2((x + ox) >> 2, y + oy, 7) * 0.14); } else if (land[q] !== 4) G[q] = pack(0x7d6a48, 0.85); }
     });
     // things standing on the ground
-    const aim = () => Pix3D.target(S, S, ox, oy, O, OZ); aim(); let nr = 0; // (others paint with Pix3D between two frames)
+    const aim = () => Pix3D.target(S, S, ox, oy, O, OZ, OW); aim(); let nr = 0; // (others paint with Pix3D between two frames)
     const nat = (c) => { const n = state.nations[state.owner[c.y * N + c.x]]; return { col: n ? hex(n.color) : 0x888888 }; };
     for (const p of plans) {
       const c = p.c, na = nat(c); 
@@ -255,21 +255,21 @@ const TownGround = (() => {
         const m = it.big + 12; if (it.x < ox - m || it.x > ox + S + m || it.y < oy - m || it.y > oy + S + m + it.h) continue;
         const st = TownPlan.stage(c, it), s1 = st & 15; if (!s1) continue;
         if (it.h > 5) { if (s1 !== Homes.WEEDS) castBox(it.x, it.y, it.a, it.w * 0.94, it.d * 0.94, s1 !== 1 && s1 !== Homes.WORN && s1 !== Homes.SCAFFOLD ? 5 : Math.min(30, it.h * 0.75), ox, oy); } else if (it.t === 'prop' && it.v < 0.55) fillShadow(ovalAt(it.x + 4, it.y, 7, 3), ox, oy);
-        TownPlan.drawItem(p, it, c, na, st);
+        Pix3D.own(Morph.owner(it.x, it.y, s1 === Homes.BURNT)); TownPlan.drawItem(p, it, c, na, st);
       }
-      if (p.harbor) TownHarbor.draw(p, ox, oy, S);
+      if (p.harbor) Pix3D.own(Morph.owner(c.x + 0.3, c.y + 0.3)), TownHarbor.draw(p, ox, oy, S);
       if (c.castle) TownCastle.draw(p, ox, oy, S, castBox, na);
     }
     for (const t of anyFarm ? Farm.objects(ox - 40, oy - 40, ox + S + 40, oy + S + 60) : []) { // farmsteads, orchards, avenues, hay
-      if (t.it) { const c = t.f.city, p = TownPlan.get(c), it = Object.assign({ x: t.x, y: t.y }, t.it); castBox(t.x, t.y, it.a, it.w, it.d, [1, Homes.WORN, Homes.SCAFFOLD].includes(t.st & 15) ? 14 : 4, ox, oy); TownPlan.drawItem(p, it, { size: 1 }, null, t.st); }
+      Pix3D.own(Morph.owner(t.x, t.y)); if (t.it) { const c = t.f.city, p = TownPlan.get(c), it = Object.assign({ x: t.x, y: t.y }, t.it); castBox(t.x, t.y, it.a, it.w, it.d, [1, Homes.WORN, Homes.SCAFFOLD].includes(t.st & 15) ? 14 : 4, ox, oy); TownPlan.drawItem(p, it, { size: 1 }, null, t.st); }
       else { const sp = Flora.put(t.kind, t.sd, t.x, t.y); if (sp.h > 8) fillShadow(ovalAt(t.x + sp.shadow * 0.8, t.y - 1, sp.shadow, sp.shadow * 0.45), ox, oy); }
     }
     yield; aim(); yield* wild(ctw, cth, plans, farms, ox, oy, dab, way, aim); yield;
     for (let p = 0; p < S * S; p++) if (shp[p] && land[p]) G[p] = shade(G[p], 0.68);
     yield; aim(); Pix3D.outline(S, S, O, OZ); yield;
-    // into the canvases
-    const put = (name, buf) => { let cv = ch[name]; if (!cv) { cv = ch[name] = document.createElement('canvas'); cv.width = cv.height = S; } const c2 = cv.getContext('2d'); c2.putImageData(new ImageData(new Uint8ClampedArray(buf.buffer), S, S), 0, 0); };
-    put('g', G); put('o', O); ch.z = heights(O, OZ, S, S, ch.z);
+    // the finished picture: g = ground, o = what stands on it, with whose each pixel is and how high (morph.js)
+    if (!ch.g) { ch.g = new Uint32Array(S * S); ch.o = { c: new Uint32Array(S * S), who: new Uint16Array(S * S), z: null }; } Morph.spread(O, OW, S, S);
+    ch.g.set(G); ch.o.c.set(O); ch.o.who.set(OW); ch.o.z = heights(O, OZ, S, S, ch.o.z);
     ch.surf = anyWet && anyLand ? surf(land, ch.surf) : null;
     ch.wet = anyWet;
   }
@@ -385,7 +385,7 @@ const TownGround = (() => {
       }
     }
     spots.sort((a, b) => a[3] - b[3]); aim(); let nr = 0;
-    for (const [kind, s, x, y] of spots) { if ((++nr & 31) === 0) { yield; aim(); } let ok = true; for (const p of plans) if ((p.harbor && TownHarbor.near(p, x, y)) || (p.c.castle && TownCastle.close(p.c, x, y, 24)) || (p.mid && Math.abs(x - p.mid[0]) < p.mid[2] && Math.abs(y - p.mid[1]) < p.mid[3]) || (p.plaza && Math.abs(x - p.plaza.x) < 36 && Math.abs(y - p.plaza.y) < 28)) { ok = false; break; } if (!ok || way.some(q => Math.abs(q[0] - x) < 9 && Math.abs(q[1] - y) < 9)) continue; const sp = Flora.put(kind, s, x, y); if (sp.h > 8) fillShadow(ovalAt(x + sp.shadow * 0.8, y - 1, sp.shadow, sp.shadow * 0.45), ox, oy); }
+    for (const [kind, s, x, y] of spots) { if ((++nr & 31) === 0) { yield; aim(); } let ok = true; for (const p of plans) if ((p.harbor && TownHarbor.near(p, x, y)) || (p.c.castle && TownCastle.close(p.c, x, y, 24)) || (p.mid && Math.abs(x - p.mid[0]) < p.mid[2] && Math.abs(y - p.mid[1]) < p.mid[3]) || (p.plaza && Math.abs(x - p.plaza.x) < 36 && Math.abs(y - p.plaza.y) < 28)) { ok = false; break; } if (!ok || way.some(q => Math.abs(q[0] - x) < 9 && Math.abs(q[1] - y) < 9)) continue; Pix3D.own(Morph.owner(x, y)); const sp = Flora.put(kind, s, x, y); if (sp.h > 8) fillShadow(ovalAt(x + sp.shadow * 0.8, y - 1, sp.shadow, sp.shadow * 0.45), ox, oy); }
   }
   const near = (x, y, f) => { const N = world.size; for (let dy = -2; dy <= 2; dy += 2) for (let dx = -2; dx <= 2; dx += 2) { const X = x + dx, Y = y + dy; if (X >= 0 && Y >= 0 && X < N && Y < N && f(world.tiles[Y][X])) return true; } return false; };
   const snowNear = (x, y) => near(x, y, t => t === T.SNOW), hotNear = (x, y) => near(x, y, t => t === T.DESERT);
@@ -410,10 +410,15 @@ const TownGround = (() => {
   const failed = new Map(); let checkedYear = -1, checkedAt = 0, stamp = 0, ver = 0, whole = false, job = null; // whole: every chunk on screen has a picture
   function visible(s = cam.scale, ring = 0) { const W = canvas.width / 2 / s + ring * CH, H = canvas.height / 2 / s + ring * CH, n = Math.ceil(world.size / CH); return { x0: clamp(Math.floor((cam.x - W) / CH), 0, n - 1), x1: clamp(Math.floor((cam.x + W) / CH), 0, n - 1), y0: clamp(Math.floor((cam.y - H) / CH), 0, n - 1), y1: clamp(Math.floor((cam.y + H) / CH), 0, n - 1) }; }
   const work = (x, y, key, t0, ms) => { // true when the chunk is finished, false when the time is up
-    if (!job) job = { x, y, key, state, world, sig: 0, pic: spare.pop() || {} }, job.run = chunkJob(x, y, job);
+    if (!job) job = { x, y, key, state, world, sig: 0, pic: spare.pop() || { g: null, o: null } }, job.run = chunkJob(x, y, job);
     try { let r; do r = job.run.next(); while (!r.done && performance.now() - t0 < ms); if (!r.done) return false; } catch (e) { console.error('ground', e); failed.set(key, performance.now() + 1500); job = null; return false; }
-    const ch = job.pic, was = chunks.get(key); ch.sig = job.sig; ch.used = stamp; job = null; if (was) { was.next = ch; return true; } ch.next = null; chunks.set(key, ch); ver++; if (cam.scale >= TOWN_ZOOM) showSoon(); return true;
+    const pic = job.pic, was = chunks.get(key); pic.sig = job.sig; job = null; if (was) { was.next = pic; return true; } const ch = { used: stamp, next: null, turn: null, play: null }; show(ch, pic); chunks.set(key, ch); ver++; if (cam.scale >= TOWN_ZOOM) showSoon(); return true;
   };
+  const canvas1 = () => { const cv = document.createElement('canvas'); cv.width = cv.height = S; return cv; };
+  function show(ch, pic) { // a whole picture at once
+    ch.px = { g: pic.g, o: pic.o }; ch.z = pic.o.z; ch.surf = pic.surf; ch.wet = pic.wet; ch.sig = pic.sig; if (!ch.g) { ch.g = canvas1(); ch.o = canvas1(); }
+    ch.g.getContext('2d').putImageData(Morph.view(pic.g, S, S), 0, 0); ch.o.getContext('2d').putImageData(Morph.view(pic.o.c, S, S), 0, 0);
+  }
   function trim(v) { // forget those not seen for longest
     const cap = Math.max(80, (v.x1 - v.x0 + 3) * (v.y1 - v.y0 + 3) * 1.15);
     if (chunks.size > cap) { const l = [...chunks].sort((a, b) => a[1].used - b[1].used); for (let k = 0; k < chunks.size - cap && k < l.length; k++) if (l[k][1].used !== stamp) chunks.delete(l[k][0]); }
@@ -421,7 +426,8 @@ const TownGround = (() => {
   // Nothing else to do: chunks that will be wanted soon, those in the middle of the screen for whoever zooms in from the level before, and
   // in the town view a ring round the screen. True while some are missing
   function ahead(ms) {
-    ready(); if (chunks.state !== state) { chunks.clear(); chunks.state = state; } stamp++; const t0 = performance.now(), near = cam.scale < TOWN_ZOOM, v = visible(near ? 56 : cam.scale, near ? 0 : 1), todo = [];
+    if (cam.scale >= TOWN_ZOOM && (batch || !whole)) return false; // what is on the screen comes first: there is one job at a time, and the two would throw away each other's half-painted chunk for ever
+    ready(); if (chunks.state !== state) { chunks.clear(); chunks.state = state; batch = null; } stamp++; const t0 = performance.now(), near = cam.scale < TOWN_ZOOM, v = visible(near ? 56 : cam.scale, near ? 0 : 1), todo = [];
     for (let y = v.y0; y <= v.y1; y++) for (let x = v.x0; x <= v.x1; x++) { const key = y * 1024 + x, ch = chunks.get(key); if (ch) ch.used = stamp; else if (!(failed.get(key) > t0)) todo.push([Math.hypot((x + 0.5) * CH - cam.x, (y + 0.5) * CH - cam.y), x, y, key]); }
     todo.sort((a, b) => (job && b[3] === job.key) - (job && a[3] === job.key) || a[0] - b[0]); if (!todo.length) return false; if (job && job.key !== todo[0][3]) job = null;
     for (const [, x, y, key] of todo) if (!work(x, y, key, t0, ms)) break; if (job) job.ahead = true; trim(v); return true;
@@ -429,15 +435,29 @@ const TownGround = (() => {
   // Paint missing or outdated chunks for at most about `ms` milliseconds; true when all are there and up to date. Outdated ones are painted
   // behind the scenes, all of them at the same moment of the shared clock (WoodView.hold), and shown together: were they shown one by one,
   // a tree or house that stands on the edge of two chunks would be old in one half and new in the other
-  const spare = []; let batch = null, batchAt = 0, seenVer = -1;
+  // Shown does not mean replaced: from then on every tree and house changes at its own moment (`turn`, morph.js), while the next ones are painted
+  const spare = []; let batch = null, batchAt = 0, seenVer = -1, turnAt = 0;
+  function turnOn(t0) { // goes with every frame
+    const step = t0 - turnAt > (drawMs > 20 ? 220 : 90); let any = false, going = false; if (step) turnAt = t0;
+    for (const [key, ch] of chunks) {
+      if (!ch.turn) continue; if (ch.used !== stamp || !ch.px) { any = true; end(ch, true); continue; } going = true; const n = ch.turn; // (nobody sees it)
+      if (!ch.play) { // what changes, and when: worked out for a few chunks per frame
+        if (performance.now() - t0 > 6) continue; const x = (key & 1023) * S, y = (key >> 10) * S, p = ch.px, at = Morph.begin(), top = Morph.things(p.o, n.o, S * S, at), low = Morph.floor(p.g, n.g, p.o, n.o, S, S, x, y, 1, at);
+        ch.play = { at, layers: [Morph.layer(ch.o, p.o.c, n.o.c, S, S, top, [[p.o.who, n.o.who], [p.o.z, n.o.z]]), Morph.layer(ch.g, p.g, n.g, S, S, low)] };
+      } else if (step) { const slot = Morph.slot(ch.play.at); for (const l of ch.play.layers) if (Morph.step(l, slot)) any = true; if (slot >= Morph.SLOTS) end(ch, false); }
+    }
+    if (any) ver++; if (going) showSoon();
+  }
+  function end(ch, whole) { const n = ch.turn, p = ch.px; ch.turn = ch.play = null; if (whole) { show(ch, n); if (p) keep(p); } else keep(n); }
   function update(ms) {
     ready(); if (chunks.state !== state) { chunks.clear(); chunks.state = state; batch = null; }
     const v = visible(), t0 = performance.now(), todo = [], here = []; let missing = false; stamp++;
     for (let y = v.y0; y <= v.y1; y++) for (let x = v.x0; x <= v.x1; x++) { const key = y * 1024 + x, ch = chunks.get(key); here.push([x, y, key, ch]); if (ch) ch.used = stamp; else missing = true; }
+    turnOn(t0);
     if (!batch) {
       const again = checkedYear !== state.year || seenVer !== WoodView.ver, all = again && t0 - checkedAt > 500; if (all) { checkedYear = state.year; seenVer = WoodView.ver; checkedAt = t0; }
       let old = false; for (const [x, y, , ch] of here) if (ch) { if (all || ch.look) { ch.look = false; ch.old = signature(x, y) !== ch.sig; } if (ch.old) old = true; }
-      if (old && !missing && t0 - batchAt > 1800) batch = { round: 0, done: 0 };
+      if (old && !missing && t0 - batchAt > 1800) batch = { round: 0 };
     }
     for (const [x, y, key, ch] of here) if ((!ch || (batch && ch.old && !ch.next)) && !(failed.get(key) > t0)) todo.push([ch ? 1 : 0, Math.hypot((x + 0.5) * CH - cam.x, (y + 0.5) * CH - cam.y), x, y, key]);
     todo.sort((a, b) => a[0] - b[0] || a[1] - b[1]); if (todo.length || batch) WoodView.hold('ground'); else WoodView.free('ground');
@@ -448,19 +468,16 @@ const TownGround = (() => {
     for (const [, , x, y, key] of todo) { if (done && performance.now() - t0 > ms * 0.7) break; if (!work(x, y, key, t0, ms)) break; done++; }
     if (batch && done >= todo.length) finish(here, t0);
     trim(v);
-    for (const ch of chunks.values()) if (ch.used !== stamp) { ch.look = true; if (ch.next) { keep(ch.next); ch.next = null; } } // check again when it comes back on screen
+    for (const ch of chunks.values()) if (ch.used !== stamp) { ch.look = true; if (ch.next) { keep(ch.next); ch.next = null; } if (!ch.turn && stamp - ch.used > 900) ch.px = null; /* its pixels are only needed on screen; without them it changes at once */ } // check again when it comes back on screen
     whole = todo.every((t, k) => t[0] || k < done) && ![...failed.values()].some(t => t > t0);
     return done >= todo.length && !batch;
   }
-  const keep = (pic) => { if (spare.length < 24) spare.push(pic); }; // canvases to paint on again
-  function finish(here, t0) { // everything is painted: has something happened meanwhile (a house burnt, a newer plan)? Then those again, else show it all
-    if (!batch.done) {
-      let more = false; if (batch.round++ < 2) for (const [x, y, , ch] of here) if (ch) { const sg = signature(x, y); if (sg === (ch.next || ch).sig) continue; if (ch.next) { keep(ch.next); ch.next = null; } ch.old = true; if (sg !== ch.sig) more = true; else ch.old = false; }
-      if (more) return; batch.done = t0;
-    }
-    if (stillFor < 1 && t0 - batch.done < 4000) return; // not while the camera moves: there it could not pass over softly
-    let any = false; for (const [, , , ch] of here) if (ch) { const n = ch.next; ch.next = null; if (!n) continue; any = true; const was = { g: ch.g, o: ch.o, z: ch.z }; ch.g = n.g; ch.o = n.o; ch.z = n.z; ch.surf = n.surf; ch.wet = n.wet; ch.sig = n.sig; ch.old = false; keep(was); }
-    batch = null; batchAt = t0; WoodView.free('ground'); if (any) { ver++; showSoon(); }
+  const keep = (pic) => { if (pic.g && spare.length < 24) spare.push({ g: pic.g, o: pic.o }); }; // buffers to paint in again
+  function finish(here, t0) { // everything is painted: has something happened meanwhile (a house burnt, a newer plan)? Then those again, else it begins
+    let more = false; if (batch.round++ < 2) for (const [x, y, , ch] of here) if (ch) { const sg = signature(x, y); if (sg === (ch.next || ch).sig) continue; if (ch.next) { keep(ch.next); ch.next = null; } ch.old = true; if (sg !== ch.sig) more = true; else ch.old = false; }
+    if (more) return; let any = false;
+    for (const [, , , ch] of here) if (ch) { const n = ch.next; ch.next = null; if (!n) continue; any = true; if (ch.turn) keep(ch.turn); ch.turn = n; ch.play = null; ch.surf = n.surf; ch.wet = n.wet; ch.sig = n.sig; ch.old = false; }
+    batch = null; batchAt = t0; WoodView.free('ground'); if (any) showSoon();
   }
   const recheck = () => { for (const ch of chunks.values()) ch.look = true; }; // something in the background has been finished
   function gaps() { // the part of the screen without pictures yet, as a path
