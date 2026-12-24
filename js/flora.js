@@ -41,6 +41,10 @@ const Flora = (() => {
     stump(sd) { const s = sheet(8, 7, 4, 5); for (let x = 1; x < 7; x++) for (let y = 1; y < 6; y++) set(s, x, y, y < 3 ? (x === 3 && y === 1 ? 0xa87a48 : 0xd2a870) : x < 3 ? 0x8a6644 : 0x5e4229); return s; },
     char(sd) { const s = sheet(8, 8, 4, 6), h = 2 + (h2(sd, 1) * 4 | 0); for (let x = 2; x < 6; x++) for (let y = 6 - h; y < 7; y++) set(s, x, y, y === 6 - h ? 0x5a4a3e : x < 4 ? 0x3a302a : 0x241d19); return s; },
     burnt(sd) { const s = PAINT.dead(sd); for (let i = 0; i < s.c.length; i++) if (s.c[i]) s.c[i] = abgr(h2(i, sd) < 0.3 ? 0x3e352f : 0x2a2320); return s; },
+    tuft(sd) { // tall grass, nettles or thistles, one closed clump
+      const w = 6 + (h2(sd, 1) * 4 | 0), s = sheet(w + 4, 12, (w >> 1) + 2, 10), k = h2(sd, 2), c = k < 0.55 ? [0x4d7d38, 0x6b9c48, 0x92bd62] : [0x5b7a3a, 0x86984c, 0xb3b066], fl = k < 0.2 ? 0xe8dfe8 : k < 0.3 ? 0xb06ab0 : k > 0.85 ? 0xe6cf5a : 0;
+      for (let q = 0; q < w; q++) { const e = 1 - Math.abs(q - (w - 1) / 2) / (w / 2), h = 2 + e * 4 + h2(sd, q, 3) * 2.5 | 0, lean = q < w * 0.3 ? -1 : q > w * 0.7 ? 1 : 0; for (let z = 0; z <= h; z++) set(s, q + 2 + (z > h * 0.6 ? lean : 0), 10 - z, z >= h - 1 ? c[2] : (q + z) % 3 ? c[1] : c[0]); if (fl && h2(sd, q, 4) < 0.3) set(s, q + 2 + lean, 9 - h, fl); }
+      return s; },
     fern(sd) { const s = sheet(10, 7, 5, 6); for (let q = 0; q < 6; q++) { const d = (q - 2.5) / 2.5; for (let k = 0; k < 5; k++) set(s, 5 + d * k, 5 - k * (1 - Math.abs(d) * 0.6) + (k > 3 ? 1 : 0), k & 1 ? 0x4f8a3e : 0x6fa850); } return s; },
     shroom(sd) { const s = sheet(8, 5, 4, 4), c = h2(sd, 1) < 0.5 ? 0xc8402e : 0xa9743e; for (const [x, y] of [[2, 2], [5, 3]]) { set(s, x, y + 1, 0xefe6d2); set(s, x - 1, y, c); set(s, x, y, c); set(s, x + 1, y, c); set(s, x, y - 1, mul(c, 1.25)); } return s; },
     reed(sd) { const s = sheet(10, 11, 5, 10); for (let q = 0; q < 6; q++) { const x = 1 + q * 1.5, h = 5 + h2(sd, q) * 5; for (let k = 0; k < h; k++) set(s, x, 10 - k, k & 1 ? 0x7f9a48 : 0x5f7f3a); if (q & 1) { set(s, x, 10 - h, 0x6d4526); set(s, x, 11 - h, 0x6d4526); } } return s; },
