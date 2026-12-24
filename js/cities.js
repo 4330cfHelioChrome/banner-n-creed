@@ -464,6 +464,7 @@ function mergeCityPair(world, state, a, b) {
   if (keep.dock) keep.lakeDock = null;
   keep.industry = industryOf(keep.resCount, !!keep.dock, !!keep.lakeDock);
   for (const [t, y] of gone.ruins) keep.ruins.set(t, y);
+  if (gone.homes) { keep.homes = keep.homes || new Map(); for (const [t, m] of gone.homes) keep.homes.set(t, m); } keep.homesAt = keep.size;
   keep.damage = Math.max(keep.damage || 0, gone.damage || 0);
   buildStreets(world, keep);
   keep.kinds = keep.footprint.map((t, k) => pickKind(world, keep, k));
