@@ -72,7 +72,9 @@ const TownGround = (() => {
       for (const i of p.items) put(i.x, i.y - i.h / 2, i.big + i.h / 2 + 4, i.sub ? 1000 + i.sub : Math.max(i.k + 1, i.k > 0 && i.min ? i.min : 0), (i.x * 31 + i.y * 1009 + i.w * 7) | 0, -1, i);
       for (const s of p.streets) put((s.pts[0][0] + s.pts[8][0]) / 2, (s.pts[0][1] + s.pts[8][1]) / 2, s.len / 2 + 12, s.k + 1, (s.pts[4][0] * 31 + s.pts[4][1] * 1009) | 0, s.e * 3, s);
       for (const l of p.lanes) put(l.pts[4][0], l.pts[4][1], l.len / 2 + 12, l.sub === undefined ? l.k + 1 : 1000 + l.sub, (l.pts[4][0] * 31 + l.pts[4][1] * 1009) | 0, -2, l);
-      if (p.harbor) for (const q of p.harbor.piers) put(q.x, q.y, q.l + 20, q.min, (q.x * 31 + q.y * 1009) | 0, -1);
+      if (p.harbor) { // the whole port: piers, quay, what stands on them, and the breakwater
+        const h = p.harbor, one = (x, y, m, min) => put(x, y, m, min, (x * 31 + y * 1009) | 0, -1); for (const q of h.piers) one(q.x, q.y, q.l + 20, q.min); for (const q of h.quay) one((q.a[0] + q.b[0]) / 2, (q.a[1] + q.b[1]) / 2, 60, q.min); for (const q of h.decor) one(q.x, q.y, 34, q.min); for (const q of h.slips) one(q.x + Math.cos(q.a) * q.l / 2, q.y + Math.sin(q.a) * q.l / 2, 75, 0); if (h.mole) for (const q of h.mole.pts) one(q[0], q[1], 26, h.mole.min);
+      }
     }
     let h = 1; const l = g.get(cy * 1024 + cx), size = TownHarbor.portSize(p.c); if (l) for (const [need, id, e, it] of l) { const v = !it ? (need <= size ? 1 : 0) : e === -1 ? TownPlan.stage(p.c, it) : e === -2 ? TownPlan.laneShown(p.c, it) * 20 : Homes.street(p.c, it.k, it.pts[4][0], it.pts[4][1], laneLaid(p.c, e) > 0.05) * 20; if (v) h = Math.imul(h ^ id + v * 7919, 16777619) | 0; }
     return h;
