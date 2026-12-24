@@ -40,6 +40,13 @@ const TownHarbor = (() => {
       const p = piers[k], q = piers[j]; if (p.w < 8 || q.w < 8) continue; const u = 0.35 + h2(k, j, seed) * 0.4, a = [p.x + Math.cos(p.a) * p.l * u, p.y + Math.sin(p.a) * p.l * u], b = [q.x + Math.cos(q.a) * q.l * u, q.y + Math.sin(q.a) * q.l * u], dx = b[0] - a[0], dy = b[1] - a[1], len = Math.hypot(dx, dy); if (len > 88 || h2(k, j, 9) < 0.35) continue;
       let ok = true; for (let t = 0.1; t < 1; t += 0.1) if (!wet(a[0] + dx * t, a[1] + dy * t)) ok = false; if (ok) piers.push({ x: a[0], y: a[1], a: Math.atan2(dy, dx), l: len, w: 6, min: Math.max(p.min, q.min) + 8 });
     }
+    // slipways: one or two timber ramps on the shore between the piers, where ships are built and broken up
+    const slips = []; if (!lake) for (let t = 0; t < 130 && slips.length < 2; t++) {
+      const j = t % 26, q = ((j >> 1) + 1) * 0.5 * (j & 1 ? -1 : 1), g = [0, 0.35, -0.35, 0.75, -0.75][(t / 26) | 0], cg = Math.cos(g), sg = Math.sin(g), ux = vx * cg - vy * sg, uy = vx * sg + vy * cg; const x0 = bx + nx * q * 46, y0 = by + ny * q * 46; let hit = null; for (let u = -150; u < 150 && !hit; u += 3) if (!wet(x0 + vx * (u - 6), y0 + vy * (u - 6)) && wet(x0 + vx * u, y0 + vy * u) && wet(x0 + vx * (u + 40), y0 + vy * (u + 40))) hit = [x0 + vx * u, y0 + vy * u]; if (!hit) continue;
+      const s = { x: hit[0] - ux * 78, y: hit[1] - uy * 78, a: Math.atan2(uy, ux), l: 98 }, side = (u, w) => [s.x + ux * u - uy * w, s.y + uy * u + ux * w]; let ok = true;
+      for (let u = 6; u < 130 && ok; u += 8) for (const w of [-14, 0, 14]) { const [x, y] = side(u, w); if (u < 60 ? wet(x, y) || TownGround.river(x, y, 6) : u > 92 && !wet(x, y)) ok = false; for (const p of piers) if (Math.hypot(...((c, n, t) => [x - p.x - c * t, y - p.y - n * t])(Math.cos(p.a), Math.sin(p.a), clamp((x - p.x) * Math.cos(p.a) + (y - p.y) * Math.sin(p.a), 0, p.l))) < p.w / 2 + 10) ok = false; if (c.castle && c.castle.segs.some(g => Math.hypot((g.x + 0.5) * A - x, (g.y + 0.5) * A - y) < 42)) ok = false; }
+      if (ok && Math.hypot(s.x - (c.x + 0.5) * A, s.y - (c.y + 0.5) * A) > 60 && !slips.some(o => Math.hypot(o.x - s.x, o.y - s.y) < 46)) slips.push(s);
+    }
     let mole = null; // a breakwater of rocks curving round the harbour, with a lighthouse at its head
     if (!lake) for (const s of [1, -1]) {
       const a = shore[span + s * span]; if (!a || mole) continue; const pts = [];
@@ -50,18 +57,23 @@ const TownHarbor = (() => {
     if (mole) for (const [x, y] of mole.pts) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
     // berths: a ship lies where its whole hull is on open water, clear of every pier, of the mole and of the ships already placed
     const free = [], seg = (x, y, p) => { const c = Math.cos(p.a), s = Math.sin(p.a), u = clamp((x - p.x) * c + (y - p.y) * s, 0, p.l); return Math.hypot(x - p.x - c * u, y - p.y - s * u) - p.w / 2; };
-    const clear = (s, L, B) => { const c = Math.cos(s.a), n = Math.sin(s.a); for (let u = -L; u <= L; u += L / 4) { const x = s.x + c * u, y = s.y + n * u, b = B * (Math.abs(u) > L * 0.8 ? 0.5 : 1); if (!wet(x, y) || !wet(x - n * b, y + c * b) || !wet(x + n * b, y - c * b)) return false; for (const p of piers) if (seg(x, y, p) < b) return false; if (mole) for (const m of mole.pts) if (Math.hypot(m[0] - x, m[1] - y) < b + 14) return false; for (const f of free) if (seg(x, y, { x: f.x - Math.cos(f.a) * f.L, y: f.y - Math.sin(f.a) * f.L, a: f.a, l: f.L * 2, w: f.B * 2 }) < b + 1) return false; } return true; };
+    const clear = (s, L, B) => { const c = Math.cos(s.a), n = Math.sin(s.a); for (let u = -L; u <= L; u += L / 4) { const x = s.x + c * u, y = s.y + n * u, b = B * (Math.abs(u) > L * 0.8 ? 0.5 : 1); if (!wet(x, y) || !wet(x - n * b, y + c * b) || !wet(x + n * b, y - c * b)) return false; for (const p of piers) if (seg(x, y, p) < b) return false; if (mole) for (const m of mole.pts) if (Math.hypot(m[0] - x, m[1] - y) < b + 14) return false; for (const q of slips) if (seg(x, y, { x: q.x, y: q.y, a: q.a, l: q.l + 34, w: 26 }) < b) return false; for (const f of free) if (seg(x, y, { x: f.x - Math.cos(f.a) * f.L, y: f.y - Math.sin(f.a) * f.L, a: f.a, l: f.L * 2, w: f.B * 2 }) < b + 1) return false; } return true; };
     slots.sort((a, b) => a.min - b.min);
     for (const [small, L, B] of [[false, 58, 14], [false, 42, 11], [false, 31, 11], [true, 12, 4]]) for (const s of slots) if (s.small === small && !s.L && clear(s, L, B)) { s.L = L; s.B = B; free.push(s); }
     free.sort((a, b) => a.min - b.min);
-    return { piers, quay, slots: free, decor, mole, lake, out: [vx, vy], box: [x0 - 40, y0 - 60, x1 + 40, y1 + 40] };
+    for (const s of slips) { x0 = Math.min(x0, s.x); x1 = Math.max(x1, s.x); y0 = Math.min(y0, s.y); y1 = Math.max(y1, s.y); }
+    return { piers, quay, slips, slots: free, decor, mole, lake, out: [vx, vy], box: [x0 - 40, y0 - 60, x1 + 40, y1 + 40] };
   }
-  const near = (p, x, y) => p.harbor.quay.some(q => Math.hypot(x - (q.a[0] + q.b[0]) / 2, y - (q.a[1] + q.b[1]) / 2) < 34);
+  const near = (p, x, y) => p.harbor.slips.some(q => { const c = Math.cos(q.a), s = Math.sin(q.a), u = clamp((x - q.x) * c + (y - q.y) * s, 0, q.l); return Math.hypot(x - q.x - c * u, y - q.y - s * u) < 30; }) || p.harbor.quay.some(q => Math.hypot(x - (q.a[0] + q.b[0]) / 2, y - (q.a[1] + q.b[1]) / 2) < 34);
   const DECK = MAT.planks(0xa9855a), FACE = (u, v) => (Math.floor(u) % 9 < 2 ? 0x4b3522 : 0x2f2a28);
   function draw(p, ox, oy, S) {
     const h = p.harbor, n = p.c.size; if (h.box[0] > ox + S || h.box[2] < ox || h.box[1] > oy + S || h.box[3] < oy) return;
     const strip = (x, y, a, l, w, z, top, face) => { const f = frame(x, y, a); box(f, 0, -w / 2, l, w / 2, 0, z, face, (u, v) => top(v, u)); return f; };
     for (const q of h.quay) if (q.min <= n) { const dx = q.b[0] - q.a[0], dy = q.b[1] - q.a[1]; strip(q.a[0], q.a[1], Math.atan2(dy, dx), Math.hypot(dx, dy) + 1, 15, 4, MAT.slabs(0xb4aa96, 4), MAT.wall({ k: 'stone', base: 0x8d8576, trim: 0x8d8576, w: 40, noWin: 1 })); }
+    for (const q of h.slips) { // the ramp: beams across two rails, posts and stacks of timber beside it
+      const f = frame(q.x, q.y, q.a); box(f, -4, -15, 80, 15, 0, 0.3, null, (u, v) => (h2(u / 2 | 0, v / 2 | 0, 7) < 0.3 ? 0xa58a60 : 0x94794f)); for (let u = 0; u < q.l; u += 7) box(f, u, -11, u + 2.4, 11, 0.3, 1.6, 0x6b4b2c, 0x8a6236); for (const s of [-5, 5]) line(pt(f, 0, s, 2), pt(f, q.l, s, 1), 0xb08a55, 2);
+      for (const u of [8, 36, 62]) for (const s of [-14, 14]) line(pt(f, u, s, 0), pt(f, u, s, 12), 0x5a4028, 2); for (let k = 0; k < 3; k++) box(f, 14, 16 + k * 1.6, 34, 17.4 + k * 1.6, 0, 2 + (k & 1) * 1.6, 0x9b7443, 0xc49a62);
+    }
     for (const q of h.piers) if (q.min <= n) {
       const f = strip(q.x, q.y, q.a, q.l, q.w, 3.6, (u, v) => DECK(u, v), FACE);
       for (let u = 6; u < q.l; u += 12) for (const s of [-1, 1]) line(pt(f, u, s * q.w / 2, 0), pt(f, u, s * q.w / 2, 6), 0x5a4028, 2);
