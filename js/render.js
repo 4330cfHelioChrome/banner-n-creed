@@ -2165,9 +2165,30 @@ function sail(r, x, y, gx, gy, dt) { // moves r.x, r.y from x, y
   r.v += (way - r.v) * (1 - Math.exp(-dt * 3)); if (r.v < 0.01) r.v = 0;
   r.x = x + Math.cos(r.a) * r.v * dt; r.y = y + Math.sin(r.a) * r.v * dt;
 }
+// A sea battle in the picture. The simulation lets two ships fight as soon as they are within two tiles of each other, but the drawn ships lag behind
+// it, so the picture keeps its own time: both sail up to the place, the guns speak only when they are there (`met`), they fight for FIGHT_MS at
+// least, and only then the loser goes down (its wreck waits). Out of view the simulation's own time counts. Render-only.
+const FIGHT_MS = 4500, FIGHT_WAIT = 10000, seaFights = new Map(), fighting = new WeakMap(); // battle -> its picture, ship -> its battle in the picture
+function endFight(F) { seaFights.delete(F.bt); for (const s of [F.bt.a, F.bt.b]) if (fighting.get(s) === F.bt) fighting.delete(s); }
+function fightOf(sh, now) {
+  const b = sh.battle; let F = seaFights.get(fighting.get(sh));
+  if (cam.scale < 6 || !shipOnView(sh, 16)) return F ? F.bt : b; // (dropped by stepFights when nobody looks)
+  if (b && (!F || F.bt !== b)) { for (const s of [b.a, b.b]) { const o = seaFights.get(fighting.get(s)); if (o) endFight(o); fighting.set(s, b); } F = { bt: b, met: 0, p: 0, over: 0, seen: now }; seaFights.set(b, F); }
+  if (F) F.seen = now; return F ? F.bt : null;
+}
+function stepFights(now) {
+  for (const F of [...seaFights.values()]) {
+    const { a, b, loser, winner } = F.bt; if (now - F.seen > 1500) { endFight(F); continue; }
+    if (!F.met && Math.hypot(a.vx - b.vx, a.vy - b.vy) < 2.5) F.met = now;
+    F.p = F.met ? Math.min(F.bt.over ? 1 : clamp((state.year - F.bt.start) / F.bt.dur, 0, 1), (now - F.met) / FIGHT_MS) : 0; if (!F.bt.over) continue;
+    const w = state.wrecks.find(q => q.ship === loser); if (!w && loser.nation !== winner.nation) { endFight(F); continue; } // (peace: nobody was lost)
+    F.over = F.over || now; if (w) w.t0 = now; if (F.p >= 1 || now - F.over > FIGHT_WAIT) endFight(F);
+  }
+}
+const fightPicture = (sh) => seaFights.get(fighting.get(sh));
 function updateShipVisual(sh, now) {
   const dt = Math.min(0.35, Math.max(0, (now - (sh.vt || now)) / 1000)); sh.vt = now;
-  const trade = sh.kind === 'trade', id = sh.id || 0, bt = sh.battle;
+  const trade = sh.kind === 'trade', id = sh.id || 0, bt = fightOf(sh, now);
   if (!sh.mates) {
     sh.vx = sh.x; sh.vy = sh.y; sh.mates = [];
     const types = trade ? TRADE_TYPES : WAR_TYPES, n = sh.river ? 1 : (trade ? 1 : 2) + (id % 3);
@@ -2200,16 +2221,16 @@ function updateShipVisual(sh, now) {
   if (!berth) m.at = null; else if (m.at !== berth) { m.at = berth; m.wait = 0; go(berth.x, berth.y, true); add(berth.x, berth.y); m.turn = undefined; }
   if (m.wait && now - m.wait > 1200) rest(sh.x, sh.y);
   // way along it: a point runs along the trail like a mass on a spring, the ship steers after it
-  const L = tr[tr.length - 1];
+  let L = tr[tr.length - 1]; if (bt && sh.vx !== undefined) { if (m.fb !== bt) { m.fb = bt; m.fl = L; } L = Math.min(L, m.fl); } // (whatever the ship does after the battle: in the picture it stays till that is over)
   const close = near && cam.scale >= 6, most = close ? shipPace() * (bt ? 1.9 : 1) : 99; sailMost = most * 1.3;
   for (let left = dt; left > 0; left -= 0.05) { const h = Math.min(0.05, left); m.gv = Math.min(most, m.gv + (SHIP_WAY * SHIP_WAY * (L - m.u) - 2 * SHIP_WAY * m.gv) * h); m.u += m.gv * h; }
   if (m.u > L) { m.u = L; m.gv = 0; } if (!close) { m.al = 1; m.leap = false; if (m.u < L - 14) m.u = L - 14; }
   else {
     if (m.end) { m.u = L; m.gv = 0; m.end = false; } if (L - m.u > 5 && now > (m.cut || 0)) { m.cut = now + 400; trailAt(tr, m.u, shipQ); for (let i = tr.length - 3; i > 0 && tr[i + 2] > m.u + 3; i -= 3) if (Math.hypot(tr[i] - shipQ[0], tr[i + 1] - shipQ[1]) < 0.7) { m.u = tr[i + 2]; break; } }
-    if (L - m.u > (bt ? 9 : 30)) m.leap = true; m.al = clamp((m.al ?? 1) + (m.leap ? -dt : dt) * (bt ? 2.5 : 1.1), 0, 1);
+    if (L - m.u > 30 && !bt) m.leap = true; m.al = clamp((m.al ?? 1) + (m.leap ? -dt * 0.5 : dt), 0, 1);
   }
   if (port && L - m.u < 8 && m.gv > 1.7) { trailAt(tr, m.u, shipQ); m.gv += (1.7 - m.gv) * clamp((90 - portRoom(shipQ[0], shipQ[1])) / 40, 0, 1); } // slowly among the piers
-  m.bt += ((bt ? 1 : 0) - m.bt) * (1 - Math.exp(-dt * 1.6));
+  m.bt += ((bt && (!near || cam.scale < 6 || Math.hypot(bt.cx - m.x, bt.cy - m.y) < 4.5) ? 1 : 0) - m.bt) * (1 - Math.exp(-dt * 1.6));
   if (!near || cam.scale < 6) { // out of sight or a dot on the far map: only the place
     trailAt(tr, m.u, shipQ); sh.vx = shipQ[0]; sh.vy = shipQ[1]; if (bt) { sh.vx += (bt.cx + (sh === bt.a ? -0.8 : 0.8) - sh.vx) * m.bt; sh.vy += (bt.cy - sh.vy) * m.bt; }
     trailAt(tr, m.u - 1.5, shipR); if (Math.hypot(shipQ[0] - shipR[0], shipQ[1] - shipR[1]) > 0.2) { m.a = Math.atan2(shipQ[1] - shipR[1], shipQ[0] - shipR[0]); m.w = 0; }
@@ -2218,7 +2239,7 @@ function updateShipVisual(sh, now) {
   m.seen = now;
   const side = bt ? (sh === bt.a ? -1 : 1) : 0;
   if (bt && !m.along) m.along = Math.sin(m.a) >= 0 ? 1 : -1; else if (!bt) m.along = 0; // sails up or down the line, whichever is nearer to its course
-  const tac = bt ? (sh === bt.a ? bt.ta : bt.tb) || 'line' : '', theirs = bt ? (sh === bt.a ? bt.tb : bt.ta) || 'line' : '', prog = bt ? clamp((state.year - bt.start) / bt.dur, 0, 1) : 0;
+  const tac = bt ? (sh === bt.a ? bt.ta : bt.tb) || 'line' : '', theirs = bt ? (sh === bt.a ? bt.tb : bt.ta) || 'line' : '', prog = bt ? (fightPicture(sh) || { p: 0 }).p : 0;
   let head = m.along * Math.PI / 2;
   if (bt) {
     const close = tac === 'board' || theirs === 'board' ? 0.85 - 0.45 * clamp(prog * 3, 0, 1) : tac === 'ram' ? 0.95 - 0.35 * Math.max(0, Math.sin(now / 2600 + id)) : 0.85; // alongside with grapples; a ram draws back and charges
@@ -2240,10 +2261,10 @@ function updateShipVisual(sh, now) {
     steer(m, m.turn, dt, 0.8); m.v *= Math.exp(-dt * 3); slip(m, m.at.x, m.at.y, 0.4); m.idle = true; m.tied = Math.hypot(m.at.x - m.x, m.at.y - m.y) < 0.12 && Math.abs(angleOff(m.turn, m.a)) < 0.25;
   } else if (bt && Math.hypot(m.sx - m.x, m.sy - m.y) < 1.1) { // in the line of battle: broadside to the enemy, drifting along
     steer(m, head + 0.2 * Math.sin(now / 3100 + id * 2), dt, 0.9); m.v *= Math.exp(-dt * 1.5); m.x += Math.cos(m.a) * m.v * dt; m.y += Math.sin(m.a) * m.v * dt; slip(m, m.sx, m.sy, 0.3); m.idle = true;
-  } else if (bt) sail(m, m.x, m.y, m.sx, m.sy, dt); else sail(m, m.x, m.y, x, y, dt);
+  } else if (bt && Math.hypot(m.sx - m.x, m.sy - m.y) < 4) sail(m, m.x, m.y, m.sx, m.sy, dt); else sail(m, m.x, m.y, x, y, dt);
   const ashore = (r, u, sc) => { r.off = (r.off || 0) + ((swims(r.x, r.y, sc) ? 0 : 1) - (r.off || 0)) * (1 - Math.exp(-dt / 0.35)); if (r.off > 0.02) { trailAt(tr, u, shipR); slip(r, shipR[0], shipR[1], (0.8 + r.v * 0.6) * r.off); } }; // too near the shore: eased off it, softly on and off
   if (!ties) ashore(m, m.u, 1);
-  if (Math.hypot(m.x - (bt ? m.sx : x), m.y - (bt ? m.sy : y)) > 9) m.leap = true;
+  if (!bt && Math.hypot(m.x - x, m.y - y) > 9) m.leap = true;
   x = sh.vx = m.x; y = sh.vy = m.y; sh.hx = Math.cos(m.a); sh.hy = Math.sin(m.a);
   const ang = m.a, cur = sh.vdir; if (cur === undefined || Math.abs(angleOff(ang, cur * Math.PI / 4)) > Math.PI / 8 + 0.12) sh.vdir = dir8(sh.hx, sh.hy); // a little past the half-way angle, so it does not flip back and forth
   // escorts: st = 1 in line astern, 0 at their places round the leader
@@ -2259,7 +2280,7 @@ function updateShipVisual(sh, now) {
     }
     if (m.at && sh.home) { tx = sh.home.x; ty = sh.home.y; }
     const rd = drift(r, tx, ty); [tx, ty] = afloat(sh.x, sh.y, tx + r.ox * rd, ty + r.oy * rd, 0.8);
-    const dry = near && cam.scale >= 6 && TownGround.wetness((e.px + 0.5) * 64, (e.py + 0.6) * 64) < 0.5, lost = dry || Math.hypot(tx - e.px, ty - e.py) > 5; r.al = fresh || m.hide > 0.95 ? (dry ? 0 : 1) : clamp((r.al ?? 1) + (lost ? -dt : dt) * 1.4, 0, 1);
+    const dry = near && cam.scale >= 6 && TownGround.wetness((e.px + 0.5) * 64, (e.py + 0.6) * 64) < 0.5, lost = dry || Math.hypot(tx - e.px, ty - e.py) > 6; r.al = fresh || m.hide > 0.95 ? (dry ? 0 : 1) : clamp((r.al ?? 1) + (lost ? -dt : dt) * 0.8, 0, 1);
     if (fresh || m.hide > 0.95 || (lost && r.al <= 0.02)) { e.px = r.x = tx; e.py = r.y = ty; r.a = m.a; r.w = 0; r.v = m.v; r.idle = true; }
     else {
       sail(r, e.px, e.py, tx, ty, dt); if (bt && r.v < 0.5) steer(r, m.a, dt, 0.5);
@@ -2296,7 +2317,7 @@ let crowdT = 0;
 function crowdShips(now) {
   const dt = Math.min(0.1, Math.max(0.001, (now - crowdT) / 1000)), L = [], cells = new Map(), C = CROWD; crowdT = now;
   const add = (o, x, y, fixed, f) => { const m = shipMoves.get(o); if (!m) return; const p = { m, x, y, fixed, f, rho: 0, ax: 0, ay: 0, c: Math.floor(x / C.hOther) + Math.floor(y / C.hOther) * 512 }; const l = cells.get(p.c); if (l) l.push(p); else cells.set(p.c, [p]); L.push(p); };
-  for (const sh of state.ships) if (shipOnView(sh, 6)) { add(sh, sh.vx, sh.vy, !!sh.battle, sh); for (const e of sh.mates) add(e, e.px, e.py, !!sh.battle, sh); }
+  for (const sh of state.ships) if (shipOnView(sh, 6)) { const f = fighting.has(sh); add(sh, sh.vx, sh.vy, f, sh); for (const e of sh.mates) add(e, e.px, e.py, f, sh); }
   const pairs = []; for (const a of L) for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++) for (const b of cells.get(a.c + i + j * 512) || []) { if (b === a || (b.c === a.c ? L.indexOf(b) < L.indexOf(a) : b.c < a.c)) continue; const h = a.f === b.f ? C.hSame : C.hOther, dx = b.x - a.x, dy = b.y - a.y, r = Math.hypot(dx, dy); if (r >= h) continue; const q = 1 - r / h; a.rho += q * q; b.rho += q * q; pairs.push([a, b, r > 0.01 ? dx / r : Math.cos(pairs.length), r > 0.01 ? dy / r : Math.sin(pairs.length), q, h]); }
   for (const [a, b, ux, uy, q, h] of pairs) {
     const f = C.K * (a.fixed !== b.fixed ? 2.5 : 1) * (Math.max(0, a.rho - C.rho0) + Math.max(0, b.rho - C.rho0)) * q / h, n = C.nu * q, vx = (b.m.fx - a.m.fx) * n, vy = (b.m.fy - a.m.fy) * n;
