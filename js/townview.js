@@ -9,8 +9,8 @@ const TownView = (() => {
     const s = cam.scale;
     ctx.imageSmoothingEnabled = false;
     ensureTerrainCache();
-    if (fineGround.world !== world) drawGroundCache(-1); ready = TownGround.update(paintTime()); if (!ready) unfinished('ground', ms => cam.scale >= TOWN_ZOOM && !TownGround.update(ms)); else if (stillFor > 3) idleWork('ahead', ms => cam.scale >= TOWN_ZOOM && TownGround.ahead(ms));
-    if (!TownGround.whole) safeDraw(TownMini.update, 16, 0, true); // no picture of a town at all yet: a small one is ready long before its ground
+    if (fineGround.world !== world) drawGroundCache(-1); { const t0 = performance.now(); ready = TownGround.update(share(paintTime())); spent(t0); } if (!ready) unfinished('ground', ms => cam.scale >= TOWN_ZOOM && !TownGround.update(ms)); else if (stillFor > 3) idleWork('ahead', ms => cam.scale >= TOWN_ZOOM && TownGround.ahead(ms));
+    if (!TownGround.whole) safeDraw(TownMini.update, false); // no picture of a town at all yet: a small one is ready long before its ground
     if (!TownGround.whole) { // the level before shows wherever a chunk is not ready yet: only there while the camera moves, painted once while it rests
       if (stillFor < 1) { ctx.save(); ctx.clip(TownGround.gaps()); before(s, now); ctx.restore(); } else drawStill('before', fineGround.ver + '|' + forestVer + '|' + TownMini.version(), () => before(s, now), 900);
     }
@@ -23,7 +23,7 @@ const TownView = (() => {
     drawStill('tall', TownGround.version(), () => TownGround.draw('o', now), wait);
     safeDraw(TownLife.over, now);
   }
-  function before(s, now) { drawGroundCache(0); safeDraw(drawRoutes, 4, now); safeDraw(forest, s); safeDraw(TownMini.draw, 'm', 32); }
+  function before(s, now) { drawGroundCache(0); safeDraw(drawRoutes, 4, now); safeDraw(forest, s); safeDraw(TownMini.draw, 'm'); }
   function forest(s) { const w = canvas.width / 2 / s, h = canvas.height / 2 / s, N = world.size; if (s >= SETTINGS.treeZoom) drawForest(Math.max(0, Math.floor(cam.x - w) - 1), Math.min(N - 1, Math.ceil(cam.x + w)), Math.max(0, Math.floor(cam.y - h) - 1), Math.min(N - 1, Math.ceil(cam.y + h)), s, 4, null); } // the woods of the level before, until the chunks are ready
   function borders(s) { // borders between two nations as rows of painted stones (not along the sea or free land)
     const b = terrainCache.borders, N = world.size, w = Math.max(2, Math.round(s / 24)), col = ['#d8cfb8', '#e0483a', '#e0b43c', '#fff0d6'], q = s / 4;
