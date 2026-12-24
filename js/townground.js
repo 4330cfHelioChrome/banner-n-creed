@@ -26,7 +26,7 @@ const TownGround = (() => {
     return false;
   }
   function ready() { ensureTerrainCache(); landReady(); if (fineGround.world !== world) ensureFineGround(); fields(); }
-  function fields() { if (gen.world !== world) { gen.world = world; const N = world.size, sd = world.seed | 0; gen.a = noiseGrid(N, 2.3, sd + 41); gen.b = noiseGrid(N, 8, sd + 43); gen.c = noiseGrid(N, 0.9, sd + 47); gen.d = noiseGrid(N, 19, sd + 53); gen.stand = noiseGrid(N * 2, 0.2, sd + 59); gen.grove = noiseGrid(N * 2, 0.5, sd + 61); climate(); chunks.clear(); } else if (gen.seen !== WoodView.ver) { gen.seen = WoodView.ver; if (world.eco && world.eco.types - gen.types > 40 && performance.now() - gen.climAt > 45000) { climate(); gen.clim = (gen.clim | 0) + 1; } } } // (only when the shared clock moves on, never while a picture is being painted)
+  function fields() { if (gen.world !== world) { gen.world = world; const N = world.size, sd = world.seed | 0; gen.a = noiseGrid(N, 2.3, sd + 41); gen.b = noiseGrid(N, 8, sd + 43); gen.c = noiseGrid(N, 0.9, sd + 47); gen.d = noiseGrid(N, 19, sd + 53); gen.stand = noiseGrid(N * 2, 0.2, sd + 59); gen.grove = noiseGrid(N * 2, 0.5, sd + 61); gen.snow = noiseGrid(N, 17, sd + 67); gen.drift = noiseGrid(N, 7, sd + 71); gen.cold = snowline(); climate(); chunks.clear(); } else if (gen.seen !== WoodView.ver) { gen.seen = WoodView.ver; if (world.eco && world.eco.types - gen.types > 40 && performance.now() - gen.climAt > 45000) { climate(); gen.clim = (gen.clim | 0) + 1; } } } // (only when the shared clock moves on, never while a picture is being painted)
   const gen = { world: null }, chunks = new Map();
   // How much soil a mountain has at a place (tiles), 0-1: deep at the foot, thinning out in clumps up to the tree line. Trees grow only
   // where there is SOIL or more (`woodland`), and hardly any do by a desert (`dryness`); next to open meadow the wood begins loosely.
@@ -38,7 +38,11 @@ const TownGround = (() => {
   function soilAt(x, y) { fields(); const hg = (landHeight(x, y) - mtnLo) / (mtnHi - mtnLo), up = clamp((hg + (gridNoise(gen.a, x, y) - 0.5) * 0.35) / 0.62); return 0.62 * (1 - up) ** 1.6 * (0.35 + gridNoise(gen.grove, x + 33, y + 11) * 1.3); }
   // 0 = green country around, 1 = desert around; changes slowly over the tiles where the two meet
   function dryness(x, y) { fields(); const hot = smooth(clim.hot, x, y); return hot > 11 ? 0 : clamp(0.5 + (smooth(clim.mild, x, y) - hot + (gridNoise(gen.b, x, y) - 0.5) * 2) / 5) * clamp((11 - hot) / 4); }
-  const woodland = (x, y, snow) => soilAt(x, y) * (snow ? 0.48 : (1 - dryness(x, y)) ** 1.5 * (0.25 + 0.75 * Math.max(clamp((smooth(clim.low, x, y) - 0.4) / 2.2), 1 - clamp(smooth(clim.wood, x, y) / 2.5))));
+  // Snow is not all wood: wide open snowfields lie between the woods of the cold lands (0 = bare snow, 1 = wood), with loose edges
+  const cold = (x, y) => gridNoise(gen.snow, x, y) + (gridNoise(gen.drift, x, y) - 0.5) * 0.35 + (gridNoise(gen.a, x, y) - 0.5) * 0.12;
+  function taiga(x, y) { fields(); return clamp((cold(x, y) - gen.cold[0]) / gen.cold[1]); }
+  function snowline() { const L = [], N = world.size; for (let y = 0; y < N; y++) for (let x = (y & 1); x < N; x += 2) if (world.tiles[y][x] === T.SNOW) L.push(cold(x + 0.5, y + 0.5)); L.sort((a, b) => a - b); if (!L.length) return [0.5, 0.15]; const at = (q) => L[Math.floor(q * (L.length - 1))]; return [at(0.45), Math.max(0.02, at(0.7) - at(0.45))]; } // on every map about half of the snow is open, a third is wood
+  const woodland = (x, y, snow) => soilAt(x, y) * (snow ? 0.48 * taiga(x, y) : (1 - dryness(x, y)) ** 1.5 * (0.25 + 0.75 * Math.max(clamp((smooth(clim.low, x, y) - 0.4) / 2.2), 1 - clamp(smooth(clim.wood, x, y) / 2.5))));
   // How strongly a mountain's slopes are lit: at its edge like the land beside it, full after 3 tiles, so no dark rim runs along the foot
   const flank = (x, y) => { fields(); return 0.4 + 0.6 * clamp((smooth(clim.low, x, y) - 0.5) / 2.8); };
   // The ground of a mountain: the country around it (its colour, whatever it is) runs up the foot and fades into alpine grass, or into
@@ -532,5 +536,5 @@ const TownGround = (() => {
     ctx.imageSmoothingEnabled = s < 50; ctx.imageSmoothingQuality = 'medium'; // shrunk pictures are smoothed, or thin lines break up
     for (let y = v.y0; y <= v.y1; y++) for (let x = v.x0; x <= v.x1; x++) { const ch = chunks.get(y * 1024 + x); if (!ch || !ch.g || ch.stale) continue; const pic = layer === 'surf' ? ch.surf && ch.surf[3 - fr] : ch[layer]; if (!pic) continue; const X = Math.round(bx + x * z), Y = Math.round(by + y * z); ctx.drawImage(pic, X, Y, Math.round(bx + (x + 1) * z) - X, Math.round(by + (y + 1) * z) - Y); }
   }
-  return { h2, update, ahead, draw, gaps, recheck, top, heights, canopy, watery, version: () => ver, get whole() { return whole; }, wet, wetness, river, roadSeen, wears, shows, hides, ready, visible, chunks, hexOf, CH, plant, trodden, grassy, STEP, snowNear, hotNear, footOf, FOOT, flank };
+  return { h2, update, ahead, draw, gaps, recheck, top, heights, canopy, taiga, watery, version: () => ver, get whole() { return whole; }, wet, wetness, river, roadSeen, wears, shows, hides, ready, visible, chunks, hexOf, CH, plant, trodden, grassy, STEP, snowNear, hotNear, footOf, FOOT, flank };
 })();
