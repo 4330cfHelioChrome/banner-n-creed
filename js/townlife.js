@@ -46,7 +46,7 @@ const TownLife = (() => {
     for (const m of close) { const X = Math.floor((x - m.x0) / m.f), Y = Math.floor((y - m.y0) / m.f); if (X >= 0 && Y >= 0 && X < m.W && Y < m.H) v = m.z[Y * m.W + X] || v; } return v;
   }
   function drawStood() {
-    minis = S >= TOWN_ZOOM ? [] : TownPlan.towns().filter(c => seen(c.x, c.y, c.village ? 5 : 18)).map(c => TownMini.get(c, 32)).filter(m => m && m.z); stood.sort((a, b) => a.y - b.y);
+    minis = S >= TOWN_ZOOM ? [] : TownPlan.all().filter(c => seen(c.x, c.y, c.village ? 5 : 18)).map(c => TownMini.get(c, 32)).filter(m => m && m.z); stood.sort((a, b) => a.y - b.y);
     for (const { p, x, y, z, flip, al } of stood) {
       ctx.globalAlpha = al; const foot = y * A + 1.5, x0 = Math.round(x * A - (flip ? p.w - p.ax : p.ax)), y0 = Math.round(y * A - p.ay - z), hid = (px, py) => { const t = topAt(px, py); return t > 0 && py + t > foot; };
       if (S < TOWN_ZOOM) { close = minis.filter(m => x0 + p.w > m.x0 && x0 < m.x0 + m.W * m.f && y0 + p.h > m.y0 && y0 < m.y0 + m.H * m.f); if (!close.length) { put(p, x, y, z, flip); continue; } }
@@ -142,7 +142,7 @@ const TownLife = (() => {
   function drills(now) {
     for (const p of plans) {
       const c = p.c; if (c.village || !(c.recruits > 1) || castleBesieged(state, c)) continue;
-      let yards = drillOf.get(p); if (!yards) drillOf.set(p, yards = p.items.filter(i => i.kind === 'drill' || i.kind === 'drillS')); const open = yards.filter(i => TownPlan.shown(c, i)).slice(0, Math.max(1, trainingYards(c))); if (!open.length) continue;
+      let yards = drillOf.get(p); if (!yards) drillOf.set(p, yards = p.items.filter(i => i.kind === 'drill' || i.kind === 'drillS')); const open = yards.filter(i => !TownPlan.burnt(c, i)).slice(0, Math.max(1, trainingYards(c))); if (!open.length) continue;
       const col = colOf(state.owner[c.y * world.size + c.x]), men = Math.round(clamp(Math.sqrt(c.recruits / open.length) * 2.6, 5, 30));
       open.forEach((i, y) => {
         const small = i.kind === 'drillS', row = small ? 4 : 6, team = small ? Math.min(8, Math.ceil(men / 3)) : men, X = i.x / A, Y = i.y / A; if (!seen(X, Y, 1.2)) return; const sd = p.seed + y * 57, ep = Math.floor(now / 14000 + h2(sd, 1) * 9), task = Math.floor(h2(sd, ep, 2) * 3), beat = now / 900 + h2(sd, 3) * 5;
@@ -283,12 +283,12 @@ const TownLife = (() => {
   const grounds = new WeakMap(); let blocked = []; // blocked: those near the army that is being drawn
   function solidGround(c) {
     const had = grounds.get(c); if (had && had.year === state.year && had.size === c.size) return had;
-    const p = TownPlan.peek(c); if (!p) return had || null; const cs = c.castle, key = p.rev + '|' + c.size + '|' + TownPlan.level(c) + '|' + (cs ? cs.segs.reduce((a, g) => a + (g.on && g.hp > 0 ? g.i % 9973 : 0), 0) : 0); let g = had; if (g && g.key === key) { g.year = state.year; return g; }
+    const p = TownPlan.peek(c); if (!p) return had || null; const cs = c.castle, key = p.rev + '|' + (c.homes && c.homes.size ? Math.floor(state.year / 24) : 0) + '|' + c.size + '|' + TownPlan.level(c) + '|' + (cs ? cs.segs.reduce((a, g) => a + (g.on && g.hp > 0 ? g.i % 9973 : 0), 0) : 0); let g = had; if (g && g.key === key) { g.year = state.year; return g; }
     let [x0, y0, x1, y1] = p.box; const P = cs ? TownCastle.geo(c).P : []; for (const q of P) { x0 = Math.min(x0, q[0] - A); y0 = Math.min(y0, q[1] - A); x1 = Math.max(x1, q[0] + A); y1 = Math.max(y1, q[1] + A); }
     x0 = Math.floor(x0 / 4) * 4; y0 = Math.floor(y0 / 4) * 4; const w = Math.ceil((x1 - x0) / 4), h = Math.ceil((y1 - y0) / 4), m = new Int32Array(w * h).fill(-1), full = [];
     const set = (X, Y) => { if (X >= 0 && Y >= 0 && X < w && Y < h && m[Y * w + X] === -1) { m[Y * w + X] = -2; full.push(Y * w + X); } };
     for (const i of p.items) {
-      if (i.t === 'prop' || !TownPlan.shown(c, i)) continue; const cs2 = Math.cos(i.a), sn = Math.sin(i.a), hw = i.w / 2 + 2, hd = i.d / 2 + 2, r = Math.hypot(hw, hd);
+      const st = i.t === 'prop' ? 0 : TownPlan.stage(c, i) & 15; if (!st || st === Homes.WEEDS) continue; const cs2 = Math.cos(i.a), sn = Math.sin(i.a), hw = i.w / 2 + 2, hd = i.d / 2 + 2, r = Math.hypot(hw, hd);
       for (let Y = Math.floor((i.y - r - y0) / 4); Y <= (i.y + r - y0) / 4; Y++) for (let X = Math.floor((i.x - r - x0) / 4); X <= (i.x + r - x0) / 4; X++) { const px = x0 + X * 4 + 2 - i.x, py = y0 + Y * 4 + 2 - i.y; if (Math.abs(px * cs2 + py * sn) <= hw && Math.abs(-px * sn + py * cs2) <= hd) set(X, Y); }
     }
     if (cs) cs.segs.forEach((s, k) => { if (!s.on || s.hp <= 0 || s.type === 'gate') return; const nb = TownCastle.geo(c).nb[k], r = s.type === 'tower' ? 15 : 10; for (const n of nb.concat(k)) for (let u = 0; u <= 0.5; u += 0.08) { const wx = P[k][0] + (P[n][0] - P[k][0]) * u, wy = P[k][1] + (P[n][1] - P[k][1]) * u, q = u < 0.2 ? r : 10; for (let Y = Math.floor((wy - q - y0) / 4); Y <= (wy + q - y0) / 4; Y++) for (let X = Math.floor((wx - q - x0) / 4); X <= (wx + q - x0) / 4; X++) if (Math.hypot(x0 + X * 4 + 2 - wx, y0 + Y * 4 + 2 - wy) <= q) set(X, Y); } });
@@ -312,7 +312,7 @@ const TownLife = (() => {
     const form = corpsForm(state, a), tac = fight ? (fight.a === a ? fight.ta : fight.tb) : '', wing = a.id & 1 ? 1 : -1, ring = form === 'square' || form === 'circle'; let pr = fight ? clamp((state.year - fight.start) / fight.dur) : 0; pr = w.pr = fight && w.fight === fight ? w.pr + (pr - w.pr) * (1 - Math.exp(-w.dt / 0.6)) : pr; w.fight = fight;
     const rout = fight && fight.loser === a ? clamp((pr - 0.8) / 0.2) * 0.5 : 0;
     const slots = ranks(w, a, total, form === 'column' ? 7 : Math.max(4, Math.min(Math.round(width / G), Math.ceil(total / (form === 'wall' ? 6 : 3)))), mixr, Math.atan2(fy, fx)), cols = w.cols, gl = line || fight ? Math.min(G * 1.6, width / cols) : G; if (fight) fallenField(fight, a, cols * gl, now);
-    blocked = TownPlan.towns().filter(q => Math.hypot(q.x - a.vx, q.y - a.vy) < 9 + (q.castle ? q.castle.R : 5)).map(solidGround).filter(Boolean);
+    blocked = TownPlan.all().filter(q => Math.hypot(q.x - a.vx, q.y - a.vy) < 9 + (q.castle ? q.castle.R : 5)).map(solidGround).filter(Boolean);
     const near = castlesNear(a, 9), shut = near.filter(q => state.owner[q.y * world.size + q.x] !== a.nation).map(keep).filter(k => !inKeep(k, a.vx, a.vy));
     const pose = fight ? 2 : 0, all = [], stranded = a.mode === 'stranded'; if (stranded) ctx.globalAlpha = 0.6;
     const snake = !line && !fight && !ring && !a.engines ? column(a) : null, tail = snake ? (snake.length - 1) * 0.1 : 0;
