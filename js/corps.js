@@ -157,13 +157,13 @@ function walkHome(world, state, c, fld, budget) {
 // fades them out instead of removing them in one frame. Never read by the simulation.
 // fell = the troops died where they stood (battle, hunger, surrender): they collapse on the spot, even if they were marching
 // (the drawn position can lag behind the real one, which used to look like a march home).
-function addFade(state, c, tx, ty, dur, fell) {
+function addFade(state, c, tx, ty, dur, fell, to) { // to: where the men go (`city`: they come home, `into`: the army they join)
   if (!state.fades) state.fades = [];
   if (state.fades.length > 80) state.fades.shift();
   const x = c.vx ?? c.x, y = c.vy ?? c.y;
   let fx = c.vfx ?? c.fx ?? 1, fy = c.vfy ?? c.fy ?? 0;
   if (!fx && !fy) fx = 1;
-  state.fades.push({ x, y, tx: fell ? x : tx, ty: fell ? y : ty, fell: !!fell, nation: c.nation, troops: c.troops, fx, fy, t0: performance.now(), dur: dur || 2400, id: c.id });
+  state.fades.push({ x, y, tx: fell ? x : tx, ty: fell ? y : ty, fell: !!fell, nation: c.nation, troops: c.troops, fx, fy, t0: performance.now(), dur: dur || 2400, id: c.id, ...to });
 }
 
 // Soldiers of a nation that are out in the field
@@ -852,7 +852,7 @@ function stepCorps(world, state, edges) {
       if (!dest || !state.cities.includes(dest) || owner[dest.y * size + dest.x] !== c.nation || c.tfld.dist[idx] < 0) c.mode = 'home';
       else {
         const city = walkHome(world, state, c, c.tfld, CORPS_SPEED * g.speed);
-        if (city) { city.army += c.troops; c.home = city; addFade(state, c, ...intoTown(c, city), 2600); c.dead = true; }
+        if (city) { city.army += c.troops; c.home = city; addFade(state, c, ...intoTown(c, city), 2600, false, { city }); c.dead = true; }
         continue;
       }
     }
@@ -885,7 +885,7 @@ function stepCorps(world, state, edges) {
     }
     if (c.mode === 'home') {
       const city = walkHome(world, state, c, fld, CORPS_SPEED * g.speed);
-      if (city) { city.army += c.troops; c.home = city; addFade(state, c, ...intoTown(c, city), 2600); c.dead = true; }
+      if (city) { city.army += c.troops; c.home = city; addFade(state, c, ...intoTown(c, city), 2600, false, { city }); c.dead = true; }
       continue;
     }
     if (Math.hypot(c.tx - c.x, c.ty - c.y) >= 0.8) { c.fx = c.tx - c.x; c.fy = c.ty - c.y; }
@@ -950,7 +950,7 @@ function stepCorps(world, state, edges) {
       if (b.dead || b.fight || a.sortie || b.sortie || a.mode === 'transfer' || a.nation !== b.nation || a.mode !== b.mode || a.enemy !== b.enemy || Math.hypot(a.x - b.x, a.y - b.y) > 2) continue;
       if (Math.hypot(a.tx - b.tx, a.ty - b.ty) > SECTOR) continue;
       const [k, l] = b.troops > a.troops ? [b, a] : [a, b]; // the bigger one stays where it is, the smaller one joins it (nobody jumps)
-      addFade(state, l, k.x, k.y, 1400); k.troops += l.troops; l.dead = true;
+      addFade(state, l, k.x, k.y, 1400, false, { into: k }); k.troops += l.troops; l.dead = true;
       if (l.engines) { k.engines = k.engines || { ram: 0, cat: 0, bal: 0 }; for (const t of ['ram', 'cat', 'bal']) k.engines[t] += l.engines[t] || 0; }
       if (l === a) break;
     }
