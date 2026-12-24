@@ -442,7 +442,7 @@ function forestTurns(here, t0, dim) { // every tree on its way from the old pict
   for (const [key, ch] of tc.map) {
     if (!seen.has(key)) { if (ch.turn) { ch.px = ch.turn.px; ch.n = ch.turn.n; ch.turn = ch.play = null; forestShow(ch, ch.cv.width); any = true; } else if (ch.px && ch.seenAt < t0 - 15000) ch.px = null; continue; }
     ch.seenAt = t0; const n = ch.turn; if (!n) continue; if (!ch.px) { ch.px = n.px; ch.n = n.n; ch.turn = null; forestShow(ch, dim); any = true; continue; } going = true;
-    if (!ch.play) { if (performance.now() - t0 > 6) continue; const a = ch.px, b = n.px, at = Morph.begin(); ch.play = { at, layer: Morph.layer(ch.cv, a.c, b.c, dim, dim, Morph.things(a, b, dim * dim, at, ch.left), [[a.who, b.who], [a.z, b.z]]) }; ch.left = null; ch.n = Math.max(1, ch.n, n.n); }
+    if (!ch.play) { if (performance.now() - t0 > 6) continue; const a = ch.px, b = n.px, at = n.at; ch.play = { at, layer: Morph.layer(ch.cv, a.c, b.c, dim, dim, Morph.things(a, b, dim * dim, at, ch.left), [[a.who, b.who], [a.z, b.z]]) }; ch.left = null; ch.n = Math.max(1, ch.n, n.n); }
     else if (step) { const slot = Morph.slot(ch.play.at); if (Morph.step(ch.play.layer, slot)) any = ch.moved = true; if (slot >= Morph.STEPS) { ch.n = n.n; ch.turn = ch.play = null; ch.moved = true; } }
   }
   if (any) forestVer++; if (going) showSoon();
@@ -467,7 +467,7 @@ function drawForest(x0, x1, y0, y1, s, lod, built, prepare) { // prepare: only b
       const pic = { cv: null, n: st.value || 0, sig: job.sig, ver: WoodView.ver, px: job.px }; if (!ch) forestShow(pic, dim);
       if (ch) { ch.next = pic; ch.round = tc.round.id; } else { tc.map.set(key, pic); forestVer++; showSoon(); }
     }
-    if (!late && !missing && tc.round) { let any = false; for (const [, , , ch] of here) if (ch && ch.next) { ch.turn = ch.next; ch.left = ch.play && ch.play.layer; ch.play = null; ch.sig = ch.next.sig; ch.next = null; any = true; } tc.round = null; tc.nextAt = t0 + 2500; WoodView.free('woods'); if (any) showSoon(); }
+    if (!late && !missing && tc.round) { let any = false; const at = Morph.begin(here.length * Math.max(33, drawMs * 2.5)); /* all begin to change together */ for (const [, , , ch] of here) if (ch && ch.next) { ch.next.at = at; ch.turn = ch.next; ch.left = ch.play && ch.play.layer; ch.play = null; ch.sig = ch.next.sig; ch.next = null; any = true; } tc.round = null; tc.nextAt = t0 + 2500; WoodView.free('woods'); if (any) showSoon(); }
   } else for (const [cx, cy, key, ch] of here) {
     seen++; if (!ch) continue; tc.map.delete(key); tc.map.set(key, ch); // most recently used last
     if (ch.n) ctx.drawImage(ch.cv, (cx * CH - 1 - cam.x) * s + W / 2, (cy * CH - 1 - cam.y) * s + H / 2, dim * s / R, dim * s / R);
@@ -521,6 +521,7 @@ function builtTiles() {
 // The same without the roads: what grows beside a road is decided plant by plant (`roadside`), not by whole tiles
 let housedSet = null, housedOf = null;
 function housedTiles() {
+  const then = WoodView.then; if (then) return then.housed;
   const all = builtTiles(); if (housedOf === all) return housedSet;
   const set = new Set(all); for (const t of state.roadTiles.keys()) set.delete(t);
   for (const c of state.cities) { for (let k = 0; k < c.size && k < c.footprint.length; k++) set.add(c.footprint[k]); if (c.castle) { for (const t of c.castle.region) set.add(t); const sub = TownPlan.suburb(c); if (sub) for (const t of sub.set.keys()) set.add(t); } }
@@ -530,23 +531,29 @@ function housedTiles() {
 // How well trodden a road looks, in tenths, so that pictures are painted again only now and then
 const fadeOf = (r) => Math.max(0.05, Math.round(Math.min(1, roadWear(r) * 1.15) * 10) / 10);
 // Which roads pass over a tile: a list of road, path position, ... (made once per list of roads); `roadMark` is a number that changes with it
-let wayTiles = null; const vergeOf = new Map();
+let wayTiles = null, vergeOf = new Map();
+// Roads and built tiles as they are at this moment, for pictures that must be painted as of an earlier one (WoodView.past)
+const landNow = () => ({ year: state.year, lines: roadLines().map(r => ({ ...r })), housed: housedTiles(), ways: null, verges: new Map() });
 function waysAt() {
-  const lines = roadLines(); if (wayTiles) return wayTiles; wayTiles = new Map();
-  for (const r of lines) for (let k = 0; k < r.path.length; k++) { if (!r.old && !roadTileLaid(r, k)) continue; let l = wayTiles.get(r.path[k]); if (!l) wayTiles.set(r.path[k], l = []); l.push(r, k); }
-  return wayTiles;
+  const then = WoodView.then; if (then) return then.ways ||= waysOf(then.lines);
+  const lines = roadLines(); return wayTiles ||= waysOf(lines);
+}
+function waysOf(lines) {
+  const out = new Map();
+  for (const r of lines) for (let k = 0; k < r.path.length; k++) { if (!roadShown(r, k)) continue; let l = out.get(r.path[k]); if (!l) out.set(r.path[k], l = []); l.push(r, k); }
+  return out;
 }
 function roadMark(i) { const l = waysAt().get(i); if (!l) return 0; let h = 3; for (let q = 0; q < l.length; q += 2) h = Math.imul(h ^ (l[q].path[l[q + 1] + 1] || 5), 16777619) + fadeOf(l[q]) * 10 + (l[q].old ? 20 : 0) | 0; return h; }
 // The nearest road to a place (tiles) within about a tile: true when there is one, RV.d = distance to its middle (tiles), RV.w = how trodden, RV.half = half its width (art pixels)
 const RV = { d: 0, w: 0, half: 0 };
 function roadside(x, y) {
-  const N = world.size, X = x | 0, Y = y | 0, i = Y * N + X; waysAt(); let l = vergeOf.get(i);
+  const N = world.size, X = x | 0, Y = y | 0, i = Y * N + X, ways = waysAt(), verges = WoodView.then ? WoodView.then.verges : vergeOf; let l = verges.get(i);
   if (l === undefined) {
     l = null; for (let b = Math.max(0, Y - 2); b <= Math.min(N - 1, Y + 2); b++) for (let a = Math.max(0, X - 2); a <= Math.min(N - 1, X + 2); a++) {
-      const w = wayTiles.get(b * N + a); if (!w) continue;
+      const w = ways.get(b * N + a); if (!w) continue;
       for (let q = 0; q < w.length; q += 2) { const r = w[q], k = w[q + 1], cv = routeCurve(r), m = cv[k], p = routePoint(cv, Math.max(0, k - 0.5)), n = routePoint(cv, Math.min(cv.length - 1, k + 0.5)), f = fadeOf(r), hf = r.rural ? 4.25 : 5.5; (l ||= []).push(p[0], p[1], m[0], m[1], f, hf, m[0], m[1], n[0], n[1], f, hf); }
     }
-    vergeOf.set(i, l);
+    verges.set(i, l);
   }
   if (!l) return false; let best = 1e9;
   for (let q = 0; q < l.length; q += 6) { const dx = l[q + 2] - l[q], dy = l[q + 3] - l[q + 1], u = Math.max(0, Math.min(1, ((x - l[q]) * dx + (y - l[q + 1]) * dy) / (dx * dx + dy * dy || 1))), d = Math.hypot(x - l[q] - dx * u, y - l[q + 1] - dy * u), v = d + (1 - l[q + 4]) * 0.3; if (v < best) { best = v; RV.d = d; RV.w = l[q + 4]; RV.half = l[q + 5]; } } // (a used road counts more than an old one beside it)
@@ -561,6 +568,7 @@ function roadside(x, y) {
 // laid (`next` of a road) and what is left of given up roads (`old`)
 let lineList = [], lineState = null, lineYear = -1, lineRoutes = null;
 function roadLines() {
+  const then = WoodView.then; if (then) return then.lines;
   if (lineState === state && lineYear === state.year && lineRoutes === state.routes) return lineList;
   lineState = state; lineYear = state.year; lineRoutes = state.routes; lineList = state.routes.slice(); for (const v of state.villages || []) if (v.track && v.track.laid > 1) lineList.push(v.track);
   for (const r of state.routes) if (r.next) lineList.push(r.next); for (const o of state.traces || []) lineList.push(o); vergeOf.clear(); wayTiles = null; return lineList;
@@ -664,10 +672,18 @@ function roadDecks(r) {
   const cv = routeCurve(r), n = r.path.length - 1, list = []; let cur = null;
   if (r.path.some(t => world.river[t])) for (let u = 0; u <= n; u += 0.06) {
     const k = Math.round(u), near = world.river[r.path[k]] || world.river[r.path[Math.max(0, k - 1)]] || world.river[r.path[Math.min(n, k + 1)]], q = near ? routePoint(cv, u) : null;
-    if (q && TownGround.river(q[0] * TOWN_ART, q[1] * TOWN_ART, 3)) { if (!cur) list.push(cur = { t: k, pts: [] }); cur.pts.push(q); } else cur = null;
+    if (q && TownGround.river(q[0] * TOWN_ART, q[1] * TOWN_ART, 3)) { if (!cur) list.push(cur = { t: k, a: u, b: u, pts: [] }); cur.b = u; cur.pts.push(q); } else cur = null;
   }
   for (const d of list) if (d.pts.length === 1) d.pts.push([d.pts[0][0] + 0.05, d.pts[0][1]]);
-  bridgeDecks.set(r, { w: world, p: r.path, list }); return list;
+  const whole = r.old ? list.filter(d => d.a > 0.5 && d.b < n - 0.5) : list; let from = 0, to = n; if (r.old) { while (from < n && world.river[r.path[from]]) from++; while (to > 0 && world.river[r.path[to]]) to--; } // (what is left of an old road may begin or end in the river: no half bridge there)
+  bridgeDecks.set(r, { w: world, p: r.path, list: whole, from, to }); return whole;
+}
+// A bridge is there as a whole or not at all: it stands once all its tiles are laid (`roadShown`), and a road that is given up keeps it until little is left of the road (DECK_KEEP)
+const DECK_KEEP = 0.35;
+const deckLaid = (r, d) => { for (let k = Math.floor(d.a); k <= Math.ceil(d.b); k++) if (!roadTileLaid(r, k)) return false; return true; };
+function roadShown(r, k) {
+  if (r.old) { roadDecks(r); const m = bridgeDecks.get(r); return k >= m.from && k <= m.to; }
+  return roadDone(r) || (roadTileLaid(r, k) && !roadDecks(r).some(d => k > d.a - 0.5 && k < d.b + 0.5 && !deckLaid(r, d)));
 }
 // How far the drawn water reaches from the middle of a river tile along each arm of a pontoon bridge: [[dx, dy, tiles]], render-only
 const pontoonArms = new WeakMap();
@@ -686,8 +702,8 @@ function drawFarPontoons(s, W, H) {
 function drawRoadBridges(lod) {
   if (lod < 3) return;
   const W = canvas.width, H = canvas.height, s = cam.scale, wide = lod === 3 ? Math.min(8, Math.max(1.5, s * 0.17)) : s * 3 / ART; ctx.save(); ctx.lineCap = 'butt';
-  for (const r of roadLines()) for (const d of r.old ? [] : roadDecks(r)) { // (the bridge of a given up road is gone)
-    if (!roadDone(r) && !roadTileLaid(r, d.t)) continue; // not built yet
+  for (const r of roadLines()) for (const d of fadeOf(r) < DECK_KEEP ? [] : roadDecks(r)) {
+    if (!r.old && !roadDone(r) && !deckLaid(r, d)) continue; // not built yet
     const X = (d.pts[0][0] - cam.x) * s + W / 2, Y = (d.pts[0][1] - cam.y) * s + H / 2; if (X < -s * 3 || Y < -s * 3 || X > W + s * 3 || Y > H + s * 3) continue;
     ctx.beginPath(); d.pts.forEach((q, k) => { const x = (q[0] - cam.x) * s + W / 2, y = (q[1] - cam.y) * s + H / 2; if (k) ctx.lineTo(x, y); else ctx.moveTo(x, y); });
     ctx.strokeStyle = '#6f5a3c'; ctx.lineWidth = wide + Math.max(1, s * 0.045); ctx.stroke(); ctx.strokeStyle = '#a48a5e'; ctx.lineWidth = wide; ctx.stroke();
@@ -724,6 +740,11 @@ function caravanGoods(from, to) {
 function roadSpans(r) {
   const n = r.path.length;
   if (roadDone(r)) return [[0, n - 1]];
+  const out = laidSpans(r); for (const d of roadDecks(r)) if (!deckLaid(r, d)) for (const p of out) { if (p[0] < d.a && p[1] > d.a) p[1] = d.a; else if (p[1] > d.b && p[0] < d.b) p[0] = d.b; } // (up to the bank, while the bridge is not finished)
+  return out.filter(p => p[1] > p[0]);
+}
+function laidSpans(r) {
+  const n = r.path.length;
   if (r.rural) return r.laid > 1 ? [[0, Math.floor(r.laid) - 1]] : [];
   const l = Math.floor(r.laid), A = Math.ceil(l / 2), B = Math.floor(l / 2), out = [];
   if (A > 0) out.push([0, Math.min(n - 1, A - 0.5)]);
@@ -1155,7 +1176,7 @@ function flushText() {
 }
 
 function draw() {
-  const W = canvas.width, H = canvas.height, s = cam.scale, size = world.size, now = performance.now();
+  const W = canvas.width, H = canvas.height, s = cam.scale, size = world.size, now = playNow();
   ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = 1; // start clean even if an earlier frame failed half-way
   ctx.fillStyle = '#0f1316'; ctx.fillRect(0, 0, W, H);
   stillFrame(); paintUsed = 0; WoodView.look();
@@ -2112,7 +2133,7 @@ const TACTIC_SLOTS = {
 };
 // How fast a ship may be seen to sail (tiles a second): the simulation takes it over five a second, which close by looks like a dash. It stays behind then,
 // and leaves out what it cannot make up: a loop in its course (it is where it will be again), or, far behind, it fades and comes up again farther on
-const shipPace = () => 2.6 * Traffic.warp() * (1 + clamp(Math.log2(40 / cam.scale) / 2.3, 0, 1)); let sailMost = 9;
+const shipPace = () => 2.6 * (1 + clamp(Math.log2(40 / cam.scale) / 2.3, 0, 1)); let sailMost = 9;
 const SHIP_WAY = 3.2, SHIP_TURN = 1.15, shipMoves = new WeakMap();         // stiffness of the spring (1/s), quickest turn (rad/s)
 const shipBerths = new WeakMap();                                          // ship -> its berth in the port it lies in { x, y, a } (set by TownLife)
 const shipSpeed = (o) => (shipMoves.get(o) || { v: 0 }).v;                 // tiles per second a ship or an escort is making on screen
@@ -2153,7 +2174,7 @@ function sail(r, x, y, gx, gy, dt) { // moves r.x, r.y from x, y
   r.x = x + Math.cos(r.a) * r.v * dt; r.y = y + Math.sin(r.a) * r.v * dt;
 }
 function updateShipVisual(sh, now) {
-  const dt = Math.min(0.25, Math.max(0, (now - (sh.vt || now)) / 1000)); sh.vt = now;
+  const dt = Math.min(0.35, Math.max(0, (now - (sh.vt || now)) / 1000)); sh.vt = now;
   const trade = sh.kind === 'trade', id = sh.id || 0, bt = sh.battle;
   if (!sh.mates) {
     sh.vx = sh.x; sh.vy = sh.y; sh.mates = [];
@@ -2465,7 +2486,7 @@ function moveArmies(now) {
       const f = Math.atan2(a.fy, a.fx) || 0; m = { t: now, pts: [], v: 0, a: f, w: 0, gx: a.x, gy: a.y, sx: 0, sy: 0, k: 0, trail: [], hid: 0, at: now, gap: 100, walks: false, way: firstWay(a) }; armyMoves.set(a, m);
       a.vx = a.x; a.vy = a.y; a.vtr = a.troops; a.vfx = Math.cos(f); a.vfy = Math.sin(f); continue;
     }
-    const dt = Math.min(0.25, (now - m.t) / 1000), pts = m.pts, n = pts.length; m.t = now; if (!dt) continue;
+    const dt = Math.min(0.6, (now - m.t) / 1000), pts = m.pts, n = pts.length; m.t = now; if (!dt) continue;
     if (n ? pts[n - 1][0] !== a.x || pts[n - 1][1] !== a.y : m.gx !== a.x || m.gy !== a.y) {
       m.gap += (clamp(now - m.at, 16, 500) - m.gap) * 0.25; m.at = now; pts.push([a.x, a.y]);
       if (walkableLine(a, m.gx, m.gy, a.x, a.y)) pts.splice(0, pts.length - 1);
