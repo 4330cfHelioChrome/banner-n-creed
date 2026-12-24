@@ -49,8 +49,10 @@ const TownGround = (() => {
   let G = null, O = null, OZ = null, shp = null; // buffers of the chunk being painted
 
   // which town plans reach into this rectangle (art pixels)?
-  function townsNear(x0, y0, x1, y1) { const N = world.size; return TownPlan.towns().filter(c => { const r = (c.village ? 5 : 17) * A; return state.owner[c.y * N + c.x] >= 0 && !(c.x * A + r < x0 || c.x * A - r > x1 || c.y * A + r < y0 || c.y * A - r > y1); }); }
-  function plansIn(x0, y0, x1, y1, look = TownPlan.get) { // look: get (made at once if need be) or peek (as they are)
+  const reaches = new WeakMap(); // how far a town goes from its middle (tiles), with its port, walls and suburbs
+  function reachOf(c) { if (c.village) return 5; const n = c.footprint.length, k = n + (c.castle ? 1e4 : 0) + c.x * 7 + c.y, h = reaches.get(c); if (h && h.k === k) return h.r; let m = 0; for (const t of c.footprint) m = Math.max(m, Math.abs(t % world.size - c.x), Math.abs(((t / world.size) | 0) - c.y)); const r = m + (c.castle ? 10 : c.dock || c.lakeDock ? 7 : 3); reaches.set(c, { k, r }); return r; }
+  function townsNear(x0, y0, x1, y1) { const N = world.size; return TownPlan.towns().filter(c => { const r = reachOf(c) * A; return state.owner[c.y * N + c.x] >= 0 && !(c.x * A + r < x0 || c.x * A - r > x1 || c.y * A + r < y0 || c.y * A - r > y1); }); }
+  function plansIn(x0, y0, x1, y1, look = TownPlan.peek) { // the plans as they are
     const out = [];
     for (const c of townsNear(x0, y0, x1, y1)) {
       const p = look(c); if (!p) continue; if (p.box[0] > x1 + 90 || p.box[2] < x0 - 90 || p.box[1] > y1 + 90 || p.box[3] < y0 - 90) { if (!c.castle && !p.harbor) continue; }
@@ -79,7 +81,7 @@ const TownGround = (() => {
       if (state.loss.size && state.loss.has(i)) add(i * 5 + ((burntShare(i) * 4 + 0.99) | 0));
       }
     for (let y = y0 - 2; y <= y0 + CH + 1; y++) for (let x = x0 - 2; x <= x0 + CH + 1; x++) if (x >= 0 && y >= 0 && x < N && y < N) { const rm = roadMark(y * N + x); if (rm) add((y * N + x) * 3 ^ rm); } // (what grows beside a road reaches two tiles)
-    for (const p of plansIn(x0 * A, y0 * A, (x0 + CH) * A, (y0 + CH) * A, TownPlan.peek)) {
+    for (const p of plansIn(x0 * A, y0 * A, (x0 + CH) * A, (y0 + CH) * A)) {
       const c = p.c; add(planPart(p, cx, cy)); add((c.size > 9) + (c.size > 34) * 2); const o = state.nations[state.owner[c.y * N + c.x]]; add(o ? o.id + (o.color.charCodeAt(2) << 8) : 0);
       for (const t of c.ruins.keys()) { const x = t % N, y = (t / N) | 0; if (x >= x0 - 1 && y >= y0 - 1 && x <= x0 + CH && y <= y0 + CH) add(t); }
       if (c.castle) for (const g of c.castle.segs) if (g.x >= x0 - 1 && g.y >= y0 - 1 && g.x <= x0 + CH && g.y <= y0 + CH + 1) add(g.i * 9 + (g.on ? 1 + (g.hp <= 0 ? 0 : Math.ceil(g.hp / g.max * 4)) : 0));
@@ -102,8 +104,9 @@ const TownGround = (() => {
   function hull(pts) { pts = pts.slice().sort((a, b) => a[0] - b[0] || a[1] - b[1]); const cr = (o, a, b) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]), half = (l) => { const h = []; for (const p of l) { while (h.length > 1 && cr(h[h.length - 2], h[h.length - 1], p) <= 0) h.pop(); h.push(p); } h.pop(); return h; }; return half(pts).concat(half(pts.reverse())); }
   function castBox(x, y, a, w, d, h, ox, oy) { const c = Math.cos(a), s = Math.sin(a), sx = h * 0.62, sy = h * 0.2, p = []; for (const [i, j] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) { const X = x + i * w / 2 * c - j * d / 2 * s, Y = y + i * w / 2 * s + j * d / 2 * c; p.push([X, Y], [X + sx, Y + sy]); } fillShadow(hull(p), ox, oy); }
 
-  function* chunkJob(cx, cy, j) { // first the plans of the towns and the lanes of the fields that reach in, then the picture
-    for (const c of townsNear(cx * S - 60, cy * S - 60, cx * S + S + 60, cy * S + S + 60)) yield* TownPlan.need(c); yield* Farm.need(cx * CH - 1, cy * CH - 1, cx * CH + CH + 1, cy * CH + CH + 1);
+  function* chunkJob(cx, cy, j) { // first the plans of the towns that reach in, then the picture. Nothing else is waited for: when the lanes of the
+    // fields or a newer plan are ready the signature changes and the chunk is painted again
+    for (const c of townsNear(cx * S - 60, cy * S - 60, cx * S + S + 60, cy * S + S + 60)) yield* TownPlan.need(c);
     j.sig = signature(cx, cy); yield* paint(cx, cy, j.pic);
   }
   function* paint(cx, cy, ch) { // a chunk piece by piece: every `yield` is a place where the frame may end (update)
@@ -407,33 +410,45 @@ const TownGround = (() => {
   }
 
   // ---- keeping the chunks on screen up to date ----
-  let checkedYear = -1, checkedAt = 0, stamp = 0, ver = 0, whole = false, job = null; // whole: every chunk on screen has a picture
-  function visible() { const s = cam.scale, W = canvas.width / 2 / s, H = canvas.height / 2 / s, n = Math.ceil(world.size / CH); return { x0: clamp(Math.floor((cam.x - W) / CH), 0, n - 1), x1: clamp(Math.floor((cam.x + W) / CH), 0, n - 1), y0: clamp(Math.floor((cam.y - H) / CH), 0, n - 1), y1: clamp(Math.floor((cam.y + H) / CH), 0, n - 1) }; }
+  const failed = new Map(); let checkedYear = -1, checkedAt = 0, stamp = 0, ver = 0, whole = false, job = null; // whole: every chunk on screen has a picture
+  function visible(s = cam.scale, ring = 0) { const W = canvas.width / 2 / s + ring * CH, H = canvas.height / 2 / s + ring * CH, n = Math.ceil(world.size / CH); return { x0: clamp(Math.floor((cam.x - W) / CH), 0, n - 1), x1: clamp(Math.floor((cam.x + W) / CH), 0, n - 1), y0: clamp(Math.floor((cam.y - H) / CH), 0, n - 1), y1: clamp(Math.floor((cam.y + H) / CH), 0, n - 1) }; }
+  const work = (x, y, key, t0, ms) => { // true when the chunk is finished, false when the time is up
+    if (!job) job = { x, y, key, state, world, sig: 0, pic: chunks.get(key) || {} }, job.run = chunkJob(x, y, job); // (its pictures change all at once at the end)
+    try { let r; do r = job.run.next(); while (!r.done && performance.now() - t0 < ms); if (!r.done) return false; } catch (e) { console.error('ground', e); failed.set(key, performance.now() + 1500); job = null; return false; }
+    const ch = job.pic; ch.sig = job.sig; ch.old = false; ch.used = stamp; chunks.set(key, ch); job = null; ver++; if (cam.scale >= TOWN_ZOOM) showSoon(); return true;
+  };
+  function trim(v) { // forget those not seen for longest
+    const cap = Math.max(80, (v.x1 - v.x0 + 3) * (v.y1 - v.y0 + 3) * 1.15);
+    if (chunks.size > cap) { const l = [...chunks].sort((a, b) => a[1].used - b[1].used); for (let k = 0; k < chunks.size - cap && k < l.length; k++) if (l[k][1].used !== stamp) chunks.delete(l[k][0]); }
+  }
+  // Nothing else to do: chunks that will be wanted soon, those in the middle of the screen for whoever zooms in from the level before, and
+  // in the town view a ring round the screen. True while some are missing
+  function ahead(ms) {
+    ready(); if (chunks.state !== state) { chunks.clear(); chunks.state = state; } stamp++; const t0 = performance.now(), near = cam.scale < TOWN_ZOOM, v = visible(near ? 56 : cam.scale, near ? 0 : 1), todo = [];
+    for (let y = v.y0; y <= v.y1; y++) for (let x = v.x0; x <= v.x1; x++) { const key = y * 1024 + x, ch = chunks.get(key); if (ch) ch.used = stamp; else if (!(failed.get(key) > t0)) todo.push([Math.hypot((x + 0.5) * CH - cam.x, (y + 0.5) * CH - cam.y), x, y, key]); }
+    todo.sort((a, b) => (job && b[3] === job.key) - (job && a[3] === job.key) || a[0] - b[0]); if (!todo.length) return false; if (job && job.key !== todo[0][3]) job = null;
+    for (const [, x, y, key] of todo) if (!work(x, y, key, t0, ms)) break; if (job) job.ahead = true; trim(v); return true;
+  }
   function update(ms) { // paint missing or outdated chunks for at most about `ms` milliseconds; true when all are there
     ready(); if (chunks.state !== state) { chunks.clear(); chunks.state = state; }
     const v = visible(), t0 = performance.now(), todo = []; stamp++;
     const recheck = checkedYear !== state.year && t0 - checkedAt > 500; if (recheck) { checkedYear = state.year; checkedAt = t0; }
     for (let y = v.y0; y <= v.y1; y++) for (let x = v.x0; x <= v.x1; x++) {
       const key = y * 1024 + x; let ch = chunks.get(key); if (ch) { ch.used = stamp; if (recheck || ch.look) { const sg = signature(x, y); ch.look = false; ch.old = sg !== ch.sig; } }
-      if (!ch || ch.old) todo.push([ch ? 1 : 0, Math.hypot((x + 0.5) * CH - cam.x, (y + 0.5) * CH - cam.y), x, y, key]);
+      if ((!ch || ch.old) && !(failed.get(key) > t0)) todo.push([ch ? 1 : 0, Math.hypot((x + 0.5) * CH - cam.x, (y + 0.5) * CH - cam.y), x, y, key]);
     }
     todo.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
     // One chunk at a time is painted, a piece per frame if need be: a whole one takes 30 ms in a dense wood (much more on a phone)
     let done = 0; const seenOn = (q, m) => q.x >= v.x0 - m && q.x <= v.x1 + m && q.y >= v.y0 - m && q.y <= v.y1 + m;
     if (job && (job.state !== state || job.world !== world || !seenOn(job, 1))) job = null;
-    const work = (x, y, key) => { // true when the chunk is finished, false when the time is up
-      if (!job) job = { x, y, key, state, world, sig: 0, pic: chunks.get(key) || {} }, job.run = chunkJob(x, y, job); // (its pictures change all at once at the end)
-      try { let r; do r = job.run.next(); while (!r.done && performance.now() - t0 < ms); if (!r.done) return false; } catch (e) { job = null; throw e; }
-      const ch = job.pic; ch.sig = job.sig; ch.old = false; ch.used = stamp; chunks.set(key, ch); job = null; ver++; showSoon(); return true;
-    };
-    if (job) { const k = todo.findIndex(t => t[4] === job.key); if (k > 0) todo.unshift(todo.splice(k, 1)[0]); else if (k < 0) job = null; }
-    for (const [, , x, y, key] of todo) { if (done && performance.now() - t0 > ms * 0.7) break; if (!work(x, y, key)) break; done++; }
-    const cap = Math.max(60, (v.x1 - v.x0 + 1) * (v.y1 - v.y0 + 1) * 1.3);
-    if (chunks.size > cap) { const l = [...chunks].sort((a, b) => a[1].used - b[1].used); for (let k = 0; k < chunks.size - cap && k < l.length; k++) if (l[k][1].used !== stamp) chunks.delete(l[k][0]); }
+    if (job) { const k = todo.findIndex(t => t[4] === job.key); if (k > 0) todo.unshift(todo.splice(k, 1)[0]); else if (k < 0 && (todo.length || !job.ahead)) job = null; }
+    for (const [, , x, y, key] of todo) { if (done && performance.now() - t0 > ms * 0.7) break; if (!work(x, y, key, t0, ms)) break; done++; }
+    trim(v);
     for (const ch of chunks.values()) if (ch.used !== stamp) ch.look = true; // check again when it comes back on screen
-    whole = todo.every((t, k) => t[0] || k < done);
+    whole = todo.every((t, k) => t[0] || k < done) && ![...failed.values()].some(t => t > t0);
     return done >= todo.length;
   }
+  const recheck = () => { for (const ch of chunks.values()) ch.look = true; }; // something in the background has been finished
   function gaps() { // the part of the screen without pictures yet, as a path
     const v = visible(), s = cam.scale, bx = canvas.width / 2 - cam.x * s, by = canvas.height / 2 - cam.y * s, z = CH * s, p = new Path2D(); for (let y = v.y0; y <= v.y1; y++) for (let x = v.x0; x <= v.x1; x++) if (!chunks.get(y * 1024 + x)?.g) p.rect(Math.floor(bx + x * z), Math.floor(by + y * z), Math.ceil(z) + 1, Math.ceil(z) + 1); return p;
   }
@@ -442,5 +457,5 @@ const TownGround = (() => {
     ctx.imageSmoothingEnabled = s < 50; ctx.imageSmoothingQuality = 'medium'; // shrunk pictures are smoothed, or thin lines break up
     for (let y = v.y0; y <= v.y1; y++) for (let x = v.x0; x <= v.x1; x++) { const ch = chunks.get(y * 1024 + x); if (!ch || !ch.g) continue; const pic = layer === 'surf' ? ch.surf && ch.surf[3 - fr] : ch[layer]; if (!pic) continue; const X = Math.round(bx + x * z), Y = Math.round(by + y * z); ctx.drawImage(pic, X, Y, Math.round(bx + (x + 1) * z) - X, Math.round(by + (y + 1) * z) - Y); }
   }
-  return { update, draw, gaps, top, heights, version: () => ver, get whole() { return whole; }, wet, wetness, river, ready, visible, chunks, hexOf, CH, plant, STEP, snowNear, hotNear, footOf, FOOT, flank };
+  return { update, ahead, draw, gaps, recheck, top, heights, version: () => ver, get whole() { return whole; }, wet, wetness, river, ready, visible, chunks, hexOf, CH, plant, STEP, snowNear, hotNear, footOf, FOOT, flank };
 })();
