@@ -816,9 +816,9 @@ const TownLife = (() => {
   function berths(used) {
     const L = plans.filter(p => p.harbor), C = L.map(p => TownHarbor.chart(p)); if (C.length !== portCharts.length || C.some((c, k) => c !== portCharts[k])) { portCharts = C; portVer++; }
     const home = new Map(); for (const p of L) if (p.c.dock) home.set(p.c.dock.y * world.size + p.c.dock.x, p); const lying = [], full = [];
-    for (const sh of state.ships) { const p = !sh.battle && !sh.river && sh.home && sh.x === sh.home.x && sh.y === sh.home.y && home.get(sh.home.y * world.size + sh.home.x); if (p) lying.push([sh, p]); else shipBerths.delete(sh); }
+    for (const sh of [...state.ships, ...shipGhosts.filter(G => G.yard && !G.h).map(G => G.sh)]) { const p = !sh.battle && !sh.river && sh.home && sh.x === sh.home.x && sh.y === sh.home.y && home.get(sh.home.y * world.size + sh.home.x); if (p) lying.push([sh, p]); else shipBerths.delete(sh); }
     for (const again of [true, false]) for (const [sh, p] of lying) {
-      const old = shipBerths.get(sh); if (again ? !old : old && old.ok) continue; const S = p.harbor.slots.filter(s => !s.small && s.min <= p.c.size), taken = used.get(p) || new Set(); used.set(p, taken); let at = -1; if (again && old.road) { old.ok = false; continue; }
+      const old = shipBerths.get(sh); if (again ? !old : old && old.ok) continue; const own = ownBerths(p), S = p.harbor.slots.filter(s => !s.small && s.min <= p.c.size && !own.includes(s)), taken = used.get(p) || new Set(); used.set(p, taken); let at = -1; if (again && old.road) { old.ok = false; continue; }
       if (again) at = S.findIndex((s, i) => !taken.has(i) && Math.abs(s.x - old.px) + Math.abs(s.y - old.py) < 2); else for (let q = 0; q < S.length && at < 0; q++) { const i = (sh.id + q) % S.length; if (!taken.has(i) && S[i].L >= Math.min(50, (SHIP[sh.type] || SHIP.sloop).L * 0.5)) at = i; }
       if (at < 0) { if (old) { old.ok = false; if (!again) shipBerths.delete(sh); } if (!again) full.push([sh, p, old]); continue; } taken.add(at); if (old && again) old.ok = true; else shipBerths.set(sh, { x: S[at].x / A - 0.5, y: S[at].y / A - 0.6, a: S[at].a, px: S[at].x, py: S[at].y, ok: true });
     }
@@ -830,19 +830,47 @@ const TownLife = (() => {
   }
   const inside = (v) => clamp(v, 0.95, world.size - 0.95); // no hull hangs over the edge of the map
   // ---- the slipways: ships are laid down, launched, and hauled up again when they are old ----
-  const launches = new WeakMap(), hauls = new WeakMap(), yardAt = new WeakMap();
+  const launches = new WeakMap(), ramps = new WeakMap(), SLIDE = 2600, CLIMB = 2800, TAKE = 2200, STAGES = 6; // (ms: down the ramp, up the ramp, taken apart; stages of a hull a second)
+  // What a slipway shows runs by its own time table: the years of the simulation pass much faster than a hull can slide or climb. busy = until when it
+  // is taken, id and st = the hull on the stocks and how far it is in the picture, seen = when it was last in view
+  const ramp = (c, k) => { let l = ramps.get(c); if (!l) ramps.set(c, l = []); return l[k] || (l[k] = { busy: 0, id: -1, st: 0, seen: -1e9, was: false }); };
   const slipOf = (c, k) => { const p = plans.find(q => q.c === c); return (p && p.harbor && p.harbor.slips[k]) || null; };
   const slipSpot = (s, u) => [(s.x + Math.cos(s.a) * u) / A, (s.y + Math.sin(s.a) * u) / A]; // (u: art pixels from its upper end)
   function afloat(s) { let [x, y] = slipSpot(s, 152); x -= 0.5; y -= 0.6; for (const C of portCharts) if (TownHarbor.room(C, x, y) < TownHarbor.HULL + 4) [x, y] = TownHarbor.open(C, x, y, TownHarbor.HULL + 4); return [x, y]; } // where a ship lies off its slipway (as places of ships are given)
   const slide = (s, w) => { const a = slipSpot(s, 42 + 110 * w), b = slipSpot(s, 152), c = afloat(s); return [a[0] + (c[0] + 0.5 - b[0]) * w, a[1] + (c[1] + 0.6 - b[1]) * w]; }; // 0 = on the ramp, 1 = afloat
   const glide = (u) => u * u * (3 - 2 * u);
   function launch(sh, now) { // a new ship waits off the slipway until its hull has slid down
-    if (!sh.slip || launches.has(sh) || shipMoves.has(sh)) return; const t0 = shipFirst.get(sh), s = t0 > 0 && now - t0 < 400 && slipOf(sh.slip, sh.slot); launches.set(sh, null); if (!s) return;
-    const [x, y] = afloat(s), m = newShipMove(sh, x, y, s.a + Math.PI); sh.vx = x; sh.vy = y; sh.vt = now; m.hold = now + 2600; launches.set(sh, { s, t0: now }); const M = SHIP[sh.type] || SHIP.sloop; plunges.push({ t0: now + 1180, at: slipSpot(s, 104), a: s.a, L: M.L, B: M.B, id: (sh.id || 0) & 1023 });
+    if (!sh.slip || launches.has(sh) || shipMoves.has(sh)) return; const t0 = shipFirst.get(sh); launches.set(sh, null); if (!(t0 > 0 && now - t0 < 400) || !plans.some(p => p.c === sh.slip)) return;
+    const s = slipOf(sh.slip, sh.slot), r = s && ramp(sh.slip, sh.slot), from = r && r.was && r.id >= 0 ? r.st : 7.9, at = s && Math.max(now, r.busy) + Math.max(0, 7 - from) / STAGES * 1000; // the hull is finished first
+    if (!s || at - now > 7000) { const w = seaway(sh.slip, sh.x, sh.y, sh.id || 0); if (!w) return; w.reverse(); const m = newShipMove(sh, w[0][0], w[0][1], Math.atan2(w[1][1] - w[0][1], w[1][0] - w[0][0])); for (let i = 1; i < w.length; i++) { const n = m.tr.length; m.tr.push(w[i][0], w[i][1], m.tr[n - 1] + Math.hypot(w[i][0] - m.tr[n - 3], w[i][1] - m.tr[n - 2])); } m.lx = sh.x; m.ly = sh.y; m.al = 0; m.seen = now; m.pv = portVer; m.idle = true; sh.vx = m.x; sh.vy = m.y; sh.vt = now; return; } // no slipway for it: it comes in from the sea
+    const [x, y] = afloat(s), m = newShipMove(sh, x, y, s.a + Math.PI); sh.vx = x; sh.vy = y; sh.vt = now; m.hold = at + SLIDE; launches.set(sh, { s, t0: at, from }); r.busy = at + SLIDE * 0.75; r.id = -1; const M = SHIP[sh.type] || SHIP.sloop; plunges.push({ t0: at + 1180, at: slipSpot(s, 126), a: s.a, L: M.L, B: M.B, id: (sh.id || 0) & 1023 });
   }
-  function haul(G, now) { // the last way of an old ship: over to the slipway and up
-    let h = hauls.get(G); if (h === undefined) { const s = G.yard && G.yard.slot !== undefined && slipOf(G.yard.city, G.yard.slot); h = null; if (s && G.sh.vx !== undefined) { const [x, y] = afloat(s); if (Math.hypot(x - G.sh.vx, y - G.sh.vy) < 14) { let w = []; for (const C of portCharts) if (!TownHarbor.clearWay(C, G.sh.vx, G.sh.vy, x, y)) { w = TownHarbor.way(C, G.sh.vx, G.sh.vy, x, y); break; } if (w) { const P = [[G.sh.vx, G.sh.vy], ...w, [x, y]]; for (let q = 0; q < 2; q++) for (let i = 1; i < P.length - 1; i++) P[i] = [(P[i - 1][0] + 2 * P[i][0] + P[i + 1][0]) / 4, (P[i - 1][1] + 2 * P[i][1] + P[i + 1][1]) / 4]; const D = [0]; for (let i = 1; i < P.length; i++) D.push(D[i - 1] + Math.hypot(P[i][0] - P[i - 1][0], P[i][1] - P[i - 1][1])); h = { s, P, D, t0: now, sail: 700 + D[D.length - 1] * 900, a: Math.atan2(G.sh.hy ?? 0, G.sh.hx ?? 1), t: now }; yardAt.set(G.yard, now + h.sail + 3200); } } } hauls.set(G, h); }
-    return h;
+  // From a place in a port out to the open sea (places as the simulation gives them), or null
+  function seaway(c, x, y, id) {
+    const p = plans.find(q => q.c === c); if (!p || !p.harbor || !c.dock) return null; const R = fishRoutes(c, c.dock, 9), r = R[id % R.length]; if (!r || r.length < 5) return null;
+    const C = TownHarbor.chart(p), P = [[x, y]]; for (let i = 4; i < r.length; i++) { const [a, b] = P[P.length - 1]; if (TownHarbor.room(C, r[i][0], r[i][1]) < 40) continue; const w = TownHarbor.way(C, a, b, r[i][0], r[i][1]); if (!w) return null; P.push(...w, r[i]); } return P.length > 1 ? P : null;
+  }
+  const smoothed = (P) => { for (let q = 0; q < 2; q++) for (let i = 1; i < P.length - 1; i++) P[i] = [(P[i - 1][0] + 2 * P[i][0] + P[i + 1][0]) / 4, (P[i - 1][1] + 2 * P[i][1] + P[i + 1][1]) / 4]; return P; };
+  // The last way of an old ship. It comes home and lies there until a slipway is free, goes over to it, climbs it and is taken apart. When both are
+  // taken for too long it leaves for the open sea instead. Returns false when nothing is left to be shown
+  function haul(G, now, add, one) {
+    const sh = G.sh, col = TownGround.hexOf(G.col), mv = shipMoves.get(sh); if (!seen(sh.vx, sh.vy, 5)) return false; G.from ??= now;
+    if (!G.h) {
+      sh.battle = null; updateShipVisual(sh, now); const c = G.yard && G.yard.city, home = !mv || mv.tr[mv.tr.length - 1] - mv.u < 0.4, still = home && (!mv || !(sh.mates || []).length || (mv.hide || 0) > 0.85); G.home ??= home ? now : undefined;
+      if (c && now - G.from < 25000 && !(still || now - G.home > 5000)) { one(sh, col, 1); return true; }
+      const p = c && plans.find(q => q.c === c), S = (p && p.harbor && p.harbor.slips) || []; let h = null;
+      for (let k = 0; k < S.length && !h; k++) {
+        const r = ramp(c, k); if (r.busy > now || state.yards.some(y => y.city === c && y.slot === k && !y.breaking && !y.dead)) continue; const s = S[k], [x, y] = afloat(s); if (Math.hypot(x - sh.vx, y - sh.vy) > 16) continue;
+        let w = []; for (const C of portCharts) if (!TownHarbor.clearWay(C, sh.vx, sh.vy, x, y)) { w = TownHarbor.way(C, sh.vx, sh.vy, x, y); break; } if (w) h = { s, r, P: smoothed([[sh.vx, sh.vy], ...w, [x, y]]) };
+      }
+      if (!h) { G.wait ??= now; if (c && S.length && now - G.wait < 8000) { one(sh, col, 1); return true; } const w = c && seaway(c, sh.vx, sh.vy, sh.id || 0); if (!w) { G.end ??= now; const u = (now - G.end) / 3500; if (u < 1) one(sh, col, 1 - easeFade(u)); return u < 1; } h = { P: smoothed([...w]) }; }
+      const D = h.D = [0]; for (let i = 1; i < h.P.length; i++) D.push(D[i - 1] + Math.hypot(h.P[i][0] - h.P[i - 1][0], h.P[i][1] - h.P[i - 1][1])); h.t0 = h.t = now; h.sail = 700 + D[D.length - 1] * 900; h.a = Math.atan2(sh.hy ?? 0, sh.hx ?? 1); if (h.r) h.r.busy = now + h.sail + CLIMB + TAKE; G.h = h;
+    }
+    const h = G.h, t = now - h.t0, D = h.D, end = D[D.length - 1], war = sh.kind !== 'trade', type = war && sh.type === 'galleon' ? 'flag' : sh.type, dd = clamp((now - h.t) / 1000, 0, 0.1); h.t = now; let x, y, want = h.s ? h.s.a + Math.PI : h.a;
+    if (h.s && t >= h.sail + CLIMB) { const u = (t - h.sail - CLIMB) / TAKE; if (u >= 1) return false; const [X, Y] = slipSpot(h.s, 42); add(X, Y, type, col, h.s.a + Math.PI, war, { furl: true, id: sh.id, stage: Math.floor((1 - u) * 7.99) }); return true; }
+    if (!h.s && t >= h.sail) return false;
+    if (t < h.sail) { const d = glide(t / h.sail) * end; let i = 1; while (i < D.length - 1 && D[i] < d) i++; const v = clamp((d - D[i - 1]) / (D[i] - D[i - 1] || 1)), a = h.P[i - 1], b = h.P[i]; x = a[0] + (b[0] - a[0]) * v + 0.5; y = a[1] + (b[1] - a[1]) * v + 0.6; if (!h.s || end - d > 0.7) want = Math.atan2(b[1] - a[1], b[0] - a[0]); } else [x, y] = slide(h.s, 1 - glide((t - h.sail) / CLIMB));
+    h.a += clamp(angleOff(want, h.a), -1.6 * dd, 1.6 * dd); add(x, y, type, col, h.a, war, h.s ? { furl: true, id: sh.id } : { key: sh, v: 1, id: sh.id, alpha: 1 - easeFade((t / h.sail - 0.7) / 0.3) }); return true;
   }
   // Hulls keep clear of each other: each is three discs along its keel, and whoever is under way keeps a small offset from its course (the smaller one
   // the most), that dies away again. Ships alongside, on a slipway or in a fight stay where they are
@@ -868,7 +896,7 @@ const TownLife = (() => {
   const plunges = [], bead = (q) => pic('bead' + q, 3, 3, 1, 1, (set) => { set(1, 1, q ? 0xffffff : 0xcfe8f2); if (q > 1) { set(0, 1, 0xe6f4f8); set(1, 2, 0xb8dcea); } }, false);
   function plunge(P, now) { // the hull hits the water: a wall of spray to both sides, drops that fly in arcs and rain down, waves that run out
     const t = (now - P.t0) / 1000, c = Math.cos(P.a), s = Math.sin(P.a); if (t < 0) return; const [x, y] = P.at;
-    for (let q = 0; q < 3; q++) { const u = (t - q * 0.32) / 1.9; if (u > 0 && u < 1) { ctx.globalAlpha = 0.8 * (1 - u); put(ring(Math.min(8, Math.floor(u * 9))), x, y); } }
+    for (let q = 0; q < 3; q++) { const u = (t - q * 0.32) / 1.9; if (u > 0 && u < 1) { ctx.globalAlpha = 0.8 * (1 - u); put(ring(Math.min(4, Math.floor(u * 5))), x, y); } } // (no wider: they must not run up the shore)
     if (t < 2.6) { ctx.globalAlpha = clamp((2.6 - t) / 1.4) * 0.9; put(froth(Math.floor(now / 170) % 4, Math.max(18, Math.round(P.L * 0.42 / 6) * 6)), x, y); }
     for (let q = 0; q < 10; q++) { const u = (t - (q >> 1) * 0.07) / 0.75, sd = q & 1 ? 1 : -1, k = ((q >> 1) / 4 - 0.5) * P.L * 0.7, o = sd * (P.B * 0.6 + u * 9); if (u <= 0 || u >= 1) continue; ctx.globalAlpha = 1; put(splash(Math.min(7, Math.floor(u * 8)), P.L > 60 && q > 1 && q < 8), x + (c * k - s * o) / A, y + (s * k + c * o * 0.8) / A); }
     const g = 95; for (let q = 0; q < 46; q++) { const T = t - h2(P.id, q, 131) * 0.35, an = h2(P.id, q, 132) * TAU, sp = 0.2 + h2(P.id, q, 133) * 0.75, vz = 45 + h2(P.id, q, 134) * (60 + P.L * 0.4), z = vz * T - g * T * T; if (T <= 0) continue; if (z > 0) { ctx.globalAlpha = 1; put(bead(q % 3), x + (Math.cos(an) * (P.B * 0.5 + sp * T * A)) / A, y + (Math.sin(an) * (P.B * 0.4 + sp * T * A * 0.7)) / A, z); } }
@@ -899,6 +927,23 @@ const TownLife = (() => {
     }
     for (const [id, q] of crews) { if (q.p !== p && plans.includes(q.p)) continue; if (q.seen !== now) { if (q.drawn === now) continue; q.al -= dt * 1.2; if (q.al <= 0) { crews.delete(id); continue; } } q.drawn = now; add(q.x, q.y, 'boat', q.col, q.a, false, { v: Math.max(0.3, q.v), id: q.k, wk: id, fish: q.fish, alpha: Math.min(q.al, clamp((q.gap - 4) / 9)) }); }
   }
+  // Merchants of the port's own: each has a berth to itself (no ship of the simulation is given it), lies there, sails out to sea and comes back
+  const coasters = new Map(), portSeen = new WeakMap(), ownBerths = (p) => { const L = p.harbor.slots.filter(s => !s.small && s.min <= p.c.size); return L.length < 4 ? [] : L.filter(s => h2(s.x | 0, s.y | 0, 5) < 0.3).slice(0, L.length >> 1); };
+  function traders(p, now, dt, add) {
+    const c = p.c; if (!c.dock) return; const known = now - (portSeen.get(c) ?? -1e9) < 600, R = fishRoutes(c, c.dock, 9); portSeen.set(c, now); if (!R.length) return;
+    for (const s of ownBerths(p)) {
+      const id = c.x + '_' + c.y + '_' + (s.x | 0) + '_' + (s.y | 0), e = h2(s.x | 0, s.y | 0, 6), bx = s.x / A, by = s.y / A; let q = coasters.get(id);
+      if (!q) { const r = R[(e * 97 | 0) % R.length]; coasters.set(id, q = { r: [[bx - 0.5, by - 0.6], ...r.slice(3)], al: known ? 0 : 1, v: 0, a: s.a, fresh: true, id: (s.x | 0) & 255, type: (s.L > 50 ? ['caravel', 'galleon', 'galleon'] : s.L > 40 ? ['caravel', 'cog', 'caravel'] : ['cog', 'sloop', 'cog'])[(e * 3) | 0], col: CLOTH[(e * 31 | 0) % 6] }); }
+      const l = boatWay(p, q.r), len = l.length - 1, go = len * BOAT * 1500 + 4000, rest = 38000 + e * 34000, T = rest + go * 2 + 6000; q.seen = now; if (len < 4) { q.t0 = now; add(bx, by, q.type, q.col, s.a, false, { furl: true, id: q.id }); continue; }
+      if (q.t0 === undefined) q.t0 = known ? now - rest - go : now - h2(s.x | 0, s.y | 0, 7) * T; // (a new one comes in from the sea)
+      const t = (now - q.t0) % T, at = (w) => { w = clamp(w, 0, len); const i = Math.min(len - 1, w | 0), a = l[i], b = l[i + 1]; return [a[0] + (b[0] - a[0]) * (w - i) + 0.5, a[1] + (b[1] - a[1]) * (w - i) + 0.6]; }, E = at(len);
+      let to = [bx, by]; if (t >= rest && t < rest + go) to = at((t - rest) / go * len); else if (t >= rest + go && t < rest + go + 6000) { const th = (t - rest - go) / 6000 * TAU, b = at(len - 2), f = Math.atan2(E[1] - b[1], E[0] - b[0]), k = [E[0] + (Math.sin(th) * Math.cos(f) - (1 - Math.cos(th)) * Math.sin(f)) * 0.8, E[1] + (Math.sin(th) * Math.sin(f) + (1 - Math.cos(th)) * Math.cos(f)) * 0.8]; to = TownGround.wetness(k[0] * A, k[1] * A) > 0.8 ? k : E; } else if (t >= rest) { const w = (1 - (t - rest - go - 6000) / go) * len; to = w < 1 ? to : at(w); }
+      if (q.fresh) { q.fresh = false; q.x = to[0]; q.y = to[1]; } const dx = to[0] - q.x, dy = to[1] - q.y, d = Math.hypot(dx, dy), near = t < rest && Math.hypot(bx - q.x, by - q.y) < 0.35; q.moored = near && d < 0.12; q.al = Math.min(1, q.al + dt);
+      q.v += (Math.min(d * 1.4, 1.3) - q.v) * Math.min(1, dt * 2); if (d > 0.003) { q.x += dx / d * Math.min(d, q.v * dt); q.y += dy / d * Math.min(d, q.v * dt); }
+      const want = near ? (Math.abs(angleOff(s.a, q.a)) < Math.PI / 2 ? s.a : s.a + Math.PI) : Math.atan2(dy, dx); if (near || d > 0.04) q.a += clamp(angleOff(want, q.a) * 2, -1.1, 1.1) * dt;
+      add(q.x, q.y, q.type, q.col, q.a, false, { key: q, v: q.moored ? 0 : Math.max(0.3, q.v), id: q.id, furl: q.moored, alpha: q.al });
+    }
+  }
   function netting(b, now, top) { // the net flies out, sinks under its corks, and comes up again full of fish
     const u = (now / 8200 + h2(b.id, 3, 151)) % 1, s = b.id & 1 ? 1 : -1, nx = b.x - Math.sin(b.a) * s * 0.4, ny = b.y + Math.cos(b.a) * s * 0.3, busy = u < 0.12 || u > 0.6, left = nx < b.x;
     const lerp = (f) => [b.x + (nx - b.x) * f, b.y + (ny - b.y) * f]; stand2.push(() => put(TownFolk.figure((b.id * 37 + 11) % 160, 0, busy ? 5 + (Math.floor(now / 260) & 1) : 4, '', 'man'), b.x - Math.cos(b.a) * 0.06, b.y - Math.sin(b.a) * 0.05, 3, left));
@@ -928,20 +973,24 @@ const TownLife = (() => {
     };
     for (const sh of state.ships) {
       const l = launches.get(sh); if (!l) { one(sh, colOf(sh.nation), easeFade((now - (shipFirst.get(sh) ?? -Infinity)) / SHIP_FADE)); continue; }
-      const u = (now - l.t0) / 2600, war = sh.kind !== 'trade'; if (u >= 1) { one(sh, colOf(sh.nation), 1); continue; } // down the ramp, faster and faster, and slowly out into the water
+      const u = (now - l.t0) / SLIDE, war = sh.kind !== 'trade'; if (u < 0) { const [X, Y] = slipSpot(l.s, 42), st = 7 + (now - l.t0) / 1000 * STAGES; if (st >= l.from - 0.05) add(X, Y, war && sh.type === 'galleon' ? 'flag' : sh.type, colOf(sh.nation), l.s.a + Math.PI, war, { furl: true, id: sh.id, stage: Math.max(0, Math.floor(st)) }); continue; } if (u >= 1) { one(sh, colOf(sh.nation), 1); continue; } // down the ramp, faster and faster, and slowly out into the water
       const w = u < 0.55 ? 0.62 * (u / 0.55) ** 2 : 0.62 + 0.38 * (1 - (1 - (u - 0.55) / 0.45) ** 2), [x, y] = slide(l.s, w); add(x, y, war && sh.type === 'galleon' ? 'flag' : sh.type, colOf(sh.nation), l.s.a + Math.PI, war, { furl: true, id: sh.id }); if (u > 0.36 && u < 0.8) foam(...slipSpot(l.s, 92), Math.floor((u - 0.36) * 19) % 8);
     }
+    const ours = new Set(shipGhosts.map(G => G.yard)); // (old ships that are still on their way to be broken up)
+    for (const p of plans) if (p.harbor) p.harbor.slips.forEach((s, k) => { const r = ramp(p.c, k); r.was = now - r.seen < 600; r.seen = now; });
     for (const y of state.yards || []) { // on the slipway
-      if (y.slot === undefined || y.dead) continue; const s = slipOf(y.city, y.slot); if (!s || (yardAt.get(y) || 0) > now) continue; const u = clamp((state.year - y.start) / y.years), stage = Math.min(7, Math.floor((y.breaking ? 1 - u : u) * 7.99)), [X, Y] = slipSpot(s, 42); if (y.breaking && u >= 1) continue;
-      add(X, Y, y.kind === 'war' && y.type === 'galleon' ? 'flag' : y.type, colOf(y.nation), s.a + Math.PI, y.kind === 'war', { furl: true, id: y.id, stage });
+      if (y.slot === undefined || y.dead || ours.has(y)) continue; const s = slipOf(y.city, y.slot); if (!s) continue; const r = ramp(y.city, y.slot), u = clamp((state.year - y.start) / y.years), [X, Y] = slipSpot(s, 42); if (y.breaking && u >= 1) continue;
+      if (r.busy > now) { if (!y.breaking) { r.id = y.id; r.st = 0; } continue; } // the one before is still on it: this one begins when the ramp is clear
+      if (r.id !== y.id) { r.id = y.id; r.st = r.was && !y.breaking ? 0 : (y.breaking ? 1 - u : u) * 7.99; } r.st = y.breaking ? (1 - u) * 7.99 : Math.min(u * 7.99, r.st + dt * STAGES);
+      add(X, Y, y.kind === 'war' && y.type === 'galleon' ? 'flag' : y.type, colOf(y.nation), s.a + Math.PI, y.kind === 'war', { furl: true, id: y.id, stage: Math.min(7, Math.floor(r.st)) });
     }
-    for (let g = shipGhosts.length - 1; g >= 0; g--) { const G = shipGhosts[g], mv = shipMoves.get(G.sh); if (mv && mv.tr[mv.tr.length - 1] - mv.u > 0.4 && now - (G.from ??= now) < 25000) { G.t0 = now; G.sh.battle = null; updateShipVisual(G.sh, now); one(G.sh, TownGround.hexOf(G.col), 1); continue; } /* it comes home first */ const h = haul(G, now), u = h ? (now - h.t0) / (h.sail + 3200) : (now - G.t0) / 3500; if (h && u < 1) { const t = now - h.t0, D = h.D, war = G.sh.kind !== 'trade', type = war && G.sh.type === 'galleon' ? 'flag' : G.sh.type, dd = clamp((now - h.t) / 1000, 0, 0.1); h.t = now; let x, y, want = h.s.a + Math.PI; if (t < h.sail) { const d = glide(t / h.sail) * D[D.length - 1]; let i = 1; while (i < D.length - 1 && D[i] < d) i++; const v = clamp((d - D[i - 1]) / (D[i] - D[i - 1] || 1)), a = h.P[i - 1], b = h.P[i]; x = a[0] + (b[0] - a[0]) * v + 0.5; y = a[1] + (b[1] - a[1]) * v + 0.6; if (D[D.length - 1] - d > 0.7) want = Math.atan2(b[1] - a[1], b[0] - a[0]); } else [x, y] = slide(h.s, 1 - glide((t - h.sail) / 3200)); h.a += clamp(angleOff(want, h.a), -1.6 * dd, 1.6 * dd); add(x, y, type, TownGround.hexOf(G.col), h.a, war, { furl: true, id: G.sh.id }); if (t < 1800) for (const e of G.sh.mates || []) add(e.px + 0.5, e.py + 0.6, e.type, TownGround.hexOf(G.col), Math.atan2(e.hy ?? 0, e.hx ?? 1), war, { key: e, alpha: (1 - t / 1800) * (1 - ((shipMoves.get(G.sh) || {}).hide || 0)) * clearOf(e), id: G.sh.id }); continue; } if (u >= 1) shipGhosts.splice(g, 1); else one(G.sh, TownGround.hexOf(G.col), 1 - easeFade(u)); }
+    for (let g = shipGhosts.length - 1; g >= 0; g--) if (!haul(shipGhosts[g], now, add, one)) shipGhosts.splice(g, 1);
     for (const p of plans) if (p.harbor) { // the port's own craft: moored traders and fishing boats, and boats out at sea
-      const c = p.c, n = state.owner[c.y * world.size + c.x], big = p.harbor.slots.filter(s => !s.small && s.min <= c.size), taken = used.get(p) || new Set(), era = Math.floor(state.year / 25);
-      big.forEach((s, q) => { if (!taken.has(q) && h2(q + p.seed, era, 5) < 0.45) add(s.x / A, s.y / A, (s.L > 50 ? ['caravel', 'galleon', 'galleon'] : s.L > 40 ? ['caravel', 'cog', 'caravel'] : ['cog', 'sloop', 'cog'])[(h2(q, p.seed, 6) * 3) | 0], h2(q, p.seed, 7) < 0.6 ? colOf(n) : CLOTH[q % 6], s.a, false, { furl: true, id: q }); });
+      const c = p.c;
       for (const s of p.harbor.slots) if (s.small && s.min <= c.size && h2(s.x | 0, s.y | 0) < 0.85) add(s.x / A, s.y / A, h2(s.x | 0, 3) < 0.3 ? 'barge' : 'boat', CLOTH[(s.x + s.y | 0) % 9], s.a, false, { furl: true, id: s.x | 0 });
-      boats(p, now, dt, add);
+      boats(p, now, dt, add); traders(p, now, dt, add);
     }
+    for (const [id, q] of coasters) if (q.seen !== now) { q.al -= dt * 1.2; if (q.al <= 0 || now - q.seen > 3000) coasters.delete(id); else add(q.x, q.y, q.type, q.col, q.a, false, { key: q, v: q.v, alpha: q.al, furl: q.moored }); }
     const atWorks = (x, y) => { for (const C of portCharts) if (TownHarbor.works(C, x / A - 0.5, y / A - 0.6) < 3) return true; return false; };
     giveWay(all, now, dt);
     for (const b of all) if (b.furl && b.h) { const f = Math.exp(-dt * 2); b.x += b.h.px *= f; b.y += b.h.py *= f; }
@@ -956,6 +1005,7 @@ const TownLife = (() => {
     all.sort((a, b) => a.y - b.y);
     for (const b of all) if (!b.wreck && !b.furl && (b.key || b.wk) && !(b.alpha < 0.6)) trail(b, SHIP[b.type] || SHIP.sloop, now);
     drawWakes(now);
+    for (let k = plunges.length - 1; k >= 0; k--) { if (now - plunges[k].t0 > 3000) plunges.splice(k, 1); else if (seen(...plunges[k].at, 3)) plunge(plunges[k], now); } // the spray of a launch lies under every ship
     const top = []; // powder smoke, shots and hits, over all the ships
     for (const b of all) {
       if (b.wreck) { b.wreck(top); continue; }
@@ -967,7 +1017,6 @@ const TownLife = (() => {
       for (const f of stand2) f(); stand2 = [];
       if (b.dmg > 0.2) blaze(x, y, z, b.a, m, (b.dmg - 0.2) / 0.8, now, b.id, top);
     }
-    for (let k = plunges.length - 1; k >= 0; k--) { if (now - plunges[k].t0 > 3000) plunges.splice(k, 1); else if (seen(...plunges[k].at, 3)) plunge(plunges[k], now); }
     for (const f of top) f(); ctx.globalAlpha = 1;
   }
   // ---- castles and roofs ----
