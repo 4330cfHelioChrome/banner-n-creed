@@ -114,7 +114,7 @@ const TownLife = (() => {
     for (let y = Math.max(0, Math.floor(Y0) - 1); y <= Math.min(N - 1, Y1 + 1); y++) for (let x = Math.max(0, Math.floor(X0) - 1); x <= Math.min(N - 1, X1 + 1); x++) {
       const i = y * N + x, t = world.tiles[y][x], r = h2(i, 31); if (t <= T.SHALLOW || built.has(i) || world.river[i]) continue;
       let kind = null, n = 1; const f = farms.get(i);
-      if (f) { const field = Farm.kindAt((x + 0.5) * A, (y + 0.5) * A); if (field === 'pasture') { if (r < 0.8) { kind = ['cow', 'sheep', 'cow', 'horse', 'sheep', 'goat'][(r * 7.5) | 0] || 'cow'; n = kind === 'sheep' ? 6 : 3; } } else if (field && r < 0.3) { for (let q = 0; q < 2; q++) { const m = roam(i * 7 + q, now, 0.8, 0.8), X = x + 0.5 + m.x, Y = y + 0.5 + m.y; if (TownGround.river(X * A, Y * A, 4)) continue; put(m.go ? person((i + q) % 8 === 7 ? 3 : (i + q) % 40, st & 1) : worker(st >> 2 & 1), X, Y, 0, m.left); } continue; } else if (field === 'strip' && r < 0.36) kind = 'ox'; }
+      if (f) { const field = Farm.kindAt((x + 0.5) * A, (y + 0.5) * A); if (field === 'pasture') { if (r < 0.8) { kind = ['cow', 'sheep', 'cow', 'horse', 'sheep', 'goat'][(r * 7.5) | 0] || 'cow'; n = kind === 'sheep' ? 6 : 3; } } else if (r < 0.3) { hands(i, x, y, now, st); continue; } else if (field === 'strip' && r < 0.36) kind = 'ox'; }
       else if (t === T.FOREST) { if (r < 0.1) { kind = 'deer'; n = 3; } else if (r < 0.15) kind = 'rabbit', n = 2; else if (r < 0.18) kind = 'fox'; else if (r < 0.215) kind = 'boar', n = 2; else if (r < 0.225) kind = 'bear'; else if (r < 0.24) kind = 'wolf', n = 3; }
       else if (t === T.PLAIN) { if (r < 0.03) kind = 'horse', n = 3; else if (r < 0.05) kind = 'sheep', n = 5; else if (r < 0.09) kind = 'rabbit', n = 2; else if (r < 0.1) kind = 'deer', n = 2; }
       else if (t === T.DESERT) { if (r < 0.02) kind = 'camel', n = 3; } else if (t === T.MOUNTAIN) { if (r < 0.05) kind = 'goat', n = 3; } else if (t === T.SNOW && r < 0.02) kind = 'wolf', n = 3;
@@ -144,6 +144,13 @@ const TownLife = (() => {
         stand(soldier('officer', col, 0), X + (small ? 0.22 : 0.4), Y + 2 / A, 0, true); stand(soldier('drum', col, Math.floor(beat * 2) & 1), X - (small ? 0.26 : 0.44), Y + (small ? 11 : 17) / A, 0, false);
       });
     }
+  }
+  // The farm hands of a tile: they go from one place where something grows to the next and work there, and there are none where nothing is tilled
+  const handsAt = new Map(); let handsWorld = null;
+  function hands(i, x, y, now, st) {
+    if (handsWorld !== world || handsAt.size > 4000) { handsAt.clear(); handsWorld = world; } let l = handsAt.get(i);
+    if (!l || now > l.till) { l = { till: now + 5000 + h2(i, 3) * 3000, at: [] }; for (let q = 0; q < 14; q++) { const X = x + h2(i, q, 21) * 1.2 - 0.1, Y = y + h2(i, q, 22) * 1.2 - 0.1; if ([[0, 0], [-0.09, 0], [0.09, 0], [0, -0.07], [0, 0.05]].every(([a, b]) => Farm.worked((X + a) * A, (Y + b) * A))) l.at.push([X, Y]); } handsAt.set(i, l); }
+    const n = l.at.length; if (n < 3) return; for (let q = 0; q < 2; q++) { const s = i * 7 + q, D = 9000 + h2(s, 1) * 6000, u = now / D + h2(s, 2) * 50, k = Math.floor(u), a = l.at[(h2(s, k, 5) * n) | 0], b = l.at[(h2(s, k + 1, 5) * n) | 0], f = Math.min(1, (u - k) * D / 1000 * 0.16 / (Math.hypot(b[0] - a[0], b[1] - a[1]) || 0.01)), go = f < 1; put(go ? person(s % 8 === 7 ? 3 : (i + q) % 40, st & 1) : worker(st >> 2 & 1), a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f, 0, b[0] < a[0]); }
   }
   const drillOf = new WeakMap(); let late2 = [];
   const putCart = (p, x, y) => stand(p, x, y), RIDDEN = new Set(['cover', 'spice', 'gold']); // (their drivers sit on the wagon)
