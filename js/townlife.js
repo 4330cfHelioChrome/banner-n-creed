@@ -111,7 +111,7 @@ const TownLife = (() => {
   const VOICED = { cow: 'cow', ox: 'cow', sheep: 'sheep', goat: 'sheep', horse: 'snort', wolf: 'wolf', boar: 'pig' }; // who is heard (audio.js)
   function animals(now) {
     const N = world.size, farms = TownPlan.farmland(), built = builtTiles(), st = Math.floor(now / 180); if (grazeWorld !== world) { grazing.clear(); herd.clear(); hunters.clear(); grazeWorld = world; }
-    const dt = beastDt = Math.min(0.1, Math.max(0, (now - grazeAt) / 1000)); if (now - grazeAt > 2000) { herd.clear(); hunters.clear(); beastsFrom = now; } grazeAt = now; grazeMs = 0;
+    const dt = beastDt = Math.min(0.3, Math.max(0, (now - grazeAt) / 1000)); if (now - grazeAt > 2000) { herd.clear(); hunters.clear(); beastsFrom = now; } grazeAt = now; grazeMs = 0;
     for (let y = Math.max(0, Math.floor(Y0) - 1); y <= Math.min(N - 1, Y1 + 1); y++) for (let x = Math.max(0, Math.floor(X0) - 1); x <= Math.min(N - 1, X1 + 1); x++) {
       const i = y * N + x, t = world.tiles[y][x], r = h2(i, 31); if (t <= T.SHALLOW || built.has(i) || world.river[i]) continue;
       let kind = null, n = 1; const f = farms.get(i);
@@ -169,8 +169,8 @@ const TownLife = (() => {
   // a drill master and a drummer. How many there are comes from the recruits of the city.
   function drills(now) {
     for (const p of plans) {
-      const c = p.c; if (c.village || !(c.recruits > 1) || castleBesieged(state, c)) continue;
-      let yards = drillOf.get(p); if (!yards) drillOf.set(p, yards = p.items.filter(i => i.kind === 'drill' || i.kind === 'drillS')); const open = yards.filter(i => !TownPlan.burnt(c, i)).slice(0, Math.max(1, trainingYards(c))); if (!open.length) continue;
+      const c = p.c, far = S < TOWN_ZOOM; if (c.village || !(c.recruits > 1) || castleBesieged(state, c)) continue;
+      let yards = drillOf.get(p); if (!yards) drillOf.set(p, yards = p.items.filter(i => i.kind === 'drill' || i.kind === 'drillS')); const open = yards.filter(i => (far ? TownMini.shows(c, i, Homes.WHOLE, Homes.WHOLE) : TownGround.shows(i, Homes.WHOLE, Homes.WHOLE))) /* (not before the ground is finished in the picture) */.slice(0, Math.max(1, trainingYards(c))); if (!open.length) continue;
       const col = colOf(state.owner[c.y * world.size + c.x]), men = Math.round(clamp(Math.sqrt(c.recruits / open.length) * 2.6, 5, 30));
       open.forEach((i, y) => {
         const small = i.kind === 'drillS', row = small ? 4 : 6, team = small ? Math.min(8, Math.ceil(men / 3)) : men, X = i.x / A, Y = i.y / A; if (!seen(X, Y, 1.2)) return; const sd = p.seed + y * 57, ep = Math.floor(now / 14000 + h2(sd, 1) * 9), task = Math.floor(h2(sd, ep, 2) * 3), beat = now / 900 + h2(sd, 3) * 5; heard(task === 1 ? 'blade' : 'drill', X, Y); heard('drum', X, Y); if (!small) heard('bow', X + 0.4, Y);
@@ -270,7 +270,7 @@ const TownLife = (() => {
   const MEN = 740, MF = 7, walkers = new WeakMap(); // per man: x, y, speed x, speed y, steps walked, faces left, known
   function walker(a, now) {
     let w = walkers.get(a); if (!w) walkers.set(a, w = { m: new Float32Array(MEN * MF), t: now, dt: 0, x: a.vx, y: a.vy }); const gap = now - w.t;
-    w.dt = clamp(gap / 1000, 0, 0.25); if (gap > 1500) { w.m.fill(0); w.cols = 0; w.x = a.vx; w.y = a.vy; } w.t = now; w.dx = a.vx - w.x; w.dy = a.vy - w.y; w.x = a.vx; w.y = a.vy; return w;
+    w.dt = clamp(gap / 1000, 0, 0.6); if (gap > 1500) { w.m.fill(0); w.cols = 0; w.x = a.vx; w.y = a.vy; } w.t = now; w.dx = a.vx - w.x; w.dy = a.vy - w.y; w.x = a.vx; w.y = a.vy; return w;
   }
   function walk(w, a, i, tx, ty, now, left, o) { // o: loose = how far off his place, every = ms between shifts, w0/w1 = slowest and quickest follower, far = longest lag on the march
     const m = w.m, k = i * MF, h = h2(a.id, i, 21), g = h2(a.id, i, 22), ep = Math.floor(now / (o.every * (0.6 + g)) + h * 9);
@@ -438,7 +438,7 @@ const TownLife = (() => {
   function parked(a, k, x, y, L, now) {
     let P = parks.get(a); if (!P) parks.set(a, P = []); let e = P[k]; const way = L && L.length > 4 ? L[Math.min(L.length - 1, 14 + k * 9)] : null, wet = (X, Y) => TownGround.wetness(X * A, Y * A) > 0.3 || flooded(X, Y);
     if (way) { x = way[0]; y = way[1]; } else { const q = floods.length ? dryPart(a.vx, a.vy, x, y) : 1; if (q < 1) { x = a.vx + (x - a.vx) * q * 0.85; y = a.vy + (y - a.vy) * q * 0.85; } for (let n = 0; n < 8 && wet(x, y); n++) { x += (a.vx - x) * 0.25; y += (a.vy - y) * 0.25; } }
-    if (!e || now - e.t > 1500) P[k] = e = { x, y, t: now }; const f = 1 - Math.exp(-Math.min(0.25, (now - e.t) / 1000) * 3.5); e.t = now; e.x += (x - e.x) * f; e.y += (y - e.y) * f;
+    if (!e || now - e.t > 1500) P[k] = e = { x, y, t: now }; const f = 1 - Math.exp(-Math.min(0.6, (now - e.t) / 1000) * 3.5); e.t = now; e.x += (x - e.x) * f; e.y += (y - e.y) * f;
     if (floods.length && flooded(e.x, e.y)) { if (way && !flooded(x, y)) { e.x = x; e.y = y; } else if (!open(e.x, e.y)) { e.x = spot[0]; e.y = spot[1]; } }
     return e;
   }
@@ -483,7 +483,7 @@ const TownLife = (() => {
   }
   function homegoers(now) {
     for (let q = homing.length - 1; q >= 0; q--) {
-      const g = homing[q], dt = clamp((now - g.t) / 1000, 0, 0.25); if (now - g.t > 1500) { homing.splice(q, 1); continue; } g.t = now; shines = true;
+      const g = homing[q], dt = clamp((now - g.t) / 1000, 0, 0.6); if (now - g.t > 1500) { homing.splice(q, 1); continue; } g.t = now; shines = true;
       if (g.into) { const a = g.into; for (const m of g.men) { const X = a.vx + m.u * 1.2, Y = a.vy + m.w * 1.2, dx = X - m.x, dy = Y - m.y, d = Math.hypot(dx, dy), l = Math.min(d, (PACE + Math.max(0, d - 1.5) * 1.5) * m.v * dt); if (d > 0) { m.x += dx / d * l; m.y += dy / d * l; } m.st += l; m.d = d; m.dx = dx; } g.men = g.men.filter(m => m.d > 0.25); if (a.dead) g.men.length = 0; }
       else {
         g.v += (PACE - g.v) * (1 - Math.exp(-dt / 0.9));
@@ -912,7 +912,7 @@ const TownLife = (() => {
   }
   let stand2 = [];
   function ships(now) {
-    const dt = clamp((now - shipT) / 1000, 0, 0.25); shipT = now;
+    const dt = clamp((now - shipT) / 1000, 0, 0.35); shipT = now;
     const all = [], used = new Map(); berths(used); trackShips(now); for (const sh of state.ships) { launch(sh, now); updateShipVisual(sh, now); } crowdShips(now);
     const add = (x, y, type, col, a, war, o = {}) => {
       if (!seen(x, y, 3.2)) return; const h = o.key && (hulls.get(o.key) || hulls.set(o.key, { k: -1, px: 0, py: 0, small: -1e9, t: 0 }).get(o.key)), st = TAU / HEADS;
