@@ -8,7 +8,10 @@
 //   4 close-up fine pixel ground (fineGround, from LOD 3 on), detailed buildings and ports, villagers,
 //              pixel-art trees, soldiers fighting, naval battles
 const lodOf = (s) => (s < 1.6 ? 1 : s < 6 ? 2 : s < 16 ? 3 : s < TOWN_ZOOM ? 4 : 5);
-const TREE_ZOOM = 10; // default of SETTINGS.treeZoom: trees are drawn one by one only from this zoom (pixels per tile); below it a forest is its ground colour
+const TREE_ZOOM = 10; // default of SETTINGS.treeZoom: from this zoom on (pixels per tile) the trees are drawn in detail
+// Which pictures of the woods a zoom shows: 4 and 3 = the detailed ones, 2 = the same trees very small (8 px per tile). There is no zoom without them: a snow
+// field that turned out to be a wood of firs when one came closer was a different country (below 3 px per tile their colour is in the ground: `lowFine`)
+const woodLod = (s) => (s >= SETTINGS.treeZoom ? Math.min(4, Math.max(3, lodOf(s))) : s >= TREE_ZOOM ? 3 : 2), woodRes = (l) => (l === 4 ? 32 : l === 3 ? 16 : 8);
 
 const COLORS = {
   [T.DEEP]: '#1f4e79', [T.SHALLOW]: '#3a7ca5', [T.BEACH]: '#e3d5a1', [T.PLAIN]: '#9cc45f',
@@ -318,11 +321,11 @@ function paintFine(cols, x0, y0, x1, y1) {
     }
   }
 }
-// A copy with 2 x 2 pixels a tile for the far views: the mean colours of tiles x0..x1, y0..y1
+// A copy with 2 x 2 pixels a tile for the far views: the mean colours of tiles x0..x1, y0..y1, with the trees that stand there
 function lowFine(x0, y0, x1, y1) {
   const N = world.size, W = N * FINE_K, L = N * 2, px = fineGround.px, lo = fineGround.lo, rock = fineGround.rock, dirty = terrainCache.dirty;
   if (dirty) for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) dirty[y * N + x] = 1; // the far picture takes it over next year
-  for (let y = y0 * 2; y < (y1 + 1) * 2; y++) for (let x = x0 * 2; x < (x1 + 1) * 2; x++) { let r = 0, g = 0, b = 0; for (let j = 0; j < 4; j++) for (let i = 0; i < 4; i++) { const v = rock[((y * 4 + j) >> 1) * N * FAR_K + ((x * 4 + i) >> 1)] || px[(y * 4 + j) * W + x * 4 + i]; r += v & 255; g += (v >>> 8) & 255; b += (v >>> 16) & 255; } lo[y * L + x] = packRgb(r >> 4, g >> 4, b >> 4); }
+  for (let y = y0 * 2; y < (y1 + 1) * 2; y++) for (let x = x0 * 2; x < (x1 + 1) * 2; x++) { let r = 0, g = 0, b = 0; for (let j = 0; j < 4; j++) for (let i = 0; i < 4; i++) { const v = rock[((y * 4 + j) >> 1) * N * FAR_K + ((x * 4 + i) >> 1)] || px[(y * 4 + j) * W + x * 4 + i]; r += v & 255; g += (v >>> 8) & 255; b += (v >>> 16) & 255; } r >>= 4; g >>= 4; b >>= 4; const c = TownGround.canopy((x + 0.5) / 2, (y + 0.5) / 2); if (c) { const a = c[3]; r += (c[0] - r) * a; g += (c[1] - g) * a; b += (c[2] - b) * a; } lo[y * L + x] = packRgb(r | 0, g | 0, b | 0); }
 }
 // The fields: tiles that became farmland or stopped being it are painted again, a few milliseconds per call
 function fineFarms(ms) {
@@ -416,7 +419,7 @@ function forestShow(ch, dim) { if (!ch.cv) { ch.cv = document.createElement('can
 // tiles of a town are drawn once more on top (else their tops look cut off). `tint`: with the colour of the nation over them, as on the rest of the wood.
 let frontCv = null;
 function drawForestFront(s, tint) {
-  const tc = treeChunks, CH = TREE_CHUNK, lod = lodOf(s), R = lod === 4 ? 32 : 16, dim = (CH + 2) * R, f = TOWN_ART / R, N = world.size, W = canvas.width, H = canvas.height, built = housedTiles(), L = [];
+  const tc = treeChunks, CH = TREE_CHUNK, lod = woodLod(s), R = woodRes(lod), dim = (CH + 2) * R, f = TOWN_ART / R, N = world.size, W = canvas.width, H = canvas.height, built = housedTiles(), L = [];
   const X0 = cam.x - W / 2 / s, X1 = cam.x + W / 2 / s, Y0 = cam.y - H / 2 / s, Y1 = cam.y + H / 2 / s;
   for (let cy = Math.max(0, Math.floor((Y0 - 1) / CH)); cy <= Math.floor((Y1 + 1) / CH); cy++) for (let cx = Math.max(0, Math.floor((X0 - 1) / CH)); cx <= Math.floor((X1 + 1) / CH); cx++) {
     const ch = tc.map.get(lod * 1000000 + cy * 1000 + cx); if (!ch || !ch.n) continue;
@@ -440,15 +443,15 @@ function drawForestFront(s, tint) {
 function forestTurns(here, t0, dim) { // every tree on its way from the old picture into the new one
   const tc = treeChunks, step = t0 - (tc.turnAt || 0) > (drawMs > 20 ? 280 : 130), seen = new Set(here.map(h => h[2])); let any = false, going = false; if (step) tc.turnAt = t0;
   for (const [key, ch] of tc.map) {
-    if (!seen.has(key)) { if (ch.turn) { ch.px = ch.turn.px; ch.n = ch.turn.n; ch.turn = ch.play = null; forestShow(ch, ch.cv.width); any = true; } else if (ch.px && ch.seenAt < t0 - 15000) ch.px = null; continue; }
-    ch.seenAt = t0; const n = ch.turn; if (!n) continue; if (!ch.px) { ch.px = n.px; ch.n = n.n; ch.turn = null; forestShow(ch, dim); any = true; continue; } going = true;
+    if (!seen.has(key)) { if (ch.turn) { ch.px = ch.turn.px; ch.n = ch.turn.n; ch.turn = ch.play = null; forestShow(ch, ch.cv.width); if (key < 3000000) ch.px = null; any = true; } else if (ch.px && ch.seenAt < t0 - 15000) ch.px = null; continue; }
+    ch.seenAt = t0; const n = ch.turn; if (!n) continue; if (!ch.px) { ch.px = n.px; ch.n = n.n; ch.turn = null; forestShow(ch, dim); if (key < 3000000) ch.px = null; any = true; continue; } going = true;
     if (!ch.play) { if (performance.now() - t0 > 6) continue; const a = ch.px, b = n.px, at = n.at; ch.play = { at, layer: Morph.layer(ch.cv, a.c, b.c, dim, dim, Morph.things(a, b, dim * dim, at, ch.left), [[a.who, b.who], [a.z, b.z]]) }; ch.left = null; ch.n = Math.max(1, ch.n, n.n); }
     else if (step) { const slot = Morph.slot(ch.play.at); if (Morph.step(ch.play.layer, slot)) any = ch.moved = true; if (slot >= Morph.STEPS) { ch.n = n.n; ch.turn = ch.play = null; ch.moved = true; } }
   }
   if (any) forestVer++; if (going) showSoon();
 }
 function drawForest(x0, x1, y0, y1, s, lod, built, prepare) { // prepare: only bring the pictures up to date
-  const tc = treeChunks, size = world.size, CH = TREE_CHUNK, R = lod === 4 ? 32 : 16, dim = (CH + 2) * R, W = canvas.width, H = canvas.height, t0 = performance.now(), limit = prepare > 1 ? prepare : share(paintTime() * 0.7); // prepare: true, or how many ms
+  const tc = treeChunks, size = world.size, CH = TREE_CHUNK, R = woodRes(lod), dim = (CH + 2) * R, W = canvas.width, H = canvas.height, t0 = performance.now(), limit = prepare > 1 ? prepare : share(paintTime() * 0.7); // prepare: true, or how many ms
   TownGround.ready(); Farm.fresh(); if (tc.world !== world) { tc.map.clear(); tc.world = world; }
   const last = Math.ceil(size / CH) - 1, here = []; let late = false, seen = 0;
   if (!prepare) ctx.imageSmoothingEnabled = s !== R; ctx.imageSmoothingQuality = 'medium';
@@ -462,25 +465,25 @@ function drawForest(x0, x1, y0, y1, s, lod, built, prepare) { // prepare: only b
       if (ch && (missing || !tc.round || ch.round === tc.round.id)) continue; if (performance.now() - t0 > limit * 0.8) { late = true; break; }
       const sig = forestChunkSig(cx, cy, built); if (ch) { ch.next = null; ch.ver = WoodView.ver; } if (ch && ch.sig === sig) { ch.round = tc.round.id; continue; }
       // painted piece by piece (`treesInto` is a generator): a dense wood took 40 ms and more at once, which was felt as a jerk
-      let job = tc.job; if (!job || job.key !== key || job.dim !== dim) { if (job && job.seen && job.dim === dim && performance.now() - job.seen < 200) { late = true; continue; } const px = { c: new Uint32Array(dim * dim), who: new Uint16Array(dim * dim), z: new Uint8Array(dim * dim) }; job = tc.job = { key, sig, dim, px, run: treesInto(px, dim, cx, cy, R, built) }; }
+      let job = tc.job; if (!job || job.key !== key || job.dim !== dim) { if (job && job.seen && job.dim === dim && performance.now() - job.seen < 200) { late = true; continue; } const px = { c: new Uint32Array(dim * dim), who: new Uint32Array(dim * dim), z: new Uint8Array(dim * dim) }; job = tc.job = { key, sig, dim, px, run: treesInto(px, dim, cx, cy, R, built) }; }
       let st; do st = job.run.next(); while (!st.done && performance.now() - t0 < limit); job.seen = performance.now(); if (!st.done) { late = true; break; } tc.job = null;
-      const pic = { cv: null, n: st.value || 0, sig: job.sig, ver: WoodView.ver, px: job.px }; if (!ch) forestShow(pic, dim);
+      const pic = { cv: null, n: st.value || 0, sig: job.sig, ver: WoodView.ver, px: job.px }; if (!ch) { forestShow(pic, dim); if (lod === 2) pic.px = null; } /* (trees three pixels high just change: no memory kept for their growing) */
       if (ch) { ch.next = pic; ch.round = tc.round.id; } else { tc.map.set(key, pic); forestVer++; showSoon(); }
     }
-    if (!late && !missing && tc.round) { let any = false; const at = Morph.begin(here.length * Math.max(33, drawMs * 2.5)); /* all begin to change together */ for (const [, , , ch] of here) if (ch && ch.next) { ch.next.at = at; ch.turn = ch.next; ch.left = ch.play && ch.play.layer; ch.play = null; ch.sig = ch.next.sig; ch.next = null; any = true; } tc.round = null; tc.nextAt = t0 + 2500; WoodView.free('woods'); if (any) showSoon(); }
+    if (!late && !missing && tc.round) { let any = false; const at = Morph.begin(here.length * Math.max(33, drawMs * 2.5)); /* all begin to change together */ for (const [, , , ch] of here) if (ch && ch.next) { ch.next.at = at; ch.turn = ch.next; ch.left = ch.play && ch.play.layer; ch.play = null; ch.sig = ch.next.sig; ch.next = null; any = true; } tc.round = null; tc.nextAt = t0 + (lod === 2 ? 9000 + here.length * 60 : 2500); WoodView.free('woods'); if (any) showSoon(); }
   } else for (const [cx, cy, key, ch] of here) {
     seen++; if (!ch) continue; tc.map.delete(key); tc.map.set(key, ch); // most recently used last
     if (ch.n) ctx.drawImage(ch.cv, (cx * CH - 1 - cam.x) * s + W / 2, (cy * CH - 1 - cam.y) * s + H / 2, dim * s / R, dim * s / R);
   }
   if (prepare === true) spent(t0); if (prepare) { if (late) { const w = world, z = cam.scale; (prepare === true ? unfinished : idleWork)('woods', ms => (world === w && cam.scale === z ? drawForest(x0, x1, y0, y1, s, lod, housedTiles(), Math.max(1.1, ms)) : false)); } return late; }
-  while (tc.map.size > Math.max(60, seen)) tc.map.delete(tc.map.keys().next().value); // (the ones just drawn are the last)
+  let big = 0; for (const k of tc.map.keys()) if (k >= 3000000) big++; for (const k of tc.map.keys()) { if (big <= Math.max(60, seen)) break; if (k >= 3000000) { tc.map.delete(k); big--; } } // (the ones just drawn are the last)
   ctx.imageSmoothingEnabled = false;
 }
 // Paint what grows in chunk (cx, cy) into px (colours, whose, how high: morph.js) at R pixels per tile (one tile of margin); returns how many. In the 16-pixel
 // pictures only some of the trees stand, a little bigger, so woods stay readable.
 const TREE_SMALL = new Set(['fern', 'shroom', 'log', 'stump']);
 function* treesInto(px, dim, cx, cy, R, built) { // yields now and then, so that the caller can stop for this frame
-  const N = world.size, A = TOWN_ART, f = A / R, x0 = cx * TREE_CHUNK, y0 = cy * TREE_CHUNK, x1 = Math.min(N, x0 + TREE_CHUNK), y1 = Math.min(N, y0 + TREE_CHUNK), ox = (1 - x0) * R, oy = (1 - y0) * R, big = R === 16 ? 1.3 : 1, spots = [], towns = TownPlan.all().filter(c => c.homes && c.homes.size && c.x > x0 - 16 && c.x < x1 + 16 && c.y > y0 - 16 && c.y < y1 + 16).map(TownPlan.peek).filter(Boolean); // (towns with houses that are gone: the woods come back among them)
+  const N = world.size, A = TOWN_ART, f = A / R, x0 = cx * TREE_CHUNK, y0 = cy * TREE_CHUNK, x1 = Math.min(N, x0 + TREE_CHUNK), y1 = Math.min(N, y0 + TREE_CHUNK), ox = (1 - x0) * R, oy = (1 - y0) * R, big = R < 32 ? 1.3 : 1, spots = [], towns = TownPlan.all().filter(c => c.homes && c.homes.size && c.x > x0 - 16 && c.x < x1 + 16 && c.y > y0 - 16 && c.y < y1 + 16).map(TownPlan.peek).filter(Boolean); // (towns with houses that are gone: the woods come back among them)
   for (let ty = y0; ty < y1; ty++) for (let tx = x0; tx < x1; tx++) {
     if ((tx & 3) === 0) yield 0; const i = ty * N + tx, t = WoodView.landAt(i), part = built.has(i) ? Homes.wild(i) : 1; if (t <= T.SHALLOW || !part) continue;
     const cold = TownGround.snowNear(tx, ty), hot = TownGround.hotNear(tx, ty), step = TownGround.STEP(t);
@@ -494,10 +497,10 @@ function* treesInto(px, dim, cx, cy, R, built) { // yields now and then, so that
   for (const o of Farm.objects(x0 * A, y0 * A, x1 * A, y1 * A)) if (R === 32 || o.it || o.kind !== 'scare') spots.push({ kind: o.kind, s: o.sd, x: o.x, y: o.y, t: o.it ? o : null });
   spots.sort((a, b) => a.y - b.y); let nr = 0;
   for (const v of spots) {
-    if ((++nr & 63) === 0) yield 0; const p = TownMini.bigger(v.t ? TownMini.farmstead(v.t, f) : TownMini.tree(v.kind, v.s, f), v.t ? 1 : big), X = Math.round(ox + v.x / f - p.ax), Y = Math.round(oy + v.y / f - p.ay), id = Morph.owner(v.x, v.y);
+    if ((++nr & 63) === 0) yield 0; const p = TownMini.bigger(v.t ? TownMini.farmstead(v.t, f) : TownMini.tree(v.kind, v.s, f), v.t ? 1 : big), X = Math.round(ox + v.x / f - p.ax), Y = Math.round(oy + v.y / f - p.ay), id = Morph.owner(v.x, v.y), ord = v.t ? null : Morph.order(p);
     for (let y = Math.max(0, -Y), foot = Math.round(p.ay); y < p.h && Y + y < dim; y++) for (let x = Math.max(0, -X), z = Math.max(1, Math.min(255, (foot - y) * f)); x < p.w && X + x < dim; x++) {
       const c = p.c[y * p.w + x], a = c >>> 24; if (a < 24) continue; const i = (Y + y) * dim + X + x, o = px.c[i]; if (a > 250 || !o) px.c[i] = c; else { const m = (h) => Math.round(((c >>> h) & 255) * a / 255 + ((o >>> h) & 255) * (1 - a / 255)) << h; px.c[i] = (Math.max(a, o >>> 24) << 24 | m(16) | m(8) | m(0)) >>> 0; }
-      px.who[i] = id; px.z[i] = z;
+      px.who[i] = ord ? id | ord[y * p.w + x] << 16 : id; px.z[i] = z;
     }
   }
   return spots.length;
@@ -776,7 +779,7 @@ function drawRoadWorks(lod, now) {
 }
 // A wagon with its team in the pixel-art layer (x, y on the screen, going `a` radians): a little bigger than life, else it could not be seen
 function drawFarCart(cargo, load, a, x, y, gone) { const f = 0.24 * Math.min(1, cam.scale / ART), sp = spriteScaled(Wagons.small(cargo, a, load, Math.floor(gone * 6) & 1), f); drawSprite(sp, x - sp.w * PX / 2, y - sp.h * PX * 0.62, PX, false); }
-function drawCaravans(lod, now) { if (lod >= 2) Traffic.far(lod, now); } // the wagons on the roads (traffic.js)
+function drawCaravans(lod, now) { if (lod >= 2) { Traffic.far(lod, now); Settlers.far(lod, now); } } // the wagons on the roads (traffic.js)
 
 // Armies that landed from the sea camp on the beachhead
 function drawLandings(lod, now) {
@@ -1195,12 +1198,13 @@ function draw() {
     return;
   }
   const fine = lod >= 3 || (s >= 3 && fineGround.world === world);
+  if (!fine && fineGround.far === world && treeChunks.all !== world) safeDraw(() => { if (!drawForest(0, size - 1, 0, size - 1, s, 2, housedTiles(), true)) treeChunks.all = world; }); // the small woods are made ready while one still looks from far away
   if (!fine) drawTerrainCache(); // far view: the whole map is one cached picture, redrawn only when a year passes
   else {
     ensureTerrainCache();
-    drawGroundCache(-1); const trees = lod >= 3 && s >= SETTINGS.treeZoom; if (trees) safeDraw(drawForest, x0, x1, y0, y1, s, lod, housedTiles(), true); // bring the pictures up to date
+    drawGroundCache(-1); const wl = woodLod(s); safeDraw(drawForest, x0, x1, y0, y1, s, wl, housedTiles(), true); // bring the pictures up to date
     // ground and fields come from the cache; the nation tint goes over them and the trees alike
-    drawStill('ground', fineGround.ver + '|' + (lod === 3 && trees ? forestVer : ''), () => { drawGroundCache(0); if (lod === 3 && trees) safeDraw(drawForest, x0, x1, y0, y1, s, lod); }, 150);
+    drawStill('ground', fineGround.ver + '|' + (lod < 4 ? forestVer : ''), () => { drawGroundCache(0); if (lod < 4) safeDraw(drawForest, x0, x1, y0, y1, s, wl); }, 150);
     const N = world.size; ctx.imageSmoothingEnabled = false; ctx.globalAlpha = Math.min(1, tintAt(s) * SETTINGS.tint); ctx.drawImage(terrainCache.tint.cv, W / 2 - cam.x * s, H / 2 - cam.y * s, N * s, N * s); ctx.globalAlpha = 1; drawBorderPieces(s, bt);
   }
   ctx.imageSmoothingEnabled = true;
@@ -1208,10 +1212,10 @@ function draw() {
   if (lod === 4) { // close-up: the town view's own people, armies and ships, small, with the shrunk towns and trees
     safeDraw(TownMini.update, true); safeDraw(drawStill, 'yards', TownMini.version(), () => TownMini.draw('g')); safeDraw(drawRoadBridges, lod);
     safeDraw(TownLife.under, now);
-    safeDraw(drawStill, 'tall', forestVer + '|' + SETTINGS.treeZoom + '|' + TownMini.version(), () => { if (s >= SETTINGS.treeZoom) safeDraw(drawForest, x0, x1, y0, y1, s, lod); safeDraw(TownMini.draw, 'o'); if (s >= SETTINGS.treeZoom) safeDraw(drawForestFront, s, false); }, 100); safeDraw(TownLife.over, now); ctx.globalAlpha = 1; ctx.imageSmoothingEnabled = true;
+    safeDraw(drawStill, 'tall', forestVer + '|' + SETTINGS.treeZoom + '|' + TownMini.version(), () => { safeDraw(drawForest, x0, x1, y0, y1, s, woodLod(s)); safeDraw(TownMini.draw, 'o'); safeDraw(drawForestFront, s, false); }, 100); safeDraw(TownLife.over, now); ctx.globalAlpha = 1; ctx.imageSmoothingEnabled = true;
   } else {
     if (lod === 3) safeDraw(drawRoadBridges, lod);
-    if (lod === 1) safeDraw(drawCities, lod, now); else { safeDraw(TownMini.update, false); safeDraw(drawStill, 'towns', TownMini.version() + (lod === 3 && s >= SETTINGS.treeZoom ? '|' + forestVer : ''), () => { TownMini.draw('m'); if (lod === 3 && s >= SETTINGS.treeZoom) safeDraw(drawForestFront, s, true); }, lod === 3 ? 150 : 0); ctx.imageSmoothingEnabled = true; }
+    if (lod === 1) safeDraw(drawCities, lod, now); else { safeDraw(TownMini.update, false); safeDraw(drawStill, 'towns', TownMini.version() + (lod === 3 ? '|' + forestVer : ''), () => { TownMini.draw('m'); if (lod === 3) safeDraw(drawForestFront, s, true); }, lod === 3 ? 150 : 0); ctx.imageSmoothingEnabled = true; }
     if (lod === 3) safeDraw(TownLife.far, now);
     const art = lod === 3; if (art) beginArt(s); // small things go through the pixel-art layer in the near view
     // Every object pass is guarded: a bug in one of them must never leave `ctx` pointing at the pixel-art layer (that froze
