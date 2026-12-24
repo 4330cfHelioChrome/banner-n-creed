@@ -339,24 +339,26 @@ function corpsRoute(world, state, c, goal, fld) {
   const r = findCorpsRoute(world, state, c, goal, fld); if (r || c.through > state.year) return r;
   const old = c.through; c.through = state.year + 40; const q = findCorpsRoute(world, state, c, goal, fld); if (!q) c.through = old; return q; // no way round the towns: through the streets
 }
+const RW = {}; // (working space of the search)
 function findCorpsRoute(world, state, c, goal, fld) {
   const size = world.size, N = size * size, start = Math.floor(c.y) * size + Math.floor(c.x), gx = goal % size, gy = (goal / size) | 0, at = townMask(state).at, town = at.get(goal);
   if (start === goal || (town ? corpsWalled(state, c, gx, gy) : corpsBlocked(state, c, gx, gy))) return null;
-  const heap = new MinHeap(), g = new Map([[start, 0]]), from = new Map(), done = new Set();
+  if (!RW.g || RW.g.length !== N) { RW.g = new Float64Array(N); RW.from = new Int32Array(N); RW.seen = new Uint32Array(N); RW.done = new Uint32Array(N); RW.run = 0; }
+  const heap = new MinHeap(), { g, from, seen, done } = RW, run = ++RW.run; seen[start] = run; g[start] = 0; from[start] = -1; // (seen/done hold the number of the search, so nothing has to be emptied)
   heap.push(0, start);
   for (let n = 0; heap.size && n < 6000; n++) {
     const i = heap.pop();
-    if (done.has(i)) continue;
-    done.add(i);
-    if (i === goal || (town && i !== start && DIRS.some(([dx, dy]) => at.get(i + dy * size + dx) === town))) { const path = [i]; for (let k = i; from.has(k); k = from.get(k)) path.push(from.get(k)); return path.reverse().slice(1); }
+    if (done[i] === run) continue;
+    done[i] = run;
+    if (i === goal || (town && i !== start && DIRS.some(([dx, dy]) => at.get(i + dy * size + dx) === town))) { const path = [i]; for (let k = i; from[k] >= 0; k = from[k]) path.push(from[k]); return path.reverse().slice(1); }
     const x = i % size, y = (i / size) | 0;
     for (const [dx, dy] of DIRS) {
       const nx = x + dx, ny = y + dy;
       if (nx < 0 || ny < 0 || nx >= size || ny >= size) continue;
       const j = ny * size + nx;
-      if (done.has(j) || isWater(world, nx, ny) || (j !== goal && riverBlocked(world, state, c, nx, ny)) || corpsBlocked(state, c, nx, ny) || (fld && fld.dist[j] < 0)) continue;
-      const cost = g.get(i) + 1 / groundAt(world, nx + 0.5, ny + 0.5).speed;
-      if (!g.has(j) || cost < g.get(j)) { g.set(j, cost); from.set(j, i); heap.push(cost + Math.hypot(nx - gx, ny - gy), j); }
+      if (done[j] === run || isWater(world, nx, ny) || (fld && fld.dist[j] < 0) || (j !== goal && riverBlocked(world, state, c, nx, ny)) || corpsBlocked(state, c, nx, ny)) continue;
+      const cost = g[i] + 1 / groundAt(world, nx + 0.5, ny + 0.5).speed;
+      if (seen[j] !== run || cost < g[j]) { seen[j] = run; g[j] = cost; from[j] = i; heap.push(cost + Math.hypot(nx - gx, ny - gy), j); }
     }
   }
   return null;
