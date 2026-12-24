@@ -253,6 +253,7 @@ const TownPlan = (() => {
   const INDUSTRY = { Timber: ['sawmill', 'sawmill', 'warehouse', 'kiln'], Fish: ['fishery', 'fishery', 'warehouse'], Cattle: ['ranch', 'ranch', 'stable', 'granary'], Iron: ['mine', 'smithy', 'smithy', 'kiln'], Gold: ['mine', 'mint', 'smithy'], Spice: ['greenhouse', 'greenhouse', 'warehouse'], Grain: ['granary', 'granary', 'windmill', 'windmill', 'granary'], Trade: ['warehouse', 'warehouse', 'customs', 'inn', 'warehouse'], Crafts: ['smithy', 'kiln', 'brewery', 'smithy'] };
 
   // ---- the plan ----
+  const tall = (i) => (i.t === 'prop' && i.v < 0.55 ? 56 : i.h + 8); // how high a thing reaches above its foot (the trees of the towns are the tallest)
   const FREE = 0, STREET = 1, MAIN = 2, ROAD = 3, SOLID = 4, BLOCK = 5, Q = 2; // occupancy grid cells of Q art pixels (a lane may be closed for a big building, a main street only for the town hall, a country road and the square never)
   // Suburbs: the open land just outside the gates of a walled city and along its roads. Tile -> steps from the gate. Looked up once a year.
   const suburbs = new WeakMap();
@@ -666,5 +667,5 @@ const TownPlan = (() => {
     for (const l of bySeed.values()) for (const [i, f] of l) if (sound(i) && !out.has(i)) leave(i, f); // nobody works them any more
     farms = out; farmYear = state.year; farmState = state; farmAt = performance.now(); agedYear = -1; agedAt = 0; ageFarms();
   }
-  return { get, peek, need, towns, hamlet, corner, laneShown, drawItem, taken, farmland, get farmAge() { return farmAge; }, seedOf: (c) => farmSeeds.get(c), level, shown, burnt, suburb, all, stage, MODELS, STYLES };
+  return { tall, get, peek, need, towns, hamlet, corner, laneShown, drawItem, taken, farmland, get farmAge() { return farmAge; }, seedOf: (c) => farmSeeds.get(c), level, shown, burnt, suburb, all, stage, MODELS, STYLES };
 })();
