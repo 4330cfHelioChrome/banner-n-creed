@@ -64,7 +64,6 @@ function updateLegend() {
   }).join('');
   if (html !== lastLegend) { lastLegend = html; legendEl.innerHTML = html; } // only touch the page when something changed
   document.getElementById('year').textContent = t('year', { n: state.year });
-  document.getElementById('prices').textContent = t('prices', { v: priceLevel(state).toFixed(2) });
 }
 
 // Population trend: average of the last 10 ticks compared with the 10 ticks before
