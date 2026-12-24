@@ -47,6 +47,7 @@ let drawMs = 8, lastDrawAt = 0, slowRun = 0;
 function timedDraw() {
   const t0 = performance.now();
   draw();
+  BoxSelect.place();
   const t1 = performance.now();
   drawMs += (Math.min(200, t1 - t0) - drawMs) * 0.25; lastDrawAt = t1;
   if (lodOf(cam.scale) === 3) { // if frames stay slow, leave out the finishing of the pixel-art layer; bring it back once they are clearly fast
@@ -77,6 +78,7 @@ function popTrend(n) {
 }
 
 function updateInfo() {
+  if (BoxSelect.on) { infoEl.innerHTML = BoxSelect.html(); return; } // the box drawn over the map (boxselect.js)
   if (selected < 0) { infoEl.innerHTML = `<i>${t('clickNation')}</i>`; return; }
   if (selectedCity && !state.cities.includes(selectedCity)) selectedCity = null;
   if (selectedCity) { // a viewed city that changed hands: the panel follows it to its new nation
@@ -203,7 +205,7 @@ function newWorld(seedText) {
   state = createNations(world);
   updateFlagSpots(state);
   computeMountainRange();
-  selected = -1; lastLine = null;
+  selected = -1; lastLine = null; BoxSelect.clear();
   logEvent(state, `World created (seed ${text}) with ${state.nations.length} nations: ` + state.nations.map(n => n.name).join(', '));
   cam.x = cam.y = MAP_SIZE / 2; cam.scale = minScale();
   speed = SETTINGS.startSpeed; document.getElementById('speed').value = String(speed);
@@ -222,8 +224,14 @@ function zoomAt(mx, my, factor) {
 }
 
 let drag = null;
-canvas.addEventListener('mousedown', e => { drag = { x: e.clientX, y: e.clientY, sx: e.clientX, sy: e.clientY }; });
+canvas.addEventListener('contextmenu', e => e.preventDefault()); // the right button draws a box (boxselect.js)
+canvas.addEventListener('mousedown', e => {
+  if (BoxSelect.dragging || drag) return; // another button is held already
+  if (e.button === 2 || (e.button === 0 && (e.shiftKey || BoxSelect.armed))) { e.preventDefault(); BoxSelect.begin(e.clientX, e.clientY); return; }
+  drag = { x: e.clientX, y: e.clientY, sx: e.clientX, sy: e.clientY };
+});
 window.addEventListener('mousemove', e => {
+  if (BoxSelect.dragging) { if (e.buttons) BoxSelect.move(e.clientX, e.clientY); else BoxSelect.end(); return; } // (no button: it was let go outside the window)
   if (!drag) return;
   cam.x = clamp(cam.x - (e.clientX - drag.x) / cam.scale, 0, MAP_SIZE);
   cam.y = clamp(cam.y - (e.clientY - drag.y) / cam.scale, 0, MAP_SIZE);
@@ -231,6 +239,7 @@ window.addEventListener('mousemove', e => {
   requestDraw();
 });
 window.addEventListener('mouseup', e => {
+  if (BoxSelect.dragging) { if (!(e.buttons & 3)) BoxSelect.end(); return; }
   if (drag && e.target === canvas && Math.hypot(e.clientX - drag.sx, e.clientY - drag.sy) < 5) {
     selectAt(e.clientX, e.clientY);
   }
@@ -250,24 +259,27 @@ function placeName(tile) { // a city's name, or "near <city>" for any other tile
 function tipRows(title, n, rows) {
   return `<b>${title}</b> <span class="k">·</span> ${n ? n.name : '?'}` + rows.filter(r => r[1] !== undefined && r[1] !== null && r[1] !== '').map(([k, v]) => `<div><span class="k">${k}:</span> ${v}</div>`).join('');
 }
-function shipTip(sh) {
-  const n = state.nations[sh.nation], trade = sh.kind === 'trade';
-  const type = t(trade ? (sh.river ? 'riverBarge' : 'tradeShip') : sh.mission ? 'settlerShip' : sh.invasion ? 'invasionShip' : sh.transfer ? 'troopTransport' : 'warship');
-  const from = trade ? sh.from && sh.from.name : sh.city && sh.city.name;
+const shipType = (sh) => t(sh.kind === 'trade' ? (sh.river ? 'riverBarge' : 'tradeShip') : sh.mission ? 'settlerShip' : sh.invasion ? 'invasionShip' : sh.transfer ? 'troopTransport' : 'warship');
+const shipFrom = (sh) => (sh.kind === 'trade' ? sh.from && sh.from.name : sh.city && sh.city.name);
+function shipGoal(sh) { // where it is going, or what it does
   let to;
   if (sh.battle) to = t('inSeaBattle');
-  else if (trade) to = sh.to && sh.to.name;
+  else if (sh.kind === 'trade') to = sh.to && sh.to.name;
   else if (sh.mission) to = t('newLand', { p: placeName(sh.mission.target) });
   else if (sh.invasion) to = placeName(sh.invasion.target) + (state.nations[sh.invasion.enemy] ? ' (' + state.nations[sh.invasion.enemy].name + ')' : '');
   else if (sh.transfer) to = sh.transfer.city && sh.transfer.city.name;
   else if (sh.station) to = t('blockading', { c: sh.station.city.name });
   else if (sh.path && sh.path.length) to = placeName(sh.path[sh.path.length - 1]);
-  else to = t('onGuard', { p: from || t('itsPort') });
-  const bt = sh.battle, tac = bt ? (sh === bt.a ? bt.ta : bt.tb) : '';
-  return tipRows(type, n, [[t('tactic'), tac && !trade ? t('st_' + tac) : null], [t('formation'), !bt && !trade && sh.path ? t('f_' + fleetForm(state, sh)) : null], [t('soldiers'), trade ? null : Math.round(sh.troops || 0)], [t('from'), from], [t('to'), to], [t('built'), sh.born !== undefined ? t('builtYear', { y: sh.born }) : null]]);
+  else to = t('onGuard', { p: shipFrom(sh) || t('itsPort') });
+  return to;
 }
-function corpsTip(a) {
-  const n = state.nations[a.nation], enemy = state.nations[a.enemy];
+function shipTip(sh) {
+  const n = state.nations[sh.nation], trade = sh.kind === 'trade';
+  const bt = sh.battle, tac = bt ? (sh === bt.a ? bt.ta : bt.tb) : '';
+  return tipRows(shipType(sh), n, [[t('tactic'), tac && !trade ? t('st_' + tac) : null], [t('formation'), !bt && !trade && sh.path ? t('f_' + fleetForm(state, sh)) : null], [t('soldiers'), trade ? null : Math.round(sh.troops || 0)], [t('from'), shipFrom(sh)], [t('to'), shipGoal(sh)], [t('built'), sh.born !== undefined ? t('builtYear', { y: sh.born }) : null]]);
+}
+function corpsGoal(a) {
+  const enemy = state.nations[a.enemy];
   let to;
   if (a.fight) to = t('inBattleNear', { c: nearestCityName(state, a.x, a.y) });
   else if (a.mode === 'transfer') to = a.dest ? a.dest.name : '?';
@@ -275,7 +287,11 @@ function corpsTip(a) {
   else if (a.mode === 'stranded') to = t('cutOff');
   else if (a.sortie) to = t('sortie');
   else to = t('frontNear', { c: nearestCityName(state, a.tx, a.ty) }) + (enemy && a.enemy >= 0 ? ' (' + t('vs', { n: enemy.name }) + ')' : '');
-  return tipRows(t(a.mode === 'transfer' ? 'armyMoving' : 'armyT'), n, [[t('tactic'), a.fight && a.fight.ta ? t('lt_' + (a.fight.a === a ? a.fight.ta : a.fight.tb)) : null], [t('formation'), t('f_' + corpsForm(state, a))], [t('soldiers'), Math.round(a.vtr ?? a.troops)], [t('from'), a.home && a.home.name], [t('to'), to]]);
+  return to;
+}
+function corpsTip(a) {
+  const n = state.nations[a.nation];
+  return tipRows(t(a.mode === 'transfer' ? 'armyMoving' : 'armyT'), n, [[t('tactic'), a.fight && a.fight.ta ? t('lt_' + (a.fight.a === a ? a.fight.ta : a.fight.tb)) : null], [t('formation'), t('f_' + corpsForm(state, a))], [t('soldiers'), Math.round(a.vtr ?? a.troops)], [t('from'), a.home && a.home.name], [t('to'), corpsGoal(a)]]);
 }
 function hoverAt(e) {
   if (!SETTINGS.tooltips) { hideTip(); return; }
@@ -300,10 +316,11 @@ function hoverAt(e) {
   tipEl.style.left = Math.min(mx + 14, canvas.width - tw - 4) + 'px';
   tipEl.style.top = (my + 16 + th > canvas.height ? my - th - 10 : my + 16) + 'px';
 }
-canvas.addEventListener('mousemove', e => { if (drag) hideTip(); else hoverAt(e); });
+canvas.addEventListener('mousemove', e => { if (drag || BoxSelect.dragging) hideTip(); else hoverAt(e); });
 canvas.addEventListener('mouseleave', hideTip);
 
 function selectAt(cx, cy) {
+  BoxSelect.clear();
   const r = canvas.getBoundingClientRect();
   const tx = Math.floor((cx - r.left - canvas.width / 2) / cam.scale + cam.x);
   const ty = Math.floor((cy - r.top - canvas.height / 2) / cam.scale + cam.y);
@@ -321,18 +338,21 @@ const touchDist = (t) => Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - 
 canvas.addEventListener('touchstart', e => {
   e.preventDefault();
   const t = e.touches;
+  if (BoxSelect.dragging) { BoxSelect.end(); touch = { moved: true }; return; } // a second finger ends the box
+  if (t.length === 1 && BoxSelect.armed) { BoxSelect.begin(t[0].clientX, t[0].clientY); return; }
   if (t.length === 1) touch = { x: t[0].clientX, y: t[0].clientY, sx: t[0].clientX, sy: t[0].clientY, moved: false };
   else if (t.length === 2) touch = { pinch: touchDist(t), moved: true };
 }, { passive: false });
 canvas.addEventListener('touchmove', e => {
   e.preventDefault();
   const t = e.touches;
+  if (BoxSelect.dragging) { BoxSelect.move(t[0].clientX, t[0].clientY); return; }
   if (!touch) return;
   if (t.length === 2 && touch.pinch) {
     const r = canvas.getBoundingClientRect(), d = touchDist(t);
     zoomAt((t[0].clientX + t[1].clientX) / 2 - r.left, (t[0].clientY + t[1].clientY) / 2 - r.top, d / touch.pinch);
     touch.pinch = d;
-  } else if (t.length === 1 && !touch.pinch) {
+  } else if (t.length === 1 && !touch.pinch && touch.x !== undefined) {
     cam.x = clamp(cam.x - (t[0].clientX - touch.x) / cam.scale, 0, MAP_SIZE);
     cam.y = clamp(cam.y - (t[0].clientY - touch.y) / cam.scale, 0, MAP_SIZE);
     touch.x = t[0].clientX; touch.y = t[0].clientY;
@@ -342,6 +362,7 @@ canvas.addEventListener('touchmove', e => {
 }, { passive: false });
 canvas.addEventListener('touchend', e => {
   e.preventDefault();
+  if (BoxSelect.dragging) { BoxSelect.end(); return; }
   if (touch && !touch.moved && e.touches.length === 0) selectAt(touch.sx, touch.sy);
   if (e.touches.length === 0) touch = null;
 }, { passive: false });
@@ -382,7 +403,7 @@ async function loadFromFile(file) {
     world = generateMap(MAP_SIZE, seedFrom(currentSeedText));
     state = finishLoadedState(loaded);
     computeMountainRange();
-    selected = -1; selectedCity = null; lastLine = null; lastLegend = '';
+    selected = -1; selectedCity = null; lastLine = null; lastLegend = ''; BoxSelect.clear();
     document.getElementById('seed').value = currentSeedText;
     history.replaceState(null, '', '#seed=' + encodeURIComponent(currentSeedText));
     if (extra.cam) { cam.x = extra.cam.x; cam.y = extra.cam.y; cam.scale = clamp(extra.cam.scale, minScale(), MAX_SCALE); }
@@ -403,6 +424,7 @@ document.getElementById('pause').addEventListener('click', () => setPaused(!paus
 legendEl.addEventListener('click', e => {
   const li = e.target.closest('li[data-id]');
   if (!li || !state) return;
+  BoxSelect.clear();
   selected = Number(li.dataset.id); selectedCity = null;
   const cap = state.nations[selected].capital;
   if (cap) { cam.x = clamp(cap.x, 0, MAP_SIZE); cam.y = clamp(cap.y, 0, MAP_SIZE); cam.scale = Math.max(cam.scale, 4); }
@@ -454,7 +476,7 @@ window.addEventListener('keydown', e => {
   else if (e.key === '+' || e.key === '=' || e.key === '-') {
     const k = clamp(SPEEDS.indexOf(speed) + (e.key === '-' ? -1 : 1), 0, SPEEDS.length - 1);
     speed = SPEEDS[k]; sel.value = String(speed); restartTimer();
-  } else if (e.key === 'Escape') { selected = -1; selectedCity = null; lastLegend = ''; updateLegend(); updateInfo(); }
+  } else if (e.key === 'Escape') { BoxSelect.clear(); selected = -1; selectedCity = null; lastLegend = ''; updateLegend(); updateInfo(); }
   else if (e.key === 'n' || e.key === 'N') newWorld('');
 });
 
@@ -472,6 +494,6 @@ function animLoop(now) {
   refreshTip(); // an open tooltip follows the numbers as they change (the drawn army count eases between years)
   const lod = lodOf(cam.scale), t = playNow();
   state.effects = state.effects.filter(e => t - e.t0 < EFFECT_LIFE[e.kind]);
-  if (lod >= 4 || (lod === 3 && (state.ships.length || state.effects.length || state.armies.length || state.fades.length)) || (lod >= 2 && (state.effects.length || state.corps.length || state.fades.length || state.fires.size || state.wrecks.length || state.battles.length))) { lastAnim = now; timedDraw(); }
+  if (lod >= 3 || (lod >= 2 && (state.effects.length || state.corps.length || state.fades.length || state.fires.size || state.wrecks.length || state.battles.length))) { lastAnim = now; timedDraw(); }
 }
 requestAnimationFrame(animLoop);
