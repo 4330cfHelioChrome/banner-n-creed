@@ -859,7 +859,7 @@ const TownLife = (() => {
     }
   }
   // Nobody stands on a wall that is not in the picture (yet): the pictures of towns and castles are painted after the simulation has built them
-  function walled(m, X, Y) { const x = X * A, y = Y * A; for (let d = 2; d < 40; d += 5) { let v = 0; if (S >= TOWN_ZOOM) v = TownGround.top(x, y - d); else { const a = Math.floor((x - m.x0) / m.f), b = Math.floor((y - d - m.y0) / m.f); if (a >= 0 && b >= 0 && a < m.W && b < m.H) v = m.z[b * m.W + a]; } if (v >= 13) return true; } return false; }
+  function walled(m, X, Y) { const x = X * A, y = Y * A; for (let d = 2; d < 40; d += 5) { let v = 0; if (S >= TOWN_ZOOM) v = TownGround.top(x, y - d); else { const a = Math.floor((x - m.x0) / m.f), b = Math.floor((y - d - m.y0) / m.f); if (a >= 0 && b >= 0 && a < m.W && b < m.H) v = m.z[b * m.W + a]; } if (v >= 22) return true; /* (a wall still going up is lower than that) */ } return false; }
   function garrisons(now) {
     for (const p of plans) { const c = p.c, cs = c.castle; if (!cs) continue; const mini = S < TOWN_ZOOM && TownMini.get(c); if (S < TOWN_ZOOM && !(mini && mini.z)) continue; const g = TownCastle.geo(c), id = state.owner[c.y * world.size + c.x], col = colOf(id), siege = castleBesieged(state, c); let aim = null;
       if (siege) { let bd = 1e9; for (const k of state.corps) { if (k.nation === id || k.sortie || !state.wars.has(pairKey(k.nation, id))) continue; const d = Math.hypot(k.x - c.x, k.y - c.y); if (d < bd && d < cs.R + 9) { bd = d; aim = [k.vx ?? k.x, k.vy ?? k.y]; } } }
