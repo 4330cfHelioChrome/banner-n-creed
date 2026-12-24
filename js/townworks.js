@@ -159,12 +159,12 @@ const TownCastle = (() => {
     });
     g = { P, nb, out }; geos.set(cs.segs, g); return g;
   }
-  // How far a piece of the wall is (render-only, by the clock all pictures share): 0 nothing yet, 1 the trench and the first stones, 2-4 it rises
+  // How far a piece of the wall is (render-only, by the clock of the town: homes.js): 0 nothing yet, 1 the trench and the first stones, 2-4 it rises
   // course by course between scaffolds, 5 it has its full height, 6 the battlements are on and the scaffold still stands, 7 finished
   const ranks = new WeakMap();
   function stage(c, s) {
     if (s.on) return 7; if (c.gone !== undefined) return 0; const cs = c.castle; let r = ranks.get(cs.segs); if (!r) ranks.set(cs.segs, r = new Map(cs.order.map((g, q) => [g, q])));
-    const v = pieceWork(cs, r.get(s), WoodView.year); return v <= 0 ? 0 : 1 + Math.min(5, Math.floor(v * 6));
+    const v = pieceWork(cs, r.get(s), Homes.yearOf(c)); return v <= 0 ? 0 : 1 + Math.min(5, Math.floor(v * 6));
   }
   const by = (x, y) => TownGround.river(x, y, 15); // too near a river for a ditch (walls of old saves may stand there)
   function moat(p, disc0) {
