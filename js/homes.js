@@ -56,7 +56,7 @@ const Homes = (() => {
     const u = (v) => (v - h * 0.3) / 0.52; // 1 at 0.52-0.82: the streets last longer than the houses
     if (m[1] === HOME_LEFT) { const g = m[3] && !burnt ? Math.max(0, w - m[2]) : w, q = m[3] && burnt ? Math.max(0.56, u(w)) : u(g); if (i.t !== 'house' && i.t !== 'lm') return q <= 0 ? WHOLE : q < 0.8 ? deg(WORN, q / 0.8) : NONE; if (q <= 0) return i.t === 'house' ? renew(i, year) : WHOLE; return decay(q, k); }
     // built up, or taken in hand again
-    if (m[3] && !burnt) return WHOLE; const was = u(m[2]), v = m[2] > 0 ? ((m[2] - w) / m[2] - h2(id, 3, 5) * 0.4) / 0.58 : 2;
+    if (m[3] && !burnt) return WHOLE; const was = u(m[2]), v = m[2] > 0 ? ((m[2] - w) / m[2] - h2(id, 3, 5) * 0.4) / (0.3 + h2(id, 4, 5) * 0.28) : 2; /* every house starts at its own time and is built at its own pace */
     if (v >= 1 || (was <= 0 && !m[3])) return i.t === 'house' ? renew(i, year) : WHOLE; if (i.t !== 'house' && i.t !== 'lm') return v > 0.7 || m[2] < 0.3 ? WHOLE : NONE;
     if (m[2] < 0.3 && !m[3]) return v < 0 ? decay(was, k) : deg(SCAFFOLD, v);
     return v < 0 ? (m[2] > 0.98 ? NONE : m[3] ? HEAP : decay(Math.min(0.99, was), k)) : along(v, RISE);
