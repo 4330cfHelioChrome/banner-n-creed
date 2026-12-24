@@ -1,0 +1,54 @@
+// ---------- Morph: how a finished picture turns into a newer one (render-only) ----------
+// The pictures of woods, towns and ground are painted whole (townground.js, townmini.js, drawForest). Were the new one shown at once, or faded in, all
+// trees and houses on it would change in one lump. So every pixel knows whose it is (`owner`, a number made of the place of a tree, a house, a
+// piece of wall), and every owner has a pace of its own and its own moment in a round of SPAN ms that goes on for ever: one tree after the other
+// grows, one house after the other rises from the ground up (what goes, goes from the top down). Pictures side by side agree on it, as the number
+// comes from the place alone, and a still newer picture may come at any time: whoever has not had its turn yet has it at the same moment.
+const Morph = (() => {
+  const { h2, soft } = Pix3D, SPAN = 5600, SLOTS = 64, FULL = 64; // SLOTS: steps of the whole change (one byte per pixel); FULL: height over which something rises
+  const span = () => Math.max(2600, SPAN / Math.sqrt(Math.max(1, typeof speed === 'number' ? speed : 1)));
+  const hot = new Set(); // owners that change at once: what fire or guns have broken does not wait
+  function owner(x, y, now = false) { const id = 1 + ((h2(Math.round(x * 4), Math.round(y * 4), 211) * 65534) | 0); if (now) hot.add(id); else if (hot.size) hot.delete(id); return id; }
+  const first = new Uint8Array(65536), pace = new Uint8Array(65536); for (let i = 1; i < 65536; i++) { first[i] = 2 + h2(i, 3, 212) * 46; pace[i] = 3 + h2(i, 4, 213) * 11; }
+  const slotOf = (id, up) => first[id] + ((up * pace[id]) | 0); // up: 0-1, how late within its own change
+  // The clock of the rounds: `begin()` is taken when a change is worked out, `slot(b)` = how many steps have gone by since then (all is done at SLOTS)
+  const begin = () => { const ms = span(); return { ms, at: Math.floor(performance.now() / ms * SLOTS) }; }, slot = (b) => Math.floor(performance.now() / b.ms * SLOTS) - b.at;
+  let at0 = 0; const after = (s) => 1 + ((s - at0) % SLOTS + SLOTS) % SLOTS, turn = (id, up) => (hot.has(id) ? 1 : after(slotOf(id, up)));
+  // Outlines are drawn after everything else and belong to nobody yet: they go with what they surround
+  function spread(c, who, w, h) { for (let i = 0, n = w * h; i < n; i++) if (c[i] && !who[i]) who[i] = who[i + 1] || who[i + w] || who[i - 1] || who[i - w] || 0; }
+  let T = new Uint8Array(0); const count = new Uint32Array(SLOTS + 1);
+  function sorted(n) { // the changed pixels in the order of their moments
+    count.fill(0); let all = 0; for (let i = 0; i < n; i++) if (T[i]) { count[T[i]]++; all++; } const at = new Uint32Array(SLOTS + 1), idx = new Uint32Array(all); let s = 0; for (let k = 1; k <= SLOTS; k++) { at[k - 1] = s; s += count[k]; } at[SLOTS] = s;
+    const p = at.slice(); for (let i = 0; i < n; i++) if (T[i]) idx[p[T[i] - 1]++] = i; return { at, idx, n: all };
+  }
+  function moment(a, b, i, v0, v1) {
+    const w0 = a.who[i], w1 = b.who[i], z0 = v0 && w0 ? a.z[i] : -1, z1 = v1 && w1 ? b.z[i] : -1, comes = z1 >= z0 || w0 === w1, id = (comes ? w1 : w0) || w1 || w0, u = Math.min(1, Math.max(z0, z1, 0) / FULL); // whoever stands in front has changed
+    return turn(id, comes ? u : 1 - u);
+  }
+  // a, b = pictures {c: colours, who, z: height over the ground} before and after
+  function things(a, b, n, t) { at0 = t.at;
+    if (T.length < n) T = new Uint8Array(n); const c0 = a.c, c1 = b.c;
+    for (let i = 0; i < n; i++) {
+      T[i] = c0[i] === c1[i] ? 0 : moment(a, b, i, c0[i], c1[i]);
+    }
+    return sorted(n);
+  }
+  // (a, b with heights: a picture with ground and things in one)
+  function floor(c0, c1, a, b, w, h, X, Y, q, t) { at0 = t.at; // the ground: shadows go with what casts them (it stands to their left), the rest creeps over it in patches. q: art pixels per pixel
+    const n = w * h; if (T.length < n) T = new Uint8Array(n);
+    for (let y = 0, i = 0; y < h; y++) for (let x = 0; x < w; x++, i++) {
+      if (c0[i] === c1[i]) { T[i] = 0; continue; } let id = 0; if (a.z && (a.who[i] || b.who[i])) { T[i] = moment(a, b, i, c0[i], c1[i]); continue; } for (let k = 0; k <= 15 && !id; k += q) { const g = k / q, X1 = x - g, y1 = y - ((g * 0.3) | 0); if (X1 < 0 || y1 < 0) break; const j = y1 * w + X1; id = b.who[j] || a.who[j]; }
+      T[i] = id ? turn(id, 0.3) : after((soft(X + x * q, Y + y * q, 30, 214) * 0.8 + h2((X + x * q) | 0, (Y + y * q) | 0, 215) * 0.2) * 60 | 0);
+    }
+    return sorted(n);
+  }
+  // A picture on its way: cv = its canvas, cur = the pixels shown on it (changed in place), also = more arrays to bring along [[now, new], ...]
+  const view = (c, w, h) => new ImageData(new Uint8ClampedArray(c.buffer, c.byteOffset, w * h * 4), w, h);
+  const layer = (cv, cur, next, w, h, plan, also = []) => ({ c2: cv.getContext('2d'), img: view(cur, w, h), cur, next, w, plan, also, k: 0 });
+  function step(l, slot) { // bring a layer to this slot; true when something changed
+    const { at, idx } = l.plan, a = at[l.k], b = at[Math.min(SLOTS, slot)]; if (b <= a) { l.k = Math.max(l.k, Math.min(SLOTS, slot)); return false; }
+    let x0 = 1e9, x1 = -1, y0 = 1e9, y1 = -1; for (let k = a; k < b; k++) { const i = idx[k], x = i % l.w, y = (i / l.w) | 0; l.cur[i] = l.next[i]; for (const [p, q] of l.also) p[i] = q[i]; if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+    l.k = Math.min(SLOTS, slot); l.c2.putImageData(l.img, 0, 0, x0, y0, x1 - x0 + 1, y1 - y0 + 1); return true;
+  }
+  return { SLOTS, begin, slot, owner, spread, things, floor, layer, view, step };
+})();
