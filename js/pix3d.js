@@ -6,8 +6,9 @@
 // Every flat face has one brightness (light from the upper left) and a texture function (u, v) -> 0xRRGGBB, so roofs get
 // tiles, walls get windows and timber frames. Nothing here reads or changes the simulation, and it never uses Math.random.
 const Pix3D = (() => {
-  let W = 0, H = 0, C = null, Z = null, OX = 0, OY = 0; // the picture drawn into: colour (canvas order ABGR), depth, its top-left corner
-  function target(w, h, ox, oy, c, z) { W = w; H = h; OX = ox; OY = oy; C = c || new Uint32Array(w * h); Z = z || new Float32Array(w * h); if (!c) Z.fill(-1e9); return { w, h, c: C, z: Z }; }
+  let W = 0, H = 0, C = null, Z = null, I = null, who = 0, OX = 0, OY = 0; // (I: whose each pixel is, see morph.js; `own` says who paints now)
+  const own = (id) => { who = id; }; // the picture drawn into: colour (canvas order ABGR), depth, its top-left corner
+  function target(w, h, ox, oy, c, z, i = null) { I = i; W = w; H = h; OX = ox; OY = oy; C = c || new Uint32Array(w * h); Z = z || new Float32Array(w * h); if (!c) Z.fill(-1e9); return { w, h, c: C, z: Z }; }
   const h2 = (x, y, s = 0) => { let h = Math.imul(x | 0, 374761393) ^ Math.imul(y | 0, 668265263) ^ Math.imul(s | 0, 1442695041); h = Math.imul(h ^ (h >>> 13), 1274126177); return ((h ^ (h >>> 16)) >>> 0) / 4294967296; };
   const pack = (c, b) => { // 0xRRGGBB times brightness b
     const r = Math.min(255, ((c >> 16) & 255) * b) | 0, g = Math.min(255, ((c >> 8) & 255) * b) | 0, l = Math.min(255, (c & 255) * b) | 0;
@@ -44,16 +45,16 @@ const Pix3D = (() => {
       for (let x = X0; x <= X1; x++, i++, z += zg[0]) {
         if (z < Z[i]) continue;
         if (fn) { const c0 = tex(ug[0] * (x + 0.5) + ug[1] * yc + ug[2], vg[0] * (x + 0.5) + vg[1] * yc + vg[2]); if (c0 < 0) continue; C[i] = pack(c0, br); } else C[i] = flat;
-        Z[i] = z;
+        Z[i] = z; if (I) I[i] = who;
       }
     }
   }
   function dot(x, y, z, col, r = 1) { // a small upright pixel square
     const X = Math.round(x - OX - r / 2), Y = Math.round(y - z - OY - r / 2), p = pack(col, 1);
-    for (let j = 0; j < r; j++) for (let k = 0; k < r; k++) { const a = X + k, b = Y + j; if (a < 0 || b < 0 || a >= W || b >= H) continue; const i = b * W + a; if (z + 0.5 >= Z[i]) { C[i] = p; Z[i] = z + 0.5; } }
+    for (let j = 0; j < r; j++) for (let k = 0; k < r; k++) { const a = X + k, b = Y + j; if (a < 0 || b < 0 || a >= W || b >= H) continue; const i = b * W + a; if (z + 0.5 >= Z[i]) { C[i] = p; Z[i] = z + 0.5; if (I) I[i] = who; } }
   }
   // One pixel lying on the ground (bare earth, moss): it gets no outline (alpha 254 marks it), and things standing on it keep theirs
-  function flat(x, y, col) { const X = Math.floor(x - OX), Y = Math.floor(y - OY); if (X < 0 || Y < 0 || X >= W || Y >= H) return; const i = Y * W + X; if (Z[i] > 0.05) return; C[i] = (pack(col, 1) & 0xffffff | 0xfe000000) >>> 0; Z[i] = 0.05; }
+  function flat(x, y, col) { const X = Math.floor(x - OX), Y = Math.floor(y - OY); if (X < 0 || Y < 0 || X >= W || Y >= H) return; const i = Y * W + X; if (Z[i] > 0.05) return; C[i] = (pack(col, 1) & 0xffffff | 0xfe000000) >>> 0; Z[i] = 0.05; if (I) I[i] = who; }
   // Smooth noise 0-1 with lumps of about c pixels
   function soft(x, y, c, s) { x /= c; y /= c; const X = Math.floor(x), Y = Math.floor(y); let u = x - X, v = y - Y; u = u * u * (3 - 2 * u); v = v * v * (3 - 2 * v); return (h2(X, Y, s) * (1 - u) + h2(X + 1, Y, s) * u) * (1 - v) + (h2(X, Y + 1, s) * (1 - u) + h2(X + 1, Y + 1, s) * u) * v; }
   // A heap: high(x, y) = its height over the ground at a place, col(x, y, light) -> colour; x0..y1 = where to look
@@ -71,7 +72,7 @@ const Pix3D = (() => {
     for (let j = 0; j < sp.h; j++) {
       const b = Y + j; if (b < 0 || b >= H) continue;
       const zz = z + (sp.ay - j);
-      for (let k = 0; k < sp.w; k++) { const v = sp.c[j * sp.w + (flip ? sp.w - 1 - k : k)]; if (!v) continue; const a = X + k; if (a < 0 || a >= W) continue; const i = b * W + a; if (zz >= Z[i]) { C[i] = v; Z[i] = zz; } }
+      for (let k = 0; k < sp.w; k++) { const v = sp.c[j * sp.w + (flip ? sp.w - 1 - k : k)]; if (!v) continue; const a = X + k; if (a < 0 || a >= W) continue; const i = b * W + a; if (zz >= Z[i]) { C[i] = v; Z[i] = zz; if (I) I[i] = who; } }
     }
   }
   // Go over what has been painted on a turned piece of ground (w x d, no higher than h): fn(colour, x, z, y) -> colour, by the foot of each pixel
@@ -191,5 +192,5 @@ const Pix3D = (() => {
     slabs: (base, q = 5) => { const d = mul(base, 0.84), l = mul(base, 1.07); return (u, v) => { const a = Math.floor(u), b = Math.floor(v), r = Math.floor(b / q); return b % q === 0 || (a + (r & 1) * (q >> 1)) % q === 0 ? d : h2(Math.floor((a + (r & 1) * (q >> 1)) / q), r) < 0.25 ? l : base; }; },
     stripes: (a, b, q = 2) => (u) => (Math.floor(u / q) & 1 ? a : b),
   };
-  return { target, weather, poly, dot, flat, mound, soft, line, stamp, outline, frame, pt, box, gable, gableY, hip, drum, dome, MAT, h2, mul, mix, hex, pack };
+  return { target, own, weather, poly, dot, flat, mound, soft, line, stamp, outline, frame, pt, box, gable, gableY, hip, drum, dome, MAT, h2, mul, mix, hex, pack };
 })();
