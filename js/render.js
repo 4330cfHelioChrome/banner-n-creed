@@ -332,6 +332,7 @@ function fineFarms(ms) {
     for (const [i, f] of farms) { const o = old && old.get(i); if (!o || o.seed !== f.seed || o.ind !== f.ind || o.wet !== f.wet) mark(i); } if (old) for (const i of old.keys()) if (!farms.has(i)) mark(i);
     fg.farm.fill(0); for (const i of farms.keys()) for (let b = -1; b <= 1; b++) for (let a = -1; a <= 1; a++) fg.farm[i + b * N + a] = 1;
   }
+  if (fg.farmAge !== TownPlan.farmAge) { fg.farmAge = TownPlan.farmAge; for (const [i, f] of farms) { const q = f.q ?? 16; if ((fg.farmQ.get(i) ?? 16) !== q) { fg.farmQ.set(i, q); fg.todo.add(i); } } } // fields that come or go
   if (!fg.todo.size) return true;
   Farm.fresh(); const X0 = cam.x - canvas.width / 2 / cam.scale, X1 = cam.x + canvas.width / 2 / cam.scale, Y0 = cam.y - canvas.height / 2 / cam.scale, Y1 = cam.y + canvas.height / 2 / cam.scale, done = []; let shown = 0;
   for (const seen of [true, false]) for (const i of fg.todo) { // what is on screen first, the rest a little at a time
@@ -344,7 +345,7 @@ function fineFarms(ms) {
 // Keep the fine ground up to date: built once per map, then only tiles whose colour changed (and their neighbours) repainted
 function ensureFineGround() {
   const N = world.size, fg = fineGround, cols = terrainCache.cols;
-  if (fg.world !== world) { buildFineStatic(); buildFarRock(); fg.farm = new Uint8Array(N * N); fg.lo = new Int32Array(N * N * 4); fg.farms = null; fg.todo = new Set(); }
+  if (fg.world !== world) { buildFineStatic(); buildFarRock(); fg.farm = new Uint8Array(N * N); fg.lo = new Int32Array(N * N * 4); fg.farms = null; fg.farmAge = -1; fg.farmQ = new Map(); fg.todo = new Set(); }
   Farm.fresh();
   if (fg.cols === cols) return;
   if (!fg.cols || fg.cols.length !== cols.length) { paintFine(cols, 0, 0, N - 1, N - 1); lowFine(0, 0, N - 1, N - 1); fg.ctx.putImageData(fg.img, 0, 0); fg.cols = cols; fg.ver = (fg.ver || 0) + 1; return; }
@@ -403,9 +404,9 @@ function forestChunkSig(cx, cy, built) {
   const size = world.size, farms = TownPlan.farmland(); let h = 7;
   for (let y = cy * TREE_CHUNK - 2; y <= (cy + 1) * TREE_CHUNK + 1; y++) for (let x = cx * TREE_CHUNK - 2; x <= (cx + 1) * TREE_CHUNK + 1; x++) {
     if (x < 0 || y < 0 || x >= size || y >= size) continue;
-    const i = y * size + x; h = (Math.imul(h, 31) + WoodView.sig(i) + roadMark(i) + (built.has(i) ? 9 + Homes.wild(i) * 800 : farms.has(i) ? 11 : state.loss.has(i) ? Math.round(burntShare(i) * 8) : 0)) | 0;
+    const i = y * size + x; h = (Math.imul(h, 31) + WoodView.sig(i) + roadMark(i) + (built.has(i) ? 9 + Homes.wild(i) * 1600 : farms.has(i) ? 11 + (farms.get(i).m ? farms.get(i).w * 3200 : 0) : state.loss.has(i) ? Math.round(burntShare(i) * 8) : 0)) | 0;
   }
-  return h;
+  return h + Farm.sig(cx * TREE_CHUNK, cy * TREE_CHUNK, (cx + 1) * TREE_CHUNK, (cy + 1) * TREE_CHUNK) | 0;
 }
 // Trees, orchards and farmsteads of the near views: the very plants of the town view (TownGround.plant, Farm.objects), shrunk
 // (TownMini.tree) and stamped into pictures of TREE_CHUNK x TREE_CHUNK tiles, painted a few milliseconds per frame.
@@ -452,7 +453,7 @@ function* treesInto(c2, cx, cy, R, built) { // yields now and then, so that the 
       if ((big > 1 && ((gx / step + gy / step) & 1)) || (part < 1 && TownGround.h2(i, gy * A + gx, 78) >= part)) continue;
       const v = TownGround.plant(i, tx, ty, t, gx, gy, step, cold, hot); if (!v || !v.kind || TREE_SMALL.has(v.kind) || (big > 1 && v.kind === 'bush')) continue;
       if (built.has(i) && towns.some(p => { const o = TownPlan.taken(p, v.x, v.y); return o === 4 || (o && part < 0.8); })) continue; if (t >= T.MOUNTAIN && v.kind.endsWith('rock')) continue; if (t === T.PLAIN && Farm.covers(v.x, v.y)) continue;
-      spots.push(v);
+      const idle = part < 1 ? part - TownGround.h2(i, gy * A + gx, 78) : t === T.PLAIN ? Farm.idle(v.x, v.y) : 1; if (idle < 1) { v.kind = Flora.young(v.kind, idle); if (!v.kind || v.kind === 'fern') continue; } spots.push(v);
     }
   }
   for (const o of Farm.objects(x0 * A, y0 * A, x1 * A, y1 * A)) if (R === 32 || o.it || o.kind !== 'scare') spots.push({ kind: o.kind, s: o.sd, x: o.x, y: o.y, t: o.it ? o : null });
@@ -502,7 +503,7 @@ function roadside(x, y) {
   if (l === undefined) {
     l = null; for (let b = Math.max(0, Y - 2); b <= Math.min(N - 1, Y + 2); b++) for (let a = Math.max(0, X - 2); a <= Math.min(N - 1, X + 2); a++) {
       const w = wayTiles.get(b * N + a); if (!w) continue;
-      for (let q = 0; q < w.length; q += 2) { const r = w[q], k = w[q + 1], cv = routeCurve(r), m = cv[k], p = routePoint(cv, Math.max(0, k - 0.5)), n = routePoint(cv, Math.min(cv.length - 1, k + 0.5)), f = fadeOf(r), hf = r.rural ? 3.5 : 4.5; (l ||= []).push(p[0], p[1], m[0], m[1], f, hf, m[0], m[1], n[0], n[1], f, hf); }
+      for (let q = 0; q < w.length; q += 2) { const r = w[q], k = w[q + 1], cv = routeCurve(r), m = cv[k], p = routePoint(cv, Math.max(0, k - 0.5)), n = routePoint(cv, Math.min(cv.length - 1, k + 0.5)), f = fadeOf(r), hf = r.rural ? 4.25 : 5.5; (l ||= []).push(p[0], p[1], m[0], m[1], f, hf, m[0], m[1], n[0], n[1], f, hf); }
     }
     vergeOf.set(i, l);
   }
@@ -583,10 +584,10 @@ function drawRoutes(lod, now) {
     }
   }
   ctx.globalAlpha = 1; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
-  ctx.strokeStyle = lod === 2 ? 'rgba(176,152,104,0.9)' : '#b79f6e'; ctx.lineWidth = lod === 2 ? 1 : Math.min(8, Math.max(1.5 * PX, s * 0.14));
+  ctx.strokeStyle = lod === 2 ? 'rgba(176,152,104,0.9)' : '#b79f6e'; ctx.lineWidth = lod === 2 ? 1 : Math.min(8, Math.max(1.5 * PX, s * 0.17));
   if (lod >= 3) farmTracks(s);
   if (lod < 4) for (const r of lines) {
-    ctx.lineWidth = lod === 2 ? 1 : Math.min(8, Math.max(1.5 * PX, s * 0.14)) * (r.rural ? 0.7 : 1); ctx.globalAlpha = fadeOf(r);
+    ctx.lineWidth = lod === 2 ? 1 : Math.min(8, Math.max(1.5 * PX, s * 0.17)) * (r.rural ? 0.75 : 1); ctx.globalAlpha = fadeOf(r);
     const pts = routeCurve(r), st = lod === 2 ? 1 : 1 / 3;
     for (const [u0, u1] of roadSpans(r)) {
       ctx.beginPath();
@@ -643,7 +644,7 @@ function drawFarPontoons(s, W, H) {
 }
 function drawRoadBridges(lod) {
   if (lod < 3) return;
-  const W = canvas.width, H = canvas.height, s = cam.scale, wide = lod === 3 ? Math.min(8, Math.max(1.5, s * 0.14)) : s * 3 / ART; ctx.save(); ctx.lineCap = 'butt';
+  const W = canvas.width, H = canvas.height, s = cam.scale, wide = lod === 3 ? Math.min(8, Math.max(1.5, s * 0.17)) : s * 3 / ART; ctx.save(); ctx.lineCap = 'butt';
   for (const r of roadLines()) for (const d of r.old ? [] : roadDecks(r)) { // (the bridge of a given up road is gone)
     if (!roadDone(r) && !roadTileLaid(r, d.t)) continue; // not built yet
     const X = (d.pts[0][0] - cam.x) * s + W / 2, Y = (d.pts[0][1] - cam.y) * s + H / 2; if (X < -s * 3 || Y < -s * 3 || X > W + s * 3 || Y > H + s * 3) continue;
@@ -656,7 +657,11 @@ function drawRoadBridges(lod) {
 }
 // The tracks from the lanes of the fields to the village or the road (Farm.net)
 function farmTracks(s) {
-  const W = canvas.width, H = canvas.height; ctx.strokeStyle = '#ab9565'; ctx.lineWidth = Math.max(1, s * 0.075);
+  const W = canvas.width, H = canvas.height, X = (v) => (v / TOWN_ART - cam.x) * s + W / 2, Y = (v) => (v / TOWN_ART - cam.y) * s + H / 2;
+  for (const net of Farm.nets(cam.x - W / 2 / s, cam.y - H / 2 / s, cam.x + W / 2 / s, cam.y + H / 2 / s)) for (const d of net.ditches) { // the channels and ponds that feed the paddies
+    if (d.wear < 0.6) continue; const n = Math.ceil((d.pts.length - 1) * d.part); for (const [col, wide, more] of [['#6d5a3a', 0.125, 1.5], ['#4c8fb5', 0.08, 0]]) { ctx.strokeStyle = ctx.fillStyle = col; ctx.lineWidth = Math.max(more ? 1.6 : 1, s * wide); ctx.globalAlpha = d.wear; if (n > 0) { ctx.beginPath(); for (let k = 0; k <= n; k++) ctx.lineTo(X(d.pts[k][0]), Y(d.pts[k][1])); ctx.stroke(); } if (d.pond) for (const q of d.pond) { ctx.beginPath(); ctx.arc(X(q[0]), Y(q[1]), (q[2] * (0.3 + 0.7 * d.part) + more) / TOWN_ART * s, 0, 7); ctx.fill(); } }
+  }
+  ctx.globalAlpha = 1; ctx.strokeStyle = '#ab9565'; ctx.lineWidth = Math.max(1, s * 0.075);
   for (const net of Farm.nets(cam.x - W / 2 / s, cam.y - H / 2 / s, cam.x + W / 2 / s, cam.y + H / 2 / s)) for (const l of net.links) { ctx.beginPath(); l.forEach((q, k) => { const x = (q[0] / TOWN_ART - cam.x) * s + W / 2, y = (q[1] / TOWN_ART - cam.y) * s + H / 2; if (k) ctx.lineTo(x, y); else ctx.moveTo(x, y); }); ctx.stroke(); }
 }
 // The way of a village's cart (render-only): first its own track, then the drawn roads of others, one point per tile of `v.path`
@@ -665,6 +670,7 @@ function cartWay(v) {
   let m = cartWays.get(v); if (m && m.path === v.path && state.year < m.till) return m.pts;
   const own = routeCurve(v.track), lines = roadLines(), N = world.size; let cur = null;
   const pts = v.path.map((t, k) => { if (k < own.length) return own[k]; if (!cur || !cur.path.includes(t)) cur = lines.find(r => r !== v.track && r.path.includes(t) && r.path.includes(v.path[Math.min(k + 1, v.path.length - 1)])) || lines.find(r => r !== v.track && r.path.includes(t)); return cur ? routeCurve(cur)[cur.path.indexOf(t)] : [t % N + 0.5, ((t / N) | 0) + 0.5]; });
+  while (pts.length > 3 && pts.length > own.length && !lines.some(r => r.path.includes(v.path[pts.length - 1]))) pts.pop(); // (the last steps to the middle of the town, where no road runs: he stops at its edge)
   cartWays.set(v, { path: v.path, pts, till: state.year + 10 }); return pts;
 }
 const VILLAGE_CARGO = { rice: 'grain', grain: 'grain', orchard: 'fruit', cattle: 'cattle', spice: 'spice', timber: 'timber', charcoal: 'charcoal', fish: 'fish', salt: 'salt', quarry: 'stone', mine: 'iron' };
@@ -831,7 +837,7 @@ function layer(tc, name, W) {
 function buildTerrainCache() {
   const N = world.size, K = TERRAIN_K, W = N * K, tc = terrainCache, owner = state.owner, nat = state.nations, wars = state.wars;
   const all = layer(tc, 'all', W), tint = layer(tc, 'tint', W), px = all.px, tp = tint.px, mix = Math.min(1, 0.45 * SETTINGS.tint), lo = fineGround.world === world ? fineGround.lo : null;
-  const WAR = packRgb(255, 42, 42), VASSAL = packRgb(224, 180, 60), PLAIN = packRgb(17, 17, 17), REBEL = packRgb(255, 240, 214), LINE = [0, PLAIN, WAR, VASSAL, REBEL], borders = [], nc = nat.map(landColor), look = nat.map(n => (n ? n.color + (n.rebel ? 'r' : '') : '')).join() + '|' + SETTINGS.tint;
+  const WAR = packRgb(255, 42, 42), VASSAL = packRgb(224, 180, 60), PLAIN = packRgb(17, 17, 17), REBEL = packRgb(255, 42, 42), LINE = [0, PLAIN, WAR, VASSAL, REBEL], borders = [], nc = nat.map(landColor), look = nat.map(n => (n ? n.color + (n.rebel ? 'r' : '') : '')).join() + '|' + SETTINGS.tint;
   let full = tc.world !== world || tc.state !== state || tc.look !== look || tc.lo !== lo || !tc.code;
   const eco = world.eco, wood = state.wood, colourOf = (i) => { // the untouched land: a wood by how dense it is, a plain that dries up (or a desert that turns green) a mix of both
     const t = world.tiles[(i / N) | 0][i % N], d = wood && t !== T.FOREST ? wood.dry[i] / Forest.DRY : 0; let c = rgbOfColor(t === T.FOREST ? FOREST_SHADE[world.dens[i] >> 5] : tileColorAt(i % N, (i / N) | 0));
@@ -868,7 +874,7 @@ function buildTerrainCache() {
   tc.state = state; tc.year = state.year; tc.tintSet = SETTINGS.tint;
 }
 function ensureTerrainCache() { if (terrainCache.state !== state || terrainCache.year !== state.year || terrainCache.tintSet !== SETTINGS.tint) buildTerrainCache(); }
-const BORDER_COLORS = ['#111', '#ff2a2a', '#e0b43c', '#fff0d6'];
+const BORDER_COLORS = ['#111', '#ff2a2a', '#e0b43c', '#ff2a2a'];
 // the tint of a nation's land; rebels still show much of the colour of the realm they rise against
 function landColor(n) { if (!n) return [0, 0, 0]; const a = rgbOfColor(n.color); if (!n.rebel) return a; const b = rgbOfColor(n.rebel.of.color); return a.map((v, k) => v * 0.4 + b[k] * 0.6); }
 // Near and close-up views: the fine ground picture (rivers included) and the nation tint from the cache, so the tile loop
@@ -902,16 +908,21 @@ function stillFrame() { // once per frame, before the layers
   const k = [cam.x, cam.y, cam.scale, canvas.width, canvas.height].join(); stillFor = k === stillCam ? stillFor + 1 : 0; stillCam = k;
 }
 let stillTimer = 0;
-function drawStill(name, key, paint, wait = 0) { // wait: ms a picture is kept at least when only its content changed
+// When only the content has changed (a house further decayed, a field grown over), the old picture passes into the new one within `fade` ms instead of
+// being replaced at a stroke; until then no newer one is painted.
+function drawStill(name, key, paint, wait = 0, fade = 0) { // wait: ms a picture is kept at least when only its content changed
   if (stillFor < 1) { paint(); return; }
   let l = stillLayers.get(name); if (!l) { const cv = document.createElement('canvas'); stillLayers.set(name, l = { cv, c: cv.getContext('2d'), key: '' }); }
-  key = stillCam + '|' + key; const main = ctx, now = performance.now(), keep = l.key !== key && l.cam === stillCam && l.key && now - l.at < wait;
-  if (keep) { if (!stillTimer) stillTimer = setTimeout(() => { stillTimer = 0; requestDraw(); }, wait); }
+  key = stillCam + '|' + key; const main = ctx, now = performance.now(), same = l.cam === stillCam && l.key && l.cv.width === canvas.width && l.cv.height === canvas.height, keep = l.key !== key && same && now - l.at < Math.max(wait, l.fade || 0);
+  if (keep) { if (!stillTimer) stillTimer = setTimeout(() => { stillTimer = 0; requestDraw(); }, Math.max(wait, 30)); }
   else if (l.key !== key) {
+    l.fade = same && fade && drawMs < 15 ? fade : 0; l.step = -1; if (l.fade) { const o = l.old || (l.old = document.createElement('canvas')); if (!l.oc) { l.oc = o.getContext('2d'); l.mix = document.createElement('canvas'); l.mc = l.mix.getContext('2d'); } for (const c of [o, l.mix]) if (c.width !== canvas.width || c.height !== canvas.height) { c.width = canvas.width; c.height = canvas.height; } l.oc.globalCompositeOperation = 'copy'; l.oc.drawImage(l.cv, 0, 0); }
     if (l.cv.width !== canvas.width || l.cv.height !== canvas.height) { l.cv.width = canvas.width; l.cv.height = canvas.height; } else l.c.clearRect(0, 0, canvas.width, canvas.height);
     l.key = ''; l.c.setTransform(1, 0, 0, 1, 0, 0); l.c.globalAlpha = 1; ctx = l.c; try { paint(); } finally { ctx = main; } l.key = key; l.cam = stillCam; l.at = now;
   }
-  const sm = ctx.imageSmoothingEnabled; ctx.imageSmoothingEnabled = false; ctx.drawImage(l.cv, 0, 0); ctx.imageSmoothingEnabled = sm;
+  const sm = ctx.imageSmoothingEnabled; ctx.imageSmoothingEnabled = false; const t = l.fade ? (performance.now() - l.at) / l.fade : 1; let pic = l.cv;
+  if (t < 1) { const q = Math.min(8, Math.ceil(t * 9)), m = l.mc; if (q !== l.step) { l.step = q; /* eight steps, not one per frame */ m.globalCompositeOperation = 'copy'; m.globalAlpha = 1 - q / 9; m.drawImage(l.old, 0, 0); m.globalCompositeOperation = 'lighter'; m.globalAlpha = q / 9; m.drawImage(l.cv, 0, 0); } pic = l.mix; if (!stillTimer) stillTimer = setTimeout(() => { stillTimer = 0; requestDraw(); }, 60); } else l.fade = 0;
+  ctx.drawImage(pic, 0, 0); ctx.imageSmoothingEnabled = sm;
 }
 function drawTerrainCache() {
   const tc = terrainCache, s = cam.scale, N = world.size;
@@ -1144,7 +1155,7 @@ function draw() {
     ensureTerrainCache();
     drawGroundCache(-1); const trees = lod >= 3 && s >= SETTINGS.treeZoom; if (trees) safeDraw(drawForest, x0, x1, y0, y1, s, lod, housedTiles(), true); // bring the pictures up to date
     // ground and fields come from the cache; the nation tint goes over them and the trees alike
-    drawStill('ground', fineGround.ver + '|' + (lod === 3 && trees ? forestVer : ''), () => { drawGroundCache(0); if (lod === 3 && trees) safeDraw(drawForest, x0, x1, y0, y1, s, lod); }, 400);
+    drawStill('ground', fineGround.ver + '|' + (lod === 3 && trees ? forestVer : ''), () => { drawGroundCache(0); if (lod === 3 && trees) safeDraw(drawForest, x0, x1, y0, y1, s, lod); }, 400, 500);
     const N = world.size; ctx.imageSmoothingEnabled = false; ctx.globalAlpha = Math.min(1, tintAt(s) * SETTINGS.tint); ctx.drawImage(terrainCache.tint.cv, W / 2 - cam.x * s, H / 2 - cam.y * s, N * s, N * s); ctx.globalAlpha = 1; drawBorderPieces(s, bt);
   }
   ctx.imageSmoothingEnabled = true;
