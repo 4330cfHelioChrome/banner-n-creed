@@ -1,272 +1,185 @@
-// ---- sound: every sound is made live with the Web Audio API (no sound files), so the game stays one small static folder ----
-// Sound is decoration only: it reads the simulation and the camera but never changes them. It uses its own random numbers
+// ---- sound: every sound is made by the workshop in soundlab.js (no sound files), so the game stays one small static folder ----
+// Sound is decoration only: it reads the simulation, the camera and what the town view draws, but never changes them. It uses its own random numbers
 // (never Math.random, which the simulation shares), so a seed gives the same world with sound on or off.
 // Browsers keep audio locked until the player clicks, touches or presses a key once; `unlockAudio` does that on the first gesture.
-let AC = null, masterGain = null, noiseBuf = null, ambience = null, activeVoices = 0;
+// The way of a sound: soundlab (worker thread) -> a take kept in `soundLib` -> muffling, loudness, left-right -> master, and a part of it through the echo of the land.
+let AC = null, masterGain = null, echoIn = null, soundWorker = null, soundShop = null, activeVoices = 0;
 let sndSeed = 12345;
 function sndRand() { sndSeed = (sndSeed * 1664525 + 1013904223) >>> 0; return sndSeed / 4294967296; }
-const SOUND_COOLDOWN = { clash: 250, boom: 140, fallen: 500, naval: 600, march: 2500, sail: 2500, wake: 1800, cannon: 220, splinter: 700, shout: 900 };
-const soundLast = {};
+function sndPick(list) { return list[(sndRand() * list.length) | 0]; }
 
 function unlockAudio() {
-  if (AC) { if (AC.state === 'suspended') AC.resume(); return; }
+  if (AC) { if (AC.state === 'suspended' && !document.hidden) AC.resume(); return; }
   const Ctx = window.AudioContext || window.webkitAudioContext;
   if (!Ctx) return;
   try {
     AC = new Ctx();
     masterGain = AC.createGain(); masterGain.gain.value = SETTINGS.volume;
-    const comp = AC.createDynamicsCompressor(); // many sounds at once must not clip
+    const comp = AC.createDynamicsCompressor(); comp.threshold.value = -14; comp.ratio.value = 5; comp.attack.value = 0.004; comp.release.value = 0.2; // many sounds at once must not clip
     masterGain.connect(comp); comp.connect(AC.destination);
-    noiseBuf = AC.createBuffer(1, AC.sampleRate * 2, AC.sampleRate);
-    const d = noiseBuf.getChannelData(0);
-    for (let i = 0; i < d.length; i++) d[i] = sndRand() * 2 - 1;
-    applySound();
+    echoIn = AC.createConvolver(); echoIn.buffer = landEcho(); const back = AC.createGain(); back.gain.value = 0.7; echoIn.connect(back); back.connect(masterGain);
+    openWorkshop(); applySound();
   } catch (e) { AC = null; }
 }
-['pointerdown', 'keydown', 'touchstart'].forEach(ev => window.addEventListener(ev, unlockAudio, { passive: true }));
+['pointerdown', 'keydown', 'touchend'].forEach(ev => window.addEventListener(ev, unlockAudio, { passive: true }));
+document.addEventListener('visibilitychange', () => { if (AC) { if (document.hidden) AC.suspend(); else AC.resume(); } }); // nothing sounds from a hidden tab
 
 function applySound() { // called when a sound setting changes
-  if (!AC) return;
-  masterGain.gain.value = SETTINGS.sound ? SETTINGS.volume : 0;
-  if (SETTINGS.sound && SETTINGS.ambience) startAmbience(); else stopAmbience();
+  if (AC) masterGain.gain.value = SETTINGS.sound ? SETTINGS.volume : 0;
+}
+function landEcho() { // how walls, woods and hills answer: a few early echoes, then a soft tail that loses its high tones first
+  const sr = AC.sampleRate, n = (sr * 1.9) | 0, b = AC.createBuffer(2, n, sr);
+  for (let c = 0; c < 2; c++) {
+    const d = b.getChannelData(c); let y = 0, e = 0;
+    for (let i = 0; i < n; i++) { const t = i / sr, k = 0.55 * Math.exp(-t * 2.4) + 0.05; y += ((sndRand() * 2 - 1) - y) * k; d[i] = y * Math.exp(-t * 3.6) * Math.min(1, t * 25); e += d[i] * d[i]; }
+    for (let q = 0; q < 6; q++) d[((0.017 + q * 0.021 + sndRand() * 0.016) * sr) | 0] += 0.9 * Math.pow(0.7, q) * (q & 1 ? -1 : 1);
+    for (let i = 0, k = 0.9 / Math.sqrt(e + 1.6); i < n; i++) d[i] *= k;
+  }
+  return b;
 }
 
-// ---- building blocks ----
-function sndEnv(g, t, a, peak, dur) { // fast attack, exponential fall
-  g.gain.setValueAtTime(0.0001, t);
-  g.gain.linearRampToValueAtTime(peak, t + a);
-  g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+// ---- the store of takes: made when first wanted, the ones not heard for longest are dropped again ----
+const soundLib = new Map(), soundQueue = []; let soundBusy = false, soundBytes = 0;
+const SOUND_STORE = 45e6; // bytes
+function openWorkshop() { // a worker thread, so that making sounds never holds up the picture; without one the sounds are made in idle moments
+  soundShop = soundLab();
+  try {
+    soundWorker = new Worker(URL.createObjectURL(new Blob(['(' + soundWorkerMain + ')(' + soundLab + ')'], { type: 'text/javascript' })));
+    soundWorker.onmessage = (e) => takeReady(e.data); soundWorker.onerror = () => { soundWorker = null; soundBusy = false; nextTake(); };
+  } catch (e) { soundWorker = null; }
 }
-function sndOut(node, pan, vol, open) { // volume, muffling (open 0..1: far away sounds lose their high tones) and left-right position, then to the master
-  const g = AC.createGain(); g.gain.value = vol;
-  const lp = AC.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 500 + 15000 * (open === undefined ? 1 : open * open);
-  node.connect(lp); lp.connect(g);
-  let last = g;
-  if (AC.createStereoPanner) { const p = AC.createStereoPanner(); p.pan.value = pan; g.connect(p); last = p; }
-  last.connect(masterGain);
-  return g;
+function soundWorkerMain(lab) { const L = lab(); self.onmessage = (e) => { const { key, name, v } = e.data, r = v < 0 ? L.loop(name) : L.make(name, v); self.postMessage({ key, data: r.data, rate: r.rate }, [r.data.buffer]); }; }
+function takeOf(name, v, wanted) { // v = which take (-1 = a bed); returns the buffer or null, and then orders it
+  const key = name + v, l = soundLib.get(key);
+  if (l) { l.used = performance.now(); if (wanted) l.want = wanted; return l.buf; }
+  soundLib.set(key, { buf: null, used: performance.now(), want: wanted }); soundQueue.push({ key, name, v }); nextTake(); return null;
 }
-function sndTone(t, f0, f1, dur, type, peak, out, atk = 0.005) {
-  const o = AC.createOscillator(), g = AC.createGain();
-  o.type = type; o.frequency.setValueAtTime(f0, t);
-  if (f1 !== f0) o.frequency.exponentialRampToValueAtTime(f1, t + dur);
-  sndEnv(g, t, atk, peak, dur);
-  o.connect(g); g.connect(out); o.start(t); o.stop(t + dur + 0.05);
+function nextTake() {
+  if (soundBusy || !soundQueue.length) return; soundBusy = true; const q = soundQueue.pop(); // the latest wish first: it is what is in view now
+  if (soundWorker) soundWorker.postMessage(q);
+  else (window.requestIdleCallback || ((f) => setTimeout(f, 60)))(() => { const r = q.v < 0 ? soundShop.loop(q.name) : soundShop.make(q.name, q.v); takeReady({ key: q.key, data: r.data, rate: r.rate }); });
 }
-function sndNoise(t, dur, filt, f0, f1, q, peak, out, atk = 0.005) {
-  const s = AC.createBufferSource(); s.buffer = noiseBuf;
-  const f = AC.createBiquadFilter(), g = AC.createGain();
-  f.type = filt; f.Q.value = q; f.frequency.setValueAtTime(f0, t);
-  if (f1 !== f0) f.frequency.exponentialRampToValueAtTime(f1, t + dur);
-  sndEnv(g, t, atk, peak, dur);
-  s.connect(f); f.connect(g); g.connect(out);
-  s.start(t, sndRand() * 1.5, dur + 0.05);
+function takeReady({ key, data, rate }) {
+  soundBusy = false; const l = soundLib.get(key);
+  if (l && AC) {
+    l.buf = AC.createBuffer(1, data.length, rate); l.buf.copyToChannel(data, 0); soundBytes += data.byteLength; l.bytes = data.byteLength;
+    if (l.want && performance.now() - l.want.t < 900) startSound(l.want.name, l.buf, l.want.x, l.want.y); l.want = null;
+    if (soundBytes > SOUND_STORE) for (const [k, o] of [...soundLib].sort((a, b) => a[1].used - b[1].used)) { if (soundBytes < SOUND_STORE * 0.8) break; if (!o.buf || k.endsWith('-1')) continue; soundBytes -= o.bytes; soundLib.delete(k); }
+  }
+  nextTake();
 }
 
-// ---- the sounds ----
-const SOUNDS = {
-  boom(t, o) { // crack, fireball roar, deep thump, a late rumble and falling debris
-    sndNoise(t, 0.06, 'highpass', 2500, 2500, 0.7, 0.9, o, 0.001);
-    sndNoise(t, 1.3, 'lowpass', 2200, 70, 0.8, 1.0, o, 0.004);
-    sndTone(t, 140, 28, 0.9, 'sine', 1.1, o, 0.003);
-    sndNoise(t + 0.15, 1.8, 'lowpass', 220, 50, 1.2, 0.7, o, 0.15);
-    for (let i = 0; i < 4; i++) sndNoise(t + 0.4 + sndRand() * 0.8, 0.07, 'bandpass', 1500 + sndRand() * 2000, 800, 2, 0.18, o, 0.002);
-  },
-  clash(t, o) { // swords and shields: a few metallic hits and a shout of noise
-    for (let i = 0; i < 3 + (sndRand() * 3 | 0); i++) {
-      const tt = t + sndRand() * 0.6, f = 1800 + sndRand() * 2600;
-      sndTone(tt, f, f * 0.97, 0.18, 'square', 0.07, o, 0.001); sndTone(tt, f * 1.51, f * 1.5, 0.12, 'sine', 0.08, o, 0.001);
-      sndNoise(tt, 0.05, 'bandpass', 3500, 3000, 1.5, 0.25, o, 0.001);
-    }
-    sndNoise(t, 0.7, 'bandpass', 700, 500, 0.7, 0.12, o, 0.2);
-  },
-  fallen(t, o) { sndTone(t, 150, 60, 0.35, 'triangle', 0.5, o); sndNoise(t, 0.3, 'lowpass', 400, 120, 0.5, 0.4, o); },
-  naval(t, o) { sndNoise(t, 0.9, 'lowpass', 1400, 120, 0.8, 0.9, o); sndTone(t, 90, 40, 0.6, 'sine', 0.9, o); sndNoise(t + 0.35, 0.7, 'bandpass', 1800, 600, 1, 0.3, o); },
-  march(t, o) { for (let i = 0; i < 4; i++) sndTone(t + i * 0.28, 90, 70, 0.12, 'sine', 0.3, o, 0.003); }, // drum steps
-  wake(t, o) { sndNoise(t, 1.6, 'bandpass', 500, 1100, 0.9, 0.35, o, 0.5); sndNoise(t + 0.2, 1.2, 'highpass', 2500, 1800, 0.5, 0.06, o, 0.4); }, // water running along a hull
-  cannon(t, o) { // a broadside: sharp bang, deep thump, smoke hiss, and the splash of the shot
-    sndNoise(t, 0.05, 'highpass', 2000, 2000, 0.7, 0.8, o, 0.001); sndNoise(t, 0.5, 'lowpass', 1800, 100, 0.8, 0.9, o, 0.002);
-    sndTone(t, 120, 40, 0.4, 'sine', 0.9, o, 0.002); sndNoise(t + 0.5 + sndRand() * 0.5, 0.5, 'bandpass', 2200, 700, 0.8, 0.25, o, 0.02);
-  },
-  splinter(t, o) { // timber cracking and tearing
-    sndNoise(t, 0.25, 'bandpass', 900, 300, 3, 0.7, o, 0.002);
-    for (let i = 0; i < 4; i++) sndTone(t + i * 0.05 + sndRand() * 0.04, 250 + sndRand() * 300, 120, 0.1, 'sawtooth', 0.25, o, 0.001);
-    sndNoise(t + 0.1, 0.6, 'lowpass', 500, 120, 0.6, 0.4, o, 0.05);
-  },
-  shout(t, o) { for (let i = 0; i < 3; i++) { const f = 180 + sndRand() * 150, tt = t + i * 0.22 + sndRand() * 0.1; sndTone(tt, f, f * 0.75, 0.35, 'sawtooth', 0.09, o, 0.05); sndNoise(tt, 0.3, 'bandpass', f * 4, f * 3, 1.5, 0.08, o, 0.05); } }, // crews calling out
-  sail(t, o) { sndNoise(t, 1.6, 'bandpass', 400, 700, 0.6, 0.18, o, 0.4); }, // a gust in the sails
+// ---- one sound at one place ----
+const BATTLE_SOUNDS = new Set(['boom', 'naval', 'cannon', 'musket', 'splinter', 'shout', 'clash', 'fallen', 'blade', 'shield', 'spear', 'armor', 'hit', 'cry', 'warcry', 'horn', 'trumpet', 'drum', 'arrow', 'bow', 'hooves', 'neigh', 'banner', 'ram', 'catapult', 'ballista', 'crumble', 'gate', 'fire', 'whoosh', 'sink', 'toll', 'alarm']);
+const MOVE_SOUNDS = new Set(['march', 'sail', 'wake', 'hooves', 'armor', 'banner']); // armies and ships on the way: always
+const NATURE_SOUNDS = new Set(['wave', 'songbird', 'blackbird', 'cuckoo', 'crow', 'gull', 'wolf', 'frog', 'cricket', 'leaves', 'woodpecker']); // go with the ambience switch and its loudness
+const SOUND_COOLDOWN = { // ms before the same sound may be heard again (100 when not named)
+  boom: 140, fallen: 700, naval: 600, cannon: 220, musket: 260, splinter: 700, shout: 1100, clash: 300, blade: 190, shield: 240, spear: 260, armor: 900, hit: 220, cry: 900, warcry: 2600, horn: 5000, trumpet: 6000, drum: 2100, arrow: 1500, bow: 400, hooves: 1900, neigh: 3500, snort: 3000, banner: 2500, march: 1700, drill: 1700,
+  ram: 700, catapult: 1300, ballista: 800, crumble: 1700, gate: 900, collapse: 2500, fire: 900, whoosh: 1500, sink: 1500, bell: 7500, hymn: 9500, toll: 9000, alarm: 6000, shipbell: 9000, shiphorn: 14000,
+  hammer: 1500, build: 1300, saw: 2600, chop: 1800, pick: 1200, mill: 3200, well: 7000, crate: 1500, steps: 900, stepsdirt: 1000, chat: 1500, laugh: 6000, children: 5000, market: 3300, tavern: 4500, cart: 1500, wheels: 1500, clop: 1300, plod: 1500,
+  dog: 5000, rooster: 16000, chicken: 3500, cow: 7000, sheep: 3500, pig: 6000, gull: 3500, crow: 6000, songbird: 2600, blackbird: 5000, cuckoo: 17000, woodpecker: 7000, wolf: 24000, frog: 4500, cricket: 4000, splash: 1500, row: 2600, wake: 1500, wave: 2300, sail: 2500, creak: 2600, leaves: 3500,
 };
+const CLOSE_AT = { steps: 80, stepsdirt: 80, chat: 72, laugh: 50, children: 44, chicken: 48, pig: 44, crate: 48, build: 36, clop: 48, plod: 44, wheels: 44, cart: 36, well: 44, hymn: 44, row: 40, snort: 48, drill: 30, armor: 24, cricket: 40, frog: 34, bow: 24, sheep: 30, market: 26, tavern: 36, saw: 26, creak: 24, bell: 9, toll: 8, horn: 8, boom: 9, naval: 9, cannon: 9, crumble: 9 }; // px per tile from which it has its full strength (12 when not named)
+const CARRIES = { bell: 0.7, toll: 0.8, alarm: 0.5, horn: 0.7, trumpet: 0.5, shiphorn: 0.7, boom: 0.6, cannon: 0.6, naval: 0.6, musket: 0.5, ram: 0.4, crumble: 0.4, hymn: 1, wolf: 0.8, cuckoo: 0.7, drum: 0.4, warcry: 0.4, rooster: 0.4, dog: 0.3, woodpecker: 0.4 }; // share that goes through the echo
+const soundLast = {}, lastTake = {};
+let tapSound = null; // tests set this to see what is played
 
-// playSound(name, x, y): x, y in tiles; no position = the same loudness everywhere (interface and nation-wide sounds).
+// playSound(name, x, y): x, y in tiles; no position = the same loudness everywhere.
 function playSound(name, x, y) {
-  if (!AC || !SETTINGS.sound || AC.state !== 'running' || !SOUNDS[name] || activeVoices > 20 || document.hidden) return;
-  if (BATTLE_SOUNDS.has(name) ? !SETTINGS.battleSounds : (name !== 'march' && name !== 'sail' && name !== 'wake' && name !== 'wave' && name !== 'bird' && !SETTINGS.lifeSounds)) return; // battle sounds and town/country sounds have their own switches
-  const now = performance.now();
-  if (now - (soundLast[name] || 0) < (SOUND_COOLDOWN[name] || 100)) return;
-  let vol = SETTINGS.sfxVolume, pan = 0, open = 1;
-  if (typeof x === 'number' && SETTINGS.spatial && typeof cam !== 'undefined' && canvas) { // far from the camera or off screen: quieter or silent
-    const W = canvas.width, H = canvas.height, sx = (x - cam.x) * cam.scale, sy = (y - cam.y) * cam.scale;
-    if (Math.abs(sx) > W / 2 + 80 || Math.abs(sy) > H / 2 + 80) return;
-    pan = Math.max(-0.9, Math.min(0.9, sx / (W / 2)));
-    const close = Math.min(1, cam.scale / 12), off = Math.min(1, Math.hypot(sx / W, sy / H) * 1.4); // close = zoom, off = distance from the screen middle
-    vol *= (0.02 + 0.98 * close * close) * (1 - 0.4 * off); // zoomed far out the world is almost silent, close up it is loud
-    open = 0.1 + 0.9 * close * (1 - 0.5 * off); // and muffled
-  }
-  if (typeof speed === 'number' && speed > 2) vol *= 2 / speed + 0.25; // fast forward: fewer and softer
+  if (!AC || !SETTINGS.sound || AC.state !== 'running' || document.hidden || activeVoices >= (BATTLE_SOUNDS.has(name) ? 20 : 11)) return false;
+  if (!(MOVE_SOUNDS.has(name) || (NATURE_SOUNDS.has(name) ? SETTINGS.ambience : BATTLE_SOUNDS.has(name) ? SETTINGS.battleSounds : SETTINGS.lifeSounds))) return false; // battle sounds, nature and town life have their own switches
+  const now = performance.now(), n = soundShop.variants(name);
+  if (!n || now - (soundLast[name] || -1e9) < (SOUND_COOLDOWN[name] || 100) || !soundPlace(name, x, y)) return false;
   soundLast[name] = now;
-  activeVoices++;
-  setTimeout(() => { activeVoices--; }, 1500);
-  const bus = AC.createGain(); sndOut(bus, pan, vol * 0.8, open); // all parts of one sound feed this bus
-  SOUNDS[name](AC.currentTime + 0.01, bus);
+  let v = (sndRand() * n) | 0; if (v === lastTake[name] && n > 1) v = (v + 1) % n; // never the same take twice running
+  let buf = takeOf(name, v); if (!buf) { for (let q = 0; q < n && !buf; q++) buf = soundLib.get(name + q)?.buf; if (!buf) { takeOf(name, v, { name, x, y, t: now }); return true; } } else lastTake[name] = v;
+  startSound(name, buf, x, y); return true;
 }
-
-// ---- ambience: wind that follows the zoom, waves near the sea, a few birds when close to the ground ----
-function startAmbience() {
-  if (ambience || !AC) return;
-  const src = AC.createBufferSource(); src.buffer = noiseBuf; src.loop = true;
-  const f = AC.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = 500; f.Q.value = 0.6;
-  const g = AC.createGain(); g.gain.value = 0;
-  src.connect(f); f.connect(g); g.connect(masterGain); src.start();
-  const timer = setInterval(ambienceStep, 1500);
-  ambience = { src, g, f, timer };
-}
-function stopAmbience() {
-  if (!ambience) return;
-  clearInterval(ambience.timer);
-  try { ambience.src.stop(); } catch (e) { /* already stopped */ }
-  ambience = null;
-}
-function ambienceStep() {
-  if (!ambience || !AC || !SETTINGS.sound || typeof cam === 'undefined' || typeof world === 'undefined' || !world) return;
-  const near = Math.min(1, cam.scale / 16);
-  let sea = 0; // share of water in a small window round the camera
-  const cx = Math.floor(cam.x), cy = Math.floor(cam.y), r = 6;
-  for (let dy = -r; dy <= r; dy += 3) for (let dx = -r; dx <= r; dx += 3) {
-    const x = cx + dx, y = cy + dy;
-    if (x < 0 || y < 0 || x >= world.size || y >= world.size) continue;
-    const k = world.tiles[y][x]; if (k === T.DEEP || k === T.SHALLOW) sea++;
+function soundPlace(name, x, y) { // how loud, how clear and from which side something is heard, or null
+  let vol = NATURE_SOUNDS.has(name) ? SETTINGS.ambienceVolume * 2 : SETTINGS.sfxVolume, pan = 0, open = 1;
+  if (typeof x === 'number' && SETTINGS.spatial && typeof cam !== 'undefined' && canvas) {
+    const W = canvas.width, H = canvas.height, sx = (x - cam.x) * cam.scale / (W / 2), sy = (y - cam.y) * cam.scale / (H / 2), off = Math.hypot(sx, sy); // 1 = the edge of the screen
+    if (Math.max(Math.abs(sx), Math.abs(sy)) > 1.35) return null;
+    const close = Math.min(1, cam.scale / 12), own = Math.min(1, cam.scale / (CLOSE_AT[name] || 12)); // zoomed far out the world is almost silent; small sounds are heard only from near by
+    pan = Math.max(-0.9, Math.min(0.9, sx * 0.85)); vol *= (0.02 + 0.98 * close * close) * own * own / (1 + off * off * 1.3); if (vol < 0.004) return null;
+    open = (0.12 + 0.88 * close) * (0.45 + 0.55 * own) * (1 - 0.35 * Math.min(1, off)); // and muffled
   }
-  sea /= 25;
-  const t = AC.currentTime;
-  ambience.g.gain.linearRampToValueAtTime((0.005 + 0.1 * near * near + 0.08 * sea * near * near) * SETTINGS.ambienceVolume * 2, t + 1.4);
-  ambience.f.frequency.linearRampToValueAtTime(350 + 500 * sea + 300 * near, t + 1.4);
-  if (sea > 0 && near > 0.2 && sndRand() < 0.35 + sea) { // sea near the camera: waves breaking, louder close up
-    const b = AC.createGain(); b.gain.value = 0.5 * near * near * Math.min(1, 0.3 + sea) * SETTINGS.ambienceVolume * 2;
-    const pan = sndRand() * 1.2 - 0.6; if (AC.createStereoPanner) { const p = AC.createStereoPanner(); p.pan.value = pan; b.connect(p); p.connect(masterGain); } else b.connect(masterGain);
-    SOUNDS.wave(t + sndRand() * 0.5, b);
+  if (typeof speed === 'number' && speed > 2) vol *= 2 / speed + 0.25; // fast forward: softer
+  return { vol, pan, open };
+}
+function startSound(name, buf, x, y) {
+  const at = soundPlace(name, x, y); if (!at || AC.state !== 'running') return;
+  const s = AC.createBufferSource(), lp = AC.createBiquadFilter(), g = AC.createGain(), e = AC.createGain(); s.buffer = buf; s.playbackRate.value = name === 'hymn' || name === 'bell' ? 1 : 0.94 + sndRand() * 0.12;
+  lp.type = 'lowpass'; lp.Q.value = 0.3; lp.frequency.value = 500 + 15000 * at.open * at.open; g.gain.value = at.vol; e.gain.value = (0.1 + (CARRIES[name] || 0)) * (1.3 - 0.6 * at.open);
+  s.connect(lp); lp.connect(g); let out = g; if (AC.createStereoPanner) { out = AC.createStereoPanner(); out.pan.value = at.pan; g.connect(out); } out.connect(masterGain); g.connect(e); e.connect(echoIn);
+  activeVoices++; s.onended = () => { activeVoices--; for (const q of [s, lp, g, e, out]) q.disconnect(); }; s.start(AC.currentTime + 0.005); if (tapSound) tapSound(name, x, y, at);
+}
+
+// ---- what lies under everything: wind, sea, river, forest, meadow, the hum of a town, the roar of a battle, burning woods ----
+// Each is one long take that goes round and round; `bedStep` only turns it louder or softer with what is on the screen.
+const soundBeds = {}; 
+function setBed(name, level, pan = 0) {
+  let b = soundBeds[name];
+  if (!b) { if (level < 0.004) return; const buf = takeOf(name, -1); if (!buf) return; const s = AC.createBufferSource(), g = AC.createGain(), p = AC.createStereoPanner ? AC.createStereoPanner() : null; s.buffer = buf; s.loop = true; g.gain.value = 0; s.connect(g); if (p) { g.connect(p); p.connect(masterGain); } else g.connect(masterGain); s.start(0, sndRand() * buf.duration); b = soundBeds[name] = { s, g, p, quiet: 0 }; }
+  b.level = level; b.g.gain.setTargetAtTime(level, AC.currentTime, 0.5); if (b.p) b.p.pan.setTargetAtTime(pan, AC.currentTime, 0.5);
+  if (level < 0.004) { if (++b.quiet > 12) { b.s.stop(); b.g.disconnect(); if (b.p) b.p.disconnect(); delete soundBeds[name]; } } else b.quiet = 0;
+}
+function bedStep() {
+  if (!AC || AC.state !== 'running' || typeof world === 'undefined' || !world || typeof state === 'undefined' || !state || !canvas) return;
+  const on = SETTINGS.sound, amb = on && SETTINGS.ambience ? SETTINGS.ambienceVolume * 2 : 0, z = cam.scale, near = Math.min(1, z / 16), n2 = near * near, N = world.size, hw = Math.min(9, canvas.width / z / 2), hh = Math.min(7, canvas.height / z / 2);
+  let sea = 0, wood = 0, field = 0, high = 0, dry = 0, all = 0, river = 0, rx = 0;
+  for (let j = -4; j <= 4; j++) for (let i = -4; i <= 4; i++) {
+    const x = Math.floor(cam.x + i / 4 * hw), y = Math.floor(cam.y + j / 4 * hh), w = 1.4 - Math.hypot(i, j) / 5; if (x < 0 || y < 0 || x >= N || y >= N || w <= 0) continue; all += w;
+    const k = world.tiles[y][x]; if (k === T.DEEP || k === T.SHALLOW) sea += w; else if (k === T.FOREST) wood += w; else if (k === T.PLAIN) field += w; else if (k === T.MOUNTAIN || k === T.SNOW) high += w; else if (k === T.DESERT) dry += w;
+    if (world.river[y * N + x]) { river += w; rx += w * i / 4; }
   }
-  if (near > 0.5 && sea < 0.3 && sndRand() < 0.5 && SOUNDS.bird) SOUNDS.bird(t + sndRand(), (() => { const b = AC.createGain(); b.gain.value = 0.25 * near * SETTINGS.ambienceVolume * 2; b.connect(masterGain); return b; })());
+  if (!all) all = 1; const inV = viewTest();
+  setBed('wind', amb * (0.012 + n2 * (0.09 + 0.5 * high / all + 0.25 * dry / all + 0.12 * sea / all)));
+  setBed('sea', amb * n2 * 0.95 * Math.min(1, sea / all * 1.4)); setBed('forest', amb * n2 * 0.42 * wood / all);
+  setBed('meadow', amb * Math.min(1, z / 30) ** 2 * 0.2 * field / all); setBed('river', amb * Math.min(1, z / 34) ** 2 * Math.min(0.75, river / all * 3), river ? rx / river * 0.7 : 0);
+  let town = 0, tp = 0; const tz = Math.min(1, Math.max(0, (z - 7) / 30)); if (tz > 0 && SETTINGS.lifeSounds) for (const c of state.cities) { if (c.fort || !inV(c.x, c.y, 2) || (c.castle && c.castle.siege)) continue; const dx = (c.x + 0.5 - cam.x) / hw, d = Math.hypot(dx, (c.y + 0.5 - cam.y) / hh), a = Math.min(1, 0.25 + c.size / 45) / (1 + d * d * 1.5); if (a > town) { town = a; tp = Math.max(-0.6, Math.min(0.6, dx * 0.5)); } }
+  setBed('town', amb * tz * tz * 0.55 * town, tp);
+  let war = 0, wp = 0, sum = 0; if (on && SETTINGS.battleSounds) for (const f of state.fights || []) { if (f.over || !inV(f.x, f.y, 2)) continue; const m = Math.min(1, Math.log10(Math.max(10, (f.a.troops || 0) + (f.b.troops || 0))) / 4), dx = (f.x - cam.x) / hw; sum += m / (1 + dx * dx * 0.4); wp += dx * m; war += m; }
+  setBed('battle', SETTINGS.sfxVolume * n2 * Math.min(1, sum) * 0.75, war ? Math.max(-0.7, Math.min(0.7, wp / war * 0.6)) : 0);
+  let fires = 0; if (on && SETTINGS.battleSounds && state.fires) for (const i of state.fires.keys()) if (inV(i % N, (i / N) | 0, 0)) fires++;
+  setBed('fires', SETTINGS.sfxVolume * n2 * Math.min(1, fires / 14) * 0.6);
+  // single voices of nature
+  const cx = Math.floor(cam.x), cy = Math.floor(cam.y); if (!amb || z < 5 || cx < 0 || cy < 0 || cx >= N || cy >= N) return; const spot = () => [cam.x + (sndRand() - 0.5) * hw * 1.7, cam.y + (sndRand() - 0.5) * hh * 1.7], r = sndRand();
+  const say = (l, chance) => { if (sndRand() < chance * near) { const [x, y] = spot(); playSound(sndPick(l), x, y); } };
+  if (sea / all > 0.12) say(['wave'], 0.35); if (sea / all > 0.05 && sea / all < 0.95 && r < 0.4) say(['gull'], 0.35); // birds of the shore
+  if (wood / all > 0.15) say(['songbird', 'songbird', 'blackbird', 'leaves', 'woodpecker', 'cuckoo', 'crow'], 0.3 * wood / all + 0.05); else if (field / all > 0.25) say(['songbird', 'songbird', 'blackbird', 'cricket', 'crow'], 0.16);
+  if (river > 0 && z > 14) say(['frog', 'frog', 'splash'], 0.07);
 }
-SOUNDS.wave = (t, o) => { sndNoise(t, 3.2, 'lowpass', 500, 1500, 0.7, 0.5, o, 1.2); sndNoise(t + 1.2, 2.4, 'bandpass', 1800, 500, 0.6, 0.18, o, 0.3); }; // a wave rolls in and washes out
+setInterval(bedStep, 500);
 
-// ---- more building blocks ----
-function sndBell(t, f, dur, peak, o) { // a struck bell: a hum, a strike tone and inharmonic overtones, the high ones dying first
-  for (const [r, a] of [[0.5, 0.6], [1, 1], [1.19, 0.5], [1.5, 0.35], [2, 0.5], [2.74, 0.3], [3.9, 0.15]]) sndTone(t, f * r, f * r * 0.998, dur / (0.6 + r * 0.5), 'sine', peak * a, o, 0.002);
-}
-function sndVoice(t, f0, f1, dur, peak, o, atk) { // a rough human voice: a buzzing tone and breathy noise on the same pitch
-  sndTone(t, f0, f1, dur, 'sawtooth', peak, o, atk); sndNoise(t, dur, 'bandpass', f0 * 5, f1 * 5, 1.5, peak * 0.8, o, atk);
-}
-function sndPick(list) { return list[(sndRand() * list.length) | 0]; }
+// ---- what the town view shows is what is heard ----
+// The drawing code calls `heard(name, x, y)` for people, carts and beasts it draws; of all calls between two steps one place for each sound is kept by chance.
+const heardNow = new Map(), HEARD_RATE = { steps: 0.75, stepsdirt: 0.6, chat: 0.6, laugh: 0.12, children: 0.3, wheels: 0.8, clop: 0.8, plod: 0.7, cart: 0.8, crate: 0.6, build: 0.8, saw: 0.25, chop: 0.5, pick: 0.8, chicken: 0.3, pig: 0.2, dog: 0.12, cow: 0.2, sheep: 0.35, wolf: 0.3, snort: 0.12, neigh: 0.1, drill: 0.8, drum: 0.3, bow: 0.4, crow: 0.2, gull: 0.3, row: 0.4, armor: 0.3, blade: 0.25 };
+function heard(name, x, y) { if (!AC || !SETTINGS.sound) return; const h = heardNow.get(name); if (!h) heardNow.set(name, [x, y, 1]); else if (sndRand() * ++h[2] < 1) { h[0] = x; h[1] = y; } }
 
-// ---- land battle: single sounds that battleStep mixes (blades, shields, spears, mail, blows, cries, drums, horns, arrows, hooves) ----
-Object.assign(SOUNDS, {
-  blade(t, o) { const f = 1500 + sndRand() * 2200; sndTone(t, f, f * 0.99, 0.5, 'sine', 0.13, o, 0.001); sndTone(t, f * 2.76, f * 2.74, 0.25, 'sine', 0.07, o, 0.001); sndNoise(t, 0.04, 'highpass', 4000, 4000, 0.7, 0.3, o, 0.001); }, // one sword ringing on another
-  shield(t, o) { sndTone(t, 200, 90, 0.12, 'triangle', 0.5, o, 0.002); sndNoise(t, 0.09, 'bandpass', 900, 500, 1.2, 0.5, o, 0.001); sndTone(t + 0.01, 620, 600, 0.2, 'square', 0.05, o, 0.001); }, // a blow on a wooden shield with a metal rim
-  spear(t, o) { sndNoise(t, 0.05, 'bandpass', 2500, 1800, 2, 0.4, o, 0.001); sndTone(t, 320, 160, 0.08, 'sawtooth', 0.18, o, 0.001); sndTone(t + 0.04, 130, 70, 0.1, 'sine', 0.3, o, 0.002); }, // a spear point striking
-  armor(t, o) { for (let i = 0; i < 5; i++) sndNoise(t + i * 0.035 + sndRand() * 0.02, 0.03, 'bandpass', 3000 + sndRand() * 1500, 3500, 4, 0.16, o, 0.001); }, // mail and plates jingling
-  hit(t, o) { sndTone(t, 110, 55, 0.14, 'sine', 0.7, o, 0.002); sndNoise(t, 0.08, 'lowpass', 700, 200, 0.7, 0.4, o, 0.001); }, // a heavy blow
-  cry(t, o) { const f = 240 + sndRand() * 140; sndVoice(t, f, f * 0.55, 0.7, 0.1, o, 0.04); }, // a soldier crying out as he falls
-  warcry(t, o) { for (let i = 0; i < 5; i++) { const f = 110 + sndRand() * 90, tt = t + sndRand() * 0.25; sndVoice(tt, f, f * 1.15, 0.9, 0.07, o, 0.12); } }, // a line of men roaring
-  horn(t, o) { // a war horn: two long low notes
-    const f = sndRand() < 0.5 ? 98 : 110;
-    sndTone(t, f, f, 1.5, 'sawtooth', 0.2, o, 0.25); sndTone(t, f * 1.5, f * 1.5, 1.5, 'sawtooth', 0.09, o, 0.3);
-    sndTone(t + 1.0, f * 1.19, f * 1.19, 1.8, 'sawtooth', 0.2, o, 0.2); sndTone(t + 1.0, f * 1.78, f * 1.78, 1.8, 'sawtooth', 0.08, o, 0.25);
-  },
-  drum(t, o) { for (const [d, a] of [[0, 1], [0.3, 0.7], [0.6, 1], [0.78, 0.6]]) { sndTone(t + d, 120, 50, 0.3, 'sine', 0.7 * a, o, 0.002); sndNoise(t + d, 0.1, 'lowpass', 800, 200, 0.7, 0.3 * a, o, 0.001); } }, // a war drum
-  arrow(t, o) { // a volley: a rising hiss, then many thuds into shields and ground
-    for (let i = 0; i < 8; i++) sndNoise(t + sndRand() * 0.25, 0.3, 'bandpass', 2600 + sndRand() * 800, 1400, 2, 0.1, o, 0.12);
-    for (let i = 0; i < 7; i++) { const tt = t + 0.6 + sndRand() * 0.5; sndTone(tt, 150, 70, 0.06, 'sine', 0.25, o, 0.001); sndNoise(tt, 0.04, 'lowpass', 1200, 400, 0.7, 0.2, o, 0.001); }
-  },
-  hooves(t, o) { for (let i = 0; i < 9; i++) { const tt = t + i * 0.12 + (i % 2 ? 0.035 : 0); sndNoise(tt, 0.05, 'bandpass', 500 + sndRand() * 300, 400, 1.5, 0.25, o, 0.001); sndTone(tt, 120, 80, 0.06, 'sine', 0.18, o, 0.001); } }, // a gallop
-  neigh(t, o) { sndTone(t, 520, 900, 0.3, 'sawtooth', 0.09, o, 0.03); sndTone(t + 0.3, 900, 620, 0.25, 'sawtooth', 0.09, o, 0.01); sndTone(t + 0.55, 620, 420, 0.4, 'sawtooth', 0.07, o, 0.01); sndNoise(t, 0.9, 'bandpass', 2500, 1800, 1, 0.05, o, 0.1); },
-  banner(t, o) { for (let i = 0; i < 3; i++) sndNoise(t + i * 0.22, 0.3, 'bandpass', 500 + i * 120, 700, 0.8, 0.14, o, 0.06); }, // a flag snapping in the wind
-});
-
-// ---- sieges and fire: engines, falling masonry, burning timber ----
-Object.assign(SOUNDS, {
-  ram(t, o) { sndTone(t, 70, 35, 0.5, 'sine', 1.0, o, 0.003); sndNoise(t, 0.4, 'lowpass', 500, 100, 0.8, 0.8, o, 0.002); sndTone(t + 0.1, 190, 120, 0.4, 'sawtooth', 0.07, o, 0.05); }, // the ram hitting a gate
-  catapult(t, o) { // creak of the arm, the throw, the stone whistling in, the impact
-    sndTone(t, 120, 210, 0.6, 'sawtooth', 0.09, o, 0.3); sndNoise(t, 0.6, 'bandpass', 300, 600, 3, 0.1, o, 0.3);
-    sndTone(t + 0.6, 85, 38, 0.35, 'sine', 0.8, o, 0.003); sndNoise(t + 0.6, 0.2, 'lowpass', 900, 200, 0.7, 0.5, o, 0.002);
-    sndTone(t + 0.7, 950, 320, 0.9, 'sine', 0.06, o, 0.2);
-    sndNoise(t + 1.6, 0.8, 'lowpass', 1100, 120, 0.9, 0.7, o, 0.003); sndTone(t + 1.6, 65, 30, 0.7, 'sine', 0.9, o, 0.003);
-  },
-  ballista(t, o) { sndTone(t, 330, 170, 0.35, 'sawtooth', 0.2, o, 0.001); sndTone(t, 660, 350, 0.3, 'sine', 0.1, o, 0.001); sndNoise(t + 0.05, 0.3, 'bandpass', 3000, 1500, 1.5, 0.15, o, 0.02); sndTone(t + 0.55, 140, 60, 0.1, 'sine', 0.3, o, 0.001); },
-  crumble(t, o) { // masonry falling
-    sndNoise(t, 2.0, 'lowpass', 1200, 100, 0.8, 0.7, o, 0.05); sndTone(t, 50, 28, 1.6, 'sine', 0.8, o, 0.02);
-    for (let i = 0; i < 9; i++) sndNoise(t + 0.2 + sndRand() * 1.7, 0.06, 'bandpass', 700 + sndRand() * 1800, 500, 2, 0.2, o, 0.001);
-  },
-  gate(t, o) { sndNoise(t, 0.5, 'bandpass', 400, 150, 1, 0.9, o, 0.003); sndTone(t, 95, 45, 0.5, 'sawtooth', 0.3, o, 0.003); for (let i = 0; i < 4; i++) sndTone(t + 0.05 + i * 0.05, 250 + sndRand() * 300, 120, 0.1, 'sawtooth', 0.2, o, 0.001); },
-  fire(t, o) { sndNoise(t, 1.4, 'highpass', 2000, 2500, 0.5, 0.06, o, 0.3); for (let i = 0; i < 9; i++) sndNoise(t + sndRand() * 1.2, 0.02 + sndRand() * 0.04, 'highpass', 2500 + sndRand() * 2000, 3000, 0.7, 0.1 + sndRand() * 0.3, o, 0.001); }, // crackle
-  whoosh(t, o) { sndNoise(t, 0.9, 'lowpass', 600, 2500, 0.7, 0.35, o, 0.2); }, // flames catching
-  sink(t, o) { // a ship going down: timber groaning, air bubbling out, then deep water
-    sndTone(t, 150, 90, 1.2, 'sawtooth', 0.08, o, 0.3);
-    for (let i = 0; i < 12; i++) { const f = 300 + sndRand() * 500; sndTone(t + 0.3 + i * 0.13 + sndRand() * 0.08, f, f * 1.6, 0.07, 'sine', 0.12, o, 0.005); }
-    sndNoise(t + 0.2, 2.4, 'lowpass', 500, 90, 0.7, 0.4, o, 0.4);
-  },
-});
-
-// ---- towns, harbours and the countryside ----
-Object.assign(SOUNDS, {
-  hammer(t, o) { for (let i = 0; i < 4; i++) { const tt = t + i * 0.3 + sndRand() * 0.05, f = 1000 + (i % 2) * 320; sndTone(tt, f, f * 0.98, 0.4, 'sine', 0.16, o, 0.001); sndTone(tt, f * 2.4, f * 2.4, 0.15, 'sine', 0.07, o, 0.001); sndNoise(tt, 0.03, 'highpass', 3000, 3000, 0.7, 0.3, o, 0.001); } }, // a smith at the anvil
-  saw(t, o) { for (let i = 0; i < 5; i++) sndNoise(t + i * 0.28, 0.26, 'bandpass', 2300 + (i % 2) * 900, 3300 - (i % 2) * 900, 3, 0.12, o, 0.1); },
-  chop(t, o) { for (let i = 0; i < 3; i++) { const tt = t + i * 0.5 + sndRand() * 0.1; sndTone(tt, 210, 90, 0.09, 'triangle', 0.4, o, 0.001); sndNoise(tt, 0.06, 'bandpass', 1000, 600, 1.5, 0.3, o, 0.001); } }, // an axe in wood
-  pick(t, o) { for (let i = 0; i < 3; i++) { const tt = t + i * 0.45 + sndRand() * 0.08; sndTone(tt, 2300, 2250, 0.12, 'sine', 0.13, o, 0.001); sndNoise(tt, 0.04, 'highpass', 3500, 3500, 0.7, 0.3, o, 0.001); sndTone(tt + 0.02, 130, 80, 0.07, 'sine', 0.2, o, 0.001); } }, // a pick on stone
-  market(t, o) { for (let i = 0; i < 7; i++) { const f = 130 + sndRand() * 130, tt = t + sndRand() * 1.4; sndVoice(tt, f, f * (0.8 + sndRand() * 0.5), 0.2 + sndRand() * 0.2, 0.025, o, 0.05); } }, // the murmur of a crowd
-  bell(t, o) { for (let i = 0; i < 3; i++) sndBell(t + i * 1.5, 520, 2.6, 0.18, o); }, // a church bell
-  toll(t, o) { for (let i = 0; i < 3; i++) sndBell(t + i * 2.0, 190, 3.5, 0.3, o); }, // slow and low: plague or a fallen nation
-  alarm(t, o) { for (let i = 0; i < 7; i++) sndBell(t + i * 0.2, 720, 0.9, 0.14, o); }, // fast: a city sees the enemy
-  shipbell(t, o) { sndBell(t, 1100, 1.4, 0.12, o); sndBell(t + 0.7, 1100, 1.4, 0.1, o); },
-  shiphorn(t, o) { sndTone(t, 110, 110, 1.6, 'sawtooth', 0.2, o, 0.15); sndTone(t, 165, 165, 1.6, 'sawtooth', 0.11, o, 0.2); },
-  mill(t, o) { sndTone(t, 90, 105, 1.6, 'sawtooth', 0.04, o, 0.4); for (let i = 0; i < 4; i++) sndNoise(t + i * 0.45, 0.4, 'lowpass', 350, 200, 0.7, 0.25, o, 0.15); }, // sails turning, the creak of the shaft
-  dog(t, o) { for (let i = 0; i < 2 + (sndRand() * 2 | 0); i++) { const tt = t + i * 0.32; sndTone(tt, 480, 260, 0.13, 'sawtooth', 0.12, o, 0.005); sndNoise(tt, 0.1, 'bandpass', 1300, 800, 1.2, 0.15, o, 0.005); } },
-  rooster(t, o) { for (const [d, a, b, l] of [[0, 520, 900, 0.2], [0.22, 900, 720, 0.24], [0.48, 720, 1050, 0.2], [0.7, 1050, 450, 0.55]]) sndTone(t + d, a, b, l, 'sawtooth', 0.07, o, 0.02); },
-  chicken(t, o) { for (let i = 0; i < 4; i++) sndTone(t + i * 0.1 + sndRand() * 0.03, 650 + sndRand() * 250, 520, 0.05, 'square', 0.05, o, 0.002); },
-  cow(t, o) { sndVoice(t, 135, 105, 1.3, 0.1, o, 0.25); sndTone(t, 270, 210, 1.3, 'sine', 0.04, o, 0.3); }, // a low moo
-  cart(t, o) { sndTone(t, 300, 250, 0.7, 'sawtooth', 0.05, o, 0.3); for (let i = 0; i < 6; i++) { const tt = t + i * 0.11; sndNoise(tt, 0.05, 'bandpass', 250, 200, 1, 0.2, o, 0.002); sndTone(tt, 75, 60, 0.07, 'sine', 0.2, o, 0.002); } }, // a wheel creaking over the road
-  gull(t, o) { for (let i = 0; i < 2 + (sndRand() * 2 | 0); i++) { const tt = t + i * 0.45; sndTone(tt, 1600, 2300, 0.18, 'sine', 0.1, o, 0.02); sndTone(tt + 0.18, 2300, 1500, 0.22, 'sine', 0.1, o, 0.01); } },
-  creak(t, o) { sndTone(t, 150, 240, 0.6, 'sawtooth', 0.06, o, 0.2); sndTone(t + 0.6, 240, 140, 0.5, 'sawtooth', 0.05, o, 0.1); sndNoise(t, 1.1, 'bandpass', 400, 500, 2, 0.05, o, 0.2); }, // rope and timber working
-  splash(t, o) { sndNoise(t, 0.5, 'bandpass', 1100, 500, 0.8, 0.3, o, 0.01); sndNoise(t + 0.1, 0.3, 'highpass', 3000, 2000, 0.6, 0.08, o, 0.02); },
-  leaves(t, o) { sndNoise(t, 1.8, 'bandpass', 3200, 2200, 0.7, 0.1, o, 0.6); },
-  woodpecker(t, o) { for (let i = 0; i < 8; i++) { const tt = t + i * 0.07; sndNoise(tt, 0.02, 'bandpass', 1800, 1500, 2, 0.25, o, 0.001); sndTone(tt, 900, 800, 0.03, 'sine', 0.08, o, 0.001); } },
-  cricket(t, o) { for (let g = 0; g < 3; g++) for (let i = 0; i < 3; i++) sndTone(t + g * 0.35 + i * 0.06, 4300, 4200, 0.035, 'sine', 0.035, o, 0.004); },
-});
-Object.assign(SOUND_COOLDOWN, {
-  blade: 180, shield: 200, spear: 250, armor: 600, hit: 200, cry: 600, warcry: 1600, horn: 4000, drum: 1500, arrow: 1500, hooves: 2000, neigh: 3000, banner: 2500,
-  ram: 500, catapult: 1200, ballista: 700, crumble: 1500, gate: 900, fire: 350, whoosh: 1200, sink: 1500,
-  hammer: 1200, saw: 2000, chop: 1500, pick: 900, market: 2500, bell: 12000, toll: 9000, alarm: 6000, shipbell: 6000, shiphorn: 9000, mill: 4000, dog: 5000, rooster: 9000, chicken: 3000, cow: 7000, cart: 1800, gull: 3500, creak: 2500, splash: 1500, leaves: 2500, woodpecker: 5000, cricket: 3000,
-});
-const BATTLE_SOUNDS = new Set(['boom', 'naval', 'cannon', 'splinter', 'shout', 'clash', 'fallen', 'blade', 'shield', 'spear', 'armor', 'hit', 'cry', 'warcry', 'horn', 'drum', 'arrow', 'hooves', 'neigh', 'banner', 'ram', 'catapult', 'ballista', 'crumble', 'gate', 'fire', 'whoosh', 'sink', 'toll', 'alarm']);
-SOUNDS.bird = (t, o) => { const f = 2200 + sndRand() * 1200; for (let i = 0; i < 2 + (sndRand() * 3 | 0); i++) sndTone(t + i * 0.12, f, f * 1.25, 0.08, 'sine', 0.2, o, 0.005); };
-
-// ---- what the camera hears: battleStep (war, movement, fire) every 450 ms and lifeStep (towns, harbours, roads, countryside, news) every 900 ms ----
-// Both only read the simulation. What plays depends on what is in view and on the zoom (playSound makes far and wide shots quiet).
-const seenFights = new WeakSet(), seenSieges = new WeakSet(), seenWrecks = new WeakSet();
-const LAND_MIX = ['clash', 'clash', 'blade', 'blade', 'blade', 'shield', 'shield', 'spear', 'hit', 'hit', 'cry', 'armor', 'arrow', 'warcry', 'drum', 'hooves', 'banner'];
+// ---- what the camera hears of the simulation: battleStep (war, movement, fire) every 450 ms and lifeStep (towns, harbours, roads, news) every 600 ms ----
+// Both only read. What plays depends on what is in view and on the zoom (soundPlace makes far and wide shots quiet).
+const seenFights = new WeakSet(), seenSieges = new WeakSet(), seenWrecks = new WeakSet(), soundWas = new WeakMap(), houseWas = new WeakMap();
+const LAND_MIX = ['clash', 'clash', 'blade', 'blade', 'shield', 'shield', 'spear', 'hit', 'hit', 'cry', 'shout', 'armor', 'arrow', 'bow', 'musket', 'musket', 'warcry', 'drum', 'hooves', 'neigh', 'banner', 'trumpet'];
 function viewTest() { // is a point (tiles) inside the screen, with a margin?
   const W = canvas.width / cam.scale, H = canvas.height / cam.scale;
   return (x, y, m = 4) => Math.abs(x - cam.x) <= W / 2 + m && Math.abs(y - cam.y) <= H / 2 + m;
 }
+function onTheMove(u) { // has it changed its place within the last second and a half?
+  const now = performance.now(), w = soundWas.get(u); if (!w) { soundWas.set(u, { x: u.x, y: u.y, t: -1e9 }); return false; }
+  if (w.x !== u.x || w.y !== u.y) { w.x = u.x; w.y = u.y; w.t = now; } return now - w.t < 1500;
+}
+const soundReady = () => AC && SETTINGS.sound && AC.state === 'running' && !document.hidden && typeof state !== 'undefined' && state && typeof world !== 'undefined' && world && typeof cam !== 'undefined' && canvas;
 function battleStep() {
-  if (!AC || !SETTINGS.sound || AC.state !== 'running' || typeof state === 'undefined' || !state || typeof cam === 'undefined' || !canvas) return;
-  const inV = viewTest(), size = state.size, sp = () => (sndRand() - 0.5) * 3, zoom = Math.min(1, 0.3 + cam.scale / 10);
+  if (!soundReady()) return;
+  const inV = viewTest(), sp = () => (sndRand() - 0.5) * 3, zoom = Math.min(1, 0.3 + cam.scale / 10);
   if (SETTINGS.battleSounds) {
-    // land battles: every fight in view makes its own mix; a bigger fight is busier. A new one opens with a horn or a roar
+    // land battles: over the roar (bed `battle`) every fight in view makes its own mix; a bigger fight is busier. A new one opens with a horn or a roar
     for (const f of state.fights || []) {
       if (f.over || !inV(f.x, f.y)) continue;
-      if (!seenFights.has(f)) { seenFights.add(f); playSound(sndRand() < 0.5 ? 'horn' : 'warcry', f.x, f.y); }
-      const men = (f.a.troops || 0) + (f.b.troops || 0), rate = Math.min(1, 0.35 + Math.log10(Math.max(10, men)) * 0.15) * zoom;
-      for (let k = 0; k < 3; k++) if (sndRand() < rate * (k === 0 ? 1 : k === 1 ? 0.6 : 0.3)) playSound(sndPick(LAND_MIX), f.x + sp(), f.y + sp());
+      if (!seenFights.has(f)) { seenFights.add(f); playSound(sndPick(['horn', 'warcry', 'trumpet']), f.x, f.y); }
+      const men = (f.a.troops || 0) + (f.b.troops || 0), rate = Math.min(1, 0.35 + Math.log10(Math.max(10, men)) * 0.13) * zoom;
+      for (let k = 0; k < 3; k++) if (sndRand() < rate * [1, 0.6, 0.3][k]) playSound(sndPick(LAND_MIX), f.x + sp(), f.y + sp());
     }
     // sieges: engines batter the walls, archers shoot from the towers, the walls fall
     for (const c of state.cities) {
@@ -282,57 +195,36 @@ function battleStep() {
         if (e.cat && sndRand() < 0.25 * zoom) playSound('catapult', px + sp(), py + sp());
         if (e.bal && sndRand() < 0.3 * zoom) playSound('ballista', px + sp(), py + sp());
       }
-      if (foes.length && sndRand() < 0.4 * zoom) playSound('arrow', cx + sp() * 2, cy + sp() * 2);
-      if (foes.length && sndRand() < 0.15 * zoom) playSound('warcry', cx + sp() * 2, cy + sp() * 2);
+      if (foes.length && sndRand() < 0.5 * zoom) playSound(sndPick(['arrow', 'arrow', 'bow', 'shout']), cx + sp() * 2, cy + sp() * 2);
+      if (foes.length && sndRand() < 0.1 * zoom) playSound(sndPick(['warcry', 'alarm', 'drum']), cx + sp() * 2, cy + sp() * 2);
       if (cs.breached && sndRand() < 0.15 * zoom) playSound(sndRand() < 0.5 ? 'crumble' : 'gate', cx + sp() * 2, cy + sp() * 2);
     }
-    // fire (forests burning where armies fought) and camp fires of landed armies
-    if (state.fires && state.fires.size && cam.scale >= 3) {
-      let n = 0;
-      for (const i of state.fires.keys()) {
-        const x = (i % size) + 0.5, y = ((i / size) | 0) + 0.5;
-        if (!inV(x, y, 1)) continue;
-        if (sndRand() < 0.4 * zoom) { playSound('fire', x, y); n++; }
-        if (sndRand() < 0.05) playSound('whoosh', x, y);
-        if (n >= 2) break;
-      }
-    }
-    for (const L of state.landings || []) if (inV(L.x, L.y, 2) && sndRand() < 0.25 * zoom) playSound(sndRand() < 0.7 ? 'fire' : 'armor', L.x, L.y);
-    // a ship that goes down in view
-    for (const w of state.wrecks || []) {
+    if (state.fires && state.fires.size && cam.scale >= 3) for (const i of state.fires.keys()) { const x = (i % state.size) + 0.5, y = ((i / state.size) | 0) + 0.5; if (inV(x, y, 1) && sndRand() < 0.12) { playSound(sndRand() < 0.8 ? 'fire' : 'whoosh', x, y); break; } }
+    for (const L of state.landings || []) if (inV(L.x, L.y, 2) && sndRand() < 0.2 * zoom) playSound(sndPick(['fire', 'fire', 'armor', 'neigh']), L.x, L.y);
+    for (const w of state.wrecks || []) { // a ship that goes down in view
       if (seenWrecks.has(w)) continue;
       seenWrecks.add(w);
-      if (w.ship && typeof w.ship.x === 'number' && inV(w.ship.x, w.ship.y, 2)) playSound('sink', w.ship.x, w.ship.y);
+      if (w.ship && typeof w.ship.x === 'number' && inV(w.ship.x, w.ship.y, 2)) { playSound('sink', w.ship.x, w.ship.y); if (w.fire) playSound('splinter', w.ship.x, w.ship.y); }
+    }
+    for (const bt of state.battles || []) { // ships fighting: every battle in view fires, splinters and shouts
+      const ax = (bt.a.x + bt.b.x) / 2, ay = (bt.a.y + bt.b.y) / 2;
+      if (!inV(ax, ay)) continue;
+      const spread = () => (sndRand() - 0.5) * 2.5, big = bt.dur > 20 ? 1 : 0.5; // a long battle is a big one
+      if (sndRand() < 0.5 * big + 0.15) playSound('cannon', bt.a.x + spread(), bt.a.y + spread());
+      if (sndRand() < 0.3 * big + 0.1) playSound('cannon', bt.b.x + spread(), bt.b.y + spread());
+      if (sndRand() < 0.4) playSound(sndPick(['splinter', 'shout', 'musket', 'splash', 'fire']), ax + spread(), ay + spread());
     }
   }
-  if (cam.scale >= 6 && sndRand() < 0.5) { // movement: marching armies and sailing ships in view (only when zoomed in)
-    const land = sndRand() < 0.5, list = land ? state.corps : state.ships;
-    for (let k = 0; k < 6 && list && list.length; k++) {
-      const u = list[(sndRand() * list.length) | 0];
-      if (!u || typeof u.x !== 'number' || u.fight || !inV(u.x, u.y, 0)) continue;
-      const name = land ? sndPick(u.engines ? ['march', 'cart', 'cart', 'armor'] : ['march', 'march', 'armor', 'hooves', 'banner', 'neigh']) : sndPick(['sail', 'sail', 'creak', 'splash']);
-      playSound(name, u.x, u.y); break;
-    }
-  }
-  if (cam.scale >= 4 && state.ships && sndRand() < 0.6) { // ships under way push water aside
-    for (let k = 0; k < 6; k++) {
-      const u = state.ships[(sndRand() * state.ships.length) | 0];
-      if (u && typeof u.x === 'number' && u.path && !u.battle && inV(u.x, u.y, 0)) { playSound('wake', u.x, u.y); break; }
-    }
-  }
-  if (SETTINGS.battleSounds) for (const bt of state.battles || []) { // ships fighting: every battle in view fires, splinters and shouts, near or far
-    const ax = (bt.a.x + bt.b.x) / 2, ay = (bt.a.y + bt.b.y) / 2;
-    if (!inV(ax, ay)) continue;
-    const spread = () => (sndRand() - 0.5) * 2.5, big = bt.dur > 20 ? 1 : 0.5; // a long battle is a big one
-    if (sndRand() < 0.55 * big + 0.2) playSound('cannon', bt.a.x + spread(), bt.a.y + spread());
-    if (sndRand() < 0.35 * big + 0.1) playSound('cannon', bt.b.x + spread(), bt.b.y + spread());
-    if (sndRand() < 0.2) playSound('splinter', ax + spread(), ay + spread());
-    if (sndRand() < 0.15) playSound('shout', ax + spread(), ay + spread());
+  if (cam.scale >= 6) { // marching armies and ships under way (only when zoomed in): one of each that is in view and really moves
+    const one = (list) => { let b = null, n = 0; for (const u of list || []) if (typeof u.x === 'number' && inV(u.x, u.y, 0) && onTheMove(u) && !u.fight && !u.battle && sndRand() * ++n < 1) b = u; return b; };
+    const c = one(state.corps), s = one(state.ships);
+    if (c) { playSound('march', c.x, c.y); if (sndRand() < 0.3) playSound(sndPick(c.engines ? ['cart', 'plod', 'armor', 'creak'] : ['drum', 'armor', 'hooves', 'banner', 'neigh', 'snort']), c.x, c.y); }
+    if (s) { playSound('wake', s.x, s.y); if (sndRand() < 0.3) playSound(sndPick(['sail', 'sail', 'creak', 'splash']), s.x, s.y); }
   }
 }
 setInterval(battleStep, 450);
 
-// Everyday life: a few sounds per step from the buildings, harbours, caravans and road works in view, and from the land under the camera.
+// Everyday life: the news of the log, the buildings, harbours, caravans and road works in view, and all that `heard` has gathered.
 let lastLogLine = null;
 function newLogLines() { // the log lines written since the last look (none on the first look or after a new world)
   const log = state.log;
@@ -357,51 +249,37 @@ function newsSounds() { // events in the log that have a sound and a place: hear
     else if ((m = /^\[Year \d+\] (.+?) declares war on /.exec(line)) && (p = nationSpot(m[1]))) playSound('horn', p[0], p[1]);
     else if ((m = /Plague strikes (.+)$/.exec(line)) && (p = nationSpot(m[1]))) playSound('toll', p[0], p[1]);
     else if ((m = /^\[Year \d+\] (.+) has fallen$/.exec(line)) && (p = nationSpot(m[1]))) playSound('toll', p[0], p[1]);
-    else if ((m = /^\[Year \d+\] (.+?) \(.+\) has finished its castle walls$/.exec(line)) && (p = citySpot(m[1]))) playSound('hammer', p[0], p[1]);
+    else if ((m = /^\[Year \d+\] (.+?) \(.+\) has finished its castle walls$/.exec(line)) && (p = citySpot(m[1]))) playSound('trumpet', p[0], p[1]);
     else if ((m = /^\[Year \d+\] (.+?) \(.+\) begins to build castle walls$/.exec(line)) && (p = citySpot(m[1]))) playSound('pick', p[0], p[1]);
     else if ((m = /, a city of .+, has grown to the coast and built a harbor$/.exec(line))) { const cn = /^\[Year \d+\] (.+?), a city/.exec(line); p = cn && citySpot(cn[1]); if (p) playSound('shiphorn', p[0], p[1]); }
   }
 }
-const KIND_SOUND = { church: ['bell'], chapel: ['bell'], windmill: ['mill'], tavern: ['market', 'market', 'dog'], stable: ['neigh', 'neigh', 'hooves'], barn: ['cow', 'chicken', 'rooster'], farm: ['rooster', 'cow', 'chicken', 'dog'], granary: ['chicken', 'cart'], orchard: ['chicken', 'leaves'], ranch: ['cow', 'cow', 'neigh'], smithy: ['hammer'], sawmill: ['saw', 'chop'], mine: ['pick', 'pick', 'hammer'], fishery: ['splash', 'gull'], warehouse: ['cart', 'chop'], plantation: ['leaves', 'chicken'], guildhall: ['market', 'hammer'], bakery: ['market', 'dog'], well: ['splash', 'market'], townhouse: ['market', 'dog'], house: ['dog', 'chicken', 'market'] };
+const KIND_SOUND = { windmill: ['mill'], tavern: ['tavern', 'laugh'], stable: ['neigh', 'snort', 'clop'], barn: ['cow', 'chicken', 'rooster', 'sheep'], farm: ['rooster', 'cow', 'chicken', 'dog', 'sheep'], granary: ['chicken', 'crate'], orchard: ['chicken', 'songbird'], ranch: ['cow', 'cow', 'neigh', 'sheep'], smithy: ['hammer'], sawmill: ['saw', 'chop'], mine: ['pick', 'pick', 'cart'], fishery: ['splash', 'gull'], warehouse: ['crate', 'cart'], plantation: ['songbird', 'chicken'], guildhall: ['market', 'build'], bakery: ['chat', 'dog'], well: ['well'], townhouse: ['chat', 'dog'], house: ['dog', 'chicken', 'children', 'songbird'], church: ['bell'], chapel: ['bell'] }; // far out: by the plain kinds of the simulation
+const PLACE_SOUND = { windmill: ['mill'], watermill: ['mill', 'splash'], smithy: ['hammer', 'hammer', 'snort'], smelter: ['hammer', 'fire'], mint: ['hammer'], sawmill: ['saw', 'chop'], shipyard: ['saw', 'build', 'chop'], kiln: ['fire', 'crate'], brewery: ['tavern', 'crate'], inn: ['tavern', 'tavern', 'laugh', 'dog'], market: ['market'], stable: ['neigh', 'snort'], ranch: ['cow', 'neigh', 'sheep'], granary: ['crate', 'chicken'], warehouse: ['crate'], customs: ['crate', 'shout'], fishery: ['gull', 'splash'], mine: ['pick', 'cart'], quarry: ['pick'], adit: ['pick'], saltworks: ['pick', 'splash'], well: ['well'], fountain: ['splash'] }; // close up: by the buildings of the town plan
+const placesOf = new WeakMap();
 function lifeStep() {
-  if (!AC || !SETTINGS.sound || AC.state !== 'running' || typeof state === 'undefined' || !state || !world || typeof cam === 'undefined' || !canvas) return;
+  if (!soundReady()) return;
   newsSounds();
-  if (!SETTINGS.lifeSounds || cam.scale < 5) return;
-  const inV = viewTest(), size = state.size, near = Math.min(1, cam.scale / 12);
-  let budget = 3;
-  const go = (name, x, y) => { if (budget > 0) { budget--; playSound(name, x, y); } };
-  for (const c of state.cities) { // buildings: one random building of each town in view makes its sound now and then
-    if (budget <= 0) break;
-    if (!inV(c.x, c.y, 3) || state.owner[c.y * size + c.x] < 0) continue;
-    if (sndRand() < 0.35 * near && c.size > 0 && c.footprint && c.kinds) {
-      const n = (sndRand() * Math.min(c.size, c.footprint.length)) | 0, t = c.footprint[n], list = KIND_SOUND[c.kinds[n]];
-      if (list) go(sndPick(list), (t % size) + 0.5, ((t / size) | 0) + 0.5);
-    }
-    if (c.dock && sndRand() < 0.2 * near) go(sndPick(['gull', 'gull', 'creak', 'shipbell', 'splash', 'shiphorn']), c.x + 0.5, c.y + 0.5);
-    if (c.castle && !c.castle.siege && sndRand() < 0.1 * near) go(sndPick(['hammer', 'armor', 'banner', 'hooves']), c.x + 0.5, c.y + 0.5);
+  const spots = [...heardNow]; heardNow.clear(); if (cam.scale < 5) return;
+  const inV = viewTest(), size = state.size, z = cam.scale, near = Math.min(1, z / 12), now = performance.now();
+  spots.sort(() => sndRand() - 0.5); let few = sndRand() < 0.45 ? 2 : 1; for (const [name, [x, y, n]] of spots) if (few > 0 && sndRand() < (HEARD_RATE[name] || 0.3) * Math.min(0.8, 0.45 + n / 100) && playSound(name, x, y)) few--; // a few at a time, with pauses: a place is a murmur, not a din
+  let budget = 1; const go = (name, x, y) => { if (budget > 0 && playSound(name, x, y)) budget--; };
+  for (const c of state.cities) {
+    if (!inV(c.x, c.y, 6) || state.owner[c.y * size + c.x] < 0) continue; const siege = c.castle && c.castle.siege, plan = z >= 14 ? TownPlan.peek(c) : null;
+    if (plan) { // close up: a building that stands on the screen, and houses that fall down
+      let L = placesOf.get(plan); if (!L) placesOf.set(plan, L = plan.items.filter(i => i.t === 'lm' && PLACE_SOUND[i.kind])); const l = siege ? [] : L.filter(i => inV(i.x / 64, i.y / 64, 0.5) && !TownPlan.burnt(c, i));
+      if (l.length && sndRand() < 0.3) { const i = sndPick(l); go(sndPick(PLACE_SOUND[i.kind]), i.x / 64, i.y / 64); }
+      for (const i of plan.items) { if (i.t !== 'house' && i.t !== 'lm') continue; const s = Homes.stage(c, i) & 15, was = houseWas.get(i); houseWas.set(i, s); if (was !== undefined && was !== s && (s === Homes.FALLEN || s === Homes.HEAP) && was !== Homes.FALLEN && inV(i.x / 64, i.y / 64, 0)) playSound('collapse', i.x / 64, i.y / 64); }
+    } else if (!siege && sndRand() < 0.3 * near && c.size > 0 && c.footprint && c.kinds) { const n = (sndRand() * Math.min(c.size, c.footprint.length)) | 0, t = c.footprint[n], list = KIND_SOUND[c.kinds[n]]; if (list) go(sndPick(list), (t % size) + 0.5, ((t / size) | 0) + 0.5); }
+    if (c.dock && inV(c.x, c.y, 1) && sndRand() < 0.13 * near) go(sndPick(['gull', 'gull', 'creak', 'shipbell', 'splash', 'row', 'crate', 'shiphorn']), c.x + 0.5, c.y + 0.5);
+    if (c.recruits > 1 && z < 16 && sndRand() < 0.08 * near) go('drill', c.x + 0.5, c.y + 0.5);
   }
-  for (const car of state.caravans || []) { // caravans: wheels and oxen
-    if (budget <= 0) break;
-    const i = car.route && car.route.path[car.idx];
-    if (i === undefined) continue;
-    const x = (i % size) + 0.5, y = ((i / size) | 0) + 0.5;
-    if (inV(x, y, 1) && sndRand() < 0.25 * near) go(sndPick(['cart', 'cart', 'cow']), x, y);
+  if (z >= 16) { const b = TownFolk.ringing(now), m = TownFolk.ringing(now, 2); if (b) playSound('bell', b.x / 64, b.y / 64); if (m) playSound('hymn', m.x / 64, m.y / 64); } // the bells call to church, then they sing
+  if (z < 16) for (const car of state.caravans || []) { // farther out: wheels and oxen of the caravans, by their tile
+    const i = car.route && car.route.path[car.idx]; if (i === undefined) continue; const x = (i % size) + 0.5, y = ((i / size) | 0) + 0.5; if (inV(x, y, 1) && sndRand() < 0.2 * near) { go(sndPick(['cart', 'cart', 'cow']), x, y); break; }
   }
-  for (const r of state.routes || []) { // roads being laid: picks, axes and hammers at the two working ends
-    if (budget <= 0) break;
-    if (typeof roadDone !== 'function' || roadDone(r) || !r.path) continue;
-    const k = Math.min(r.path.length - 1, Math.floor((r.laid || 0) / 2)), e = sndRand() < 0.5 ? r.path[k] : r.path[r.path.length - 1 - k];
-    const x = (e % size) + 0.5, y = ((e / size) | 0) + 0.5;
-    if (inV(x, y, 1) && sndRand() < 0.5 * near) go(sndPick(['pick', 'chop', 'hammer', 'pick']), x, y);
-  }
-  if (cam.scale >= 9 && budget > 0 && sndRand() < 0.5) { // the land under the camera
-    const cx = Math.floor(cam.x), cy = Math.floor(cam.y);
-    if (cx >= 0 && cy >= 0 && cx < size && cy < size) {
-      const k = world.tiles[cy][cx];
-      if (k === T.FOREST) go(sndPick(['leaves', 'woodpecker', 'leaves', 'cricket']), cam.x + (sndRand() - 0.5) * 6, cam.y + (sndRand() - 0.5) * 4);
-      else if (k === T.PLAIN) go(sndPick(['cricket', 'cricket', 'leaves', 'dog']), cam.x + (sndRand() - 0.5) * 8, cam.y + (sndRand() - 0.5) * 5);
-      else if (k === T.BEACH) go('gull', cam.x + (sndRand() - 0.5) * 8, cam.y + (sndRand() - 0.5) * 5);
-    }
+  if (z < 16) for (const r of state.routes || []) { // roads being laid: picks, axes and hammers at the two working ends
+    if (roadDone(r) || !r.path) continue; const k = Math.min(r.path.length - 1, Math.floor((r.laid || 0) / 2)), e = sndRand() < 0.5 ? r.path[k] : r.path[r.path.length - 1 - k], x = (e % size) + 0.5, y = ((e / size) | 0) + 0.5; if (inV(x, y, 1) && sndRand() < 0.4 * near) { go(sndPick(['pick', 'chop', 'build', 'pick']), x, y); break; }
   }
 }
-setInterval(lifeStep, 900);
+setInterval(lifeStep, 600);
