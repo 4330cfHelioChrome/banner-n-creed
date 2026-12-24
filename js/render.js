@@ -133,7 +133,7 @@ function buildFineStatic() {
     fg.ctx = fg.cv.getContext('2d'); fg.img = fg.ctx.createImageData(W, W); fg.px = new Uint32Array(fg.img.data.buffer);
     fg.code = new Uint8Array(P); fg.shade = new Int8Array(P); fg.flag = new Uint8Array(P); fg.grp = new Uint8Array(P);
   }
-  const code = fg.code, shade = fg.shade, flag = fg.flag, grp = fg.grp, tiles = world.tiles;
+  const flag = fg.flag, grp = fg.grp, tiles = world.tiles;
   flag.fill(0);
   // the smooth fields (warp, mottling, slope) are sampled every G pixels and blended in between: same look, much less work
   const G = 2, GW = W / G + 1, fw = new Float32Array(GW * GW * 5); landReady();
@@ -146,16 +146,49 @@ function buildFineStatic() {
     fw[o + 2] = gridNoise(nE, fx, fy) - 0.5;
     fw[o + 3] = slopeLight(landHeight, wx, wy) * 260; const h = world.tiles[Math.min(N - 1, fy | 0)][Math.min(N - 1, fx | 0)]; fw[o + 4] = h >= T.MOUNTAIN ? mountainLight(fx, fy) : fw[o + 3];
   }
-  const bx = [0, 0, 0, 0], by = [0, 0, 0, 0], bw = [0, 0, 0, 0], tg = new Uint8Array(N * N), tt = new Uint8Array(N * N), coast = new Uint8Array(N * N);
+  const tg = new Uint8Array(N * N), tt = new Uint8Array(N * N), coast = new Uint8Array(N * N);
   for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) { tt[y * N + x] = tiles[y][x]; tg[y * N + x] = groundGroup(tiles[y][x]); }
   for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) { // tiles with both land and water around them (only there is a shore)
     let l = 0, w = 0;
     for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) { const X = x + dx, Y = y + dy; if (X < 0 || Y < 0 || X >= N || Y >= N) continue; if (tg[Y * N + X]) l = 1; else w = 1; }
     coast[y * N + x] = l & w;
   }
-  for (let py = 0; py < W; py++) {
+  Object.assign(fg, { fw, tt, tg }); fineTiles(0, 0, N - 1, N - 1);
+  for (let py = 0; py < W; py++) for (let px = 0; px < W; px++) { // a pale line where the sea meets the land
+    const p = py * W + px;
+    if (grp[p] !== 0 || !coast[((py / K) | 0) * N + ((px / K) | 0)]) continue;
+    let near = 3;
+    for (let dy = -2; dy <= 2 && near > 1; dy++) for (let dx = -2; dx <= 2; dx++) {
+      const X = px + dx, Y = py + dy;
+      if (X < 0 || Y < 0 || X >= W || Y >= W || grp[Y * W + X] === 0) continue;
+      near = Math.min(near, Math.abs(dx) + Math.abs(dy) <= 1 ? 1 : 2);
+    }
+    if (near === 1) flag[p] = FG_SURF; else if (near === 2 && ((px + py) & 1)) flag[p] = FG_SURF2;
+  }
+  for (const c of riverCourses()) { // rivers: bands along the smoothed course, wider downstream
+    for (let k = 0; k < c.pts.length - 1; k++) {
+      const steps = Math.max(2, Math.ceil(Math.hypot(c.pts[k + 1][0] - c.pts[k][0], c.pts[k + 1][1] - c.pts[k][1]) * K * 3));
+      for (let j = 0; j < steps; j++) {
+        const f = j / steps, pt = routePoint(c.pts, k + f), rad = (c.wd[k] + (c.wd[k + 1] - c.wd[k]) * f) / 2 * K, ext = rad + 1.2;
+        const X0 = Math.floor(pt[0] * K - ext), X1 = Math.ceil(pt[0] * K + ext), Y0 = Math.floor(pt[1] * K - ext), Y1 = Math.ceil(pt[1] * K + ext);
+        for (let Y = Math.max(0, Y0); Y <= Math.min(W - 1, Y1); Y++) for (let X = Math.max(0, X0); X <= Math.min(W - 1, X1); X++) {
+          const p = Y * W + X;
+          if (grp[p] === 0) continue; // the river ends where the sea or lake begins
+          const d = Math.hypot(X + 0.5 - pt[0] * K, Y + 0.5 - pt[1] * K);
+          const cls = d < rad * 0.42 && rad > 2.2 ? FG_DEEP : d < rad - 0.9 ? FG_WATER : d < rad ? FG_EDGE : d < rad + 1.2 ? FG_BANK : 0;
+          if (cls > flag[p]) flag[p] = cls;
+        }
+      }
+    }
+  }
+  fg.world = world; fg.cols = null;
+}
+// Which tile each pixel of tiles x0..x1, y0..y1 belongs to, and its shade (also when the land there has changed)
+function fineTiles(x0, y0, x1, y1) {
+  const N = world.size, K = FINE_K, W = N * K, fg = fineGround, { code, shade, grp, fw, tt, tg } = fg, sd = (world.seed | 0) ^ 0x5bd1e995, G = 2, GW = W / G + 1, bx = [0, 0, 0, 0], by = [0, 0, 0, 0], bw = [0, 0, 0, 0];
+  for (let py = y0 * K; py < (y1 + 1) * K; py++) {
     const ty = (py / K) | 0, fy = (py + 0.5) / K, gyf = (py + 0.5) / G, iy = Math.min(GW - 2, gyf | 0), v0 = gyf - iy, brow = (py & 3) * 4;
-    for (let px = 0; px < W; px++) {
+    for (let px = x0 * K; px < (x1 + 1) * K; px++) {
       const p = py * W + px, tx = (px / K) | 0, fx = (px + 0.5) / K;
       const gxf = (px + 0.5) / G, ix = Math.min(GW - 2, gxf | 0), u0 = gxf - ix, o = (iy * GW + ix) * 5, o2 = o + GW * 5; // the smooth fields here
       const w00 = (1 - u0) * (1 - v0), w10 = u0 * (1 - v0), w01 = (1 - u0) * v0, w11 = u0 * v0;
@@ -206,34 +239,6 @@ function buildFineStatic() {
       shade[p] = Math.floor(sh / 4 + BAYER4[brow + (px & 3)] / 16) * 4; // steps of 4%, dithered between them
     }
   }
-  for (let py = 0; py < W; py++) for (let px = 0; px < W; px++) { // a pale line where the sea meets the land
-    const p = py * W + px;
-    if (grp[p] !== 0 || !coast[((py / K) | 0) * N + ((px / K) | 0)]) continue;
-    let near = 3;
-    for (let dy = -2; dy <= 2 && near > 1; dy++) for (let dx = -2; dx <= 2; dx++) {
-      const X = px + dx, Y = py + dy;
-      if (X < 0 || Y < 0 || X >= W || Y >= W || grp[Y * W + X] === 0) continue;
-      near = Math.min(near, Math.abs(dx) + Math.abs(dy) <= 1 ? 1 : 2);
-    }
-    if (near === 1) flag[p] = FG_SURF; else if (near === 2 && ((px + py) & 1)) flag[p] = FG_SURF2;
-  }
-  for (const c of riverCourses()) { // rivers: bands along the smoothed course, wider downstream
-    for (let k = 0; k < c.pts.length - 1; k++) {
-      const steps = Math.max(2, Math.ceil(Math.hypot(c.pts[k + 1][0] - c.pts[k][0], c.pts[k + 1][1] - c.pts[k][1]) * K * 3));
-      for (let j = 0; j < steps; j++) {
-        const f = j / steps, pt = routePoint(c.pts, k + f), rad = (c.wd[k] + (c.wd[k + 1] - c.wd[k]) * f) / 2 * K, ext = rad + 1.2;
-        const X0 = Math.floor(pt[0] * K - ext), X1 = Math.ceil(pt[0] * K + ext), Y0 = Math.floor(pt[1] * K - ext), Y1 = Math.ceil(pt[1] * K + ext);
-        for (let Y = Math.max(0, Y0); Y <= Math.min(W - 1, Y1); Y++) for (let X = Math.max(0, X0); X <= Math.min(W - 1, X1); X++) {
-          const p = Y * W + X;
-          if (grp[p] === 0) continue; // the river ends where the sea or lake begins
-          const d = Math.hypot(X + 0.5 - pt[0] * K, Y + 0.5 - pt[1] * K);
-          const cls = d < rad * 0.42 && rad > 2.2 ? FG_DEEP : d < rad - 0.9 ? FG_WATER : d < rad ? FG_EDGE : d < rad + 1.2 ? FG_BANK : 0;
-          if (cls > flag[p]) flag[p] = cls;
-        }
-      }
-    }
-  }
-  fg.world = world; fg.cols = null;
 }
 // The course of every river, in tile units: chains of tile centres from each source down to the sea, a lake or the river
 // it joins, pulled smooth (two passes of a 1-2-1 average, ends kept) with a little meander, and a width per point from
@@ -345,6 +350,8 @@ function ensureFineGround() {
   if (!fg.cols || fg.cols.length !== cols.length) { paintFine(cols, 0, 0, N - 1, N - 1); lowFine(0, 0, N - 1, N - 1); fg.ctx.putImageData(fg.img, 0, 0); fg.cols = cols; fg.ver = (fg.ver || 0) + 1; return; }
   const todo = new Set(); // changed tiles and their neighbours, each painted once
   for (let i = 0; i < cols.length; i++) if (cols[i] !== fg.cols[i]) { const x = i % N, y = (i / N) | 0; for (let b = -1; b <= 1; b++) for (let a = -1; a <= 1; a++) { const X = x + a, Y = y + b; if (X >= 0 && Y >= 0 && X < N && Y < N) todo.add(Y * N + X); } }
+  const moved = []; if (world.eco && fg.types !== world.eco.types) { fg.types = world.eco.types; for (const i of todo) { const t = world.tiles[(i / N) | 0][i % N]; if (fg.tt[i] !== t) { fg.tt[i] = t; fg.tg[i] = groundGroup(t); moved.push(i); } } } // a wood or a desert has a new edge
+  for (const i of moved) { const x = i % N, y = (i / N) | 0; fineTiles(Math.max(0, x - 1), Math.max(0, y - 1), Math.min(N - 1, x + 1), Math.min(N - 1, y + 1)); }
   fg.cols = cols; for (const i of todo) { const x = i % N, y = (i / N) | 0; paintFine(cols, x, y, x, y); lowFine(x, y, x, y); }
   showFine(todo);
 }
@@ -355,11 +362,6 @@ function showFine(tiles) {
   for (const [x0, y0, x1, y1] of B.values()) fg.ctx.putImageData(fg.img, 0, 0, x0 * K, y0 * K, (x1 - x0 + 1) * K, (y1 - y0 + 1) * K);
 }
 
-function treeCover(x, y) { // 0..1: how many trees a tile carries (dense forest = 1), less where it burnt
-  if (x < 0 || y < 0 || x >= world.size || y >= world.size || world.tiles[y][x] !== T.FOREST) return 0;
-  const i = y * world.size + x, d = world.dens[i];
-  return (d < 25 ? 0.18 : Math.min(1, (1 + (d >> 6)) / 3.2)) * (1 - burntShare(i)); // a thin wood still has a tree here and there
-}
 // Trees change only once a year (burning, regrowth, new houses), so they are painted into cached pictures of TREE_CHUNK x
 // TREE_CHUNK tiles (16 px per tile in the close-up, 8 at LOD 3, plus a tile of margin for crowns that reach over the edge)
 // and each frame only stamps the visible chunks. A chunk is painted again only when its signature (tree cover and built
@@ -370,7 +372,8 @@ function treeCover(x, y) { // 0..1: how many trees a tile carries (dense forest 
 const paintTime = () => (stillFor > 3 ? (cam.scale >= TOWN_ZOOM ? (TownGround.whole ? 9 : 26) : 16) : 8);
 // All who paint in a frame share that time (woods, towns, ground, fields, plans): each asks `share(ms)` and tells with `spent(t0)` what it took,
 // so they cannot add up to a long frame when all of them have something to do
-let paintUsed = 0; const share = (ms) => Math.max(1.2, Math.min(ms, paintTime() - paintUsed)), spent = (t0) => { paintUsed += performance.now() - t0; };
+let paintUsed = 0; const share = (ms, first) => { const all = paintTime(); return Math.max(first ? all * 0.6 : 1.2, Math.min(ms, all - paintUsed - (!first && cam.scale < TOWN_ZOOM && TownMini.missing ? all * 0.6 : 0))); }, // (towns that have no picture yet come first)
+  spent = (t0) => { paintUsed += performance.now() - t0; };
 const idleFns = new Map(); let idleOn = false;
 function idleWork(name, fn) {
   idleFns.set(name, fn); if (idleOn || typeof requestIdleCallback !== 'function') return; idleOn = true;
@@ -400,7 +403,7 @@ function forestChunkSig(cx, cy, built) {
   const size = world.size, farms = TownPlan.farmland(); let h = 7;
   for (let y = cy * TREE_CHUNK - 2; y <= (cy + 1) * TREE_CHUNK + 1; y++) for (let x = cx * TREE_CHUNK - 2; x <= (cx + 1) * TREE_CHUNK + 1; x++) {
     if (x < 0 || y < 0 || x >= size || y >= size) continue;
-    const i = y * size + x; h = (Math.imul(h, 31) + roadMark(i) + (built.has(i) ? 9 + Homes.wild(i) * 800 : farms.has(i) ? 11 : state.loss.has(i) ? Math.round(burntShare(i) * 8) : 0)) | 0;
+    const i = y * size + x; h = (Math.imul(h, 31) + WoodView.sig(i) + roadMark(i) + (built.has(i) ? 9 + Homes.wild(i) * 800 : farms.has(i) ? 11 : state.loss.has(i) ? Math.round(burntShare(i) * 8) : 0)) | 0;
   }
   return h;
 }
@@ -443,7 +446,7 @@ const TREE_SMALL = new Set(['fern', 'shroom', 'log', 'stump']);
 function* treesInto(c2, cx, cy, R, built) { // yields now and then, so that the caller can stop for this frame
   const N = world.size, A = TOWN_ART, f = A / R, x0 = cx * TREE_CHUNK, y0 = cy * TREE_CHUNK, x1 = Math.min(N, x0 + TREE_CHUNK), y1 = Math.min(N, y0 + TREE_CHUNK), ox = (1 - x0) * R, oy = (1 - y0) * R, big = R === 16 ? 1.3 : 1, spots = [], towns = TownPlan.all().filter(c => c.homes && c.homes.size && c.x > x0 - 16 && c.x < x1 + 16 && c.y > y0 - 16 && c.y < y1 + 16).map(TownPlan.peek).filter(Boolean); // (towns with houses that are gone: the woods come back among them)
   for (let ty = y0; ty < y1; ty++) for (let tx = x0; tx < x1; tx++) {
-    if ((tx & 3) === 0) yield 0; const i = ty * N + tx, t = world.tiles[ty][tx], part = built.has(i) ? Homes.wild(i) : 1; if (t <= T.SHALLOW || !part) continue;
+    if ((tx & 3) === 0) yield 0; const i = ty * N + tx, t = WoodView.landAt(i), part = built.has(i) ? Homes.wild(i) : 1; if (t <= T.SHALLOW || !part) continue;
     const cold = TownGround.snowNear(tx, ty), hot = TownGround.hotNear(tx, ty), step = TownGround.STEP(t);
     for (let gy = 0; gy < A; gy += step) for (let gx = 0; gx < A; gx += step) {
       if ((big > 1 && ((gx / step + gy / step) & 1)) || (part < 1 && TownGround.h2(i, gy * A + gx, 78) >= part)) continue;
@@ -823,12 +826,17 @@ function buildTerrainCache() {
   const all = layer(tc, 'all', W), tint = layer(tc, 'tint', W), px = all.px, tp = tint.px, mix = Math.min(1, 0.45 * SETTINGS.tint), lo = fineGround.world === world ? fineGround.lo : null;
   const WAR = packRgb(255, 42, 42), VASSAL = packRgb(224, 180, 60), PLAIN = packRgb(17, 17, 17), REBEL = packRgb(255, 240, 214), LINE = [0, PLAIN, WAR, VASSAL, REBEL], borders = [], nc = nat.map(landColor), look = nat.map(n => (n ? n.color + (n.rebel ? 'r' : '') : '')).join() + '|' + SETTINGS.tint;
   let full = tc.world !== world || tc.state !== state || tc.look !== look || tc.lo !== lo || !tc.code;
+  const eco = world.eco, wood = state.wood, colourOf = (i) => { // the untouched land: a wood by how dense it is, a plain that dries up (or a desert that turns green) a mix of both
+    const t = world.tiles[(i / N) | 0][i % N], d = wood && t !== T.FOREST ? wood.dry[i] / Forest.DRY : 0; let c = rgbOfColor(t === T.FOREST ? FOREST_SHADE[world.dens[i] >> 5] : tileColorAt(i % N, (i / N) | 0));
+    if ((t === T.PLAIN && d > 0) || (t === T.DESERT && d < 1)) { const p = rgbOfColor(COLORS[T.PLAIN]), q = rgbOfColor(COLORS[T.DESERT]); c = p.map((v, k) => v + (q[k] - v) * (t === T.PLAIN ? d * 0.7 : 0.4 + d * 0.6)); } return packRgb(c[0] | 0, c[1] | 0, c[2] | 0);
+  }, lookOf = (i) => (wood ? (wood.land[i] === T.FOREST ? 128 + (world.dens[i] >> 5) : wood.land[i] * 9 + wood.dry[i]) : 0);
   if (tc.world !== world || !tc.cols) { // the colours of the untouched land
-    tc.base = new Uint32Array(N * N); tc.lost = new Set(); for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) { const i = y * N + x, t = world.tiles[y][x], c = rgbOfColor(t === T.FOREST ? FOREST_SHADE[world.dens[i] >> 5] : tileColorAt(x, y)); tc.base[i] = packRgb(c[0] | 0, c[1] | 0, c[2] | 0); }
+    tc.base = new Uint32Array(N * N); tc.lost = new Set(); tc.seen = new Uint8Array(N * N); for (let i = 0; i < N * N; i++) { tc.base[i] = colourOf(i); tc.seen[i] = lookOf(i); } tc.eco = eco && eco.ver; tc.ecoOf = state;
     tc.cols = tc.base.slice(); full = true;
   }
   if (!tc.code || tc.code.length !== N * N) { tc.code = new Int32Array(N * N); tc.dirty = new Uint8Array(N * N); }
   const dirty = tc.dirty; let cols = tc.cols; const paint = (i, v) => { if (cols[i] === v) return; if (cols === tc.cols) cols = cols.slice(); cols[i] = v; dirty[i] = 1; }, lost = new Set(state.loss.keys());
+  if (eco && (tc.eco !== eco.ver || tc.ecoOf !== state)) { tc.eco = eco.ver; tc.ecoOf = state; for (let i = 0; i < N * N; i++) { const v = lookOf(i); if (v !== tc.seen[i]) { tc.seen[i] = v; tc.base[i] = colourOf(i); if (!lost.has(i)) paint(i, tc.base[i]); } } } // woods and deserts that changed
   for (const i of tc.lost) if (!lost.has(i)) paint(i, tc.base[i]);
   for (const i of lost) { const c = rgbOfColor(tileColorAt(i % N, (i / N) | 0)); paint(i, packRgb(c[0] | 0, c[1] | 0, c[2] | 0)); }
   const kind = new Uint8Array(129 * 129).fill(1); for (const k of wars) { const [p, q] = pairIds(k); kind[(p + 1) * 129 + q + 1] = kind[(q + 1) * 129 + p + 1] = 2; } // border between two owners: 1 plain, 2 war, 3 vassal
@@ -1096,7 +1104,7 @@ function draw() {
   const W = canvas.width, H = canvas.height, s = cam.scale, size = world.size, now = performance.now();
   ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = 1; // start clean even if an earlier frame failed half-way
   ctx.fillStyle = '#0f1316'; ctx.fillRect(0, 0, W, H);
-  stillFrame(); paintUsed = 0;
+  stillFrame(); paintUsed = 0; WoodView.look();
   const lod = lodOf(s), step = lod === 1 ? 4 : s < 3 ? 2 : 1, bs = step * s, half = step >> 1, bt = bs < 5 ? 1 : 2;
   const x0 = Math.max(0, Math.floor(cam.x - W / 2 / s)), x1 = Math.min(size, Math.ceil(cam.x + W / 2 / s));
   const y0 = Math.max(0, Math.floor(cam.y - H / 2 / s)), y1 = Math.min(size, Math.ceil(cam.y + H / 2 / s));
