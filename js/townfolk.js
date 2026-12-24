@@ -204,5 +204,5 @@ const TownFolk = (() => {
     }
     ctx.globalAlpha = 1;
   }
-  return { draw, figure, net, towns, service, ringing };
+  return { draw, figure, net, way, towns, service, ringing };
 })();
