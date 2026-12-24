@@ -425,8 +425,18 @@ const TownPlan = (() => {
     if (c.fort) want.splice(0, want.length, ['barracks', 110], [env === 'desert' ? 'mosque' : 'church', 90], ['stable', 100], ['drillS', 95], ['granary', 110], ['smithy', 90], ['well', 50], ['brewery', 110], ['stable', 120], ['barracks', 120], ['garden', 100]);
     const yardWays = []; if (c.fort && mid) { // the ways of a small castle: round the keep, and one to every gate
       const rx = MODELS.keep[0] / 2 + 13, ry = MODELS.keep[1] / 2 + 13, lay = (pts, sd) => { let len = 0; for (let k = 1; k < pts.length; k++) len += Math.hypot(pts[k][0] - pts[k - 1][0], pts[k][1] - pts[k - 1][1]); yardWays.push({ pts, len, w: 8, k: 0, sd }); for (let k = 0; k < 8; k++) for (let j = 0; j < 4; j++) disc(pts[k][0] + (pts[k + 1][0] - pts[k][0]) * j / 4, pts[k][1] + (pts[k + 1][1] - pts[k][1]) * j / 4, 5, STREET); };
-      const on = (an) => [mid[0] + Math.cos(an) * rx, mid[1] + 2 + Math.sin(an) * ry]; for (let q = 0; q < 4; q++) lay(Array.from({ length: 9 }, (_, k) => on((q + k / 8) * Math.PI / 2)), q);
-      for (const g of c.castle ? c.castle.segs : []) if (g.type === 'gate') { const b = [(g.x + 0.5) * A, (g.y + 0.5) * A], a = on(Math.atan2((b[1] - mid[1]) / ry, (b[0] - mid[0]) / rx)); lay(Array.from({ length: 9 }, (_, k) => [a[0] + (b[0] - a[0]) * k / 8, a[1] + (b[1] - a[1]) * k / 8]), 4 + yardWays.length); }
+      const on = (an) => [mid[0] + Math.cos(an) * rx, mid[1] + 2 + Math.sin(an) * ry], gates = (c.castle ? c.castle.segs : []).filter(g => g.type === 'gate').map(g => [(g.x + 0.5) * A, (g.y + 0.5) * A]), look = (h2(seed, 41) * 5) | 0, front = [mid[0], mid[1] + ry + 3];
+      const bend = (a, b, k) => { const dx = b[0] - a[0], dy = b[1] - a[1]; lay(Array.from({ length: 9 }, (_, q) => { const u = q / 8, s = Math.sin(u * Math.PI) * k; return [a[0] + dx * u - dy * s, a[1] + dy * u + dx * s]; }), 4 + yardWays.length); };
+      const past = (a, k) => { // from a gate to the yard before the keep, round the keep where it is in the way
+        const sd = a[0] < mid[0] ? -1 : 1, w = [mid[0] + sd * (rx + 1), mid[1] + 4]; if (a[1] < mid[1] + ry - 6) { bend(a, w, k); bend(w, front, -sd * 0.25); } else bend(a, front, k); };
+      if (look === 0) { for (let q = 0; q < 4; q++) lay(Array.from({ length: 9 }, (_, k) => on((q + k / 8) * Math.PI / 2)), q); for (const g of gates) bend(g, on(Math.atan2((g[1] - mid[1]) / ry, (g[0] - mid[0]) / rx)), 0); } // a ring round the keep
+      else if (look === 1) { const X = rx + 1, Y = ry + 1, k = [[-X, -Y], [X, -Y], [X, Y], [-X, Y]].map(p => [mid[0] + p[0], mid[1] + 2 + p[1]]); for (let q = 0; q < 4; q++) bend(k[q], k[(q + 1) & 3], 0); for (const g of gates) { const p = [clamp(g[0], k[0][0], k[1][0]), clamp(g[1], k[0][1], k[2][1])]; bend(g, p, 0); } } // a square court
+      else if (look === 2) for (const g of gates) past(g, 0); // straight to the yard
+      else if (look === 3) gates.forEach((g, q) => past(g, (h2(seed, q, 42) < 0.5 ? -1 : 1) * (0.16 + h2(seed, q, 43) * 0.14))); // winding ways
+      else { const sd = h2(seed, 44) < 0.5 ? -1 : 1, w = [mid[0] + sd * (rx + 1), mid[1] + 4]; for (const g of gates) { const far = Math.sign(g[0] - mid[0]) === -sd && Math.abs(g[1] - mid[1]) < ry + 20; if (far) past(g, 0.08); else bend(g, w, (h2(seed, g[0] | 0, 45) - 0.5) * 0.3); } bend(w, front, -sd * 0.3); } // one street past the keep
+      const root = yardWays.length; if (look > 1) for (let q = 0, m = 0; q < 24 && m < 2 + (h2(seed, 46) * 2 | 0); q++) { // alleys to the quarters of the garrison
+        const from = yardWays[(h2(seed, q, 47) * root) | 0]; if (!from) break; const p = from.pts[2 + ((h2(seed, q, 48) * 5) | 0)], an = h2(seed, q, 49) * 6.283, r = 45 + h2(seed, q, 50) * 45, e = [p[0] + Math.cos(an) * r, p[1] + Math.sin(an) * r]; let ok = true; for (let u = 0.1; u <= 1.25 && ok; u += 0.1) { const x = p[0] + (e[0] - p[0]) * u, y = p[1] + (e[1] - p[1]) * u; ok = tileK(x, y) !== undefined && !(Math.abs(x - mid[0]) < rx - 2 && Math.abs(y - mid[1]) < ry - 2); } if (ok) { bend(p, e, (h2(seed, q, 51) - 0.5) * 0.3); m++; }
+      }
     }
     const inner = c.castle && c.castle.open ? castleInside(c) : null, WITHIN = new Set(['church', 'cathedral', 'mosque', 'court', 'mint', 'barracks', 'library', 'prison', 'guildhall', 'monument']), astray = (kind, x, y, strict) => inner && (strict || !WITHIN.has(kind)) && inner.has(((y / A) | 0) * N + ((x / A) | 0)) !== WITHIN.has(kind); // a castle in the middle holds what matters; markets, trades and yards lie outside it
     const place = ([kind, dist], q) => {
@@ -620,12 +630,12 @@ const TownPlan = (() => {
   const farmWear = (f, x, y) => Math.round(homeWear(f.m, Homes.when(x, y)) * 32) / 32; // in steps, so that all pictures agree
   function ageFarms() { // how far the fields that come and go have got
     if (agedYear === state.year || performance.now() - agedAt < 900) return; agedYear = state.year; agedAt = performance.now(); const N = world.size; let some = false;
-    for (const [i, f] of farms) if (f.m) { const w = farmWear(f, i % N, (i / N) | 0), q = Math.round(clamp(1 - (w - 0.04) / 0.56) * 16); if (w !== f.w) { f.w = w; f.q = q; some = true; } if (f.m[1] === HOME_UP && w <= 0) f.m = null; } if (some) farmAge++;
+    for (const [i, f] of farms) if (f.m) { const w = farmWear(f, i % N, (i / N) | 0), q = Math.round(f.m[1] === HOME_LEFT ? clamp((f.q0 ?? 16) / 16 - (w - f.m[2]) / 0.2) * 16 : clamp(1 - (w - 0.04) / 0.56) * 16); /* (weeds take a field within a few generations; the wood needs far longer) */ if (w !== f.w) { f.w = w; f.q = q; some = true; } if (f.m[1] === HOME_UP && w <= 0) f.m = null; } if (some) farmAge++;
   }
   function* layFarms() {
     const st = state, N = world.size, out = new Map(), built = builtTiles(), old = farmState === state && farms, bySeed = new Map(), year = state.year;
     if (old) for (const [i, f] of old) { let l = bySeed.get(f.seed); if (!l) bySeed.set(f.seed, l = []); l.push([i, f]); }
-    const sound = (i) => world.tiles[(i / N) | 0][i % N] === T.PLAIN && !built.has(i), leave = (i, f) => { if (f.m && f.m[1] === HOME_LEFT) { if (homeWear(f.m, year) < 1) out.set(i, f); } else out.set(i, Object.assign({}, f, { m: [year, HOME_LEFT, f.m ? homeWear(f.m, year) : 0, 0] })); };
+    const sound = (i) => world.tiles[(i / N) | 0][i % N] === T.PLAIN && !built.has(i), leave = (i, f) => { if (f.m && f.m[1] === HOME_LEFT) { if (homeWear(f.m, year) < 1) out.set(i, f); } else out.set(i, Object.assign({}, f, { q0: f.q, m: [year, HOME_LEFT, f.m ? homeWear(f.m, year) : 0, 0] })); };
     let nr = 0; for (const c of towns().slice().sort((a, b) => !!b.village - !!a.village)) { // the villages first: the land is theirs
       if ((++nr & 7) === 0) { yield; if (st !== state) return; } const o = state.owner[c.y * N + c.x], v = c.village; if (o < 0 || (v && !CROPS[v.kind])) continue;
       let seed = farmSeeds.get(c); if (seed === undefined) farmSeeds.set(c, seed = (c.x * 977 + c.y * 31) | 0); // (a town whose middle moves keeps its fields)
@@ -642,9 +652,15 @@ const TownPlan = (() => {
           const X = x + dx, Y = y + dy, j = Y * N + X; if (X < 0 || Y < 0 || X >= N || Y >= N || seen.has(j)) continue; seen.add(j); const was = out.get(j) || (old && old.get(j));
           if (was && was.seed === seed && out.has(j) && !(was.m && was.m[1] === HOME_LEFT)) { qu.push(j); continue; }
           if (world.tiles[Y][X] !== T.PLAIN || state.owner[j] !== o || built.has(j) || (was && was.seed !== seed)) { if (state.roadTiles.has(j)) qu.push(j); continue; }
-          qu.push(j); if (world.river[j] || left-- <= 0) continue;
-          out.set(j, { ind, seed, wet, city: c, q: 16, m: was ? [year, HOME_UP, homeWear(was.m, year), 0] : young ? [year, HOME_UP, 1, 0] : null });
+          if (world.river[j]) { if (state.roadTiles.has(j)) qu.push(j); continue; } /* nobody tills beyond a river without a bridge */ qu.push(j); if (left-- <= 0) continue;
+          out.set(j, { ind, seed, wet, city: c, q: 16, m: was ? [year, HOME_UP, 0.04 + 0.56 * (1 - was.q / 16), 0] : young ? [year, HOME_UP, 1, 0] : null });
         }
+      }
+    }
+    yield; { // scraps of one to three tiles far from the houses are given up: no way leads there
+      const seen = new Set(), own = (i, f) => { const g = out.get(i); return g && g.seed === f.seed && !(g.m && g.m[1] === HOME_LEFT); }; for (const [s, f] of [...out]) {
+        if (seen.has(s) || (f.m && f.m[1] === HOME_LEFT)) continue; const q = [s]; seen.add(s); for (let k = 0; k < q.length; k++) for (const d of [1, -1, N, -N, N + 1, N - 1, 1 - N, -1 - N]) if (!seen.has(q[k] + d) && own(q[k] + d, f)) { seen.add(q[k] + d); q.push(q[k] + d); }
+        const c = f.city; if (q.length > 3 || c.footprint.slice(0, c.size).some(t => Math.max(Math.abs(t % N - s % N), Math.abs(((t / N) | 0) - ((s / N) | 0))) < 4)) continue; for (const i of q) { const g = out.get(i); if (g.m || old) leave(i, g); else out.delete(i); }
       }
     }
     for (const l of bySeed.values()) for (const [i, f] of l) if (sound(i) && !out.has(i)) leave(i, f); // nobody works them any more
