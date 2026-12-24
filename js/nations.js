@@ -119,14 +119,9 @@ function createNations(world) {
 // Recount population, resources and map centers; update army, gold, industry
 function updateStats(world, state, pay = true) {
   const { size, owner, nations } = state;
-  for (const n of nations) { n.tiles = 0; n.res = new Array(8).fill(0); n.sx = 0; n.sy = 0; n.pop = 0; n.army = 0; n.income = 0; n.cityGold = 0; n.cities = 0; n.ind = {}; }
-  for (let i = 0; i < size * size; i++) {
-    const id = owner[i];
-    if (id < 0) continue;
-    const n = nations[id];
-    n.tiles++; n.sx += i % size; n.sy += (i / size) | 0;
-    n.res[world.res[i]]++;
-  }
+  const M = nations.length, cnt = new Int32Array(M), sx = new Int32Array(M), sy = new Int32Array(M), rs = new Int32Array(M * 8), wr = world.res; // (typed arrays: this runs over the whole map every year)
+  for (let y = 0, i = 0; y < size; y++) for (let x = 0; x < size; x++, i++) { const id = owner[i]; if (id < 0) continue; cnt[id]++; sx[id] += x; sy[id] += y; rs[id * 8 + wr[i]]++; }
+  nations.forEach((n, k) => { n.tiles = cnt[k]; n.res = Array.from(rs.subarray(k * 8, k * 8 + 8)); n.sx = sx[k]; n.sy = sy[k]; n.pop = 0; n.army = 0; n.income = 0; n.cityGold = 0; n.cities = 0; n.ind = {}; });
   // People, army and wealth of a nation are the sums over its cities (no city: no people, no army, no income)
   for (const c of state.cities) {
     const id = owner[c.y * size + c.x];
