@@ -19,6 +19,17 @@ const Morph = (() => {
   // new waits for the next round. Else the battlements would come now and the wall under them a round later
   function ask(id, up, pending) { const e = ((at0 - first[id]) % SLOTS + SLOTS) % SLOTS; if (!e || e > pace[id]) return; if (late(id, up) < e) waits[id] = run; else if (pending) goes[id] = run; }
   function turn(id, up) { if (hot.has(id)) return 1; const e = ((at0 - first[id]) % SLOTS + SLOTS) % SLOTS, l = late(id, up); return goes[id] === run && waits[id] !== run && l >= e ? 1 + l - e : after(first[id]) + l; }
+  // A house rises from the ground up, but a tree is whole at every size: built up like a wall it would stand there with its top cut off. So the pixels of
+  // a plant carry an order of their own (1-255, in the bits above the owner): how far out they lie from its foot, against the edge of its shape in that
+  // direction. It grows out from the foot on all sides, and shrinks back the same way
+  const RAYS = 180;
+  function order(p) { // p = a picture {c, w, h, ax, ay}: foot at (ax, ay)
+    if (p.ord) return p.ord; const { c, w, h, ax, ay } = p, far = new Float32Array(RAYS), o = p.ord = new Uint8Array(w * h), mod = (r) => ((r % RAYS) + RAYS) % RAYS;
+    const each = (fn) => { for (let y = 0, i = 0; y < h; y++) for (let x = 0; x < w; x++, i++) if (c[i] >>> 24) { const X = x - ax, Y = y - ay - 1; fn(i, Math.hypot(X, Y), (Math.atan2(Y, X) / 6.2832 + 0.5) * RAYS); } };
+    each((i, d, r) => { const a = 0.6 / Math.max(1, d) / 6.2832 * RAYS; for (let k = Math.round(r - a); k <= Math.round(r + a); k++) if (d > far[mod(k)]) far[mod(k)] = d; }); // (a pixel covers a wide angle near the foot, a narrow one far out)
+    each((i, d, r) => { o[i] = Math.max(1, Math.min(255, Math.ceil(d / (far[mod(Math.round(r))] || 1) * 255))); });
+    return o;
+  }
   // Outlines are drawn after everything else and belong to nobody yet: they go with what they surround
   function spread(c, who, w, h) { for (let i = 0, n = w * h; i < n; i++) if (c[i] && !who[i]) who[i] = who[i + 1] || who[i + w] || who[i - 1] || who[i - w] || 0; }
   let T = new Uint8Array(0); const count = new Uint32Array(STEPS + 1);
@@ -27,7 +38,7 @@ const Morph = (() => {
     const p = at.slice(); for (let i = 0; i < n; i++) if (T[i]) idx[p[T[i] - 1]++] = i; return { at, idx, n: all };
   }
   function moment(a, b, i, v0, v1, pending, asking) {
-    const w0 = a.who[i], w1 = b.who[i], z0 = v0 && w0 ? a.z[i] : -1, z1 = v1 && w1 ? b.z[i] : -1, comes = z1 >= z0 || w0 === w1, id = (comes ? w1 : w0) || w1 || w0, u = Math.min(1, Math.max(z0, z1, 0) / FULL); // whoever stands in front has changed
+    const W0 = a.who[i], W1 = b.who[i], w0 = W0 & 65535, w1 = W1 & 65535, z0 = v0 && w0 ? a.z[i] : -1, z1 = v1 && w1 ? b.z[i] : -1, comes = z1 >= z0 || w0 === w1, id = (comes ? w1 : w0) || w1 || w0, o = (comes ? W1 || W0 : W0 || W1) >>> 16, u = o ? o / 255 : Math.min(1, Math.max(z0, z1, 0) / FULL); // whoever stands in front has changed
     return asking ? ask(id, comes ? u : 1 - u, pending) : turn(id, comes ? u : 1 - u);
   }
   function rest(a, b, c0, c1, n, left) { // the pixels an earlier change has not come to yet
@@ -47,7 +58,7 @@ const Morph = (() => {
     const n = w * h; if (T.length < n) T = new Uint8Array(n);
     if (a.z) { for (let i = 0; i < n; i++) if (c0[i] !== c1[i] && (a.who[i] || b.who[i])) moment(a, b, i, c0[i], c1[i], false, true); rest(a, b, c0, c1, n, left); }
     for (let y = 0, i = 0; y < h; y++) for (let x = 0; x < w; x++, i++) {
-      if (c0[i] === c1[i]) { T[i] = 0; continue; } let id = 0; if (soon && soon[i]) { T[i] = 1 + (h2(X + x, Y + y, 216) * 15 | 0); continue; } /* a new road */ if (a.z && (a.who[i] || b.who[i])) { T[i] = moment(a, b, i, c0[i], c1[i]); continue; } for (let k = 0; k <= 15 && !id; k += q) { const g = k / q, X1 = x - g, y1 = y - ((g * 0.3) | 0); if (X1 < 0 || y1 < 0) break; const j = y1 * w + X1; id = b.who[j] || a.who[j]; }
+      if (c0[i] === c1[i]) { T[i] = 0; continue; } let id = 0; if (soon && soon[i]) { T[i] = 1 + (h2(X + x, Y + y, 216) * 15 | 0); continue; } /* a new road */ if (a.z && (a.who[i] || b.who[i])) { T[i] = moment(a, b, i, c0[i], c1[i]); continue; } for (let k = 0; k <= 15 && !id; k += q) { const g = k / q, X1 = x - g, y1 = y - ((g * 0.3) | 0); if (X1 < 0 || y1 < 0) break; const j = y1 * w + X1; id = (b.who[j] || a.who[j]) & 65535; }
       T[i] = id ? turn(id, 0.3) : after((soft(X + x * q, Y + y * q, 30, 214) * 0.8 + h2((X + x * q) | 0, (Y + y * q) | 0, 215) * 0.2) * 60 | 0);
     }
     return sorted(n);
@@ -63,9 +74,9 @@ const Morph = (() => {
   // The picture beside this one is new already: whoever reaches over to it (side 0 left, 1 right, 2 top, 3 bottom) changes at once, and the ground near the edge runs into the other
   function settle(things, floor, S, side) {
     const at = (u, q) => (side < 2 ? u * S + (side ? S - 1 - q : q) : (side === 3 ? S - 1 - q : q) * S + u), c = things.cur, n = things.next, [w0, w1] = things.also[0], who = new Set();
-    for (let q = 0; q < 3; q++) for (let u = 0; u < S; u++) { const i = at(u, q); if (c[i] !== n[i]) { if (w0[i]) who.add(w0[i]); if (w1[i]) who.add(w1[i]); } }
-    if (who.size) { for (let i = 0; i < c.length; i++) if (c[i] !== n[i] && (who.has(w0[i]) || who.has(w1[i]))) { c[i] = n[i]; for (const [p, q] of things.also) p[i] = q[i]; } things.c2.putImageData(things.img, 0, 0); }
+    for (let q = 0; q < 3; q++) for (let u = 0; u < S; u++) { const i = at(u, q); if (c[i] !== n[i]) { if (w0[i]) who.add(w0[i] & 65535); if (w1[i]) who.add(w1[i] & 65535); } }
+    if (who.size) { for (let i = 0; i < c.length; i++) if (c[i] !== n[i] && (who.has(w0[i] & 65535) || who.has(w1[i] & 65535))) { c[i] = n[i]; for (const [p, q] of things.also) p[i] = q[i]; } things.c2.putImageData(things.img, 0, 0); }
     let any = false; for (let q = 0; q < 26; q++) for (let u = 0; u < S; u++) { const i = at(u, q); if (floor.cur[i] !== floor.next[i] && h2(u, q, 217) > q / 26) { floor.cur[i] = floor.next[i]; any = true; } } if (any) floor.c2.putImageData(floor.img, 0, 0);
   }
-  return { STEPS, settle, begin, slot, owner, spread, things, floor, layer, view, step };
+  return { STEPS, order, settle, begin, slot, owner, spread, things, floor, layer, view, step };
 })();
