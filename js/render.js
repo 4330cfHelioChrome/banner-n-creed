@@ -2411,11 +2411,25 @@ function walkableLine(a, x0, y0, x1, y1) { // like lineClear of corps.js, but in
   }
   return true;
 }
+// The way an army has come (newest place last, a step about every WAY_STEP tiles): a marching column follows it like a snake, so nobody
+// cuts a corner through a house. For an army seen for the first time a likely way is found backwards from where it stands; one that
+// has just left its town has none yet, its men come out one after another.
+const WAY_STEP = 0.12, WAY_MAX = 90;
+function firstWay(a) {
+  const way = [[a.x, a.y]]; if (state.year - a.born < 3) return way;
+  let ang = Math.atan2(a.fy, a.fx) + Math.PI, x = a.x, y = a.y;
+  for (let k = 0; k < WAY_MAX; k++) {
+    let ok = false; for (const t of [0, 0.3, -0.3, 0.7, -0.7, 1.2, -1.2]) { const nx = x + Math.cos(ang + t) * WAY_STEP, ny = y + Math.sin(ang + t) * WAY_STEP; if (walkableLine(a, x, y, nx + Math.cos(ang + t) * 0.3, ny + Math.sin(ang + t) * 0.3)) { x = nx; y = ny; ang += t; ok = true; break; } }
+    if (!ok) break; way.unshift([x, y]);
+  }
+  return way;
+}
+function armyWay(a) { const m = armyMoves.get(a); return m ? m.way : null; }
 function moveArmies(now) {
   for (const a of state.corps) {
     let m = armyMoves.get(a);
     if (!m || now - m.t > 1500) { // new, or out of sight for a while
-      const f = Math.atan2(a.fy, a.fx) || 0; m = { t: now, pts: [], v: 0, a: f, w: 0, gx: a.x, gy: a.y, sx: 0, sy: 0, k: 0, trail: [], hid: 0, at: now, gap: 100, walks: false }; armyMoves.set(a, m);
+      const f = Math.atan2(a.fy, a.fx) || 0; m = { t: now, pts: [], v: 0, a: f, w: 0, gx: a.x, gy: a.y, sx: 0, sy: 0, k: 0, trail: [], hid: 0, at: now, gap: 100, walks: false, way: firstWay(a) }; armyMoves.set(a, m);
       a.vx = a.x; a.vy = a.y; a.vtr = a.troops; a.vfx = Math.cos(f); a.vfy = Math.sin(f); continue;
     }
     const dt = Math.min(0.25, (now - m.t) / 1000), pts = m.pts, n = pts.length; m.t = now; if (!dt) continue;
@@ -2447,6 +2461,7 @@ function moveArmies(now) {
     const shut = (X, Y) => { X = Math.floor(X); Y = Math.floor(Y); return isWater(world, X, Y) || corpsBlocked(state, a, X, Y); };
     if (!free && shut(x, y) && !shut(a.vx, a.vy) && !shut(a.x, a.y)) { if (!shut(x, a.vy)) { y = a.vy; m.sy = 0; } else if (!shut(a.vx, y)) { x = a.vx; m.sx = 0; } else { x = a.vx; y = a.vy; m.sx = m.sy = 0; } } // it slides along a wall or a shore
     a.vx = x; a.vy = y;
+    { const w = m.way, l = w[w.length - 1]; if (Math.hypot(l[0] - x, l[1] - y) >= WAY_STEP) { w.push([x, y]); if (w.length > WAY_MAX) w.shift(); } }
     const o = a.fight && (a.fight.a === a ? a.fight.b : a.fight.a), sp = Math.hypot(m.sx, m.sy), post = a.front && a.nx !== undefined && Math.hypot(a.tx - a.vx, a.ty - a.vy) < 2.5;
     m.walks = !post && sp > (m.walks ? 0.25 : 0.6);
     let tx = a.fx, ty = a.fy; if (o) { tx = (o.vx ?? o.x) - a.vx; ty = (o.vy ?? o.y) - a.vy; } else if (m.walks) { tx = m.sx; ty = m.sy; }
