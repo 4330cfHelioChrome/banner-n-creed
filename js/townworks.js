@@ -6,7 +6,7 @@ const TownHarbor = (() => {
   // Every piece has the city size from which it is there (min), so a port grows from one jetty to a maze of piers.
   function plan(c, seed, e, items, put) {
     const d = c.dock || c.lakeDock; if (!d) return null;
-    const lake = !c.dock, N = world.size, W = TownGround.wetness, wet = (x, y) => W(x, y) > 0.5;
+    const lake = !c.dock, N = world.size, W = TownGround.wetness, RIM = 24, onMap = (x, y) => x >= RIM && y >= RIM && x <= N * A - RIM && y <= N * A - RIM, wet = (x, y) => onMap(x, y) && W(x, y) > 0.5; // (beyond the edge of the map there is no sea to build in)
     let vx = 0, vy = 0; // out to sea: away from the land around the dock
     for (let y = -4; y <= 4; y++) for (let x = -4; x <= 4; x++) { const X = d.x + x, Y = d.y + y, l = Math.hypot(x, y); if (!l || l > 4.5 || X < 0 || Y < 0 || X >= N || Y >= N) continue; const s = isWater(world, X, Y) ? 1 : -1; vx += s * x / l; vy += s * y / l; }
     if (Math.hypot(vx, vy) < 0.5) { vx = d.x - c.x; vy = d.y - c.y; }
@@ -15,7 +15,7 @@ const TownHarbor = (() => {
     const span = lake ? 1 : 4;
     for (let q = -span; q <= span; q++) { // where the shore is, at steps of 46 px along the coast
       const x0 = bx + nx * q * 46, y0 = by + ny * q * 46; let hit = null;
-      for (let u = -110; u < 90; u += 3) if (!wet(x0 + vx * (u - 6), y0 + vy * (u - 6)) && wet(x0 + vx * u, y0 + vy * u) && wet(x0 + vx * (u + 14), y0 + vy * (u + 14))) { hit = [x0 + vx * u, y0 + vy * u]; if (u > -40) break; }
+      for (let u = -110; u < 90; u += 3) if (onMap(x0 + vx * (u - 6), y0 + vy * (u - 6)) && !wet(x0 + vx * (u - 6), y0 + vy * (u - 6)) && wet(x0 + vx * u, y0 + vy * u) && wet(x0 + vx * (u + 14), y0 + vy * (u + 14))) { hit = [x0 + vx * u, y0 + vy * u]; if (u > -40) break; }
       shore.push(hit);
     }
     const minOf = (q) => (lake ? 0 : [0, 7, 14, 24, 40][Math.abs(q)]);
@@ -42,15 +42,15 @@ const TownHarbor = (() => {
     }
     // slipways: one or two timber ramps on the shore between the piers, where ships are built and broken up
     const slips = []; if (!lake) for (let t = 0; t < 130 && slips.length < 2; t++) {
-      const j = t % 26, q = ((j >> 1) + 1) * 0.5 * (j & 1 ? -1 : 1), g = [0, 0.35, -0.35, 0.75, -0.75][(t / 26) | 0], cg = Math.cos(g), sg = Math.sin(g), ux = vx * cg - vy * sg, uy = vx * sg + vy * cg; const x0 = bx + nx * q * 46, y0 = by + ny * q * 46; let hit = null; for (let u = -150; u < 150 && !hit; u += 3) if (!wet(x0 + vx * (u - 6), y0 + vy * (u - 6)) && wet(x0 + vx * u, y0 + vy * u) && wet(x0 + vx * (u + 40), y0 + vy * (u + 40))) hit = [x0 + vx * u, y0 + vy * u]; if (!hit) continue;
+      const j = t % 26, q = ((j >> 1) + 1) * 0.5 * (j & 1 ? -1 : 1), g = [0, 0.35, -0.35, 0.75, -0.75][(t / 26) | 0], cg = Math.cos(g), sg = Math.sin(g), ux = vx * cg - vy * sg, uy = vx * sg + vy * cg; const x0 = bx + nx * q * 46, y0 = by + ny * q * 46; let hit = null; for (let u = -150; u < 150 && !hit; u += 3) if (onMap(x0 + vx * (u - 6), y0 + vy * (u - 6)) && !wet(x0 + vx * (u - 6), y0 + vy * (u - 6)) && wet(x0 + vx * u, y0 + vy * u) && wet(x0 + vx * (u + 40), y0 + vy * (u + 40))) hit = [x0 + vx * u, y0 + vy * u]; if (!hit) continue;
       const s = { x: hit[0] - ux * 78, y: hit[1] - uy * 78, a: Math.atan2(uy, ux), l: 98 }, side = (u, w) => [s.x + ux * u - uy * w, s.y + uy * u + ux * w]; let ok = true;
-      for (let u = 6; u < 130 && ok; u += 8) for (const w of [-14, 0, 14]) { const [x, y] = side(u, w); if (u < 60 ? wet(x, y) || TownGround.river(x, y, 6) : u > 92 && !wet(x, y)) ok = false; for (const p of piers) if (Math.hypot(...((c, n, t) => [x - p.x - c * t, y - p.y - n * t])(Math.cos(p.a), Math.sin(p.a), clamp((x - p.x) * Math.cos(p.a) + (y - p.y) * Math.sin(p.a), 0, p.l))) < p.w / 2 + 10) ok = false; if (c.castle && c.castle.segs.some(g => Math.hypot((g.x + 0.5) * A - x, (g.y + 0.5) * A - y) < 42)) ok = false; }
+      for (let u = 6; u < 130 && ok; u += 8) for (const w of [-14, 0, 14]) { const [x, y] = side(u, w); if (!onMap(x, y)) ok = false; if (u < 60 ? wet(x, y) || TownGround.river(x, y, 6) : u > 92 && !wet(x, y)) ok = false; for (const p of piers) if (Math.hypot(...((c, n, t) => [x - p.x - c * t, y - p.y - n * t])(Math.cos(p.a), Math.sin(p.a), clamp((x - p.x) * Math.cos(p.a) + (y - p.y) * Math.sin(p.a), 0, p.l))) < p.w / 2 + 10) ok = false; if (c.castle && c.castle.segs.some(g => Math.hypot((g.x + 0.5) * A - x, (g.y + 0.5) * A - y) < 42)) ok = false; }
       if (ok && Math.hypot(s.x - (c.x + 0.5) * A, s.y - (c.y + 0.5) * A) > 60 && !slips.some(o => Math.hypot(o.x - s.x, o.y - s.y) < 46)) slips.push(s);
     }
     let mole = null; // a breakwater of rocks curving round the harbour, with a lighthouse at its head
     if (!lake) for (const s of [1, -1]) {
       const a = shore[span + s * span]; if (!a || mole) continue; const pts = [];
-      for (let u = 0; u <= 26; u++) { const k = u / 26, x = a[0] + vx * Math.sin(k * 1.5) * 210 + nx * s * (34 - k * k * 90), y = a[1] + vy * Math.sin(k * 1.5) * 210 + ny * s * (34 - k * k * 90); if (!wet(x, y) && u > 2) break; pts.push([x, y]); }
+      for (let u = 0; u <= 26; u++) { const k = u / 26, x = a[0] + vx * Math.sin(k * 1.5) * 210 + nx * s * (34 - k * k * 90), y = a[1] + vy * Math.sin(k * 1.5) * 210 + ny * s * (34 - k * k * 90); if ((!wet(x, y) && u > 2) || !onMap(x, y)) break; pts.push([x, y]); }
       if (pts.length > 14) { mole = { pts, min: 18 }; const h = pts[pts.length - 1]; put('lighthouse', h[0], h[1], 0, 0); items[items.length - 1].min = 18; items[items.length - 1].k = Math.min(17, c.footprint.length - 1); }
     }
     let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9; for (const p of piers) for (const u of [0, p.l]) { const x = p.x + Math.cos(p.a) * u, y = p.y + Math.sin(p.a) * u; x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
