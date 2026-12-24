@@ -1,30 +1,33 @@
 // woodview.js: what the pictures know of the living woods (state.wood, forest.js). Render-only.
 // The trees change all the time, a little everywhere. If every picture followed at once, all would be painted without end, and two pictures
-// side by side would show the same tree at different ages. So they all look at one copy, which is brought up to date block by block
-// (16 x 16 tiles), each about every half a minute.
+// side by side would show the same tree at different ages. So they all look at one copy, and at one clock (`year`, `burnt`), which stands
+// still while anybody paints (`hold`): all that is painted in one go shows the same moment, so nothing that reaches over the edge of a
+// picture is cut. Every WOOD ms half of the tiles, scattered about, are brought up to date (no blocks: they would show as squares).
 const WoodView = (() => {
-  const B = 16, PERIOD = 28000, V = { world: null, state: null }; let next = null, year = -1;
-  function take(x0, y0) { // copy one block
-    const N = V.world.size, w = V.state.wood; for (let y = y0; y < Math.min(N, y0 + B); y++) for (let x = x0; x < Math.min(N, x0 + B); x++) {
-      const i = y * N + x; V.land[i] = w.land[i]; const k1 = w.k1[i], k2 = w.k2[i], c1 = k1 ? (w.c1[i] + 15) >> 4 : 0, c2 = k2 ? (w.c2[i] + 15) >> 4 : 0;
+  const TICK = 2500, WOOD = 14000, V = { world: null, state: null }, holds = new Map(); let year = 0, at = 0, woodAt = 0, turn = 0, ver = 0, loss = new Map();
+  function take(part) { // copy the tiles whose turn it is (-1: all)
+    const w = V.state.wood; for (let i = 0; i < V.sig.length; i++) {
+      if (part >= 0 && (Math.imul(i ^ (i >>> 7), 40503) >>> 9 & 1) !== part) continue; V.land[i] = w.land[i]; const k1 = w.k1[i], k2 = w.k2[i], c1 = k1 ? (w.c1[i] + 15) >> 4 : 0, c2 = k2 ? (w.c2[i] + 15) >> 4 : 0;
       V.k1[i] = k1; V.k2[i] = k2; V.c1[i] = c1; V.c2[i] = c2; const r1 = V.r1[i] = k1 ? Math.min(30, Math.sqrt(w.a1[i] / Forest.LIFE[k1 - 1]) * 20) : 0, r2 = V.r2[i] = k2 ? Math.min(30, Math.sqrt(w.a2[i] / Forest.LIFE[k2 - 1]) * 20) : 0;
       V.sig[i] = c1 + c2 ? Math.imul(k1 + k2 * 11 + (c1 + c2 * 17) * 121 + 1, 40503) ^ Math.imul((r1 | 0) + (r2 | 0) * 31 + 7, 65599) ^ w.land[i] : w.land[i] * 7 + (w.dry[i] >> 1);
     }
   }
   function look() { // called with every frame
     if (!state.wood) Forest.begin(world, state); if (!world.eco || world.eco.state !== state) Forest.lay(world, state);
-    const N = world.size, M = N * N, n = Math.ceil(N / B), now = performance.now();
+    const M = world.size * world.size, now = performance.now();
     if (V.world !== world || V.state !== state) {
-      V.world = world; V.state = state; for (const k of ['land', 'k1', 'k2', 'c1', 'c2', 'r1', 'r2']) V[k] = new Uint8Array(M); V.sig = new Int32Array(M); next = new Float64Array(n * n);
-      for (let b = 0; b < n * n; b++) { take((b % n) * B, ((b / n) | 0) * B); next[b] = now + PERIOD * (0.3 + 0.7 * ((b * 37) % (n * n)) / (n * n)); } year = state.year; return;
+      V.world = world; V.state = state; for (const k of ['land', 'k1', 'k2', 'c1', 'c2', 'r1', 'r2']) V[k] = new Uint8Array(M); V.sig = new Int32Array(M); holds.clear();
+      year = state.year; burn(); take(-1); woodAt = now; at = now; ver++; return;
     }
-    if (year === state.year) return; year = state.year; let done = 0;
-    for (let b = 0; b < n * n && done < 6; b++) if (now > next[b]) { take((b % n) * B, ((b / n) | 0) * B); next[b] = now + PERIOD; done++; }
+    if (year === state.year || now - at < TICK) return; for (const t of holds.values()) if (now - t < 1200) return; // someone is painting
+    year = state.year; at = now; ver++; burn(); if (now - woodAt > WOOD) { woodAt = now; take(turn ^= 1); }
   }
+  function burn() { loss = new Map(); for (const i of state.loss.keys()) loss.set(i, Math.ceil(burntShare(i) * 16) / 16); }
+  const burnt = (i) => loss.get(i) || 0;
   const landAt = (i) => (look0(), V.land[i]), look0 = () => { if (V.world !== world || V.state !== state) look(); };
   function cover(x, y) { // 0..1: how many trees a tile carries, less where it burnt
     const N = world.size; if (x < 0 || y < 0 || x >= N || y >= N) return 0; const i = y * N + x, c = (V.c1[i] + V.c2[i]) * 16; if (!c || V.land[i] > T.FOREST) return 0;
-    if (V.land[i] !== T.FOREST) return 0.15 * Math.min(1, c / 32); return (c < 32 ? 0.18 : Math.min(1, (0.55 + c / 64) / 3.2)) * (1 - burntShare(i)); // a thin wood still has a tree here and there
+    if (V.land[i] !== T.FOREST) return 0.15 * Math.min(1, c / 32); return (c < 32 ? 0.18 : Math.min(1, (0.55 + c / 64) / 3.2)) * (1 - burnt(i)); // a thin wood still has a tree here and there
   }
   // The tree on a spot at (u, v) between the middles of four tiles (cx, cy the first): of one of them, the nearer the likelier. p, q, k, a: the spot's own luck
   function tree(cx, cy, u, v, p, q, k, a) {
@@ -34,5 +37,5 @@ const WoodView = (() => {
     if (rel > 1.16) return k * 97 % 1 < 0.5 ? 'log' : 'stump'; if (rel > 1) return /pine|spruce/.test(Forest.NAMES[kind - 1]) ? 'snag' : 'dead';
     return Forest.NAMES[kind - 1] + (rel < 0.03 ? 0 : rel < 0.09 ? 1 : rel < 0.22 ? 2 : rel < 0.5 ? 3 : rel < 0.8 ? 4 : 5);
   }
-  return { look, landAt, cover, tree, sig: (i) => V.sig[i] };
+  return { look, landAt, cover, tree, burnt, sig: (i) => V.sig[i] ^ Math.imul(burnt(i) * 16, 7919), hold: (who) => holds.set(who, performance.now()), free: (who) => holds.delete(who), get year() { look0(); return year; }, get ver() { return ver; } };
 })();
