@@ -210,7 +210,7 @@ function markHomes(state, c, ground, size, ruins) {
   for (let k = c.homesAt; k < size; k++) turn(ground[k], HOME_UP);
   for (let k = size; k < c.homesAt && k < ground.length; k++) turn(ground[k], HOME_LEFT);
   c.homesAt = size;
-  for (const t of ruins) { const m = h.get(t); if (!m || m[1] !== HOME_BURNT) h.set(t, [y, HOME_BURNT, m ? homeWear(m, y) : 0, 1]); }
+  for (const t of ruins.keys()) { const m = h.get(t); if (!m || m[1] !== HOME_BURNT) h.set(t, [y, HOME_BURNT, m ? homeWear(m, y) : 0, 1]); }
   if (!h.size) return; let at = null;
   for (const [t, m] of h) {
     if (m[1] === HOME_BURNT) { if (ruins.has(t)) continue; at = at || new Map(ground.map((q, k) => [q, k])); const k = at.get(t); if (k === undefined) h.delete(t); else h.set(t, [y, k < size ? HOME_UP : HOME_LEFT, Math.max(0.45, m[2]), 1]); }
