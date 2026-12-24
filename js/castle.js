@@ -234,12 +234,12 @@ function captureCastle(world, state, c, att, def, troops) {
 }
 
 // Soldiers of a besieged city sally out against the besiegers (a real corps: it marches out and fights like any other)
-function sortieFrom(state, c, target) {
+function sortieFrom(world, state, c, target) {
   if (state.corps.some(k => k.sortie && k.home === c)) return;
   const id = state.owner[c.y * state.size + c.x], troops = c.army * 0.3;
   if (troops < 40) return;
-  c.army -= troops;
-  state.corps.push({ id: corpsId++, nation: id, ref: state.nations[id], enemy: target.nation, x: c.x + 0.5, y: c.y + 0.5, troops, tx: target.x, ty: target.y, home: c, mode: 'march', fight: null, fx: target.x - c.x, fy: target.y - c.y, born: state.year, sortie: true });
+  c.army -= troops; const [mx, my] = musterSpot(world, state, c, target.x, target.y); // through the gate
+  state.corps.push({ id: corpsId++, nation: id, ref: state.nations[id], enemy: target.nation, x: mx, y: my, troops, tx: target.x, ty: target.y, home: c, mode: 'march', fight: null, fx: target.x - mx, fy: target.y - my, born: state.year, sortie: true });
 }
 
 function stepSiege(world, state, c, foes) {
@@ -271,7 +271,7 @@ function stepSiege(world, state, c, foes) {
     const t = c.footprint[Math.floor(rnd() * c.size)]; if (!cs.rset.has(t) && c.ruins.size < c.size * 0.4) { c.ruins.set(t, state.year); pushEffect(state, t % size + 0.5, ((t / size) | 0) + 0.5, 'boom'); }
   }
   const foe0 = foes.reduce((m, k) => (k.troops > m.troops ? k : m), foes[0]);
-  if (age >= 2 && c.army >= 100 && rnd() < 0.3) sortieFrom(state, c, foe0);
+  if (age >= 2 && c.army >= 100 && rnd() < 0.3) sortieFrom(world, state, c, foe0);
   // the assault: only through a breach, or after a long siege when the defenders are starved
   const breach = cs.segs.some(g => g.on && g.hp <= 0);
   if ((breach || age >= 10 || h.wall < 0.6) && A >= 40) {
