@@ -4,11 +4,11 @@
 // down for its timber, or done up behind a scaffold. In a living town a few houses are always being renewed as well, in a new look.
 // `stage(c, item)` = what to draw | look * 16. Pure functions of the state and the place (never Math.random), so all zoom levels agree.
 const Homes = (() => {
-  const { h2, box, line, dot, pt, frame, mul, MAT } = Pix3D, A = 64; // (TOWN_ART, defined after this file)
+  const { h2, box, line, dot, flat, mound, soft, pt, frame, mul, MAT } = Pix3D, A = 64; // (TOWN_ART, defined after this file)
   const NONE = 0, WHOLE = 1, BURNT = 2, WORN = 3, FALLEN = 4, HEAP = 5, WEEDS = 6, SITE = 7, FRAME = 8, SCAFFOLD = 9, DOWN = 10;
-  // Pictures are made again only every STEP years (more at high speed), each block of 4 x 4 tiles at its own moment
+  // Pictures are made again only every STEP years (more at high speed), each tile at its own moment, by the clock all pictures share (WoodView)
   const STEP = 12; let pace = 1;
-  function when(x, y) { const s = STEP * (typeof speed === 'number' ? Math.max(1, speed) : 1); pace = s; const o = Math.floor(h2(Math.floor(x / 4), Math.floor(y / 4), 77) * s); return Math.floor((state.year + o) / s) * s - o; }
+  function when(x, y) { const s = STEP * (typeof speed === 'number' ? Math.max(1, speed) : 1); pace = s; const o = Math.floor(h2(Math.floor(x), Math.floor(y), 77) * s); return Math.floor((WoodView.year + o) / s) * s - o; }
   // the tiles where something else stands now (a town over an old village, a village in the ruins of a town): since when
   let overOf = null, overYear = -1, over = null, tileInfo = null;
   function look() {
@@ -118,14 +118,26 @@ const Homes = (() => {
     for (let q = 0; q < 5; q++) { const u = (r(q, 9) - 0.5) * w * 0.8; line(pt(f, u, -y + 1, 8 * r(q, 10) + 2), pt(f, u + (r(q, 11) - 0.5) * 8, y * (r(q, 12) - 0.1), 1), q & 1 ? 0x7a6248 : 0x5c4a38); }
     if (g && r(1, 13) < 0.3 + g * 0.2) Flora.put(g < 2 || r(1, 14) < 0.4 ? 'bush' : 'birch' + (g - 2), sd, f.x + (r(1, 15) - 0.5) * w * 0.4, f.y);
   }
-  function heap(f, w, d, sd, base, g = 1) { // a mound of stones and earth, green all over
-    const r = (q, k) => h2(sd, q, k); weeds(f, w, d, sd, 1.2, 1); const low = 1.15 - g * 0.2;
-    for (let q = 0; q < 13 - g * 2; q++) { const u = (r(q, 1) - 0.5) * w * 0.8, v = (r(q, 2) - 0.5) * d * 0.8, z = 1 + r(q, 3) * 1.8; box(f, u - z, v - z * 0.8, u + z, v + z * 0.8, 0, (1 + r(q, 4) * 2.6) * low, mul(base, 0.78), r(q, 5) < 0.25 + g * 0.2 ? 0x7f9f5a : mul(base, 1)); }
-    box(f, -w / 2, -d / 2, -w / 2 + w * 0.35, -d / 2 + 1.4, 0, (4 + r(1, 6) * 4) * low, mul(base, 0.85), mul(base, 1.05)); if (g > 1) Flora.put('birch' + (g - 2), sd + 1, f.x - (r(1, 10) - 0.2) * w * 0.5, f.y - d * 0.2); if (r(1, 7) < 0.4 + g * 0.2) Flora.put('bush', sd, f.x + (r(1, 8) - 0.5) * w * 0.6, f.y + (r(1, 9) - 0.5) * d * 0.4);
+  // Trodden earth where a house stood, with a ragged edge; grass closes in on it from outside and in patches (bare: 1 = all earth, 0 = nothing left)
+  function plot(f, w, d, sd, bare) {
+    const R = Math.hypot(w, d) / 2 + 3; for (let y = Math.floor(f.y - R); y <= f.y + R; y++) for (let x = Math.floor(f.x - R); x <= f.x + R; x++) {
+      const X = x - f.x, Y = y - f.y, u = (X * f.c + Y * f.s) / (w / 2 + 1), v = (-X * f.s + Y * f.c) / (d / 2 + 1), e = 1 - (u * u * u * u + v * v * v * v), n = h2(x >> 2, y >> 2, sd) * 0.5 + h2(x >> 1, y >> 1, sd) * 0.32 + h2(x, y, sd) * 0.18;
+      if (Math.min(1, e * 1.6) * 0.75 + n * 0.75 < 1.32 - bare * 0.85) continue; const m = h2(x >> 1, y >> 1, sd + 3); flat(x, y, m < 0.1 ? 0xa3977c : m < 0.45 ? 0x937f59 : m < 0.8 ? 0x8a7650 : 0x7f8a4c);
+    }
   }
-  function weeds(f, w, d, sd, much = 0.7, g = 1) { // the bare plot: grass and nettles come up, a few stones of the old wall
-    const n = Math.round(w * d * 0.16 * much); for (let q = 0; q < n; q++) { const p = pt(f, (h2(sd, q, 21) - 0.5) * w, (h2(sd, q, 22) - 0.5) * d, 0), g = h2(sd, q, 23); dot(p[0], p[1], 0, g < 0.5 ? 0x5f8f42 : 0x79a850); dot(p[0], p[1], 1, g < 0.5 ? 0x7cab50 : 0x9cc468); if (g > 0.9) dot(p[0], p[1], 2, 0xe8d86a); }
-    for (let q = 0; q < 6; q++) { const p = pt(f, (h2(sd, q, 24) < 0.5 ? -1 : 1) * w * 0.46, (h2(sd, q, 25) - 0.5) * d, 0.5); if (q < 7 - g * 2) dot(p[0], p[1], 0.5, 0xa39c90, 2); }
+  function stones(f, w, d, sd, n, base) { // what is left of the footing: a short row of stones along the back wall
+    const r = (q) => h2(sd, q, 41); for (let q = 0, u = -w * 0.44; q < n; q++) { const s = 1.6 + r(q) * 1.6; box(f, u, -d * 0.42 - 1.2, u + s * 1.5, -d * 0.42 + 1.4, 0, 0.8 + r(q + 20) * 1.8, mul(base, 0.8), r(q + 40) < 0.35 ? 0x7f9f5a : base); u += s * 1.5 + (r(q + 60) < 0.3 ? 3 : 0.2); if (u > w * 0.44) break; }
+  }
+  const tufts = (f, w, d, sd, n) => { for (let q = 0; q < n; q++) { const p = pt(f, (h2(sd, q, 21) - 0.5) * w * 0.9, (h2(sd, q, 22) - 0.3) * d * 0.8, 0); Flora.put('tuft', sd + q * 5, p[0], p[1]); } }; // tall grass and nettles in clumps
+  function heap(f, w, d, sd, base, g = 1) { // the walls have come down to a low mound of stones and earth, green from the edges on
+    const r = (q, k) => h2(sd, q, k), hw = w * 0.42, hd = d * 0.4, top = 6.2 - g, cx = (r(1, 1) - 0.5) * w * 0.15, cy = -d * 0.08; plot(f, w, d, sd, 0.85 - g * 0.15);
+    const high = (x, y) => { const X = x - f.x, Y = y - f.y, u = (X * f.c + Y * f.s - cx) / hw, v = (-X * f.s + Y * f.c - cy) / hd, e = 1.15 - u * u - v * v - soft(x, y, 7, sd) * 0.75; return e <= 0 ? 0 : top * Math.min(1, e * 1.25) * (0.35 + 0.9 * soft(x, y, 5, sd + 1)); };
+    mound(f.x - w * 0.7, f.y - w * 0.7, f.x + w * 0.7, f.y + w * 0.7, high, (x, y, li, h) => { const m = h2(x >> 2, y >> 1, sd + 5), green = h2(x >> 2, y >> 2, sd + 6) < g * 0.2 + 0.1; return mul(green ? 0x7a9a50 : m < 0.4 ? 0x8f7f63 : base, 0.8 + li + m * 0.25); });
+    for (let q = 0; q < 6 - g; q++) { const u = (r(q, 1) - 0.5) * w * 0.8, v = (r(q, 2) - 0.2) * d * 0.7, z = 0.8 + r(q, 3); box(f, u - z, v - z * 0.7, u + z, v + z * 0.7, 0, 0.8 + r(q, 4) * 1.6, mul(base, 0.78), mul(base, 1.02)); }
+    if (g < 2) line(pt(f, cx - w * 0.2, cy + 2, 4), pt(f, cx + w * 0.22, cy + hd, 1), 0x6a5240); tufts(f, w, d, sd, 1 + g); if (g > 1) Flora.put('birch' + (g - 2), sd + 1, f.x - (r(1, 10) - 0.2) * w * 0.5, f.y - d * 0.2); if (r(1, 7) < 0.2 + g * 0.2) Flora.put('bush', sd, f.x + (r(1, 8) - 0.5) * w * 0.6, f.y + d * 0.3);
+  }
+  function weeds(f, w, d, sd, much = 0.7, g = 1) { // the bare plot: grass closes in over it, a row of the old footing is the last to be seen
+    plot(f, w, d, sd, [0.8, 0.55, 0.32, 0.12][g]); if (much < 0.75) stones(f, w, d, sd, [7, 5, 3, 1][g], 0xa39c90); tufts(f, w, d, sd, [1, 3, 3, 2][g]);
     for (let q = 0; q < g - 1; q++) Flora.put(q ? 'bush' : g > 2 ? 'birch1' : 'birch0', sd + q * 7, f.x + (h2(sd, q, 26) - 0.5) * w * 0.7, f.y + (h2(sd, q, 27) - 0.5) * d * 0.6); // and the young trees come up
   }
   function torn(f, w, d, sd, base, g = 1) { // half pulled down: the back wall and a few posts, sorted timber beside it
