@@ -56,7 +56,7 @@ const Flora = (() => {
   // own habit: r = half the width of the crown at ages 2-5, tall = its height against its width, leg = how much trunk shows below it.
   const HABIT = {
     oak: { r: [6, 10, 13, 15], tall: [1.15, 0.92, 0.8, 0.72], leg: 0.45 }, beech: { r: [6, 9, 12, 13], tall: [1.35, 1.15, 1.05, 0.95], leg: 0.4, bark: '#8b8579' }, maple: { r: [5, 8, 10, 11], tall: [1.3, 1.1, 1, 0.95], leg: 0.45 },
-    gold: { r: [4, 6, 8, 9], tall: [1.7, 1.45, 1.3, 1.2], leg: 0.5, bark: '#a59a80' }, birch: { r: [4, 6, 7, 8], tall: [1.8, 1.6, 1.5, 1.4], leg: 0.75, bark: '#d9d5c8' }, willow: { r: [6, 9, 11, 13], tall: [1, 0.85, 0.8, 0.75], leg: 0.5 },
+    gold: { r: [4, 6, 8, 9], tall: [1.7, 1.45, 1.3, 1.2], leg: 0.5, bark: '#a59a80' }, birch: { r: [4, 6, 7, 8], tall: [1.8, 1.6, 1.5, 1.4], leg: 0.95, bark: '#c4beae' }, willow: { r: [6, 9, 11, 13], tall: [1, 0.85, 0.8, 0.75], leg: 0.5 },
     apple: { r: [5, 7, 8, 9], tall: [1, 0.85, 0.78, 0.72], leg: 0.55 }, cherry: { r: [5, 7, 8, 9], tall: [1.05, 0.9, 0.85, 0.8], leg: 0.5, bark: '#6a4038' }, dry: { r: [5, 7, 9, 11], tall: [0.8, 0.55, 0.45, 0.4], leg: 1.1, bark: '#7a6247' }, poplar: { r: [3, 4, 5, 5], tall: [2.4, 2.9, 3, 3], leg: 0.8 },
   };
   LEAF.poplar = LEAF.beech;
@@ -75,12 +75,16 @@ const Flora = (() => {
     let pal = LEAF[k]; pal = age === 2 ? tint(pal, 1.09) : age === 5 ? tint(pal, 0.9) : pal; const small = Math.min(rx, ry), bl = [], n = age === 2 ? 4 : age === 3 ? 6 : 8;
     if (ry > rx * 1.25) for (let q = 0, m = Math.ceil(ry / rx * 2.2); q <= m; q++) { const u = q / m; bl.push([cx + (r(q, 4) - 0.5) * rx * 0.5, cy - ry + rx * 0.7 + u * (2 * ry - rx * 1.4), rx * (0.62 + Math.sin(u * 2.6 + 0.3) * 0.34)]); } // tall and slender
     else { if (age < 5) bl.push([cx, cy, small * 0.82]); for (let q = 0; q < n; q++) { const g = q / n * 6.283 + r(q, 2) * 0.8; if (age === 5 && r(q, 5) < 0.2) continue; const z = small * (age === 5 ? 0.36 : 0.44) + r(q, 3) * small * 0.18; bl.push([cx + Math.cos(g) * (rx - z), cy + Math.sin(g) * (ry - z) * 0.92, z]); } if (age > 3) for (let q = 0; q < 3; q++) bl.push([cx + (q - 1) * rx * 0.42, cy - ry * 0.12 + r(q, 6) * 2, small * 0.5]); }
-    const top = Math.round(cy); trunk(s, cx - (th >> 1), top, s.ay, th, bark, age > 3 ? 2 : 1); if (age > 2) for (const d of [-1, 1]) limb(s, cx, s.ay - leg * 0.55, d * 0.8, -0.8, R * 0.55, bark); // it forks into the crown
-    if (k === 'birch') for (let y = top; y < s.ay; y += 3) set(s, cx - (y & 1), y, 0x4a4640);
+    const top = Math.round(cy); const pale = k === 'birch'; trunk(s, cx - (th >> 1), top, s.ay, pale ? Math.min(th, 4) : th, bark, pale ? 0 : age > 3 ? 2 : 1); // (a birch stands straight and slender: its white foot must not spread, or it looks like a thorn)
+    if (age > 2 && !pale) for (const d of [-1, 1]) limb(s, cx, s.ay - leg * 0.55, d * 0.8, -0.8, R * 0.55, bark); // it forks into the crown
+    if (pale) { // dark scars all the way up, and the old bark at the foot is black and cracked
+      const l = cx - (th >> 1), w = Math.min(th, 4); for (let y = top; y < s.ay - 1; y += 3) { const q = r(y, 15) * w | 0; set(s, l + q, y, 0x4a4640); if (w > 2 && r(y, 16) < 0.5) set(s, l + (q + 1) % w, y, 0x6a645a); }
+      for (let x = 0; x < w; x++) for (let y = 0; y < (age > 3 ? 3 : 2); y++) if (y < 1 || r(x + y * 5, 17) < 0.55) set(s, l + x, s.ay - y, x < w - 1 ? 0x6b6358 : 0x4a443c); set(s, l - 1, s.ay, 0x6b6358); set(s, l + w, s.ay, 0x4a443c);
+    }
     crown(s, bl, pal, sd, k === 'apple' && age > 2 ? (x, y, q) => (q > 0 && h2(x, y, sd + 3) < 0.07 ? 0xd23c30 : 0) : null);
     if (k === 'willow' && age > 2) for (let x = Math.ceil(cx - rx); x < cx + rx; x++) { const e = Math.abs(x - cx) / rx, y0 = ry * 0.7 * Math.sqrt(1 - e * e), l = (0.45 + Math.sin(e * 2.6) * 0.5) * (s.ay - cy) * (0.45 + r(x >> 1, 7) * 0.45 + r(x, 14) * 0.15) - y0; if (e < 0.18) continue; for (let y = 0; y < l; y++) set(s, x, cy + y0 + y, pal[(x & 1) + (y < 4 ? 2 : 1)]); }
     if (age === 5) { // dead boughs reach out of the thin crown, the trunk is hollow
-      const old = mul(bark, 1.12); for (let q = 0; q < 1 + r(3, 8) * 2.4; q++) { const d = r(q, 12) < 0.5 ? -1 : 1, l = small * (0.45 + r(q, 8) * 0.5), up = r(q, 9); limb(s, cx + d * rx * (0.15 + r(q, 13) * 0.45), cy - ry * (0.55 - up * 0.3), d * (0.9 - up * 0.7), -0.35 - up * 0.5, l, old); } for (let y = 0; y < Math.min(5, leg - 1); y++) set(s, cx + (y & 1 && th > 4 ? 1 : 0), s.ay - 2 - y, 0x2a1e16); if (th > 4) set(s, cx + 1, s.ay - 4, 0x2a1e16);
+      const old = pale ? 0x8f887a : mul(bark, 1.12); for (let q = 0; q < 1 + r(3, 8) * 2.4; q++) { const d = r(q, 12) < 0.5 ? -1 : 1, l = small * (0.45 + r(q, 8) * 0.5), up = r(q, 9); limb(s, cx + d * rx * (0.15 + r(q, 13) * 0.45), cy - ry * (0.55 - up * 0.3), d * (0.9 - up * 0.7), -0.35 - up * 0.5, l, old); } for (let y = 0; y < Math.min(5, leg - 1); y++) set(s, cx + (y & 1 && th > 4 ? 1 : 0), s.ay - 2 - y, 0x2a1e16); if (th > 4) set(s, cx + 1, s.ay - 4, 0x2a1e16);
       for (let q = 0; q < 4; q++) set(s, cx - (th >> 1) + r(q, 10) * th, s.ay - 1 - r(q, 11) * leg, 0x6f8f4a);
     }
     return s;
