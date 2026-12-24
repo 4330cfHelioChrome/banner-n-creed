@@ -118,7 +118,7 @@ const TownGround = (() => {
   }
   function* paint(cx, cy, ch) { // a chunk piece by piece: every `yield` is a place where the frame may end (update)
     const N = world.size, ox = cx * S, oy = cy * S, ctw = cx * CH, cth = cy * CH, sd = world.seed | 0;
-    if (!G) { G = new Uint32Array(S * S); O = new Uint32Array(OB * OB); OZ = new Float32Array(OB * OB); OW = new Uint16Array(OB * OB); shp = new Uint8Array(S * S); }
+    if (!G) { G = new Uint32Array(S * S); O = new Uint32Array(OB * OB); OZ = new Float32Array(OB * OB); OW = new Uint32Array(OB * OB); shp = new Uint8Array(S * S); }
     O.fill(0); OZ.fill(-1e9); OW.fill(0); shp.fill(0);
     const plans = plansIn(ox - 60, oy - 60, ox + S + 60, oy + S + 60), farms = TownPlan.farmland();
     // tile facts, with a border of two tiles
@@ -241,11 +241,11 @@ const TownGround = (() => {
       yield;      const c = p.c, list = []; for (const s of p.streets) { const v = Homes.street(c, s.k, s.pts[4][0], s.pts[4][1], laneLaid(c, s.e * 3) > 0.05); if (v) list.push([s, v]); }
       for (const l of p.lanes) { const v = TownPlan.laneShown(c, l); if (v) seg(l.pts, l.w, 0x9a8156, false, v); }
       for (const [s, v] of list) if (!s.main) seg(s.pts, s.w, mul(p.dirt, 1.06), false, v);
-      for (const [s, v] of list) if (s.main) seg(s.pts, s.w, p.pave, true, v);
+      for (const [s, v] of list) if (s.main) seg(s.pts, s.w, TownPlan.paving(p), TownPlan.paved(p), v);
       const z = p.plaza, zk = z ? Homes.street(c, 0, z.x, z.y) : 0; if (!zk) continue;
       for (let y = Math.max(0, Math.floor(z.y - z.ry - oy)); y <= Math.min(S - 1, z.y + z.ry - oy); y++) for (let x = Math.max(0, Math.floor(z.x - z.rx - ox)); x <= Math.min(S - 1, z.x + z.rx - ox); x++) {
         const X = x + ox, Y = y + oy, a = (X - z.x) / z.rx, b = (Y - z.y) / z.ry, d = Math.abs(a) ** 3 + Math.abs(b) ** 3; if (d > 1 || !land[y * S + x] || land[y * S + x] === 2 || (zk < 1 && h2(X >> 1, Y >> 1, 64) * 0.6 + h2(X >> 3, Y >> 3, 65) * 0.4 > zk)) continue;
-        const ring = Math.hypot(X - z.x, (Y - z.y) * 1.2), tile = (((X >> 2) + (Y >> 2)) & 1); G[y * S + x] = pack(p.pave, d > 0.86 ? 0.78 : Math.abs(ring - 20) < 1.5 ? 1.16 : (X & 3) === 0 || (Y & 3) === 0 ? 0.95 : tile ? 1.08 : 1.02 + h2(X >> 2, Y >> 2) * 0.05);
+        const ring = Math.hypot(X - z.x, (Y - z.y) * 1.2), tile = (((X >> 2) + (Y >> 2)) & 1); G[y * S + x] = !TownPlan.paved(p) ? pack(p.dirt, (d > 0.86 ? 0.93 : 1.03) + h2(X >> 1, Y >> 1) * 0.07) : pack(p.pave, d > 0.86 ? 0.78 : Math.abs(ring - 20) < 1.5 ? 1.16 : (X & 3) === 0 || (Y & 3) === 0 ? 0.95 : tile ? 1.08 : 1.02 + h2(X >> 2, Y >> 2) * 0.05);
       }
     }
     for (const p of plans) if (p.c.castle) TownCastle.moat(p, (wx, wy, r, seed) => { // a wet ditch in front of the walls
@@ -275,7 +275,7 @@ const TownGround = (() => {
     for (let p = 0; p < S * S; p++) if (shp[p] && land[p]) G[p] = shade(G[p], 0.68);
     yield; aim(); Pix3D.outline(OB, OB, O, OZ); yield;
     // the finished picture: g = ground, o = what stands on it, with whose each pixel is and how high (morph.js)
-    if (!ch.g) { ch.g = new Uint32Array(S * S); ch.o = { c: new Uint32Array(S * S), who: new Uint16Array(S * S), z: new Uint8Array(S * S) }; } Morph.spread(O, OW, OB, OB); OH = heights(O, OZ, OB, OB, OH);
+    if (!ch.g) { ch.g = new Uint32Array(S * S); ch.o = { c: new Uint32Array(S * S), who: new Uint32Array(S * S), z: new Uint8Array(S * S) }; } Morph.spread(O, OW, OB, OB); OH = heights(O, OZ, OB, OB, OH);
     ch.g.set(G); for (const [to, from] of [[ch.o.c, O], [ch.o.who, OW], [ch.o.z, OH]]) for (let y = 0; y < S; y++) { const i = (y + 2) * OB + 2; to.set(from.subarray(i, i + S), y * S); }
     ch.surf = anyWet && anyLand ? surf(land, ch.surf) : null;
     ch.wet = anyWet;
@@ -376,6 +376,15 @@ const TownGround = (() => {
     if (u >= 1) { if (!tree) return kind; const top = u < 1.2 ? 2 : u < 1.45 ? 3 : 4; return kind.charCodeAt(kind.length - 1) - 48 > top ? kind.slice(0, -1) + top : kind; }
     if (!tree) return kind || (green && k < 0.12 + u * 0.12 ? (k < 0.09 ? 'fern' : 'bush') : null);
     return a < u * 0.75 - 0.1 ? kind.slice(0, -1) + (u > 0.55 ? '1' : '0') : !green ? null : k < 0.26 ? 'bush' : k < 0.5 ? 'fern' : null;
+  }
+  // The woods as seen from very far (LOD 1-2): colour of the trees at a place (tiles) and the share of the ground they hide: [r, g, b, share] or null
+  const LEAVES = [0, 0, 0, 0];
+  function canopy(X, Y) {
+    const N = world.size, i = Math.floor(Y) * N + Math.floor(X), t = WoodView.landAt(i), o = LEAVES; if (t !== T.FOREST && t < T.MOUNTAIN) return null; o[0] = o[1] = o[2] = o[3] = 0; const spots = Math.ceil(A / STEP(t)) ** 2 / (A * A) * 0.8; // (they stand partly behind each other)
+    const add = (kind, share) => { if (!kind || !(share > 0)) return; const m = Flora.mean(kind), a = share * m[3] * spots; for (let k = 0; k < 3; k++) o[k] += m[k] * a; o[3] += a; };
+    if (t === T.FOREST) { const s = WoodView.stand(i), c = WoodView.cover(Math.floor(X), Math.floor(Y)) * 0.88; if (s) { add(s[0], s[1] * c); add(s[2], s[3] * c); } }
+    else { const wood = woodland(X, Y, t === T.SNOW); if (wood < (t === T.SNOW ? 0.05 : SOIL + 0.015)) return null; const hg = (landHeight(X, Y) - mtnLo) / (mtnHi - mtnLo), up = clamp(hg / 0.62); add((t === T.SNOW && smooth(clim.snow, X, Y) < 2 ? 'snow' : '') + 'spruce' + clamp(Math.round((4.4 - up * 4) * 0.9), 0, 5), wood); }
+    if (o[3] < 0.02) return null; for (let k = 0; k < 3; k++) o[k] /= o[3]; o[3] = Math.min(0.85, 1 - Math.exp(-o[3])); return o;
   }
   // Trees, bushes, rocks, haystacks... outside the towns; every spot is decided by its own tile, so chunks agree
   const STEP = (t) => (t === T.FOREST ? 11 : t === T.PLAIN ? 14 : 18);
@@ -523,5 +532,5 @@ const TownGround = (() => {
     ctx.imageSmoothingEnabled = s < 50; ctx.imageSmoothingQuality = 'medium'; // shrunk pictures are smoothed, or thin lines break up
     for (let y = v.y0; y <= v.y1; y++) for (let x = v.x0; x <= v.x1; x++) { const ch = chunks.get(y * 1024 + x); if (!ch || !ch.g || ch.stale) continue; const pic = layer === 'surf' ? ch.surf && ch.surf[3 - fr] : ch[layer]; if (!pic) continue; const X = Math.round(bx + x * z), Y = Math.round(by + y * z); ctx.drawImage(pic, X, Y, Math.round(bx + (x + 1) * z) - X, Math.round(by + (y + 1) * z) - Y); }
   }
-  return { h2, update, ahead, draw, gaps, recheck, top, heights, watery, version: () => ver, get whole() { return whole; }, wet, wetness, river, roadSeen, wears, shows, hides, ready, visible, chunks, hexOf, CH, plant, trodden, grassy, STEP, snowNear, hotNear, footOf, FOOT, flank };
+  return { h2, update, ahead, draw, gaps, recheck, top, heights, canopy, watery, version: () => ver, get whole() { return whole; }, wet, wetness, river, roadSeen, wears, shows, hides, ready, visible, chunks, hexOf, CH, plant, trodden, grassy, STEP, snowNear, hotNear, footOf, FOOT, flank };
 })();
