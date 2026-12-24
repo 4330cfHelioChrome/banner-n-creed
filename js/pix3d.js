@@ -66,6 +66,13 @@ const Pix3D = (() => {
       for (let k = 0; k < sp.w; k++) { const v = sp.c[j * sp.w + (flip ? sp.w - 1 - k : k)]; if (!v) continue; const a = X + k; if (a < 0 || a >= W) continue; const i = b * W + a; if (zz >= Z[i]) { C[i] = v; Z[i] = zz; } }
     }
   }
+  // Go over what has been painted on a turned piece of ground (w x d, no higher than h): fn(colour, x, z, y) -> colour, by the foot of each pixel
+  function weather(f, w, d, h, fn) {
+    const r = Math.hypot(w, d) / 2 + 3, hw = w / 2 + 2, hd = d / 2 + 2;
+    for (let j = Math.max(0, Math.floor(f.y - r - h - OY)); j < Math.min(H, f.y + r - OY); j++) for (let k = Math.max(0, Math.floor(f.x - r - OX)); k < Math.min(W, f.x + r - OX); k++) {
+      const i = j * W + k, z = Z[i]; if (!C[i] || z < 0) continue; const x = k + OX - f.x, y = j + OY + z - f.y; if (Math.abs(x * f.c + y * f.s) > hw || Math.abs(-x * f.s + y * f.c) > hd) continue; C[i] = fn(C[i], k + OX, Math.round(z), Math.round(y + f.y));
+    }
+  }
   // Dark outline round everything, and a darker line where something near stands before something further back
   function outline(w = W, h = H, c = C, z = Z, src = c.slice(), y0 = 0, y1 = h) { // (src = the picture before, y0..y1 = only these rows)
     const dark = (v, f) => (0xff000000 | (((v >>> 16) & 255) * f << 16) | (((v >>> 8) & 255) * f << 8) | ((v & 255) * f)) >>> 0;
@@ -175,5 +182,5 @@ const Pix3D = (() => {
     slabs: (base, q = 5) => { const d = mul(base, 0.84), l = mul(base, 1.07); return (u, v) => { const a = Math.floor(u), b = Math.floor(v), r = Math.floor(b / q); return b % q === 0 || (a + (r & 1) * (q >> 1)) % q === 0 ? d : h2(Math.floor((a + (r & 1) * (q >> 1)) / q), r) < 0.25 ? l : base; }; },
     stripes: (a, b, q = 2) => (u) => (Math.floor(u / q) & 1 ? a : b),
   };
-  return { target, poly, dot, line, stamp, outline, frame, pt, box, gable, gableY, hip, drum, dome, MAT, h2, mul, mix, hex, pack };
+  return { target, weather, poly, dot, line, stamp, outline, frame, pt, box, gable, gableY, hip, drum, dome, MAT, h2, mul, mix, hex, pack };
 })();
