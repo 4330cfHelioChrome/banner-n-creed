@@ -41,7 +41,7 @@ const TownFolk = (() => {
   function lineClear(p, x, y, X, Y) { const n = Math.max(1, Math.ceil(Math.hypot(X - x, Y - y) / 3)); for (let k = 1; k <= n; k++) if (solid(p, x + (X - x) * k / n, y + (Y - y) * k / n)) return false; return true; }
   const solid = (p, x, y) => { const gx = ((x - p.ox) / 2) | 0, gy = ((y - p.oy) / 2) | 0; return x < p.ox || y < p.oy || gx >= p.gw || gy >= p.gh ? false : p.occ[gy * p.gw + gx] >= 4; };
   function net(p) {
-    const c = p.c, key = p.rev + '|' + c.size + '|' + TownPlan.level(c) + '|' + Math.floor(state.year / 60) + '|' + (c.village ? Farm.cartWays(c.village).length : 0); let g = nets.get(p); if (g && g.key === key) return g;
+    const c = p.c, key = p.rev + '|' + c.size + '|' + TownPlan.level(c) + '|' + Math.floor(state.year / 24) + '|' + (c.village ? Farm.cartWays(c.village).length : 0); let g = nets.get(p); if (g && g.key === key) return g;
     const pts = [], adj = [], grid = new Map(), cell = (x, y) => ((y / 24) | 0) * 100000 + ((x / 24) | 0), exits = [], fields = [];
     const near = (x, y, r, line = -1) => { let b = -1, bd = r; const R = Math.ceil(r / 24); for (let j = -R; j <= R; j++) for (let k = -R; k <= R; k++) for (const i of grid.get(cell(x + k * 24, y + j * 24)) || []) { if (pts[i][2] === line || (joined && !joined[i])) continue; const d = Math.hypot(pts[i][0] - x, pts[i][1] - y); if (d < bd) { bd = d; b = i; } } return b; };
     const node = (x, y, line) => { const i = pts.length; pts.push([x, y, line]); adj.push([]); const k = cell(x, y); if (!grid.has(k)) grid.set(k, []); grid.get(k).push(i); return i; }, join = (a, b, cost = 1) => { if (a === b || a < 0 || b < 0 || adj[a].some(e => e[0] === b)) return; const d = Math.hypot(pts[a][0] - pts[b][0], pts[a][1] - pts[b][1]) * cost; adj[a].push([b, d]); adj[b].push([a, d]); };
@@ -157,14 +157,22 @@ const TownFolk = (() => {
     }
     T.wagons = W.filter(o => o.al > 0 || o.state === 'come');
   }
+  // The masons at the walls of a castle that are going up
+  function masons(c, now, stand, seen) {
+    const cs = c.castle; if (!cs || cs.progress >= cs.segs.length || c.gone !== undefined) return; const g = TownCastle.geo(c);
+    cs.segs.forEach((s, k) => {
+      const st = TownCastle.stage(c, s); if (!st || st > 6 || h2(s.i, 1, 81) < 0.35) return; const n = g.out[k], e = h2(s.i, 2, 81) < 0.5 ? 1 : -1, x = g.P[k][0], y = g.P[k][1]; if (!seen(x / A, y / A, 1)) return; heard('build', x / A, y / A);
+      for (let q = 0; q < 2; q++) { const h = h2(s.i, q, 82), o = e * (17 + q * 5), t = (h - 0.5) * 24, X = x + n[0] * o - n[1] * t, Y = y + n[1] * o + n[0] * t; if (TownGround.river(X, Y, 3)) continue; const on = Math.floor(now / 8000 + h * 9) % 4 !== 0; stand(figure((h * 160) | 0, 0, on ? (Math.floor(now / (320 + h * 130) + q) % 2 ? 5 : 6) : 4, '', 'man'), X / A, Y / A, 0, h2(s.i, q, 83) < 0.5); }
+    });
+  }
   // ---- drawing ----
   let lastNow = 0;
   function draw(now, plans, tools) { // tools: stand, seen, beast from townlife.js
     const { stand, seen, beast } = tools; let dt = Math.min(0.12, Math.max(0, (now - lastNow) / 1000)); lastNow = now; budget = 6; current = plans; const small = cam.scale < TOWN_ZOOM, put = (q, x, y) => stand(q, x, y, 0, false);
     for (const p of plans) {
-      const c = p.c, siege = castleBesieged(state, c) || (c.village && c.village.ruin > 0.6); let T = towns.get(c); const g = net(p); if (!T || T.world !== world) towns.set(c, T = { world, folk: [], wagons: [], cart: 0, g }); if (!g.homes.length || g.mid < 0) continue;
+      const c = p.c, siege = castleBesieged(state, c) || (c.village && c.village.ruin > 0.6); let T = towns.get(c); const g = net(p); if (!T || T.world !== world) towns.set(c, T = { world, folk: [], wagons: [], cart: 0, g, at: -1e9, come: 0 }); const fresh = now - T.at > 1500; /* it just came into view: its people are out and about already */ T.at = now; if (!siege) masons(c, now, stand, seen); if (!g.homes.length || g.mid < 0) continue;
       if (T.g !== g) { T.g = g; for (const a of T.folk) { if (!g.homes.includes(a.home)) a.home = g.homes.find(h => h.i.x === a.home.i.x && h.i.y === a.home.i.y) || pick(g.homes); a.plan = []; if (a.mode !== 'walk') a.at = null; else a.plan = [{ to: a.home, how: 'in', lo: 4000, hi: 20000 }]; if (a.mode === 'walk') { a.mode = 'stand'; a.until = 0; } } }
-      const want = Math.min(small ? 150 : 280, c.village ? 2 + Math.round(c.size * 1.2) : 14 + c.size * 6); while (T.folk.length < want) { const a = person(p, g); a.until = now + dice() * 30000; if (dice() < 0.75) { a.al = 1; const n = (dice() * g.pts.length) | 0, q = g.pts[n]; if (g.part[n] && g.adj[n].length && !solid(p, q[0], q[1])) { a.x = q[0]; a.y = q[1]; a.mode = 'stand'; a.until = now + dice() * 1800; } } T.folk.push(a); } if (T.folk.length > want + (c.village ? 3 : 30)) { const k = T.folk.findIndex(a => a.mode === 'in' || a.mode === 'gone'); if (k >= 0) T.folk.splice(k, 1); } /* (whoever is indoors stays there) */
+      const want = Math.min(small ? 150 : 280, c.village ? 2 + Math.round(c.size * 1.2) : 14 + c.size * 6, g.homes.length * 5); /* (nobody lives in a house that is not finished) */ while (T.folk.length < want && (fresh || now > T.come)) { const a = person(p, g); a.until = now + dice() * (fresh ? 30000 : 9000); if (!fresh) T.come = now + 150 + dice() * 350; /* who moves in while we look on comes out at a door sooner or later */ if (fresh && dice() < 0.75) { a.al = 1; const n = (dice() * g.pts.length) | 0, q = g.pts[n]; if (g.part[n] && g.adj[n].length && !solid(p, q[0], q[1])) { a.x = q[0]; a.y = q[1]; a.mode = 'stand'; a.until = now + dice() * 1800; } } T.folk.push(a); } if (T.folk.length > want + (c.village ? 3 : 30)) { const k = T.folk.findIndex(a => a.mode === 'in' || a.mode === 'gone'); if (k >= 0) T.folk.splice(k, 1); } /* (whoever is indoors stays there) */
       if (now > (T.meet || 0)) { T.meet = now + 600; meet(T.folk, now); } safe(() => wagons(p, g, T, now, dt, siege));
       for (const a of T.folk) {
         if (siege && a.mode !== 'in') { if (a.mode !== 'walk' || a.plan[0]?.to !== a.home) { a.plan = [{ to: a.home, how: 'in', lo: 15000, hi: 40000 }]; if (budget > 0) go(a, p, g, now); } a.hold = 0; } if (!(siege && a.mode === 'in')) step(a, p, g, now, dt);
