@@ -77,7 +77,44 @@ const TownHarbor = (() => {
   // how far a spot is from the nearest pier (art pixels), and where the rocks of the mole push a hull
   function pierGap(p, x, y) { let d = 99; for (const q of p.harbor.piers) if (q.min <= p.c.size) { const c = Math.cos(q.a), s = Math.sin(q.a), u = clamp((x - q.x) * c + (y - q.y) * s, 0, q.l); d = Math.min(d, Math.hypot(x - q.x - c * u, y - q.y - s * u) - q.w / 2); } return d; }
   const onMole = (p, x, y) => !!p.harbor.mole && p.harbor.mole.min <= p.c.size && p.harbor.mole.pts.some(m => Math.hypot(m[0] - x, m[1] - y) < 15);
-  return { plan, draw, near, pierGap, onMole };
+  // ---- the chart of a port: how far every spot of its water is from the land, the piers and the mole, and the way round them ----
+  // A grid of 8 px cells. All places are given as a ship has them (tiles; its middle is drawn at x + 0.5, y + 0.6), distances in art pixels.
+  const charts = new WeakMap(), CELL = 8, HULL = 15, FAR = 160; // HULL: the least room the middle of a ship needs
+  function chart(p) {
+    const h = p.harbor, n = p.c.size; if (!h) return null; const P = h.piers.filter(q => q.min <= n), M = h.mole && h.mole.min <= n ? h.mole.pts : [];
+    let key = world.seed + '|' + M.length; for (const q of P) key += '|' + (q.x | 0) + ',' + (q.y | 0) + ',' + (q.l | 0); const old = charts.get(p.c); if (old && old.key === key) return old;
+    const X0 = Math.floor(h.box[0] / A - 2) * A, Y0 = Math.floor(h.box[1] / A - 2) * A, w = Math.ceil((h.box[2] - X0) / A + 2) * 8, H = Math.ceil((h.box[3] - Y0) / A + 2) * 8, D = new Float32Array(w * H).fill(FAR), W = new Float32Array(w * H).fill(40), wetness = TownGround.wetness;
+    for (let y = 0; y < H; y++) for (let x = 0; x < w; x++) if (wetness(X0 + (x + 0.5) * CELL, Y0 + (y + 0.5) * CELL) < 0.5) D[y * w + x] = 0;
+    const mark = (x0, y0, x1, y1, dist) => { for (let y = Math.max(0, Math.floor((y0 - Y0) / CELL) - 4); y <= Math.min(H - 1, (y1 - Y0) / CELL + 4); y++) for (let x = Math.max(0, Math.floor((x0 - X0) / CELL) - 4); x <= Math.min(w - 1, (x1 - X0) / CELL + 4); x++) { const d = Math.max(0, dist(X0 + (x + 0.5) * CELL, Y0 + (y + 0.5) * CELL)), i = y * w + x; if (d < W[i]) W[i] = d; if (d < D[i]) D[i] = d; } };
+    for (const q of P) { const c = Math.cos(q.a), s = Math.sin(q.a), ex = q.x + c * q.l, ey = q.y + s * q.l; mark(Math.min(q.x, ex), Math.min(q.y, ey), Math.max(q.x, ex), Math.max(q.y, ey), (x, y) => { const u = clamp((x - q.x) * c + (y - q.y) * s, 0, q.l); return Math.hypot(x - q.x - c * u, y - q.y - s * u) - q.w / 2; }); }
+    for (const m of M) mark(m[0], m[1], m[0], m[1], (x, y) => Math.hypot(x - m[0], y - m[1]) - 11);
+    const G = CELL * Math.SQRT2; for (let y = 0; y < H; y++) for (let x = 0; x < w; x++) { const i = y * w + x; let d = D[i]; if (x) d = Math.min(d, D[i - 1] + CELL); if (y) { d = Math.min(d, D[i - w] + CELL); if (x) d = Math.min(d, D[i - w - 1] + G); if (x < w - 1) d = Math.min(d, D[i - w + 1] + G); } D[i] = d; }
+    for (let y = H - 1; y >= 0; y--) for (let x = w - 1; x >= 0; x--) { const i = y * w + x; let d = D[i]; if (x < w - 1) d = Math.min(d, D[i + 1] + CELL); if (y < H - 1) { d = Math.min(d, D[i + w] + CELL); if (x) d = Math.min(d, D[i + w - 1] + G); if (x < w - 1) d = Math.min(d, D[i + w + 1] + G); } D[i] = d; }
+    const sea = new Uint8Array(w * H); let best = 0, mark2 = 0; const nr = new Uint16Array(w * H); // the widest water a ship can sail about in
+    for (let s = 0; s < nr.length; s++) if (!nr[s] && D[s] >= HULL) { const q = [s]; nr[s] = ++mark2; for (let k = 0; k < q.length; k++) { const i = q[k], x = i % w; for (const j of [x ? i - 1 : -1, x < w - 1 ? i + 1 : -1, i - w, i + w]) if (j >= 0 && j < nr.length && !nr[j] && D[j] >= HULL) { nr[j] = mark2; q.push(j); } } if (q.length > best) { best = q.length; sea.fill(0); for (const i of q) sea[i] = 1; } }
+    const C = { key, X0, Y0, w, H, D, W, sea }; charts.set(p.c, C); return C;
+  }
+  function sample(C, F, x, y, out) { // the value of a field at a place (blended), `out` off the chart
+    const fx = ((x + 0.5) * A - C.X0) / CELL - 0.5, fy = ((y + 0.6) * A - C.Y0) / CELL - 0.5, X = Math.floor(fx), Y = Math.floor(fy); if (X < 0 || Y < 0 || X >= C.w - 1 || Y >= C.H - 1) return out;
+    const u = fx - X, v = fy - Y, i = Y * C.w + X, z = (F[i] * (1 - u) + F[i + 1] * u) * (1 - v) + (F[i + C.w] * (1 - u) + F[i + C.w + 1] * u) * v, e = Math.min(fx, fy, C.w - 1 - fx, C.H - 1 - fy) / 8; return e < 1 ? out + (z - out) * e : z; // (it fades out at its edge)
+  }
+  const room = (C, x, y) => sample(C, C.D, x, y, FAR), works = (C, x, y) => sample(C, C.W, x, y, 40);
+  function freeCell(C, x, y, reach, need = 0) { // the nearest cell a ship can lie in (with that much room round it)
+    const cx = clamp(Math.floor(((x + 0.5) * A - C.X0) / CELL), 0, C.w - 1), cy = clamp(Math.floor(((y + 0.6) * A - C.Y0) / CELL), 0, C.H - 1); let b = -1, bd = 1e9;
+    for (let r = 0; r <= reach && r * r <= bd; r++) for (let j = -r; j <= r; j++) for (let i = -r; i <= r; i += Math.abs(j) === r ? 1 : Math.max(1, 2 * r)) { const X = cx + i, Y = cy + j; if (X < 0 || Y < 0 || X >= C.w || Y >= C.H || !C.sea[Y * C.w + X] || C.D[Y * C.w + X] < need) continue; const d = i * i + j * j; if (d < bd) { bd = d; b = Y * C.w + X; } }
+    return b;
+  }
+  const placeOf = (C, i) => [(C.X0 + (i % C.w + 0.5) * CELL) / A - 0.5, (C.Y0 + (((i / C.w) | 0) + 0.5) * CELL) / A - 0.6];
+  const open = (C, x, y, need) => { let i = freeCell(C, x, y, 24, need); if (i < 0) i = freeCell(C, x, y, 24); return i < 0 ? [x, y] : placeOf(C, i); };
+  const clearWay = (C, x0, y0, x1, y1) => { const n = Math.ceil(Math.hypot(x1 - x0, y1 - y0) * A / 6); for (let k = 0; k <= n; k++) if (room(C, x0 + (x1 - x0) * k / n, y0 + (y1 - y0) * k / n) < HULL) return false; return true; };
+  // The way by water from one place to another: [] when it is straight and clear, else the places between (null: there is none)
+  function way(C, x0, y0, x1, y1) {
+    if (clearWay(C, x0, y0, x1, y1)) return []; const s = freeCell(C, x0, y0, 24), g = freeCell(C, x1, y1, 24); if (s < 0 || g < 0) return null;
+    const w = C.w, D = C.D, cost = new Float32Array(D.length).fill(1e9), from = new Int32Array(D.length).fill(-1), heap = new MinHeap(), gx = g % w, gy = (g / w) | 0, rest = (i) => { const a = Math.abs(i % w - gx), b = Math.abs(((i / w) | 0) - gy); return Math.max(a, b) + 0.414 * Math.min(a, b); }; cost[s] = 0; heap.push(rest(s), s);
+    while (heap.size) { const i = heap.pop(); if (i === g) break; const x = i % w, c0 = cost[i]; for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) { const j = i + dy * w + dx, X = x + dx; if (X < 0 || X >= w || j < 0 || j >= D.length || !C.sea[j]) continue; const c = c0 + (dx && dy ? 1.414 : 1) * (1 + Math.max(0, 60 - D[j]) / 9); if (c < cost[j] - 1e-4) { cost[j] = c; from[j] = i; heap.push(c + rest(j), j); } } }
+    if (g !== s && from[g] < 0) return null; const l = []; for (let i = g, k = 0; i !== -1; i = i === s ? -1 : from[i], k++) if (k % 3 === 0 || i === s) l.push(placeOf(C, i)); return l.reverse();
+  }
+  return { plan, draw, near, pierGap, onMole, chart, room, works, way, open, clearWay, HULL, FAR };
 })();
 
 const TownCastle = (() => {
