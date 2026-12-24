@@ -8,11 +8,18 @@ const Farm = (() => {
   const A = TOWN_ART, { h2, pack } = Pix3D, BW = 250, BH = 178, LANE = 5, WAY = 9, PW = BW - LANE, PH = BH - WAY;
   const [PADDY, STRIP, GARDEN, PASTURE, ORCHARD, SPICE] = [1, 2, 3, 4, 5, 6];
   const smooth = (x, y, s) => { const X = Math.floor(x), Y = Math.floor(y), a = x - X, b = y - Y, u = a * a * (3 - 2 * a), v = b * b * (3 - 2 * b); return (h2(X, Y, s) * (1 - u) + h2(X + 1, Y, s) * u) * (1 - v) + (h2(X, Y + 1, s) * (1 - u) + h2(X + 1, Y + 1, s) * u) * v; };
-  const axes = new Map(), blocks = new Map(), oks = new Map(), things = new Map(), yards = new Map(), serves = new Map(), nets = new Map(); let regions = new Map(), forWorld = null, forBuilt = null, forFarms = null;
-  function fresh() { // what is remembered holds for one year (roads and towns grow)
-    const b = builtTiles(), f = TownPlan.farmland(); if (forWorld !== world) { axes.clear(); blocks.clear(); }
-    if (forWorld !== world || b !== forBuilt || f !== forFarms) { if (forFarms !== f) { regions = new Map(); for (const [i, g] of f) { let r = regions.get(g.seed); if (!r) regions.set(g.seed, r = { f: g, tiles: [], x0: 1e9, y0: 1e9, x1: 0, y1: 0 }); r.tiles.push(i); const x = i % world.size, y = (i / world.size) | 0; r.x0 = Math.min(r.x0, x); r.x1 = Math.max(r.x1, x); r.y0 = Math.min(r.y0, y); r.y1 = Math.max(r.y1, y); } }
-      oks.clear(); things.clear(); yards.clear(); serves.clear(); forWorld = world; forBuilt = b; forFarms = f; }
+  const perTown = () => { const m = new Map(); return { of: (seed) => m.get(seed) || m.set(seed, new Map()).get(seed), drop: (seed) => m.delete(seed), clear: () => m.clear() }; };
+  const axes = new Map(), blocks = new Map(), oks = perTown(), things = perTown(), yards = perTown(), serves = perTown(), nets = new Map(); let regions = new Map(), forWorld = null, forBuilt = null, forFarms = null;
+  function fresh() { // what is remembered of a town's fields holds until the land around them changes (roads and towns grow)
+    const b = builtTiles(), f = TownPlan.farmland(); if (forWorld === world && b === forBuilt && f === forFarms) return;
+    const N = world.size, all = forWorld !== world, touched = []; if (all) { axes.clear(); blocks.clear(); for (const m of [oks, things, yards, serves]) m.clear(); }
+    if (!all && b !== forBuilt) { for (const i of b) if (!forBuilt.has(i)) touched.push(i); for (const i of forBuilt) if (!b.has(i)) touched.push(i); }
+    if (all || f !== forFarms) {
+      if (!all) { for (const [i, g] of f) { const o = forFarms.get(i); if (!o || o.seed !== g.seed || o.ind !== g.ind || o.wet !== g.wet) touched.push(i); } for (const i of forFarms.keys()) if (!f.has(i)) touched.push(i); }
+      regions = new Map(); for (const [i, g] of f) { let r = regions.get(g.seed); if (!r) regions.set(g.seed, r = { f: g, tiles: [], x0: 1e9, y0: 1e9, x1: 0, y1: 0 }); r.tiles.push(i); const x = i % N, y = (i / N) | 0; r.x0 = Math.min(r.x0, x); r.x1 = Math.max(r.x1, x); r.y0 = Math.min(r.y0, y); r.y1 = Math.max(r.y1, y); }
+    }
+    if (touched.length) for (const [seed, r] of regions) if (touched.some(i => { const x = i % N, y = (i / N) | 0; return x >= r.x0 - 5 && x <= r.x1 + 5 && y >= r.y0 - 5 && y <= r.y1 + 5; })) for (const m of [oks, things, yards, serves]) m.drop(seed);
+    forWorld = world; forBuilt = b; forFarms = f;
   }
   // the fields of a town run at their own slight angle and bend with the land
   function axis(seed) { let a = axes.get(seed); if (!a) { const an = (h2(seed, 1) - 0.5) * 0.7; axes.set(seed, a = { c: Math.cos(an), s: Math.sin(an), p: h2(seed, 2) * 6.28 }); } return a; }
@@ -45,25 +52,25 @@ const Farm = (() => {
   // when there is a farmstead in its block or one next to it, or houses of the village or town close by
   const YW = 78, YH = 60;
   function yardOf(f, b) {
-    const key = f.seed + '_' + b.c + '_' + b.r; let y = yards.get(key); if (y !== undefined) return y; y = null;
+    const key = b.c + '_' + b.r, mem = yards.of(f.seed); let y = mem.get(key); if (y !== undefined) return y; y = null;
     if (((b.c + b.r) & 1) === 0 || h2(b.sd, 7) < 0.25) for (let q = 0; q < 4 && !y; q++) { const k = (q + (h2(b.sd, 12) * 4 | 0)) & 3, p0 = k & 1 ? PW - YW : 0, q0 = k & 2 ? PH - YH : 0; if ([[8, 8], [70, 8], [8, 52], [70, 52]].every(([p, v]) => { const j = find(b.V, q0 + v); return rawOk(f, b, find(b.U[j], p0 + p), j); })) y = { p: p0, q: q0 }; }
-    yards.set(key, y); return y;
+    mem.set(key, y); return y;
   }
   const yardAt = (f, c, r) => !!yardOf(f, block(f, c, r));
   function served(f, b, x, y) {
-    const key = f.seed + '_' + b.c + '_' + b.r; let s = serves.get(key);
-    if (s === undefined) { s = yardAt(f, b.c, b.r) || yardAt(f, b.c - 1, b.r) || yardAt(f, b.c + 1, b.r); for (const d of [-1, 1]) if (!s) { const c = Math.floor((b.c * BW + BW / 2 - shift(f, b.r) + shift(f, b.r + d)) / BW); s = yardAt(f, c, b.r + d); } serves.set(key, s); }
+    const key = b.c + '_' + b.r, mem = serves.of(f.seed); let s = mem.get(key);
+    if (s === undefined) { s = yardAt(f, b.c, b.r) || yardAt(f, b.c - 1, b.r) || yardAt(f, b.c + 1, b.r); for (const d of [-1, 1]) if (!s) { const c = Math.floor((b.c * BW + BW / 2 - shift(f, b.r) + shift(f, b.r + d)) / BW); s = yardAt(f, c, b.r + d); } mem.set(key, s); }
     if (s) return true; const c = f.city, N = world.size; for (let k = 0; k < c.size && k < c.footprint.length; k++) if (Math.hypot((c.footprint[k] % N + 0.5) * A - x, (((c.footprint[k] / N) | 0) + 0.5) * A - y) < 210) return true; return false;
   }
   function cellOk(f, b, i, j) {
-    if (!rawOk(f, b, i, j)) return false; const key = 's' + f.seed + '_' + b.c + '_' + b.r + '_' + i + '_' + j; let k = oks.get(key); if (k !== undefined) return k;
-    const m = toMap(f.seed, b.c * BW + LANE - shift(f, b.r) + (b.U[j][i] + b.U[j][i + 1]) / 2, b.r * BH + WAY + (b.V[j] + b.V[j + 1]) / 2); k = served(f, b, m[0], m[1]); oks.set(key, k); return k;
+    if (!rawOk(f, b, i, j)) return false; const key = 's' + b.c + '_' + b.r + '_' + i + '_' + j, mem = oks.of(f.seed); let k = mem.get(key); if (k !== undefined) return k;
+    const m = toMap(f.seed, b.c * BW + LANE - shift(f, b.r) + (b.U[j][i] + b.U[j][i + 1]) / 2, b.r * BH + WAY + (b.V[j] + b.V[j + 1]) / 2); k = served(f, b, m[0], m[1]); mem.set(key, k); return k;
   }
   function rawOk(f, b, i, j) {
-    const key = f.seed + '_' + b.c + '_' + b.r + '_' + i + '_' + j; let k = oks.get(key); if (k !== undefined) return k;
+    const key = b.c + '_' + b.r + '_' + i + '_' + j, mem = oks.of(f.seed); let k = mem.get(key); if (k !== undefined) return k;
     const u0 = b.c * BW + LANE - shift(f, b.r) + b.U[j][i], u1 = u0 + b.U[j][i + 1] - b.U[j][i], v0 = b.r * BH + WAY + b.V[j], v1 = v0 + b.V[j + 1] - b.V[j], N = world.size, m = toMap(f.seed, (u0 + u1) / 2, (v0 + v1) / 2), t = forFarms.get(Math.floor(m[1] / A) * N + Math.floor(m[0] / A));
     k = !!t && t.seed === f.seed; for (let q = 0; q < 9 && k; q++) { const p = toMap(f.seed, u0 + 2 + (u1 - u0 - 4) * (q % 3) / 2, v0 + 2 + (v1 - v0 - 4) * ((q / 3) | 0) / 2); if (!open(p[0], p[1], f.seed)) k = false; }
-    oks.set(key, k); return k;
+    mem.set(key, k); return k;
   }
   const shift = (f, r) => h2(r, f.seed, 3) * BW, find = (l, v) => { let k = 0; while (k < l.length - 2 && v >= l[k + 1]) k++; return k; };
 
@@ -141,7 +148,7 @@ const Farm = (() => {
 
   // ---- what stands in the fields: trees along the lanes, orchards, hay, scarecrows, farmsteads ----
   function thingsOf(f, b) {
-    const key = f.seed + '_' + b.c + '_' + b.r; let l = things.get(key); if (l) return l; things.set(key, l = []);
+    const key = b.c + '_' + b.r, mem = things.of(f.seed); let l = mem.get(key); if (l) return l; mem.set(key, l = []);
     const u0 = b.c * BW + LANE - shift(f, b.r), v0 = b.r * BH + WAY, add = (kind, p, q, o) => { const m = toMap(f.seed, u0 + p, v0 + q); l.push(Object.assign({ kind, x: m[0], y: m[1], sd: (b.sd + p * 31 + q * 1009) | 0 }, o)); };
     const ok = (p, q) => { const j = find(b.V, q); return cellOk(f, b, find(b.U[j], p), j); }, sd = b.sd;
     const row = h2(b.r, f.seed, 13), tree = ['poplar', 'oak', 'birch', 'poplar'][(row * 16 | 0) & 3]; if (row < 0.55) for (let p = 12; p < PW; p += 38) if (h2(sd, p, 14) < 0.55 && ok(p, 2)) add(tree, p, -WAY + 1); // an avenue
@@ -185,13 +192,11 @@ const Farm = (() => {
     let key = rg.tiles.length * 7919 + c.size | 0; for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) { const i = y * N + x; if (forBuilt.has(i)) key = Math.imul(key ^ i, 16777619) | 0; const g = forFarms.get(i); if (g && g.seed === f.seed) key = Math.imul(key ^ i, 1540483477) + 1 | 0; }
     rg.kb = forBuilt; rg.kf = forFarms; rg.kn = c.size; return rg.key = key; }
   const area = (rg) => { const N = world.size, c = rg.f.city; return [Math.max(1, Math.min(rg.x0, c.x) - 2), Math.max(1, Math.min(rg.y0, c.y) - 2), Math.min(N - 1, Math.max(rg.x1, c.x) + 3), Math.min(N - 1, Math.max(rg.y1, c.y) + 3)]; };
-  const netOk = (rg) => { const n = nets.get(rg.f.seed); return !!n && n.world === world && n.key === netKey(rg); };
+  const netOk = (rg) => { const n = nets.get(rg.f.seed); return !!n && n.world === world && (performance.now() - n.at < 8000 || n.key === netKey(rg)); }; // (houses go up somewhere every year: not made again each time)
   const running = new Map(); // begun ones are gone on with, whoever asks
   function* net(rg) {
-    for (let q = 0; q < 1e5 && !netOk(rg); q++) {
-      const key = netKey(rg), id = rg.f.seed; let j = running.get(id); if (!j || j.key !== key || j.world !== world) running.set(id, j = { key, world, run: makeNet(rg) });
-      let st; try { st = j.run.next(); } catch (e) { running.delete(id); throw e; } if (st.done) running.delete(id); else yield;
-    }
+    if (netOk(rg)) return; const id = rg.f.seed; let j = running.get(id); if (!j || j.world !== world) running.set(id, j = { world, run: makeNet(rg) }); // (always finished, though the land has changed meanwhile)
+    for (;;) { let st; try { st = j.run.next(); } catch (e) { running.delete(id); throw e; } if (st.done) { running.delete(id); return; } yield; }
   }
   function* makeNet(rg) {
     const N = world.size, f = rg.f, c = f.city, [x0, y0, x1, y1] = area(rg), vil = !!c.village, key = netKey(rg), forBuilt0 = forBuilt, forFarms0 = forFarms; if (vil) yield* TownPlan.need(c);
@@ -217,17 +222,16 @@ const Farm = (() => {
     for (let s = 0; s < w * h; s++) { if (!lane[s] || seen2[s]) continue; const q = [s]; seen2[s] = 1; let b = s; for (let k = 0; k < q.length; k++) { const i = q[k], x = i % w, y = (i / w) | 0; if (D[i] < D[b]) b = i; for (const [dx, dy] of DIRS8) { const X = x + dx, Y = y + dy, j = Y * w + X; if (X >= 0 && Y >= 0 && X < w && Y < h && lane[j] && !seen2[j]) { seen2[j] = 1; q.push(j); } } } if (q.length < 3) continue; groups++; if (D[b] > 1e8) { lost++; continue; } tie(b); }
     yield;
     // the ways of the carts: from the farmyards (or, without any, the far end of the lanes) back to the village
-    const ways = []; if (vil) { const ends = []; for (const [k, y] of yards) if (y && k.startsWith(f.seed + '_')) { const [, C, R] = k.slice(String(f.seed).length).split('_').map(Number), m = toMap(f.seed, C * BW + LANE - shift(f, R) + y.p + 39, R * BH + WAY + y.q + 30), X = Math.floor((m[0] - X0) / CELL), Y = Math.floor((m[1] - Y0) / CELL); if (X >= 0 && Y >= 0 && X < w && Y < h && lane[Y * w + X] && D[Y * w + X] < 1e8) ends.push(Y * w + X); }
+    const ways = []; if (vil) { const ends = []; for (const [k, y] of yards.of(f.seed)) if (y) { const [C, R] = k.split('_').map(Number), m = toMap(f.seed, C * BW + LANE - shift(f, R) + y.p + 39, R * BH + WAY + y.q + 30), X = Math.floor((m[0] - X0) / CELL), Y = Math.floor((m[1] - Y0) / CELL); if (X >= 0 && Y >= 0 && X < w && Y < h && lane[Y * w + X] && D[Y * w + X] < 1e8) ends.push(Y * w + X); }
       if (!ends.length) { let b = -1; for (let i = 0; i < w * h; i++) if (lane[i] && D[i] < 1e8 && (b < 0 || D[i] > D[b])) b = i; if (b >= 0) ends.push(b); }
       ends.sort((a, b) => D[a] - D[b]); for (const s of ends) { const l = []; for (let i = s, g = 0; i >= 0 && g < 4000; i = from[i], g++) l.push(i); if (l.length > 4) { const p = soft(l).filter((_, k) => k % 3 === 0 || k === l.length - 1); ways.push(p.reverse().map(q => [q[0] / A, q[1] / A])); } } }
     let hs = links.length; for (const l of links) for (const i of [l[0], l[l.length >> 1], l[l.length - 1]]) hs = Math.imul(hs ^ i, 16777619) + 5 | 0;
-    const out = { key, world, h: hs, links: links.filter(l => l.length > 1).map(soft), ways, lost, groups, box: [x0, y0, x1, y1] }; nets.set(f.seed, out);
+    const out = { key, world, at: performance.now(), h: hs, links: links.filter(l => l.length > 1).map(soft), ways, lost, groups, box: [x0, y0, x1, y1] }; nets.set(f.seed, out);
   }
   // the nets of all farmland that reaches into this rectangle (tiles)
   function* regionsIn(x0, y0, x1, y1) { fresh(); for (const r of regions.values()) if (r.x1 >= x0 - 2 && r.x0 <= x1 + 2 && r.y1 >= y0 - 2 && r.y0 <= y1 + 2) yield r; }
   function ready(rg) { if (!netOk(rg)) later('net' + rg.f.seed, () => net(rg)); const n = nets.get(rg.f.seed); return n && n.world === world ? n : null; } // (else the lanes of last year, or null)
   function netsIn(x0, y0, x1, y1) { const out = []; for (const r of regionsIn(x0, y0, x1, y1)) { const n = ready(r); if (n) out.push(n); } return out; }
-  function* need(x0, y0, x1, y1) { for (const r of [...regionsIn(x0, y0, x1, y1)]) yield* net(r); }
   const NOWAYS = []; function cartWays(v) { fresh(); const r = regions.get((v.x * 977 + v.y * 31) | 0); return r && r.f.city.village === v ? ready(r)?.ways || NOWAYS : NOWAYS; }
-  return { fresh, pixel, near, kindAt, covers, objects, nets: netsIn, need, cartWays };
+  return { fresh, pixel, near, kindAt, covers, objects, nets: netsIn, cartWays };
 })();
