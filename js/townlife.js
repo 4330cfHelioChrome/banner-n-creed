@@ -815,12 +815,17 @@ const TownLife = (() => {
   // The charts of the ports in view, and a berth for every ship that lies in its home port (it keeps the one it has)
   function berths(used) {
     const L = plans.filter(p => p.harbor), C = L.map(p => TownHarbor.chart(p)); if (C.length !== portCharts.length || C.some((c, k) => c !== portCharts[k])) { portCharts = C; portVer++; }
-    const home = new Map(); for (const p of L) if (p.c.dock) home.set(p.c.dock.y * world.size + p.c.dock.x, p); const lying = [];
+    const home = new Map(); for (const p of L) if (p.c.dock) home.set(p.c.dock.y * world.size + p.c.dock.x, p); const lying = [], full = [];
     for (const sh of state.ships) { const p = !sh.battle && !sh.river && sh.home && sh.x === sh.home.x && sh.y === sh.home.y && home.get(sh.home.y * world.size + sh.home.x); if (p) lying.push([sh, p]); else shipBerths.delete(sh); }
     for (const again of [true, false]) for (const [sh, p] of lying) {
-      const old = shipBerths.get(sh); if (again ? !old : old && old.ok) continue; const S = p.harbor.slots.filter(s => !s.small && s.min <= p.c.size), taken = used.get(p) || new Set(); used.set(p, taken); let at = -1;
+      const old = shipBerths.get(sh); if (again ? !old : old && old.ok) continue; const S = p.harbor.slots.filter(s => !s.small && s.min <= p.c.size), taken = used.get(p) || new Set(); used.set(p, taken); let at = -1; if (again && old.road) { old.ok = false; continue; }
       if (again) at = S.findIndex((s, i) => !taken.has(i) && Math.abs(s.x - old.px) + Math.abs(s.y - old.py) < 2); else for (let q = 0; q < S.length && at < 0; q++) { const i = (sh.id + q) % S.length; if (!taken.has(i) && S[i].L >= Math.min(50, (SHIP[sh.type] || SHIP.sloop).L * 0.5)) at = i; }
-      if (at < 0) { if (old) { old.ok = false; if (!again) shipBerths.delete(sh); } continue; } taken.add(at); if (old && again) old.ok = true; else shipBerths.set(sh, { x: S[at].x / A - 0.5, y: S[at].y / A - 0.6, a: S[at].a, px: S[at].x, py: S[at].y, ok: true });
+      if (at < 0) { if (old) { old.ok = false; if (!again) shipBerths.delete(sh); } if (!again) full.push([sh, p, old]); continue; } taken.add(at); if (old && again) old.ok = true; else shipBerths.set(sh, { x: S[at].x / A - 0.5, y: S[at].y / A - 0.6, a: S[at].a, px: S[at].x, py: S[at].y, ok: true });
+    }
+    // the others ride at anchor before the port, each at a place of its own (and keep it as long as nobody has it)
+    const held = new Map(); for (const again of [true, false]) for (const [sh, p, old] of full) {
+      if (again !== !!(old && old.road)) continue; const R = TownHarbor.roads(p), got = held.get(p) || new Set(); held.set(p, got); let at = again ? R.findIndex((s, i) => !got.has(i) && s.x === old.px && s.y === old.py) : -1; for (let i = 0; i < R.length && at < 0; i++) if (!got.has(i)) at = i;
+      if (at < 0) continue; got.add(at); const s = R[at]; if (again && old.px === s.x && old.py === s.y) { old.ok = true; shipBerths.set(sh, old); } else shipBerths.set(sh, { x: s.x / A - 0.5, y: s.y / A - 0.6, a: s.a, px: s.x, py: s.y, ok: true, road: true });
     }
   }
   const inside = (v) => clamp(v, 0.95, world.size - 0.95); // no hull hangs over the edge of the map
@@ -845,7 +850,8 @@ const TownLife = (() => {
   function giveWay(all, now, dt) {
     const B = all.filter(b => b.stage === undefined && !(b.alpha < 0.05)), dry = (x, y, r) => { if (TownGround.wetness(x * A, y * A) < 0.6) return true; for (const C of portCharts) if (TownHarbor.works(C, x - 0.5, y - 0.6) < r) return true; return false; };
     for (const b of B) {
-      const m = SHIP[b.type] || SHIP.sloop; b.r = (m.B / 2 + (b.wk ? 5 : 3)) / A; b.l = Math.max(0, m.L / 2 / A - b.r); b.c = Math.cos(b.a); b.s = Math.sin(b.a); b.g = null; if (b.furl || b.bt || !(b.key || b.wk)) continue;
+      const m = SHIP[b.type] || SHIP.sloop; b.r = (m.B / 2 + (b.wk ? 6 : b.furl ? 4 : 15)) / A; b.l = Math.max(0, (m.L / 2 + 4) / A - b.r); // (much more room than the hull needs: masts and sails must not cross either)
+      b.c = Math.cos(b.a); b.s = Math.sin(b.a); b.g = null; if (b.furl || b.bt || !(b.key || b.wk)) continue;
       let g = gives.get(b.key || b.wk); if (!g || now - g.t > 1500) gives.set(b.key || b.wk, g = { x: 0, y: 0, t: now }); g.t = now; const f = Math.exp(-dt * 0.45); g.x *= f; g.y *= f; b.g = g; b.bx = b.x; b.by = b.y; b.x += g.x; b.y += g.y;
     }
     for (let it = 0; it < 4; it++) for (let i = 0; i < B.length; i++) for (let j = i + 1; j < B.length; j++) {
@@ -855,7 +861,7 @@ const TownLife = (() => {
       const wa = a.g ? 1 / (a.l + 0.2) : 0, wb = b.g ? 1 / (b.l + 0.2) : 0, push = Math.min(deep, dt * 1.1);
       for (const [q, e] of [[b, wb / (wa + wb)], [a, -wa / (wa + wb)]]) if (e) for (const t of [0, 0.9, -0.9, 1.7, -1.7]) { const c1 = Math.cos(t) * push * e, s1 = Math.sin(t) * push * e, x = q.x + nx * c1 - ny * s1, y = q.y + nx * s1 + ny * c1; if (!dry(x, y, q.r * A)) { q.x = x; q.y = y; break; } } // straight away from it, or past the shore
     }
-    for (const b of B) if (b.g) { const d = Math.hypot(b.x - b.bx, b.y - b.by), k = d > 1.6 ? 1.6 / d : 1; b.g.x = (b.x - b.bx) * k; b.g.y = (b.y - b.by) * k; b.x = inside(b.bx + b.g.x); b.y = inside(b.by + b.g.y); }
+    for (const b of B) if (b.g) { const d = Math.hypot(b.x - b.bx, b.y - b.by), k = d > 2.4 ? 2.4 / d : 1; b.g.x = (b.x - b.bx) * k; b.g.y = (b.y - b.by) * k; b.x = inside(b.bx + b.g.x); b.y = inside(b.by + b.g.y); }
     if (gives.size > 400) for (const [k, g] of gives) if (now - g.t > 5000) gives.delete(k);
   }
   // ---- a new ship drops into the sea ----
@@ -932,7 +938,7 @@ const TownLife = (() => {
     for (let g = shipGhosts.length - 1; g >= 0; g--) { const G = shipGhosts[g], mv = shipMoves.get(G.sh); if (mv && mv.tr[mv.tr.length - 1] - mv.u > 0.4 && now - (G.from ??= now) < 25000) { G.t0 = now; G.sh.battle = null; updateShipVisual(G.sh, now); one(G.sh, TownGround.hexOf(G.col), 1); continue; } /* it comes home first */ const h = haul(G, now), u = h ? (now - h.t0) / (h.sail + 3200) : (now - G.t0) / 3500; if (h && u < 1) { const t = now - h.t0, D = h.D, war = G.sh.kind !== 'trade', type = war && G.sh.type === 'galleon' ? 'flag' : G.sh.type, dd = clamp((now - h.t) / 1000, 0, 0.1); h.t = now; let x, y, want = h.s.a + Math.PI; if (t < h.sail) { const d = glide(t / h.sail) * D[D.length - 1]; let i = 1; while (i < D.length - 1 && D[i] < d) i++; const v = clamp((d - D[i - 1]) / (D[i] - D[i - 1] || 1)), a = h.P[i - 1], b = h.P[i]; x = a[0] + (b[0] - a[0]) * v + 0.5; y = a[1] + (b[1] - a[1]) * v + 0.6; if (D[D.length - 1] - d > 0.7) want = Math.atan2(b[1] - a[1], b[0] - a[0]); } else [x, y] = slide(h.s, 1 - glide((t - h.sail) / 3200)); h.a += clamp(angleOff(want, h.a), -1.6 * dd, 1.6 * dd); add(x, y, type, TownGround.hexOf(G.col), h.a, war, { furl: true, id: G.sh.id }); if (t < 1800) for (const e of G.sh.mates || []) add(e.px + 0.5, e.py + 0.6, e.type, TownGround.hexOf(G.col), Math.atan2(e.hy ?? 0, e.hx ?? 1), war, { key: e, alpha: (1 - t / 1800) * (1 - ((shipMoves.get(G.sh) || {}).hide || 0)) * clearOf(e), id: G.sh.id }); continue; } if (u >= 1) shipGhosts.splice(g, 1); else one(G.sh, TownGround.hexOf(G.col), 1 - easeFade(u)); }
     for (const p of plans) if (p.harbor) { // the port's own craft: moored traders and fishing boats, and boats out at sea
       const c = p.c, n = state.owner[c.y * world.size + c.x], big = p.harbor.slots.filter(s => !s.small && s.min <= c.size), taken = used.get(p) || new Set(), era = Math.floor(state.year / 25);
-      big.forEach((s, q) => { if (!taken.has(q) && h2(q + p.seed, era, 5) < 0.62) add(s.x / A, s.y / A, (s.L > 50 ? ['caravel', 'galleon', 'galleon'] : s.L > 40 ? ['caravel', 'cog', 'caravel'] : ['cog', 'sloop', 'cog'])[(h2(q, p.seed, 6) * 3) | 0], h2(q, p.seed, 7) < 0.6 ? colOf(n) : CLOTH[q % 6], s.a, false, { furl: true, id: q }); });
+      big.forEach((s, q) => { if (!taken.has(q) && h2(q + p.seed, era, 5) < 0.45) add(s.x / A, s.y / A, (s.L > 50 ? ['caravel', 'galleon', 'galleon'] : s.L > 40 ? ['caravel', 'cog', 'caravel'] : ['cog', 'sloop', 'cog'])[(h2(q, p.seed, 6) * 3) | 0], h2(q, p.seed, 7) < 0.6 ? colOf(n) : CLOTH[q % 6], s.a, false, { furl: true, id: q }); });
       for (const s of p.harbor.slots) if (s.small && s.min <= c.size && h2(s.x | 0, s.y | 0) < 0.85) add(s.x / A, s.y / A, h2(s.x | 0, 3) < 0.3 ? 'barge' : 'boat', CLOTH[(s.x + s.y | 0) % 9], s.a, false, { furl: true, id: s.x | 0 });
       boats(p, now, dt, add);
     }
