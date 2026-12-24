@@ -26,11 +26,11 @@ const TownView = (() => {
   function before(s, now) { drawGroundCache(0); safeDraw(drawRoutes, 4, now); safeDraw(forest, s); safeDraw(TownMini.draw, 'm', 32); }
   function forest(s) { const w = canvas.width / 2 / s, h = canvas.height / 2 / s, N = world.size; if (s >= SETTINGS.treeZoom) drawForest(Math.max(0, Math.floor(cam.x - w) - 1), Math.min(N - 1, Math.ceil(cam.x + w)), Math.max(0, Math.floor(cam.y - h) - 1), Math.min(N - 1, Math.ceil(cam.y + h)), s, 4, null); } // the woods of the level before, until the chunks are ready
   function borders(s) { // borders between two nations as rows of painted stones (not along the sea or free land)
-    const b = terrainCache.borders, N = world.size, w = Math.max(2, Math.round(s / 24)), col = ['#d8cfb8', '#e0483a', '#e0b43c'], q = s / 4;
+    const b = terrainCache.borders, N = world.size, w = Math.max(2, Math.round(s / 24)), col = ['#d8cfb8', '#e0483a', '#e0b43c', '#fff0d6'], q = s / 4;
     for (let k = 0; k < b.length; k += 3) {
       const i = b[k], x = i % N, y = (i / N) | 0, j = b[k + 1] ? i + N : i + 1, px = (x - cam.x) * s + canvas.width / 2, py = (y - cam.y) * s + canvas.height / 2;
       if (px < -s || py < -s || px > canvas.width || py > canvas.height || state.owner[i] < 0 || state.owner[j] < 0 || isWater(world, x, y) || isWater(world, j % N, (j / N) | 0)) continue;
-      for (let e = 0; e < 4; e++) { const X = Math.round(b[k + 1] ? px + (e + 0.3) * q : px + s - w / 2), Y = Math.round(b[k + 1] ? py + s - w / 2 : py + (e + 0.3) * q); ctx.fillStyle = '#2a241c'; ctx.fillRect(X - 1, Y - 1, w + 2, w + 2); ctx.fillStyle = col[b[k + 2]]; ctx.fillRect(X, Y, w, w); }
+      for (let e = 0; e < 4; e++) { if (b[k + 2] === 3 && e & 1) continue; const X = Math.round(b[k + 1] ? px + (e + 0.3) * q : px + s - w / 2), Y = Math.round(b[k + 1] ? py + s - w / 2 : py + (e + 0.3) * q); ctx.fillStyle = '#2a241c'; ctx.fillRect(X - 1, Y - 1, w + 2, w + 2); ctx.fillStyle = col[b[k + 2]]; ctx.fillRect(X, Y, w, w); }
     }
   }
   // While the camera rests at the level before, the middle of the screen is painted for this one between the frames, so it is there when one zooms in
