@@ -461,7 +461,7 @@ function captureShip(state, s) {
 }
 // A ship with no harbor left on its sea drifts and is scuttled: one ship now and then, never a whole fleet at once
 const SCUTTLE_RATE = 0.2;
-function scuttle(state, s) { s.dead = true; state.wrecks.push({ ship: s, t0: performance.now(), dir: (s.id || 0) % 2 ? 1 : -1 }); }
+function scuttle(state, s) { s.dead = true; state.wrecks.push({ ship: s, t0: playNow(), dir: (s.id || 0) % 2 ? 1 : -1 }); }
 
 // A ship's home port can fall to another nation. The ship then sails (along a real water route, at its normal
 // speed) to another port of its own nation on the same sea. Without one, a war ship goes over to the nation that took its
@@ -773,7 +773,7 @@ function stepShips(world, state) {
   // one of them go down and the other sail on. The outcome is fixed when they meet (war ships beat merchants most
   // of the time; two merchants never fight); the damage shown on screen builds up to it. A ship that goes down
   // takes its soldiers with it: they drown.
-  state.wrecks = state.wrecks.filter(w => performance.now() - w.t0 < WRECK_LIFE);
+  state.wrecks = state.wrecks.filter(w => playNow() - w.t0 < WRECK_LIFE);
   for (const bt of state.battles) {
     const { a, b } = bt;
     if (a.dead || b.dead || !ships.includes(a) || !ships.includes(b) || !state.wars.has(pairKey(a.nation, b.nation))) {
@@ -793,7 +793,7 @@ function stepShips(world, state) {
     }
     l.dead = true; w.battle = null; l.battle = null; bt.over = true; w.battles = (w.battles || 0) + 1; // the winner is a veteran: it wears out sooner
     nations[w.nation].gold += (l.kind === 'trade' ? 80 : 150);
-    state.wrecks.push({ ship: l, t0: performance.now(), dir: (l.id || 0) % 2 ? 1 : -1, fire: true }); // burns and sinks on screen
+    state.wrecks.push({ ship: l, t0: playNow(), dir: (l.id || 0) % 2 ? 1 : -1, fire: true }); // burns and sinks on screen
     logEvent(state, `Naval battle: ${nations[w.nation].name} sinks a ${nations[l.nation].name} ${l.kind === 'trade' ? 'merchant' : 'war'} ship${l.mission ? ' carrying settlers' : l.invasion ? ' carrying an army' : ''}${l.troops > 0 ? `; ${Math.round(l.troops)} soldiers drown` : ''}${tacticNote(how)}`);
   }
   state.battles = state.battles.filter(bt => !bt.over);
