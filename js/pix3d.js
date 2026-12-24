@@ -52,6 +52,14 @@ const Pix3D = (() => {
     const X = Math.round(x - OX - r / 2), Y = Math.round(y - z - OY - r / 2), p = pack(col, 1);
     for (let j = 0; j < r; j++) for (let k = 0; k < r; k++) { const a = X + k, b = Y + j; if (a < 0 || b < 0 || a >= W || b >= H) continue; const i = b * W + a; if (z + 0.5 >= Z[i]) { C[i] = p; Z[i] = z + 0.5; } }
   }
+  // One pixel lying on the ground (bare earth, moss): it gets no outline (alpha 254 marks it), and things standing on it keep theirs
+  function flat(x, y, col) { const X = Math.floor(x - OX), Y = Math.floor(y - OY); if (X < 0 || Y < 0 || X >= W || Y >= H) return; const i = Y * W + X; if (Z[i] > 0.05) return; C[i] = (pack(col, 1) & 0xffffff | 0xfe000000) >>> 0; Z[i] = 0.05; }
+  // Smooth noise 0-1 with lumps of about c pixels
+  function soft(x, y, c, s) { x /= c; y /= c; const X = Math.floor(x), Y = Math.floor(y); let u = x - X, v = y - Y; u = u * u * (3 - 2 * u); v = v * v * (3 - 2 * v); return (h2(X, Y, s) * (1 - u) + h2(X + 1, Y, s) * u) * (1 - v) + (h2(X, Y + 1, s) * (1 - u) + h2(X + 1, Y + 1, s) * u) * v; }
+  // A heap: high(x, y) = its height over the ground at a place, col(x, y, light) -> colour; x0..y1 = where to look
+  function mound(x0, y0, x1, y1, high, col) {
+    for (let y = Math.floor(y0); y <= y1; y++) for (let x = Math.floor(x0); x <= x1; x++) { const h = high(x, y); if (h < 0.4) continue; const light = Math.max(-0.24, Math.min(0.16, (high(x + 1.5, y + 1.5) - high(x - 1.5, y - 1.5)) * 0.07)), c = col(x, y, light, h); for (let z = Math.max(0, h - 3); z < h; z++) dot(x, y, z, c); dot(x, y, h, c); }
+  }
   function line(a, b, col, r = 1) { // a beam, rope or pole between two points
     const n = Math.max(1, Math.ceil(Math.max(Math.abs(b[0] - a[0]), Math.abs(b[1] - b[2] - a[1] + a[2]))));
     for (let k = 0; k <= n; k++) { const t = k / n; dot(a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t, col, r); }
@@ -77,8 +85,8 @@ const Pix3D = (() => {
   function outline(w = W, h = H, c = C, z = Z, src = c.slice(), y0 = 0, y1 = h) { // (src = the picture before, y0..y1 = only these rows)
     const dark = (v, f) => (0xff000000 | (((v >>> 16) & 255) * f << 16) | (((v >>> 8) & 255) * f << 8) | ((v & 255) * f)) >>> 0;
     for (let y = y0, i = y0 * w; y < y1; y++) for (let x = 0; x < w; x++, i++) {
-      const v = src[i], l = x > 0 ? i - 1 : i, r = x < w - 1 ? i + 1 : i, u = y > 0 ? i - w : i, d = y < h - 1 ? i + w : i;
-      if (v === 0) { const o = src[u] || src[d] || src[l] || src[r]; if (o) c[i] = dark(o, 0.3); continue; }
+      let v = src[i]; const l = x > 0 ? i - 1 : i, r = x < w - 1 ? i + 1 : i, u = y > 0 ? i - w : i, d = y < h - 1 ? i + w : i;
+      if (v === 0 || v >>> 24 === 254) { const s = (k) => (src[k] >>> 24 === 254 ? 0 : src[k]), o = s(u) || s(d) || s(l) || s(r); if (o) c[i] = dark(o, 0.3); continue; }
       const m = z[i] + 5;
       if ((src[l] && z[l] > m) || (src[r] && z[r] > m) || (src[d] && z[d] > m) || (src[u] && z[u] > m + 2)) c[i] = dark(v, 0.62);
     }
@@ -183,5 +191,5 @@ const Pix3D = (() => {
     slabs: (base, q = 5) => { const d = mul(base, 0.84), l = mul(base, 1.07); return (u, v) => { const a = Math.floor(u), b = Math.floor(v), r = Math.floor(b / q); return b % q === 0 || (a + (r & 1) * (q >> 1)) % q === 0 ? d : h2(Math.floor((a + (r & 1) * (q >> 1)) / q), r) < 0.25 ? l : base; }; },
     stripes: (a, b, q = 2) => (u) => (Math.floor(u / q) & 1 ? a : b),
   };
-  return { target, weather, poly, dot, line, stamp, outline, frame, pt, box, gable, gableY, hip, drum, dome, MAT, h2, mul, mix, hex, pack };
+  return { target, weather, poly, dot, flat, mound, soft, line, stamp, outline, frame, pt, box, gable, gableY, hip, drum, dome, MAT, h2, mul, mix, hex, pack };
 })();
