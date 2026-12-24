@@ -7,7 +7,7 @@ const EFFECT_LIFE = { boom: 1600, fallen: 20000, naval: 3600 };
 function pushEffect(state, x, y, kind, extra) {
   const list = state.effects;
   if (list.length > 300) list.shift();
-  list.push(Object.assign({ x, y, kind, t0: performance.now(), seed: Math.random() }, extra || {}));
+  list.push(Object.assign({ x, y, kind, t0: playNow(), seed: Math.random() }, extra || {}));
   if (typeof playSound === 'function') playSound(kind, x, y); // sound only listens, it never changes the simulation
 }
 
@@ -73,7 +73,7 @@ function ruinBuilding(state, c) {
 }
 
 function stepWarEffects(world, state, edges) {
-  const { owner, size, cities, nations } = state, rnd = Math.random, now = performance.now();
+  const { owner, size, cities, nations } = state, rnd = Math.random, now = playNow();
   stepFires(world, state);
   state.effects = state.effects.filter(e => now - e.t0 < EFFECT_LIFE[e.kind]);
   for (const key of state.wars) { // (the armies themselves are the corps of corps.js)
