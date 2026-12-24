@@ -627,6 +627,20 @@ function roadDecks(r) {
   for (const d of list) if (d.pts.length === 1) d.pts.push([d.pts[0][0] + 0.05, d.pts[0][1]]);
   bridgeDecks.set(r, { w: world, p: r.path, list }); return list;
 }
+// How far the drawn water reaches from the middle of a river tile along each arm of a pontoon bridge: [[dx, dy, tiles]], render-only
+const pontoonArms = new WeakMap();
+function armsOf(i, p) {
+  let m = pontoonArms.get(p); if (m && m.n === p.links.length) return m.L; const N = world.size, x = i % N + 0.5, y = ((i / N) | 0) + 0.5;
+  const L = p.links.map(j => { const dx = (j % N) + 0.5 - x, dy = ((j / N) | 0) + 0.5 - y; let u = world.river[j] ? 1 : 0.1; if (u < 1) for (let k = 0.05; k <= 1; k += 0.03) if (TownGround.river((x + dx * k) * TOWN_ART, (y + dy * k) * TOWN_ART, 4)) u = k; return [dx, dy, u]; });
+  pontoonArms.set(p, { n: p.links.length, L }); return L;
+}
+function drawFarPontoons(s, W, H) {
+  for (const [i, p] of state.pontoons || []) {
+    const x = (i % world.size + 0.5 - cam.x) * s + W / 2, y = (((i / world.size) | 0) + 0.5 - cam.y) * s + H / 2; if (x < -s || y < -s || x > W + s || y > H + s) continue;
+    const done = clamp((state.year - p.start + 1) / Math.max(1, p.ready - p.start), 0, 1), w = Math.max(1.5, s * 0.17);
+    armsOf(i, p).forEach(([dx, dy, u], k) => { const a = k ? 0 : (1 - Math.min(1, done * 2)) * u, b = k ? Math.max(0, done * 2 - 1) * u : u; if (b <= a) return; ctx.beginPath(); ctx.moveTo(x + dx * a * s, y + dy * a * s); ctx.lineTo(x + dx * b * s, y + dy * b * s); ctx.strokeStyle = '#4a3824'; ctx.lineWidth = w + Math.max(1, s * 0.08); ctx.stroke(); ctx.strokeStyle = '#b08d5a'; ctx.lineWidth = w; ctx.stroke(); });
+  }
+}
 function drawRoadBridges(lod) {
   if (lod < 3) return;
   const W = canvas.width, H = canvas.height, s = cam.scale, wide = lod === 3 ? Math.min(8, Math.max(1.5, s * 0.14)) : s * 3 / ART; ctx.save(); ctx.lineCap = 'butt';
@@ -637,6 +651,7 @@ function drawRoadBridges(lod) {
     ctx.strokeStyle = '#6f5a3c'; ctx.lineWidth = wide + Math.max(1, s * 0.045); ctx.stroke(); ctx.strokeStyle = '#a48a5e'; ctx.lineWidth = wide; ctx.stroke();
     if (s >= 20) { ctx.strokeStyle = 'rgba(90,70,44,0.45)'; ctx.setLineDash([Math.max(1, s / 26), s / 13]); ctx.stroke(); ctx.setLineDash([]); } // the planks
   }
+  if (lod === 3) drawFarPontoons(s, W, H); // (closer up they are drawn in townlife.js)
   ctx.restore();
 }
 // The tracks from the lanes of the fields to the village or the road (Farm.net)
@@ -729,20 +744,12 @@ function drawCityNames(lod) {
 
 // Wildfires and battle fires: flames and smoke over burning forest
 function drawFires(lod, now) {
-  if (!state.fires.size || lod < 2) return;
+  if (!state.fires.size || lod !== 2) return; // (closer up: HouseFire.wood)
   const W = canvas.width, H = canvas.height, s = cam.scale, size = world.size;
   for (const i of state.fires.keys()) {
     const px = ((i % size) - cam.x) * s + W / 2, py = (((i / size) | 0) - cam.y) * s + H / 2;
     if (px < -s || py < -s || px > W + s || py > H + s) continue;
-    if (lod === 2) { ctx.fillStyle = '#ff7a1a'; ctx.fillRect(px + s * 0.2, py + s * 0.2, Math.max(2, s * 0.6), Math.max(2, s * 0.6)); continue; }
-    const h = hash(i);
-    for (let k = 0; k < (lod === 4 ? 4 : 3); k++) {
-      const fl = 0.55 + 0.45 * Math.sin(now / 90 + h + k * 2), fx = px + s * (0.2 + k * 0.2 + ((h >> k) & 3) * 0.02), fh = s * 0.5 * fl;
-      ctx.fillStyle = '#e8541c'; tri(fx, py + s * 0.85 - fh, s * 0.13, fh);
-      ctx.fillStyle = '#ffd24a'; tri(fx, py + s * 0.85 - fh * 0.6, s * 0.06, fh * 0.6);
-    }
-    const u = (now / 1600 + (h & 255) / 255) % 1;
-    ctx.fillStyle = `rgba(60,60,60,${0.45 * (1 - u)})`; disc(px + s * 0.5, py + s * 0.3 - u * s * 0.9, s * (0.14 + u * 0.18));
+    ctx.fillStyle = '#ff7a1a'; ctx.fillRect(px + s * 0.2, py + s * 0.2, Math.max(2, s * 0.6), Math.max(2, s * 0.6));
   }
 }
 
@@ -1518,11 +1525,11 @@ function pixSeg(ax, ay, bx, by, wd, s) {
 // How much of street piece e (index into c.streets) is laid, 0..1 (layLanes in cities.js)
 const laneLaid = (c, e) => (c.laneLaid && c.laneLaid.length === c.streets.length / 3 ? c.laneLaid[e / 3] ?? 1 : 1); // (streets that only the town plan has are always there)
 // How far a battle line can stretch to each side of (x, y) along (nx, ny), up to `half` tiles, before its soldiers would stand
-// in the sea, in a river without a bridge, on a castle wall, on mountains or in the land of a third country (neither the corps'
+// in the sea, in a river, on a castle wall, on mountains or in the land of a third country (neither the corps'
 // own nation nor the enemy it faces): [to the left, to the right]. The line is drawn only over that ground. Where the corps
-// itself stands on a river or a mountain, that kind of ground does not stop it.
+// itself stands on a mountain, that kind of ground does not stop it.
 function lineRoom(x, y, nx, ny, half, nation = -1, enemy = -1) {
-  const size = world.size, ix0 = clamp(Math.floor(x), 0, size - 1), iy0 = clamp(Math.floor(y), 0, size - 1), i0 = iy0 * size + ix0, onRiver = !!world.river[i0], out = [half, half];
+  const size = world.size, ix0 = clamp(Math.floor(x), 0, size - 1), iy0 = clamp(Math.floor(y), 0, size - 1), i0 = iy0 * size + ix0, out = [half, half];
   const high = (t) => t === T.MOUNTAIN || t === T.SNOW, onHigh = high(world.tiles[iy0][ix0]);
   for (let side = 0; side < 2; side++) {
     const sg = side ? 1 : -1;
@@ -1531,7 +1538,7 @@ function lineRoom(x, y, nx, ny, half, nation = -1, enemy = -1) {
       if (X === ix0 && Y === iy0) continue;
       const i = Y * size + X;
       const o = X < 0 || Y < 0 || X >= size || Y >= size ? -2 : state.owner[i];
-      if (o === -2 || isWater(world, X, Y) || (state.wallBlock && state.wallBlock.has(i)) || (world.river[i] && !onRiver && !(state.bridgeTiles && state.bridgeTiles.has(i)))
+      if (o === -2 || isWater(world, X, Y) || (state.wallBlock && state.wallBlock.has(i)) || world.river[i]
         || (!onHigh && high(world.tiles[Y][X])) || (nation >= 0 && o >= 0 && o !== nation && o !== enemy)) { out[side] = Math.max(0, d - 0.25); break; }
     }
   }
@@ -2360,11 +2367,22 @@ function drawWrecks(lod, now) {
 // up and slows down, a wide line wheels slower than a column. It looks where it walks, and to the enemy at its post and in battle.
 const armyMoves = new WeakMap();
 const ARMY_TURN = 1.6, ARMY_SWING = 4.5; // radians per second at most, and how fast that rate may change
+// Is this place (tiles) on a bridge? The deck of a bridge runs from the middle of its river tile to the middle of the tiles it leads to (r = half its width).
+function onBridge(x, y, r) {
+  const N = world.size, X = Math.floor(x), Y = Math.floor(y), b = state.bridgeTiles; if (!b || !b.get) return false;
+  for (const [t, own] of [[Y * N + X, true], [Y * N + X + 1], [Y * N + X - 1], [Y * N + X + N], [Y * N + X - N]]) {
+    const l = b.get(t); if (!l) continue; const ax = t % N + 0.5, ay = ((t / N) | 0) + 0.5;
+    for (const j of l) { if (!own && j !== Y * N + X) continue; const dx = (j % N) + 0.5 - ax, dy = ((j / N) | 0) + 0.5 - ay, u = clamp(((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy), 0, 1); if (Math.hypot(x - ax - dx * u, y - ay - dy * u) <= r) return true; }
+  }
+  return false;
+}
+const inStream = (x, y) => TownGround.river(x * TOWN_ART, y * TOWN_ART, 0) && !onBridge(x, y, 0.24); // in the drawn river, not on a bridge
 function walkableLine(a, x0, y0, x1, y1) { // like lineClear of corps.js, but in steps so short that no corner of a wall or shore is cut
-  const n = Math.ceil(Math.hypot(x1 - x0, y1 - y0) / 0.1), size = world.size; let last = Math.floor(y0) * size + Math.floor(x0);
+  const n = Math.ceil(Math.hypot(x1 - x0, y1 - y0) / 0.1), size = world.size, first = Math.floor(y0) * size + Math.floor(x0); let last = first;
   for (let k = 1; k <= n; k++) {
-    const ix = Math.floor(x0 + (x1 - x0) * k / n), iy = Math.floor(y0 + (y1 - y0) * k / n), i = iy * size + ix; if (i === last) continue; last = i;
-    if (ix < 0 || iy < 0 || ix >= size || iy >= size || isWater(world, ix, iy) || riverBlocked(world, state, a, ix, iy) || corpsBlocked(state, a, ix, iy)) return false;
+    const x = x0 + (x1 - x0) * k / n, y = y0 + (y1 - y0) * k / n, ix = Math.floor(x), iy = Math.floor(y), i = iy * size + ix;
+    if (world.river[i] && i !== first && !onBridge(x, y, 0.3)) return false; if (i === last) continue;
+    if (ix < 0 || iy < 0 || ix >= size || iy >= size || isWater(world, ix, iy) || !crossOk(world, state, last, i) || corpsBlocked(state, a, ix, iy)) return false; last = i;
   }
   return true;
 }
@@ -2415,7 +2433,7 @@ function moveArmies(now) {
     m.k += ((clear ? 0 : 1) - m.k) * (1 - Math.exp(-dt / 0.1));
     const k = 7 + m.k * 3, e = Math.exp(-k * dt), dx = a.vx - gx, dy = a.vy - gy, qx = (m.sx + k * dx) * dt, qy = (m.sy + k * dy) * dt;
     let x = gx + (dx + qx) * e, y = gy + (dy + qy) * e; m.sx = (m.sx - k * qx) * e; m.sy = (m.sy - k * qy) * e;
-    const shut = (X, Y) => { X = Math.floor(X); Y = Math.floor(Y); return isWater(world, X, Y) || corpsBlocked(state, a, X, Y); };
+    const shut = (x, y) => { const X = Math.floor(x), Y = Math.floor(y); return isWater(world, X, Y) || corpsBlocked(state, a, X, Y) || (world.river[Y * world.size + X] === 1 && !onBridge(x, y, 0.3)); };
     if (!free && shut(x, y) && !shut(a.vx, a.vy) && !shut(a.x, a.y)) { if (!shut(x, a.vy)) { y = a.vy; m.sy = 0; } else if (!shut(a.vx, y)) { x = a.vx; m.sx = 0; } else { x = a.vx; y = a.vy; m.sx = m.sy = 0; } } // it slides along a wall or a shore
     a.vx = x; a.vy = y;
     { const w = m.way, l = w[w.length - 1]; if (Math.hypot(l[0] - x, l[1] - y) >= WAY_STEP) { w.push([x, y]); if (w.length > WAY_MAX) w.shift(); } }
@@ -2515,13 +2533,14 @@ function drawArmies(lod, now) {
     let count = front ? clamp(Math.round((6 + front * 5 + Math.sqrt(a.vtr) * 0.2) * shrink), 3, fine ? 44 : 30) : clamp(Math.round(3 + Math.sqrt(a.vtr) * (fine ? 0.5 : 0.3)), 3, fine ? 28 : 16);
     if (pix) count = Math.min(count, front ? Math.max(3, (Math.floor(fw / gapL) + 1) * 2) : 16);
     const cols = front ? Math.ceil(count / (count > 14 ? (count > 26 ? 3 : 2) : 1)) : Math.ceil(Math.sqrt(count * 1.6));
-    const h0 = hash(a.id * 977 + a.nation), form = corpsForm(state, a), prog = fighting ? clamp((state.year - a.fight.start) / a.fight.dur, 0, 1) : 0;
+    const wet = riverNear(world, Math.floor(a.vx), Math.floor(a.vy), 3), h0 = hash(a.id * 977 + a.nation), form = corpsForm(state, a), prog = fighting ? clamp((state.year - a.fight.start) / a.fight.dur, 0, 1) : 0;
     for (let k2 = 0; k2 < count; k2++) {
       const hh = hash(h0 + k2), row = Math.floor(k2 / cols), col2 = k2 % cols, inRow = Math.min(cols, count - row * cols);
       const lat = shift + (col2 - (inRow - 1) / 2) * (front ? (pix ? Math.max(gapL, Math.min(gapL * 1.3, fw / Math.max(1, cols - 1))) : clamp(fw / Math.max(1, cols - 1), 0.16, 0.3)) : gapL) + ((hh & 7) - 3.5) * (pix ? 0.004 : 0.01), depth = -row * gapD + ((hh >> 3 & 7) - 3.5) * (pix ? 0.004 : 0.01);
       const lunge = fighting ? Math.max(0, Math.sin(now / 170 + hh)) * 0.12 : 0, bob = fighting ? 0 : Math.abs(Math.sin(now / 220 + hh)) * 0.025;
       const o = formShape(form, (col2 - (inRow - 1) / 2) * 2 / Math.max(1, cols), prog, a.id & 1 ? 1 : -1, Math.max(0.3, fw / 2), fighting), la = lat + o[0], de = depth + lunge + (fighting ? 0.25 : 0) + o[1];
-      const x = cx0 + (nx * la + fx * de) * s, y = cy0 + (ny * la + fy * de - bob) * s;
+      let mx = a.vx + nx * la + fx * de, my = a.vy + ny * la + fy * de; if (wet && inStream(mx, my)) { let q = 0; for (; q < 6 && inStream(mx, my); q++) { mx += (a.vx - mx) * 0.3; my += (a.vy - my) * 0.3; } if (q === 6) continue; } // nobody stands in the river
+      const x = (mx - cam.x) * s + W / 2, y = (my - cam.y - bob) * s + H / 2;
       drawSoldier(x, y, s, col, fx, fy, fine, k2 === 0, now, hh);
       if (fighting && fine && (hh & 3) === 0) { // an arrow flying toward the enemy
         const t = ((now / 900) + (hh >> 4) / 255) % 1, ax = x + fx * s * 0.9 * t, ay = y + fy * s * 0.9 * t - Math.sin(Math.PI * t) * s * 0.25;
