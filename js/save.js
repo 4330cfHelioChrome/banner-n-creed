@@ -82,6 +82,7 @@ function deserializeGame(text) {
 // What cannot be stored is made again: the beachhead camps' `army` alias and the flag pictures
 function finishLoadedState(state, land = typeof world !== 'undefined' ? world : null) { // land: the world made from the seed; what has grown or dried up since is laid over it
   if (land && typeof Forest !== 'undefined') Forest.lay(land, state);
+  if (land && typeof rebuildBridges !== 'undefined') rebuildBridges(land, state);
   for (const b of state.landings || []) if (b.barracks) {
     Object.defineProperty(b, 'army', { get() { return this.troops; }, set(v) { this.troops = v; }, enumerable: true, configurable: true });
   }
