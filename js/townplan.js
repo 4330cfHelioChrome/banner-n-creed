@@ -234,7 +234,7 @@ const TownPlan = (() => {
   // ---- the plan ----
   const FREE = 0, STREET = 1, MAIN = 2, ROAD = 3, SOLID = 4, BLOCK = 5, Q = 2; // occupancy grid cells of Q art pixels (a lane may be closed for a big building, a main street only for the town hall, a country road and the square never)
   // Suburbs: the open land just outside the gates of a walled city and along its roads. Tile -> steps from the gate. Looked up once a year.
-  const suburbs = new WeakMap(); let subVer = 0;
+  const suburbs = new WeakMap();
   function suburb(c) {
     const cs = c.castle; if (!cs || cs.progress < cs.segs.length * 0.9) return null; const old = suburbs.get(c); if (old && old.segs === cs.segs && old.year === state.year && old.world === world) return old;
     const N = world.size, set = new Map(), region = new Set(cs.region), near = state.cities.filter(o => o !== c && Math.hypot(o.x - c.x, o.y - c.y) < cs.R + 26), other = new Set(); for (const s of cs.segs) region.add(s.i);
@@ -243,7 +243,7 @@ const TownPlan = (() => {
     let ring = cs.segs.filter(s => s.type === 'gate').map(s => s.i);
     for (let d = 1; d <= 7; d++) { const next = []; for (const i of ring) for (const [dx, dy] of DIRS) { const x = i % N + dx, y = ((i / N) | 0) + dy, j = y * N + x; if (set.has(j) || !ok(x, y) || (d > 3 && !road(x, y)) || (d === 1 && dx && dy)) continue; set.set(j, d); next.push(j); } ring = next; }
     let h = set.size; for (const t of set.keys()) h = Math.imul(h ^ t, 16777619) + 13 | 0;
-    const r = old && old.h === h && old.segs === cs.segs && old.world === world ? old : { set, h, segs: cs.segs, world }; if (r !== old) subVer++; r.year = state.year; suburbs.set(c, r); return r;
+    const r = old && old.h === h && old.segs === cs.segs && old.world === world ? old : { set, h, segs: cs.segs, world }; r.year = state.year; suburbs.set(c, r); return r;
   }
   let roadYear = -1, roadState = null, roadsAt = null; // which roads run over a town's ground (looked up once a year)
   function roadsOf(c) {
@@ -259,21 +259,24 @@ const TownPlan = (() => {
     let p = plans.get(c);
     if (p && (p.year === state.year || p.world !== world)) { if (p.world === world) return p; p = null; }
     const key = planKey(c);
-    if (!p || p.key !== key) { const d = start(c, key); while (!d.run.next().done); p = plans.get(c); }
+    for (let q = 0; (!p || p.key !== key) && q < 2; q++) { const d = start(c, key); while (!d.run.next().done); p = plans.get(c); } // (the first may be one begun in an earlier year)
     p.year = state.year;
     return p;
   }
-  // A plan is made piece by piece (`make` is a generator). `get` finishes it at once, `need` goes on step by step, `peek` gives what is
-  // there (the plan of last year, or null) and has a new one made in the background.
+  // A plan is made piece by piece (`make` is a generator). `get` finishes it at once, `need` goes on step by step until there is one (an older one will
+  // do), `peek` gives what is there (an older plan, or null) and has a new one made in the background. A plan that has been begun is always
+  // finished, though its town has changed meanwhile: begun anew every time, it was never ready while the years ran.
   const doing = new WeakMap();
-  function start(c, key) { let d = doing.get(c); if (!d || d.key !== key || d.world !== world) doing.set(c, d = { key, world, run: build(c, key) }); d.year = state.year; return d; }
+  function start(c, key) { let d = doing.get(c); if (!d || d.world !== world) doing.set(c, d = { world, run: build(c, key) }); d.want = key; d.year = state.year; return d; }
   function* build(c, key) { const w = world, p = yield* make(c); p.key = key; p.world = w; p.rev = ++revs; if (w === world) plans.set(c, p); doing.delete(c); }
   function current(c) { // is the plan of this town up to date? (else its new key)
-    const p = plans.get(c); if (p && p.world === world && p.year === state.year) return true; const d = doing.get(c); if (d && d.world === world && d.year === state.year) return d.key;
+    const p = plans.get(c); if (p && p.world === world && p.year === state.year) return true; const d = doing.get(c); if (d && d.world === world && d.year === state.year) return d.want;
     const key = planKey(c); if (p && p.world === world && p.key === key) { p.year = state.year; return true; } start(c, key); return key;
   }
-  function* need(c) { for (let q = 0; q < 1e5; q++) { const key = current(c); if (key === true) return; const d = start(c, key); try { if (!d.run.next().done) yield; } catch (e) { doing.delete(c); if (q > 3000) throw e; yield; } } }
-  function peek(c) { if (current(c) !== true) later(c, () => need(c)); const p = plans.get(c); return p && p.world === world ? p : null; }
+  const old = (c) => { const p = plans.get(c); return p && p.world === world ? p : null; };
+  function* finish(c) { for (let tries = 0; ;) { const key = current(c); if (key === true) return; const d = start(c, key); try { if (d.run.next().done) return; } catch (e) { doing.delete(c); if (++tries > 3) throw e; } yield; } } // (a town that merged in the middle of it: once more)
+  function* need(c) { while (!old(c)) yield* finish(c); }
+  function peek(c) { if (current(c) !== true) later(c, () => finish(c)); return old(c); }
   let revs = 0;
   // where the streets of a city cross on footprint tile k (art pixels)
   function corner(c, k) { const N = world.size, t = c.footprint[k], seed = (c.x * 977 + c.y * 31) | 0, st = c.styles[k], j = k === 0 || world.river[t] || (c.castle && c.castle.segs.some(g => g.i === t)) ? 0 : st === 'G' ? 4 : st === 'R' ? 12 : 26; return [(t % N + 0.5) * A + (h2(t, 1, seed) - 0.5) * j, (((t / N) | 0) + 0.5) * A + (h2(t, 2, seed) - 0.5) * j]; }
@@ -532,12 +535,15 @@ const TownPlan = (() => {
   }
   // Farmland: fields on the open land around the villages, and a belt of them round every town. Tile -> { ind (what is grown), seed, wet, city }
   const FIELD = { Grain: 2.6, Cattle: 1.8, Spice: 1.7 }, CROPS = { rice: 'Rice', grain: 'Corn', orchard: 'Orchard', cattle: 'Cattle', spice: 'Spice' };
-  let farmYear = -1, farmSub = 0, farmState = null, farms = null;
+  let farmYear = -1, farmAt = 0, farmState = null, farms = null; // (what is built meanwhile is kept clear by Farm itself)
   function farmland() {
-    if (farms && farmState === state && farmSub === subVer && (farmYear === state.year || state.year - farmYear < 12)) return farms;
-    const N = world.size, out = new Map(), built = builtTiles();
-    for (const c of towns().slice().sort((a, b) => !!b.village - !!a.village)) { // the villages first: the land is theirs
-      const o = state.owner[c.y * N + c.x], v = c.village; if (o < 0 || (v && !CROPS[v.kind])) continue; const ind = v ? CROPS[v.kind] : c.industry, seed = (c.x * 977 + c.y * 31) | 0;
+    if (farms && farmState === state) { if (state.year >= farmYear && state.year - farmYear < 12 || performance.now() - farmAt < 5000) return farms; later('farms', layFarms); return farms; }
+    for (const run = layFarms(); !run.next().done;); return farms;
+  }
+  function* layFarms() {
+    const st = state, N = world.size, out = new Map(), built = builtTiles();
+    let nr = 0; for (const c of towns().slice().sort((a, b) => !!b.village - !!a.village)) { // the villages first: the land is theirs
+      if ((++nr & 7) === 0) { yield; if (st !== state) return; } const o = state.owner[c.y * N + c.x], v = c.village; if (o < 0 || (v && !CROPS[v.kind])) continue; const ind = v ? CROPS[v.kind] : c.industry, seed = (c.x * 977 + c.y * 31) | 0;
       const max = v ? Math.round(VILLAGE_TRADES[v.kind].land * (0.45 + 0.55 * Math.min(1, v.pop / 250))) : Math.round(c.size * (FIELD[c.industry] || 0.8)) + 3; let left = max;
       const seen = new Set(), qu = []; for (let k = 0; k < c.size; k++) { seen.add(c.footprint[k]); qu.push(c.footprint[k]); }
       for (let q = 0; q < qu.length && left > 0; q++) {
@@ -550,8 +556,7 @@ const TownPlan = (() => {
         }
       }
     }
-    farms = out; farmYear = state.year; farmState = state; farmSub = subVer;
-    return out;
+    farms = out; farmYear = state.year; farmState = state; farmAt = performance.now();
   }
   return { get, peek, need, towns, hamlet, corner, laneShown, drawItem, taken, farmland, level, shown, burnt, suburb, MODELS, STYLES };
 })();
