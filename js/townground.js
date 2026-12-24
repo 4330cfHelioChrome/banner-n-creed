@@ -31,6 +31,10 @@ const TownGround = (() => {
   // How much soil a mountain has at a place (tiles), 0-1: deep at the foot, thinning out in clumps up to the tree line. Trees grow only
   // where there is SOIL or more (`woodland`), and hardly any do by a desert (`dryness`); next to open meadow the wood begins loosely.
   const SOIL = 0.09, ALP = [0x86925a, 0x7a9450, 0x6b8547].map(c => [c >> 16, (c >> 8) & 255, c & 255]), DUST = [[0xa8, 0x93, 0x70], [0xbd, 0xa0, 0x68]];
+  // How far a place (tiles) lies in a town, 0-1, blended between the tiles as the ground of the town view does it (trodden earth from 0.5 on), and where grass has stayed in it
+  const townTile = (set, x, y) => { const X = clamp(x, 0, world.size - 1), Y = clamp(y, 0, world.size - 1); return set(Y * world.size + X); };
+  function trodden(set, x, y) { fields(); const fx = x - 0.5, fy = y - 0.5, X = Math.floor(fx), Y = Math.floor(fy), u = fx - X, v = fy - Y; return (townTile(set, X, Y) * (1 - u) + townTile(set, X + 1, Y) * u) * (1 - v) + (townTile(set, X, Y + 1) * (1 - u) + townTile(set, X + 1, Y + 1) * u) * v + (gridNoise(gen.b, x, y) - 0.5) * 0.45; }
+  const grassy = (x, y) => gridNoise(gen.a, x, y) + gridNoise(gen.b, x, y) * 0.5 > 0.86;
   function soilAt(x, y) { fields(); const hg = (landHeight(x, y) - mtnLo) / (mtnHi - mtnLo), up = clamp((hg + (gridNoise(gen.a, x, y) - 0.5) * 0.35) / 0.62); return 0.62 * (1 - up) ** 1.6 * (0.35 + gridNoise(gen.grove, x + 33, y + 11) * 1.3); }
   // 0 = green country around, 1 = desert around; changes slowly over the tiles where the two meet
   function dryness(x, y) { fields(); const hot = smooth(clim.hot, x, y); return hot > 11 ? 0 : clamp(0.5 + (smooth(clim.mild, x, y) - hot + (gridNoise(gen.b, x, y) - 0.5) * 2) / 5) * clamp((11 - hot) / 4); }
@@ -415,7 +419,7 @@ const TownGround = (() => {
   const work = (x, y, key, t0, ms) => { // true when the chunk is finished, false when the time is up
     if (!job) job = { x, y, key, state, world, sig: 0, pic: chunks.get(key) || {} }, job.run = chunkJob(x, y, job); // (its pictures change all at once at the end)
     try { let r; do r = job.run.next(); while (!r.done && performance.now() - t0 < ms); if (!r.done) return false; } catch (e) { console.error('ground', e); failed.set(key, performance.now() + 1500); job = null; return false; }
-    const ch = job.pic; ch.sig = job.sig; ch.old = false; ch.used = stamp; chunks.set(key, ch); job = null; ver++; if (cam.scale >= TOWN_ZOOM) showSoon(); return true;
+    const ch = job.pic; ch.sig = job.sig; ch.old = false; ch.at = performance.now(); ch.used = stamp; chunks.set(key, ch); job = null; ver++; if (cam.scale >= TOWN_ZOOM) showSoon(); return true;
   };
   function trim(v) { // forget those not seen for longest
     const cap = Math.max(80, (v.x1 - v.x0 + 3) * (v.y1 - v.y0 + 3) * 1.15);
@@ -435,7 +439,7 @@ const TownGround = (() => {
     const recheck = checkedYear !== state.year && t0 - checkedAt > 500; if (recheck) { checkedYear = state.year; checkedAt = t0; }
     for (let y = v.y0; y <= v.y1; y++) for (let x = v.x0; x <= v.x1; x++) {
       const key = y * 1024 + x; let ch = chunks.get(key); if (ch) { ch.used = stamp; if (recheck || ch.look) { const sg = signature(x, y); ch.look = false; ch.old = sg !== ch.sig; } }
-      if ((!ch || ch.old) && !(failed.get(key) > t0)) todo.push([ch ? 1 : 0, Math.hypot((x + 0.5) * CH - cam.x, (y + 0.5) * CH - cam.y), x, y, key]);
+      if ((!ch || (ch.old && t0 - ch.at > 3500)) && !(failed.get(key) > t0)) todo.push([ch ? 1 : 0, Math.hypot((x + 0.5) * CH - cam.x, (y + 0.5) * CH - cam.y), x, y, key]);
     }
     todo.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
     // One chunk at a time is painted, a piece per frame if need be: a whole one takes 30 ms in a dense wood (much more on a phone)
@@ -457,5 +461,5 @@ const TownGround = (() => {
     ctx.imageSmoothingEnabled = s < 50; ctx.imageSmoothingQuality = 'medium'; // shrunk pictures are smoothed, or thin lines break up
     for (let y = v.y0; y <= v.y1; y++) for (let x = v.x0; x <= v.x1; x++) { const ch = chunks.get(y * 1024 + x); if (!ch || !ch.g) continue; const pic = layer === 'surf' ? ch.surf && ch.surf[3 - fr] : ch[layer]; if (!pic) continue; const X = Math.round(bx + x * z), Y = Math.round(by + y * z); ctx.drawImage(pic, X, Y, Math.round(bx + (x + 1) * z) - X, Math.round(by + (y + 1) * z) - Y); }
   }
-  return { h2, update, ahead, draw, gaps, recheck, top, heights, version: () => ver, get whole() { return whole; }, wet, wetness, river, ready, visible, chunks, hexOf, CH, plant, STEP, snowNear, hotNear, footOf, FOOT, flank };
+  return { h2, update, ahead, draw, gaps, recheck, top, heights, version: () => ver, get whole() { return whole; }, wet, wetness, river, ready, visible, chunks, hexOf, CH, plant, trodden, grassy, STEP, snowNear, hotNear, footOf, FOOT, flank };
 })();
