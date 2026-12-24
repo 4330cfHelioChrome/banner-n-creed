@@ -42,11 +42,11 @@ const Morph = (() => {
     return sorted(n);
   }
   // (a, b with heights: a picture with ground and things in one)
-  function floor(c0, c1, a, b, w, h, X, Y, q, t, left) { at0 = t.at; run++; // the ground: shadows go with what casts them (it stands to their left), the rest creeps over it in patches. q: art pixels per pixel
+  function floor(c0, c1, a, b, w, h, X, Y, q, t, left, soon) { at0 = t.at; run++; // the ground: shadows go with what casts them (it stands to their left), the rest creeps over it in patches. q: art pixels per pixel
     const n = w * h; if (T.length < n) T = new Uint8Array(n);
     if (a.z) { for (let i = 0; i < n; i++) if (c0[i] !== c1[i] && (a.who[i] || b.who[i])) moment(a, b, i, c0[i], c1[i], false, true); rest(a, b, c0, c1, n, left); }
     for (let y = 0, i = 0; y < h; y++) for (let x = 0; x < w; x++, i++) {
-      if (c0[i] === c1[i]) { T[i] = 0; continue; } let id = 0; if (a.z && (a.who[i] || b.who[i])) { T[i] = moment(a, b, i, c0[i], c1[i]); continue; } for (let k = 0; k <= 15 && !id; k += q) { const g = k / q, X1 = x - g, y1 = y - ((g * 0.3) | 0); if (X1 < 0 || y1 < 0) break; const j = y1 * w + X1; id = b.who[j] || a.who[j]; }
+      if (c0[i] === c1[i]) { T[i] = 0; continue; } let id = 0; if (soon && soon[i]) { T[i] = 1 + (h2(X + x, Y + y, 216) * 15 | 0); continue; } /* a new road */ if (a.z && (a.who[i] || b.who[i])) { T[i] = moment(a, b, i, c0[i], c1[i]); continue; } for (let k = 0; k <= 15 && !id; k += q) { const g = k / q, X1 = x - g, y1 = y - ((g * 0.3) | 0); if (X1 < 0 || y1 < 0) break; const j = y1 * w + X1; id = b.who[j] || a.who[j]; }
       T[i] = id ? turn(id, 0.3) : after((soft(X + x * q, Y + y * q, 30, 214) * 0.8 + h2((X + x * q) | 0, (Y + y * q) | 0, 215) * 0.2) * 60 | 0);
     }
     return sorted(n);
