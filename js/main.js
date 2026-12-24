@@ -142,7 +142,7 @@ function updateInfo() {
 const escapeHtml = (t) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 function logHtml(line) {
   const m = /^\[Year (\d+)\] (.*)$/.exec(line), year = m ? m[1] : '', raw = m ? m[2] : line, text = escapeHtml(translateLog(raw)); // stored in English, shown in the chosen language
-  const cls = /war|battle|siege|sinks|storm|revolt|rising|decline|deserted|burns|pulls down|exhausted|plague|famine|overrun|surrender|falls|razed|ERROR/i.test(raw) ? 'bad' : /peace|alliance|trad|road|harbor|founded|colony|merge|castle|finished/i.test(raw) ? 'good' : '';
+  const cls = /war|battle|siege|sinks|storm|revolt|rising|decline|deserted|desert spreads|give way|burns|pulls down|exhausted|plague|famine|overrun|surrender|falls|razed|ERROR/i.test(raw) ? 'bad' : /peace|alliance|trad|road|harbor|founded|colony|merge|castle|finished|turns green|Woods spread/i.test(raw) ? 'good' : '';
   return `<div class="ln ${cls}">${year ? `<span class="yr">${year}</span>` : ''}${text}</div>`;
 }
 
