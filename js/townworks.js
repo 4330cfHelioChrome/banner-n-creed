@@ -124,7 +124,7 @@ const TownHarbor = (() => {
   function way(C, x0, y0, x1, y1) {
     if (clearWay(C, x0, y0, x1, y1)) return []; const s = freeCell(C, x0, y0, 24), g = freeCell(C, x1, y1, 24); if (s < 0 || g < 0) return null;
     const w = C.w, D = C.D, cost = new Float32Array(D.length).fill(1e9), from = new Int32Array(D.length).fill(-1), heap = new MinHeap(), gx = g % w, gy = (g / w) | 0, rest = (i) => { const a = Math.abs(i % w - gx), b = Math.abs(((i / w) | 0) - gy); return Math.max(a, b) + 0.414 * Math.min(a, b); }; cost[s] = 0; heap.push(rest(s), s);
-    while (heap.size) { const i = heap.pop(); if (i === g) break; const x = i % w, c0 = cost[i]; for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) { const j = i + dy * w + dx, X = x + dx; if (X < 0 || X >= w || j < 0 || j >= D.length || !C.sea[j]) continue; const c = c0 + (dx && dy ? 1.414 : 1) * (1 + Math.max(0, 60 - D[j]) / 9); if (c < cost[j] - 1e-4) { cost[j] = c; from[j] = i; heap.push(c + rest(j), j); } } }
+    while (heap.size) { const i = heap.pop(); if (i === g) break; const x = i % w, c0 = cost[i]; for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) { const j = i + dy * w + dx, X = x + dx; if (X < 0 || X >= w || j < 0 || j >= D.length || !C.sea[j]) continue; const c = c0 + (dx && dy ? 1.414 : 1) * (1 + Math.max(0, 80 - D[j]) / 6); if (c < cost[j] - 1e-4) { cost[j] = c; from[j] = i; heap.push(c + rest(j), j); } } }
     if (g !== s && from[g] < 0) return null; const l = []; for (let i = g, k = 0; i !== -1; i = i === s ? -1 : from[i], k++) if (k % 3 === 0 || i === s) l.push(placeOf(C, i)); return l.reverse();
   }
   return { plan, draw, portSize, near, pierGap, onMole, chart, room, works, way, open, clearWay, HULL, FAR };
