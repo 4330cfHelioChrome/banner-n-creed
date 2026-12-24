@@ -1,10 +1,10 @@
 // ---------- Wagons: carts, wagons and the beasts that draw them (render-only) ----------
 // Every wagon is a solid model (Pix3D) painted for 24 headings and 3 positions of its turning wheels; beasts and wagon are separate pictures, so
 // the wagon trails after its team round a bend. What a wagon looks like follows from what it carries (`KINDS`, by the names in `CARGO`).
-// 1 unit = 1 art pixel of the town view (1 / 64 tile).
+// 1 unit = 1 art pixel of the town view (1 / 64 tile), made smaller by `SIZE` so that a wagon fits the people (`MAN`).
 const CARAVAN_CARGO = ['cover', 'fish', 'timber', 'grain', 'cattle', 'iron', 'gold', 'spice', 'empty', 'fruit', 'stone', 'salt', 'charcoal']; // same order as RES_NAMES (0 = nothing in particular); the last five: carts of the villages
 const Wagons = (() => {
-  const { h2, mul, box, drum, dome, line, dot, poly, pt, frame, target, outline } = Pix3D, DIRS = 24, TAU = Math.PI * 2;
+  const { h2, mul, box, drum, dome, line, dot, poly, pt, frame, target, outline } = Pix3D, DIRS = 24, TAU = Math.PI * 2, SIZE = 0.68, sized = (x, y, a) => { const f = frame(x, y, a); f.k = SIZE; return f; };
   const W1 = 0x8d6a44, W2 = 0x7a5a38, W3 = 0xa97b45, IRON = 0x4a4e54, RIM = 0x5a4028, SPOKE = 0xb08a5a;
   const board = (a = W1, b = W2, w = 2) => (u, v) => (Math.floor(v / w) & 1 ? a : b), sacks = (c) => (u, v) => ((Math.floor(u) + Math.floor(v / 3) * 2) % 4 === 0 ? mul(c, 0.78) : Math.floor(v) % 3 === 0 ? mul(c, 0.88) : c);
   function wheel(f, x, y, r, roll, spokes = 6) { // stands along the way; roll 0-2 turns it
@@ -60,19 +60,19 @@ const Wagons = (() => {
   }
   const turn = (a) => ((Math.round(a / (TAU / DIRS)) % DIRS) + DIRS) % DIRS;
   const kindOf = (cargo) => (KINDS[cargo] ? cargo : 'empty');
-  const cart = (cargo, a, load, roll) => { const k = turn(a), c = kindOf(cargo); return picture(c + k + '_' + load + '_' + roll, 48, 48, 24, 32, (x, y) => KINDS[c].draw(frame(x, y, k * TAU / DIRS), load, roll)); };
-  const animal = (kind, v, a, step) => { const k = turn(a); return picture(kind + v + '_' + k + '_' + step, 28, 30, 14, 20, (x, y) => beast(frame(x, y, k * TAU / DIRS), kind, v, step)); };
+  const cart = (cargo, a, load, roll) => { const k = turn(a), c = kindOf(cargo); return picture(c + k + '_' + load + '_' + roll, 36, 36, 18, 24, (x, y) => KINDS[c].draw(sized(x, y, k * TAU / DIRS), load, roll)); };
+  const animal = (kind, v, a, step) => { const k = turn(a); return picture(kind + v + '_' + k + '_' + step, 22, 24, 11, 16, (x, y) => beast(sized(x, y, k * TAU / DIRS), kind, v, step)); };
   // Draw a whole wagon. way(d) = the place [x, y] (tiles) d tiles behind its foremost point (null: not there); gone = tiles it has come so far; put(picture, x, y)
   function drive(put, way, cargo, load, gone, id, moving = true) {
-    const A = 64, K = KINDS[kindOf(cargo)], L = (K.hitch + 6) / A, front = way(0), p1 = way(6 / A), p2 = way(L); if (!front || !p1 || !p2) return null;
+    const A = 64 / SIZE, K = KINDS[kindOf(cargo)], L = (K.hitch + 6) / A, front = way(0), p1 = way(6 / A), p2 = way(L); if (!front || !p1 || !p2) return null;
     const roll = moving ? ((Math.floor(gone * A / 1.6) % 3) + 3) % 3 : 0;
     // the axle comes behind the hitch, looking at it: so the wagon cuts the corner a little and swings in after its team
     const p3 = way(L + 5 / A) || p2, a = Math.atan2(p1[1] - (p2[1] + p3[1]) / 2, p1[0] - (p2[0] + p3[0]) / 2), h = Math.atan2(front[1] - p2[1] || front[1] - p1[1], front[0] - p2[0] || front[0] - p1[0]);
     if (K.team) { const [kind, n] = K.team, step = moving ? ((Math.floor(gone * A / 2.2 + id) % 4) + 4) % 4 : -1, gap = kind === 'ox' ? 5.4 : 4.8; for (let q = 0; q < n; q++) { const s = n > 1 ? (q - 0.5) * gap / A : 0; put(animal(kind, (id + q * 5 >>> 0) % 7, h, moving ? (step + q * 2) & 3 : -1), p1[0] - Math.sin(h) * s, p1[1] + Math.cos(h) * s); } }
     put(cart(cargo, a, load, roll), p2[0], p2[1]); return { x: p2[0], y: p2[1], a, h, side: [-Math.sin(h), Math.cos(h)] };
   }
-  const length = (cargo) => { const K = KINDS[kindOf(cargo)]; return (K.hitch + 14) / 64; };
+  const length = (cargo) => { const K = KINDS[kindOf(cargo)]; return (K.hitch + 14) / 64 * SIZE; };
   // One small picture of team and wagon together for the distant views (looks `dir` radians), with a CPU canvas for the pixel-art layer
   const small = (cargo, dir, load, step) => { const k = ((Math.round(dir / (TAU / 16)) % 16) + 16) % 16, c = kindOf(cargo), K = KINDS[c]; const p = picture('far' + c + k + '_' + load + '_' + step, 76, 66, 38, 40, (x, y) => { const a = k * TAU / 16, f = frame(x - Math.cos(a) * 9, y - Math.sin(a) * 9, a); K.draw(f, load, step); if (K.team) for (let q = 0; q < K.team[1]; q++) { const o = pt(f, K.hitch + 5, K.team[1] > 1 ? (q - 0.5) * 5.4 : 0, 0); beast(frame(o[0], o[1], a), K.team[0], q, step * 2 + q); } }, true); p.deck = 0; return p; };
-  return { cart, animal, drive, small, length, KINDS, DIRS };
+  return { cart, animal, drive, small, length, KINDS, DIRS, SIZE };
 })();
