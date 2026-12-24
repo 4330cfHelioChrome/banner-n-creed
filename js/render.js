@@ -393,7 +393,7 @@ function forestChunkSig(cx, cy, built) {
   const size = world.size, farms = TownPlan.farmland(); let h = 7;
   for (let y = cy * TREE_CHUNK - 2; y <= (cy + 1) * TREE_CHUNK + 1; y++) for (let x = cx * TREE_CHUNK - 2; x <= (cx + 1) * TREE_CHUNK + 1; x++) {
     if (x < 0 || y < 0 || x >= size || y >= size) continue;
-    const i = y * size + x; h = (Math.imul(h, 31) + roadMark(i) + (built.has(i) ? 9 : farms.has(i) ? 11 : state.loss.has(i) ? Math.round(burntShare(i) * 8) : 0)) | 0;
+    const i = y * size + x; h = (Math.imul(h, 31) + roadMark(i) + (built.has(i) ? 9 + Homes.wild(i) * 800 : farms.has(i) ? 11 : state.loss.has(i) ? Math.round(burntShare(i) * 8) : 0)) | 0;
   }
   return h;
 }
@@ -434,14 +434,14 @@ function drawForest(x0, x1, y0, y1, s, lod, built, prepare) { // prepare: only b
 // pictures only some of the trees stand, a little bigger, so woods stay readable.
 const TREE_SMALL = new Set(['fern', 'shroom', 'log', 'stump']);
 function* treesInto(c2, cx, cy, R, built) { // yields now and then, so that the caller can stop for this frame
-  const N = world.size, A = TOWN_ART, f = A / R, x0 = cx * TREE_CHUNK, y0 = cy * TREE_CHUNK, x1 = Math.min(N, x0 + TREE_CHUNK), y1 = Math.min(N, y0 + TREE_CHUNK), ox = (1 - x0) * R, oy = (1 - y0) * R, big = R === 16 ? 1.3 : 1, spots = [];
+  const N = world.size, A = TOWN_ART, f = A / R, x0 = cx * TREE_CHUNK, y0 = cy * TREE_CHUNK, x1 = Math.min(N, x0 + TREE_CHUNK), y1 = Math.min(N, y0 + TREE_CHUNK), ox = (1 - x0) * R, oy = (1 - y0) * R, big = R === 16 ? 1.3 : 1, spots = [], towns = TownPlan.all().filter(c => c.homes && c.homes.size && c.x > x0 - 16 && c.x < x1 + 16 && c.y > y0 - 16 && c.y < y1 + 16).map(TownPlan.peek).filter(Boolean); // (towns with houses that are gone: the woods come back among them)
   for (let ty = y0; ty < y1; ty++) for (let tx = x0; tx < x1; tx++) {
-    if ((tx & 3) === 0) yield 0; const i = ty * N + tx, t = world.tiles[ty][tx]; if (t <= T.SHALLOW || built.has(i)) continue;
+    if ((tx & 3) === 0) yield 0; const i = ty * N + tx, t = world.tiles[ty][tx], part = built.has(i) ? Homes.wild(i) : 1; if (t <= T.SHALLOW || !part) continue;
     const cold = TownGround.snowNear(tx, ty), hot = TownGround.hotNear(tx, ty), step = TownGround.STEP(t);
     for (let gy = 0; gy < A; gy += step) for (let gx = 0; gx < A; gx += step) {
-      if (big > 1 && ((gx / step + gy / step) & 1)) continue;
+      if ((big > 1 && ((gx / step + gy / step) & 1)) || (part < 1 && TownGround.h2(i, gy * A + gx, 78) >= part)) continue;
       const v = TownGround.plant(i, tx, ty, t, gx, gy, step, cold, hot); if (!v || !v.kind || TREE_SMALL.has(v.kind) || (big > 1 && v.kind === 'bush')) continue;
-      if (t >= T.MOUNTAIN && v.kind.endsWith('rock')) continue; if (t === T.PLAIN && Farm.covers(v.x, v.y)) continue;
+      if (built.has(i) && towns.some(p => { const o = TownPlan.taken(p, v.x, v.y); return o === 4 || (o && part < 0.8); })) continue; if (t >= T.MOUNTAIN && v.kind.endsWith('rock')) continue; if (t === T.PLAIN && Farm.covers(v.x, v.y)) continue;
       spots.push(v);
     }
   }
@@ -461,6 +461,7 @@ function builtTiles() {
     if (c.castle) { for (const t of c.castle.region) set.add(t); const sub = TownPlan.suburb(c); if (sub) for (const t of sub.set.keys()) set.add(t); }
   }
   for (const v of state.villages || []) for (let k = 0, n = villageSize(v); k < n; k++) set.add(v.ground[k]);
+  Homes.cover(set); // the ruins of places that were given up
   builtSet = set; builtState = state; builtYear = state.year; builtCities = state.cities.length; builtRoads = state.roadTiles.size;
   return set;
 }
@@ -472,7 +473,7 @@ function housedTiles() {
   const set = new Set(all); for (const t of state.roadTiles.keys()) set.delete(t);
   for (const c of state.cities) { for (let k = 0; k < c.size && k < c.footprint.length; k++) set.add(c.footprint[k]); if (c.castle) { for (const t of c.castle.region) set.add(t); const sub = TownPlan.suburb(c); if (sub) for (const t of sub.set.keys()) set.add(t); } }
   for (const v of state.villages || []) for (let k = 0, n = villageSize(v); k < n; k++) set.add(v.ground[k]);
-  housedOf = all; housedSet = set; return set;
+  Homes.cover(set); housedOf = all; housedSet = set; return set;
 }
 // How well trodden a road looks, in tenths, so that pictures are painted again only now and then
 const fadeOf = (r) => Math.max(0.05, Math.round(Math.min(1, roadWear(r) * 1.15) * 10) / 10);
