@@ -417,8 +417,8 @@ function forestTurns(here, t0, dim) { // every tree on its way from the old pict
   for (const [key, ch] of tc.map) {
     if (!seen.has(key)) { if (ch.turn) { ch.px = ch.turn.px; ch.n = ch.turn.n; ch.turn = ch.play = null; forestShow(ch, ch.cv.width); any = true; } else if (ch.px && ch.seenAt < t0 - 15000) ch.px = null; continue; }
     ch.seenAt = t0; const n = ch.turn; if (!n) continue; if (!ch.px) { ch.px = n.px; ch.n = n.n; ch.turn = null; forestShow(ch, dim); any = true; continue; } going = true;
-    if (!ch.play) { if (performance.now() - t0 > 6) continue; const a = ch.px, b = n.px, at = Morph.begin(); ch.play = { at, layer: Morph.layer(ch.cv, a.c, b.c, dim, dim, Morph.things(a, b, dim * dim, at), [[a.who, b.who], [a.z, b.z]]) }; ch.n = Math.max(1, ch.n, n.n); }
-    else if (step) { const slot = Morph.slot(ch.play.at); if (Morph.step(ch.play.layer, slot)) any = true; if (slot >= Morph.SLOTS) { ch.n = n.n; ch.turn = ch.play = null; } }
+    if (!ch.play) { if (performance.now() - t0 > 6) continue; const a = ch.px, b = n.px, at = Morph.begin(); ch.play = { at, layer: Morph.layer(ch.cv, a.c, b.c, dim, dim, Morph.things(a, b, dim * dim, at, ch.left), [[a.who, b.who], [a.z, b.z]]) }; ch.left = null; ch.n = Math.max(1, ch.n, n.n); }
+    else if (step) { const slot = Morph.slot(ch.play.at); if (Morph.step(ch.play.layer, slot)) any = true; if (slot >= Morph.STEPS) { ch.n = n.n; ch.turn = ch.play = null; } }
   }
   if (any) forestVer++; if (going) showSoon();
 }
@@ -442,7 +442,7 @@ function drawForest(x0, x1, y0, y1, s, lod, built, prepare) { // prepare: only b
       const pic = { cv: null, n: st.value || 0, sig: job.sig, ver: WoodView.ver, px: job.px }; if (!ch) forestShow(pic, dim);
       if (ch) { ch.next = pic; ch.round = tc.round.id; } else { tc.map.set(key, pic); forestVer++; showSoon(); }
     }
-    if (!late && !missing && tc.round) { let any = false; for (const [, , , ch] of here) if (ch && ch.next) { ch.turn = ch.next; ch.play = null; ch.sig = ch.next.sig; ch.next = null; any = true; } tc.round = null; tc.nextAt = t0 + 2500; WoodView.free('woods'); if (any) showSoon(); }
+    if (!late && !missing && tc.round) { let any = false; for (const [, , , ch] of here) if (ch && ch.next) { ch.turn = ch.next; ch.left = ch.play && ch.play.layer; ch.play = null; ch.sig = ch.next.sig; ch.next = null; any = true; } tc.round = null; tc.nextAt = t0 + 2500; WoodView.free('woods'); if (any) showSoon(); }
   } else for (const [cx, cy, key, ch] of here) {
     seen++; if (!ch) continue; tc.map.delete(key); tc.map.set(key, ch); // most recently used last
     if (ch.n) ctx.drawImage(ch.cv, (cx * CH - 1 - cam.x) * s + W / 2, (cy * CH - 1 - cam.y) * s + H / 2, dim * s / R, dim * s / R);
