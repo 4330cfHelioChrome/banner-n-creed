@@ -8,22 +8,28 @@ const Homes = (() => {
   const NONE = 0, WHOLE = 1, BURNT = 2, WORN = 3, FALLEN = 4, HEAP = 5, WEEDS = 6, SITE = 7, FRAME = 8, SCAFFOLD = 9, DOWN = 10;
   // Pictures are made again only every STEP years (more at high speed), each tile at its own moment, by the clock all pictures share (WoodView)
   const STEP = 12; let pace = 1;
-  function when(x, y) { const s = STEP * (typeof speed === 'number' ? Math.max(1, speed) : 1); pace = s; const o = Math.floor(h2(Math.floor(x), Math.floor(y), 77) * s); return Math.floor((WoodView.year + o) / s) * s - o; }
+  // Every town and village has a clock of its own: the year its pictures show. Far away a town is painted again only now and then (townmini.js), so
+  // its clock lies some decades behind; whoever zooms in sees the town just as it was from afar, and only then it catches up, house by house (`wind`,
+  // called when a newer picture is begun). Before this a ruin that was still there from afar was gone when one came close
+  const clocks = new WeakMap(); let live = false, winds = 0, was = new Map(); // was: the clocks before they were wound, as long as the pictures on the screen are still the old ones (WoodView.past)
+  const yearOf = (c) => (live ? WoodView.year : Math.min(WoodView.year, (WoodView.back ? was.get(src(c)) : undefined) ?? clocks.get(src(c)) ?? WoodView.year));
+  const wind = (c, first = false) => { const o = src(c), y = WoodView.year; if (first && clocks.has(o)) return; if (clocks.get(o) !== y) { if (WoodView.split && !was.has(o)) was.set(o, clocks.get(o)); clocks.set(o, y); winds++; } }, settled = () => { was.clear(); };
+  const now = (fn) => { live = true; try { return fn(); } finally { live = false; } }; // what fn would find if all clocks were right (is a picture out of date?)
+  function when(x, y, year = WoodView.year) { const s = STEP * (typeof speed === 'number' ? Math.max(1, speed) : 1); pace = s; const o = Math.floor(h2(Math.floor(x), Math.floor(y), 77) * s); return Math.floor((year + o) / s) * s - o; }
   // the tiles where something else stands now (a town over an old village, a village in the ruins of a town): since when
-  let overOf = null, overYear = -1, over = null, tileInfo = null;
+  let overOf = null, overYear = -1, over = null, holders = null, seenYear = -1, seenWinds = -1, seenPast = -1; const infos = [new Map(), new Map(), new Map()]; // (as the pictures are, as they should be, as they were)
   function look() {
-    if (overOf === state && overYear === state.year) return; overOf = state; overYear = state.year; over = new Map(); tileInfo = new Map(); const rem = state.remains || [];
+    if (overOf === state && overYear === state.year) return; overOf = state; overYear = state.year; over = new Map(); holders = new Map(); for (const m of infos) m.clear(); const rem = state.remains || [];
     if (rem.length) {
       const put = (c, ground, size) => { for (let k = 0; k < size && k < ground.length; k++) { const m = c.homes && c.homes.get(ground[k]); over.set(ground[k], m && m[1] === HOME_UP ? m[0] : c.born || 0); } };
       const old = new Set(); for (const r of rem) for (const t of r.homes.keys()) old.add(t);
       for (const c of state.cities) { put(c, c.footprint, c.size); if (c.castle) for (const t of c.castle.region) if (old.has(t)) over.set(t, Math.max(over.get(t) || 0, c.castle.since || 0)); } for (const v of state.villages || []) put(v, v.ground, villageSize(v));
       rem.forEach((r, q) => { for (const p of rem) if (p !== r && p.born > r.gone) for (const t of p.homes.keys()) if (r.homes.has(t)) { const l = r.under || (r.under = new Map()); if (!l.has(t)) l.set(t, p.born); } });
     }
-    const N = world.size, share = (v) => Math.round(clamp(v) * 16) / 16, note = (c, t, gone) => { // how much of the tile is still town ground, and how much of the wild plants stand there
-      const w = wear(c, t, when(t % N, (t / N) | 0), gone); if (w === null) return; const town = share(1 - (w - 0.35) / 0.55), wild = share((w - 0.3) / 0.68), o = tileInfo.get(t); if (!o || town > o.town) tileInfo.set(t, { town, wild }); };
-    for (const c of state.cities) if (c.homes) for (const t of c.homes.keys()) note(c, t, false);
-    for (const v of state.villages || []) if (v.homes) for (const t of v.homes.keys()) note(v, t, false);
-    for (const r of rem) for (const t of r.homes.keys()) if (!over.has(t)) note(r, t, true);
+    const note = (c, t) => { const l = holders.get(t); if (l) l.push(c); else holders.set(t, [c]); }; // whose tile it is or was
+    for (const c of state.cities) if (c.homes) for (const t of c.homes.keys()) note(c, t);
+    for (const v of state.villages || []) if (v.homes) for (const t of v.homes.keys()) note(v, t);
+    for (const r of rem) for (const t of r.homes.keys()) if (!over.has(t)) note(r, t);
   }
   const clamp = (v) => (v < 0 ? 0 : v > 1 ? 1 : v);
   // 0 (whole) - 1 (nothing left) for a tile of a town or village, null when nothing is known of it
@@ -42,7 +48,7 @@ const Homes = (() => {
   }
   function stage(c, i) {
     look(); const o = src(c), gone = o.gone !== undefined; if (i.sub && !gone) return i.sub <= TownPlan.level(c) ? WHOLE : NONE;
-    const need = i.sub ? 1 : Math.max(i.k + 1, i.k > 0 && i.min ? i.min : 0), stands = need <= c.size, t = c.footprint[Math.min(need, c.footprint.length) - 1], tx = (i.x / A) | 0, ty = (i.y / A) | 0, year = when(tx, ty);
+    const need = i.sub ? 1 : Math.max(i.k + 1, i.k > 0 && i.min ? i.min : 0), stands = need <= c.size, t = c.footprint[Math.min(need, c.footprint.length) - 1], tx = (i.x / A) | 0, ty = (i.y / A) | 0, year = when(tx, ty, yearOf(c));
     let m = o.homes && o.homes.get(t); if (!m) return stands && !gone ? (i.t === 'house' ? renew(i, year) : WHOLE) : NONE;
     if (i.sub && m[1] !== HOME_LEFT) return WHOLE;
     return course(c, i, m, wear(o, t, year, gone), year);
@@ -71,13 +77,19 @@ const Homes = (() => {
   // How well kept a street or lane is, in tenths (0: not there): k = the footprint tile it belongs to
   function street(c, k, x, y, laid = true) {
     look(); const o = src(c), gone = o.gone !== undefined, m = o.homes && o.homes.get(c.footprint[k]); if (!m) return k < c.size && laid && !gone ? 1 : 0;
-    if (m[1] === HOME_BURNT) return laid ? 1 : 0; const w = wear(o, c.footprint[k], when((x / A) | 0, (y / A) | 0), gone);
+    if (m[1] === HOME_BURNT) return laid ? 1 : 0; const w = wear(o, c.footprint[k], when((x / A) | 0, (y / A) | 0, yearOf(c)), gone);
     if (m[1] === HOME_UP) return laid ? (m[2] > 0.98 || w < 0.4 ? 1 : Math.round(20 - w * 12) / 20) : 0; return laid ? Math.round(clamp(1 - (w - 0.25) / 0.7) * 20) / 20 : 0;
   }
-  const tile = (i) => { look(); return tileInfo.get(i) || null; };
+  const share = (v) => Math.round(clamp(v) * 16) / 16;
+  function tile(i) { // how much of a tile is still town ground, and how much of the wild plants stand there (null: never built on)
+    look(); const l = holders.get(i); if (!l) return null; if (WoodView.back) { if (seenPast !== was.size + winds * 1024) { seenPast = was.size + winds * 1024; infos[2].clear(); } } else { if (seenYear !== WoodView.year) { seenYear = WoodView.year; infos[0].clear(); infos[1].clear(); } if (seenWinds !== winds) { seenWinds = winds; infos[0].clear(); } }
+    const m = infos[WoodView.back ? 2 : live ? 1 : 0]; let v = m.get(i); if (v !== undefined) return v; v = null; const N = world.size;
+    for (const c of l) { const w = wear(c, i, when(i % N, (i / N) | 0, yearOf(c)), c.gone !== undefined); if (w === null) continue; const town = share(1 - (w - 0.35) / 0.55); if (!v || town > v.town) v = { town, wild: share((w - 0.3) / 0.68) }; }
+    m.set(i, v); return v;
+  }
   // The share of the wild plants that stand on a tile of a town (0: none, as in any living town)
   const wild = (i) => { const v = tile(i); return v ? v.wild : 0; };
-  const cover = (set) => { look(); for (const r of state.remains || []) for (const t of r.homes.keys()) { const v = tileInfo.get(t); if (v && (v.wild < 1 || v.town > 0)) set.add(t); } }; // the ground of the ruins
+  const cover = (set) => { look(); for (const r of state.remains || []) for (const t of r.homes.keys()) { const v = tile(t); if (v && (v.wild < 1 || v.town > 0)) set.add(t); } }; // the ground of the ruins
   // ---- pictures ----
   const look2 = (it, l) => (l ? Object.assign({}, it, { sd: it.sd + l * 7919, sh: (h2(it.sd, l, 3) * 14) | 0, r: [it.r[0], h2(it.sd, l, 11), h2(it.sd, l, 12), h2(it.sd, l, 13), h2(it.sd, l, 14)] }) : it);
   const mix2 = (c, k, r, g, b) => (0xff000000 | (((c >>> 16) & 255) * (1 - k) + b * k) << 16 | (((c >>> 8) & 255) * (1 - k) + g * k) << 8 | ((c & 255) * (1 - k) + r * k)) >>> 0;
@@ -144,5 +156,5 @@ const Homes = (() => {
     const x = w / 2, y = d / 2; site(f, w, d, sd); const low = 1.2 - g * 0.3; box(f, -x, -y, x * 0.4, -y + 1.6, 0, 9 * low, mul(base, 0.95), mul(base, 1.1)); box(f, -x, -y, -x + 1.6, y * 0.1, 0, 7 * low, mul(base, 0.88), mul(base, 1.05));
     for (const [u, v, h] of [[x, -y, 11], [-x, y, 8], [x, y, 5], [0, -y, 12]]) if (g < 3) line(pt(f, u, v, 0), pt(f, u, v, h * low), T3); if (g < 2) line(pt(f, 0, -y, 11 * low), pt(f, x, -y, 10 * low), T2); planks(f, -x * 0.4, y + 4, 2 + g, sd);
   }
-  return { stage, farm, street, tile, wild, cover, when, look: look2, age, site, beams, scaffold, fallen, heap, weeds, torn, step: () => pace, NONE, WHOLE, BURNT, WORN, FALLEN, HEAP, WEEDS, SITE, FRAME, SCAFFOLD, DOWN };
+  return { stage, farm, street, tile, wild, cover, when, yearOf, wind, settled, now, look: look2, age, site, beams, scaffold, fallen, heap, weeds, torn, step: () => pace, NONE, WHOLE, BURNT, WORN, FALLEN, HEAP, WEEDS, SITE, FRAME, SCAFFOLD, DOWN };
 })();
