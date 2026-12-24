@@ -30,7 +30,7 @@ const TownMini = (() => {
     yield* TownPlan.need(c); const sig = signature(c), p = TownPlan.peek(c), f = A / R, N = world.size, n = state.nations[state.owner[c.y * N + c.x]], na = { col: n ? TownGround.hexOf(n.color) : 0x888888 }, list = p.items.filter(i => TownPlan.shown(c, i));
     let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9; const grow = (x, y, a, up = a) => { x0 = Math.min(x0, x - a); x1 = Math.max(x1, x + a); y0 = Math.min(y0, y - up); y1 = Math.max(y1, y + a); };
     for (let k = 0; k < c.size && k < c.footprint.length; k++) { const t = c.footprint[k]; grow((t % N + 0.5) * A, (((t / N) | 0) + 0.5) * A, 42); }
-    for (const i of list) grow(i.x, i.y, i.big * 0.7 + 4, i.big * 0.7 + i.h + 26); if (c.castle) for (const q of TownCastle.geo(c).P) grow(q[0], q[1], 34, 100);
+    for (const i of list) grow(i.x, i.y, i.big * 0.7 + 4, Math.max(i.big * 0.7 + i.h + 26, TownPlan.tall(i))); if (c.castle) for (const q of TownCastle.geo(c).P) grow(q[0], q[1], 34, 100);
     if (p.harbor) { for (const q of p.harbor.piers) if (q.min <= TownHarbor.portSize(c)) { grow(q.x, q.y, 14, 34); grow(q.x + Math.cos(q.a) * q.l, q.y + Math.sin(q.a) * q.l, 14, 34); } if (p.harbor.mole && p.harbor.mole.min <= c.size) for (const q of p.harbor.mole.pts) grow(q[0], q[1], 20); }
     x0 = Math.floor(x0 / 4) * 4; y0 = Math.floor(y0 / 4) * 4; const w = Math.ceil((x1 - x0) / 4) * 4, h = Math.ceil((y1 - y0) / 4) * 4, S = Math.max(w, h); if (BO.length < w * h) { BO = new Uint32Array(w * h); BZ = new Float32Array(w * h); BW = new Uint16Array(w * h); }
     const o = BO.subarray(0, w * h), z = BZ.subarray(0, w * h), bw = BW.subarray(0, w * h), aim = () => target(w, h, x0, y0, o, z, bw); bw.fill(0); o.fill(0); z.fill(-1e9); yield; aim(); let nr = 0;
