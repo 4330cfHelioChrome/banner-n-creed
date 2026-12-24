@@ -132,7 +132,8 @@ function updateStats(world, state, pay = true) {
     const id = owner[c.y * size + c.x];
     if (id < 0) continue;
     const n = nations[id];
-    n.cities++; n.pop += c.pop; n.army += c.army; n.income += c.income * TAX; n.cityGold += c.gold;
+    if (!c.fort) n.cities++;
+    n.pop += c.pop; n.army += c.army; n.income += c.income * TAX; n.cityGold += c.gold;
     n.ind[c.industry] = (n.ind[c.industry] || 0) + c.income;
     if (pay) c.gold += c.income * (1 - TAX) - Math.max(0, c.gold) * 0.003;
   }
