@@ -10,7 +10,7 @@ const Traffic = (() => {
   // the further one is away, where a slow wagon would seem to stand still
   const warp = () => Math.max(0.5, Math.min(3.5, Math.pow(typeof speed === 'number' ? speed : 1, 0.6))), haste = () => warp() * (4 + 4 * Math.max(0, Math.min(1, Math.log2(40 / cam.scale) / 2.3)));
   const LEGS = 0.45; // tiles a second at most that legs and wheels are seen to turn (faster they would only flicker)
-  let sources = new Map(), forState = null, last = 0, looked = 0, rigs = [], fresh = [], grid = new Map(), list = [];
+  let sources = new Map(), idle = new WeakSet(), forState = null, last = 0, looked = 0, rigs = [], fresh = [], grid = new Map(), list = [];
   // ---- ways ----
   function measure(p) { const acc = [0]; for (let k = 1; k < p.length; k++) acc.push(acc[k - 1] + Math.hypot(p[k][0] - p[k - 1][0], p[k][1] - p[k - 1][1])); return { p, acc, L: acc[acc.length - 1], off: 0 }; }
   const middle = (p) => { const w = measure(p), n = p.length; w.side = p.map((_, k) => { const a = p[Math.max(0, k - 2)], b = p[Math.min(n - 1, k + 2)], dx = b[0] - a[0], dy = b[1] - a[1], l = Math.hypot(dx, dy) || 1; return [-dy / l, dx / l]; }); w.off = KEEP; return w; }; // a way along the middle of a road; the wagon drives `off` to the right of it
@@ -18,27 +18,39 @@ const Traffic = (() => {
     const n = pts.length - 1, mid = []; for (let u = 0; u <= n + 1e-6; u += 0.25) { const q = routePoint(pts, back ? n - u : u), l = mid[mid.length - 1]; if (!l || Math.hypot(q[0] - l[0], q[1] - l[1]) > 0.02) mid.push(q); }
     return mid.map((q, k) => { const a = mid[Math.max(0, k - 1)], b = mid[Math.min(mid.length - 1, k + 1)], dx = b[0] - a[0], dy = b[1] - a[1], l = Math.hypot(dx, dy) || 1; return [q[0] - dy / l * off, q[1] + dx / l * off]; });
   }
+  function bow(e, d, f) { // once round at the end of a lane: from e (coming from d) to f beside it
+    const l = Math.hypot(e[0] - d[0], e[1] - d[1]) || 1, hx = (e[0] - d[0]) / l, hy = (e[1] - d[1]) / l, cx = (e[0] + f[0]) / 2 + hx * 0.17, cy = (e[1] + f[1]) / 2 + hy * 0.17, R = 0.18, out = [];
+    for (let k = 1; k < 10; k++) { const w = 2.5 - k / 10 * 5; out.push([cx + (Math.cos(w) * hx - Math.sin(w) * hy) * R, cy + (Math.cos(w) * hy + Math.sin(w) * hx) * R]); } return out;
+  }
   function loop(pts) { // out into the fields, round in a bow and home again; `stop` = where it is loaded
-    const a = lane(pts, false, KEEP), b = lane(pts, true, KEEP), n = a.length - 1, e = a[n], d = a[Math.max(0, n - 1)], l = Math.hypot(e[0] - d[0], e[1] - d[1]) || 1, hx = (e[0] - d[0]) / l, hy = (e[1] - d[1]) / l, cx = (e[0] + b[0][0]) / 2 + hx * 0.17, cy = (e[1] + b[0][1]) / 2 + hy * 0.17, R = 0.18, bow = [];
-    for (let k = 1; k < 10; k++) { const w = 2.5 - k / 10 * 5; bow.push([cx + (Math.cos(w) * hx - Math.sin(w) * hy) * R, cy + (Math.cos(w) * hy + Math.sin(w) * hx) * R]); }
-    const w = measure(a.concat(bow, b)); w.stop = w.acc[a.length + 9] + 0.3; return w;
+    const a = lane(pts, false, KEEP), b = lane(pts, true, KEEP), n = a.length - 1;
+    const w = measure(a.concat(bow(a[n], a[Math.max(0, n - 1)], b[0]), b)); w.stop = w.acc[a.length + 9] + 0.3; return w;
   }
   function place(w, s) { // a point s tiles along a way (before its start and beyond its end: straight on)
     const { p, acc } = w; let lo = 1, hi = p.length - 1; while (lo < hi) { const m = (lo + hi) >> 1; if (acc[m] < s) lo = m + 1; else hi = m; } const a = p[lo - 1], b = p[lo], f = (s - acc[lo - 1]) / (acc[lo] - acc[lo - 1] || 1), o = w.off; if (o && w.side) { const c = w.side[lo - 1], d = w.side[lo], g = Math.max(0, Math.min(1, f)); return [a[0] + (b[0] - a[0]) * f + (c[0] + (d[0] - c[0]) * g) * o, a[1] + (b[1] - a[1]) * f + (c[1] + (d[1] - c[1]) * g) * o]; } return [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f];
   }
   // ---- who is on the road ----
   function newWay(m) { const w = m.way(m.back); if (!w || w.length < 2) return false; m.raw = w; m.w = m.field ? loop(w) : middle(lane(w, m.back)); const c = m.goods(m.back); m.cargo = m.k === 2 ? (m.id % 3 ? c : 'cover') : c; m.load = m.cargo === 'empty' ? 0 : 1; if (m.field) m.cargo = 'empty', m.load = 0; m.s = 0; return m.w.L > 1.5; }
-  function follow(m) { // has the road been given another way meanwhile? On what is left of the old one he drives on, else he is gone (fades)
-    const q = m.way(m.back); if (!q || q === m.raw || q.length < 2 || m.until) return; const w = m.field ? loop(q) : middle(lane(q, m.back)); let bs = 0, bd = 9; for (let k = 0; k < w.p.length; k++) { const d = Math.hypot(w.p[k][0] - m.x, w.p[k][1] - m.y); if (d < bd && (!m.field || Math.abs(w.acc[k] - m.s) < 3)) { bd = d; bs = w.acc[k]; } } m.raw = q; if (bd < 0.16) { w.off = m.w.off; m.w = w; m.s = Math.max(0.01, bs); } else m.lost = true;
+  // Nobody drives where the picture does not show the road yet (the town view paints it a few seconds after it has been laid); `path` = tiles
+  const roadShown = (path) => { if (cam.scale < TOWN_ZOOM) return true; const N = world.size; for (const t of path) if (!TownGround.roadSeen(t % N, (t / N) | 0)) return false; return true; };
+  // Trade has stopped or the road is given up: whoever is on it gets to a town as fast as he can, the one behind him if that is nearer
+  function hurry(m) {
+    if (m.last) return; m.last = true; const w = m.w; if (m.s < 1.6 || w.L - m.s < m.s + 1 || w.L - m.s < 2) return;
+    const s1 = m.s + 0.5, a = [], b = []; for (let s = Math.max(0, m.s - 1.6); s < s1; s += 0.1) a.push(place(w, s)); const from = a.length ? m.s - Math.max(0, m.s - 1.6) : 0; for (let s = s1; s > 0; s -= 0.12) { const p = place(w, s - 0.01), q = place(w, s + 0.01), l = Math.hypot(q[0] - p[0], q[1] - p[1]) || 1; b.push([p[0] + (q[1] - p[1]) / l * w.off * 2, p[1] - (q[0] - p[0]) / l * w.off * 2]); }
+    if (b.length < 2) return; m.w = measure(a.concat(bow(a[a.length - 1], a[a.length - 2], b[0]), b)); m.s = from; m.back = !m.back; m.raw = m.way(m.back) || m.raw;
+  }
+  function follow(m) { // has the road been given another way meanwhile? Where the two are one he takes it, else he drives the old one to its end
+    const q = m.way(m.back); if (!q || q === m.raw || q.length < 2 || m.until || m.last || (m.route && !roadShown(m.route.path))) return; const w = m.field ? loop(q) : middle(lane(q, m.back)); let bs = 0, bd = 9; for (let k = 0; k < w.p.length; k++) { const d = Math.hypot(w.p[k][0] - m.x, w.p[k][1] - m.y); if (d < bd && (!m.field || Math.abs(w.acc[k] - m.s) < 3)) { bd = d; bs = w.acc[k]; } } m.raw = q; if (bd < 0.16) { w.off = m.w.off; m.w = w; m.s = Math.max(0.01, bs); }
   }
   function add(src, o) { const m = Object.assign({ src, id: (dice() * 1000) | 0, k: 0, back: dice() < 0.5, field: false, al: 0, v: 0, gone: 0, until: 0, pace: 0.19, stuck: 0 }, o); if (!newWay(m)) return null; src.list.push(m); return m; }
   function found(key, x0, y0, x1, y1, make) { let s = sources.get(key); if (!s) { s = { list: [] }; sources.set(key, s); make(s); } s.live = looked; s.x0 = Math.min(x0, x1) - 6; s.x1 = Math.max(x0, x1) + 6; s.y0 = Math.min(y0, y1) - 6; s.y1 = Math.max(y0, y1) + 6; return s; }
   function look(near) { // which roads and villages have wagons (looked up twice a second)
     looked++;
     for (const r of state.routes) {
-      if (!r.caravan || !r.active || r.path.length < 5) continue; if (!sources.has(r) && !near(Math.min(r.a.x, r.b.x) - 6, Math.min(r.a.y, r.b.y) - 6, Math.max(r.a.x, r.b.x) + 6, Math.max(r.a.y, r.b.y) + 6)) continue;
+      if (!r.caravan || !r.active || r.path.length < 5) { idle.add(r); continue; } if (!sources.has(r) && !near(Math.min(r.a.x, r.b.x) - 6, Math.min(r.a.y, r.b.y) - 6, Math.max(r.a.x, r.b.x) + 6, Math.max(r.a.y, r.b.y) + 6)) continue;
+      if (!sources.has(r) && idle.has(r) && !roadShown(r.path)) continue; const fromTown = idle.has(r); idle.delete(r); // a new road: they set out from its ends
       found(r, r.a.x, r.a.y, r.b.x, r.b.y, (s) => {
-        const trains = Math.max(1, Math.min(3, Math.round(r.path.length / 22))); for (let q = 0; q < trains; q++) { const back = dice() < 0.5, many = 1 + (dice() * 2.6 | 0), id = (dice() * 1000) | 0; let s0 = -1; for (let k = 0; k < many; k++) { const m = add(s, { k, id: id + k, back, way: () => routeCurve(r), goods: (b) => caravanGoods(b ? r.b : r.a, b ? r.a : r.b) }); if (!m) return; if (s0 < 0) s0 = ((q + dice()) / trains) * m.w.L; m.s = Math.max(0.01, s0); s0 -= Wagons.length(m.cargo) + 0.14; } }
+        const trains = Math.max(1, Math.min(3, Math.round(r.path.length / 22))); for (let q = 0; q < trains; q++) { const back = dice() < 0.5, many = 1 + (dice() * 2.6 | 0), id = (dice() * 1000) | 0; let s0 = -1; for (let k = 0; k < many; k++) { const m = add(s, { k, id: id + k, back, way: () => routeCurve(r), goods: (b) => caravanGoods(b ? r.b : r.a, b ? r.a : r.b) }); if (!m) return; if (s0 < 0) s0 = ((q + dice()) / trains) * m.w.L; m.route = r; m.s = Math.max(0.01, s0); if (fromTown) { m.s = 0.01; m.wait = performance.now() + q * 9000 + k * 1700; } s0 -= Wagons.length(m.cargo) + 0.14; } }
       });
     }
     for (const v of state.villages || []) {
@@ -54,14 +66,15 @@ const Traffic = (() => {
     for (const [key, src] of sources) {
       const live = src.live === looked; if (looked !== src.seen) { src.seen = looked; for (const m of src.list) if (m.x !== undefined) follow(m); } if (!near(src.x0, src.y0, src.x1, src.y1)) { if (!live) sources.delete(key); continue; }
       for (const m of src.list) {
+        if (m.wait > now) continue; if (!live && !m.until && m.x !== undefined && !m.field) hurry(m); else if (live) m.last = false;
         if (m.until) { if (now < m.until) continue; m.until = 0; if (!live) { m.dead = true; continue; } if (m.stopped) { m.cargo = m.goods(false); m.load = 1; m.stopped = false; m.v = 0; } else { if (!m.field) m.back = !m.back; if (!newWay(m)) { m.dead = true; continue; } } }
         if (!m.field) { let meets = false; if (m.x !== undefined && m.hx !== undefined) for (const r of rigs) { if (r.o === m) continue; const dx = r.fx - m.x, dy = r.fy - m.y; if (dx * dx + dy * dy < 1.4 + m.v * m.v * 4 && r.hx * m.hx + r.hy * m.hy < -0.2) { meets = true; break; } } m.w.off += ((meets ? PASS : KEEP) - m.w.off) * Math.min(1, dt * (1.6 + m.v * 2)); } const f = place(m.w, m.s + 0.02), g = place(m.w, m.s - 0.02), l = Math.hypot(f[0] - g[0], f[1] - g[1]) || 1; m.hx = (f[0] - g[0]) / l; m.hy = (f[1] - g[1]) / l; m.x = f[0]; m.y = f[1];
-        const stop = m.field && m.s < m.w.stop ? m.w.stop : m.w.L, wait = close && blocked(m, f[0], f[1], m.hx, m.hy, now), want = wait ? 0 : Math.min(m.pace * hs, m.pace * 0.3 + (stop - m.s) * 1.4); m.v += (want - m.v) * Math.min(1, dt * (want < m.v ? 6 : 2.5)); const d = m.v * dt; m.s = Math.min(stop, m.s + d); m.gone += Math.min(d, dt * LEGS);
-        if (m.s >= stop - 0.02) { m.until = now + (stop < m.w.L ? 9000 + dice() * 5000 : 5000 + dice() * 9000) / Math.max(1, hs / 3); m.stopped = stop < m.w.L; if (m.stopped) { m.at = now; m.v = 0; } }
-        const ends = Math.min(1, Math.max(0, Math.min(m.s, m.w.L - m.s) - 0.05) * 1.7); m.al = Math.min(ends, m.al + dt * Math.max(0.9, m.v * 1.5)); if ((!live && !m.field) || m.lost) { m.fade = (m.fade ?? 1) - dt * 0.35; m.al = Math.min(m.al, m.fade); if (m.fade <= 0) { m.dead = true; continue; } } else m.fade = 1;
+        const stop = m.field && m.s < m.w.stop ? m.w.stop : m.w.L, wait = close && (m.yield > now || blocked(m, f[0], f[1], m.hx, m.hy, now)), want = wait ? 0 : Math.min(m.pace * hs * (m.last ? 1.7 : 1), m.pace * 0.3 + (stop - m.s) * 1.4); m.v += (want - m.v) * Math.min(1, dt * (want < m.v ? 6 : 2.5)); const d = m.v * dt; m.s = Math.min(stop, m.s + d); m.gone += Math.min(d, dt * LEGS);
+        if (m.s >= stop - 0.02) { m.until = now + (stop < m.w.L ? 5000 + dice() * 3000 : 5000 + dice() * 9000) / Math.max(1, hs / 3); m.stopped = stop < m.w.L; if (m.stopped) { m.at = now; m.v = 0; } }
+        const ends = Math.min(1, Math.max(0, Math.min(m.s, m.w.L - m.s) - 0.05) * 1.7); m.al = Math.min(ends, m.al + dt * Math.max(0.9, m.v * 1.5));
       }
       if (src.list.some(m => m.dead)) src.list = src.list.filter(m => !m.dead); if (!live && !src.list.length) { sources.delete(key); continue; }
-      for (const m of src.list) if ((!m.until || m.stopped) && m.al > 0 && near(m.x - 1, m.y - 1, m.x + 1, m.y + 1)) list.push(m);
+      for (const m of src.list) if ((!m.until || m.stopped) && m.al > 0 && !(m.wait > now) && near(m.x - 1, m.y - 1, m.x + 1, m.y + 1)) list.push(m);
     }
   }
   // ---- giving way ----
@@ -74,7 +87,7 @@ const Traffic = (() => {
       if (r.o === o) continue; const same = r.hx * hx + r.hy * hy; let near = 9; for (let k = 0; k <= 4; k++) { const dx = r.bx + (r.fx - r.bx) * k / 4 - x, dy = r.by + (r.fy - r.by) * k / 4 - y, a = dx * hx + dy * hy, b = Math.abs(-dx * hy + dy * hx); if (a > 0 && a < 0.24 + (o.w ? o.v * 0.25 : 0) && b < 0.1) near = Math.min(near, a); }
       if (near < 9 && (same > 0.3 || o.id < r.o.id || near < 0.12)) { on = true; break; }
     }
-    if (!on) { o.stuck = 0; return false; } if (!o.stuck) o.stuck = now; if (now - o.stuck > 7000) { o.pass = now + 5000; o.stuck = 0; } return true;
+    if (!on) { o.stuck = 0; return false; } if (!o.stuck) o.stuck = now; if (now - o.stuck > 1800) { o.pass = now + 5000; o.stuck = 0; } return true;
   }
   // How far somebody at (x, y) steps aside for the wagons there: [dx, dy] in tiles, or null. `keep` remembers the side he took
   // (and 1 as the third when he cannot get clear of them, squeezed between two)
@@ -83,6 +96,8 @@ const Traffic = (() => {
     const v = aside(x, y, keep, side, right); if (!v || !hit(x + v[0], y + v[1])) return v; // pushed out of the way of one and in front of another: the other side then
     for (const s of [1, -1]) { const w = aside(x, y, null, s, null); if (w && !hit(x + w[0], y + w[1])) { if (keep) keep.side = s; return w; } } v[2] = 1; return v;
   }
+  // No room to step aside, between a wall and the wheels: the wagon he has to do with stops for a moment (but not again and again)
+  function giveWay(keep, now) { const o = keep && keep.rig; if (!o) return; if (!(now - o.gave < 9000)) o.gave = now; if (now - o.gave < 2400) o.yield = now + 300; }
   function aside(x, y, keep, side, right) { // (right: where his right hand is, he goes to that side)
     let X = 0, Y = 0, on = false; for (const r of around(x, y)) {
       const dx = x + X - r.bx, dy = y + Y - r.by, a = dx * r.hx + dy * r.hy; if (a < -0.14 || a > r.l + r.lead) continue; const b = -dx * r.hy + dy * r.hx; if (b >= r.right || b <= -r.left) continue;
@@ -100,5 +115,5 @@ const Traffic = (() => {
     }
     ctx.globalAlpha = 1;
   }
-  return { step, warp, far, rig, avoid, blocked, place, get list() { return list; }, get rigs() { return rigs; }, get fresh() { return fresh; } };
+  return { step, warp, far, rig, avoid, giveWay, roadShown, blocked, place, get list() { return list; }, get rigs() { return rigs; }, get fresh() { return fresh; } };
 })();
