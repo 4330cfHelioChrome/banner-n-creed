@@ -66,8 +66,9 @@ const TownHarbor = (() => {
   }
   const near = (p, x, y) => p.harbor.slips.some(q => { const c = Math.cos(q.a), s = Math.sin(q.a), u = clamp((x - q.x) * c + (y - q.y) * s, 0, q.l); return Math.hypot(x - q.x - c * u, y - q.y - s * u) < 30; }) || p.harbor.quay.some(q => Math.hypot(x - (q.a[0] + q.b[0]) / 2, y - (q.a[1] + q.b[1]) / 2) < 34);
   const DECK = MAT.planks(0xa9855a), FACE = (u, v) => (Math.floor(u) % 9 < 2 ? 0x4b3522 : 0x2f2a28);
+  const portSize = (c) => (c.gone === undefined ? c.size : Math.max(0, Math.floor(c.size * (1 - (state.year - c.gone - 40) / 110)))); // the piers of a port that was given up go one after another
   function draw(p, ox, oy, S) {
-    const h = p.harbor, n = p.c.size; if (h.box[0] > ox + S || h.box[2] < ox || h.box[1] > oy + S || h.box[3] < oy) return;
+    const h = p.harbor, n = portSize(p.c); if (h.box[0] > ox + S || h.box[2] < ox || h.box[1] > oy + S || h.box[3] < oy) return;
     const strip = (x, y, a, l, w, z, top, face) => { const f = frame(x, y, a); box(f, 0, -w / 2, l, w / 2, 0, z, face, (u, v) => top(v, u)); return f; };
     for (const q of h.quay) if (q.min <= n) { const dx = q.b[0] - q.a[0], dy = q.b[1] - q.a[1]; strip(q.a[0], q.a[1], Math.atan2(dy, dx), Math.hypot(dx, dy) + 1, 15, 4, MAT.slabs(0xb4aa96, 4), MAT.wall({ k: 'stone', base: 0x8d8576, trim: 0x8d8576, w: 40, noWin: 1 })); }
     for (const q of h.slips) { // the ramp: beams across two rails, posts and stacks of timber beside it
@@ -126,7 +127,7 @@ const TownHarbor = (() => {
     while (heap.size) { const i = heap.pop(); if (i === g) break; const x = i % w, c0 = cost[i]; for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) { const j = i + dy * w + dx, X = x + dx; if (X < 0 || X >= w || j < 0 || j >= D.length || !C.sea[j]) continue; const c = c0 + (dx && dy ? 1.414 : 1) * (1 + Math.max(0, 60 - D[j]) / 9); if (c < cost[j] - 1e-4) { cost[j] = c; from[j] = i; heap.push(c + rest(j), j); } } }
     if (g !== s && from[g] < 0) return null; const l = []; for (let i = g, k = 0; i !== -1; i = i === s ? -1 : from[i], k++) if (k % 3 === 0 || i === s) l.push(placeOf(C, i)); return l.reverse();
   }
-  return { plan, draw, near, pierGap, onMole, chart, room, works, way, open, clearWay, HULL, FAR };
+  return { plan, draw, portSize, near, pierGap, onMole, chart, room, works, way, open, clearWay, HULL, FAR };
 })();
 
 const TownCastle = (() => {
@@ -152,12 +153,13 @@ const TownCastle = (() => {
   }
   const H = 27, TH = 44;
   function slit(base) { const w = MAT.wall({ k: 'stone', base, trim: base, w: 64, noWin: 1, seed: 7 }); return (u, v) => { const a = ((u % 16) + 16) % 16; return v > 12 && v < 17 && a > 7 && a < 8.6 ? 0x231f1b : v < 3 ? mul(w(u, v), 0.82) : w(u, v); }; }
-  function shield(x, y, z, col) { for (let j = 0; j < 8; j++) { const w = j < 4 ? 3 : 7 - j; for (let k = -w; k <= w; k++) dot(x + k, y, z - j, Math.abs(k) === w || j === 0 ? 0xe9d9a0 : k === 0 || j === 3 ? 0xf4ecd4 : col); } } // the coat of arms
-  function banner(x, y, z, col, h = 11) { for (let j = 0; j < h; j++) for (let k = -2; k <= 2; k++) if (!(j > h - 3 && k === 0)) dot(x + k, y, z - j, Math.abs(k) === 2 ? mul(col, 0.7) : j > 2 && j < 6 && Math.abs(k) < 2 ? 0xf4ecd4 : col); }
-  function flag(x, y, z, col) { line([x, y, z], [x, y, z + 13], 0x3f3226); for (let j = 0; j < 5; j++) for (let k = 1; k < 9; k++) dot(x + k, y, z + 13 - j - (k > 4 ? 1 : 0), j === 2 ? 0xf4ecd4 : col); }
+  function shield(x, y, z, col) { if (empty) return; for (let j = 0; j < 8; j++) { const w = j < 4 ? 3 : 7 - j; for (let k = -w; k <= w; k++) dot(x + k, y, z - j, Math.abs(k) === w || j === 0 ? 0xe9d9a0 : k === 0 || j === 3 ? 0xf4ecd4 : col); } } // the coat of arms
+  function banner(x, y, z, col, h = 11) { if (empty) return; for (let j = 0; j < h; j++) for (let k = -2; k <= 2; k++) if (!(j > h - 3 && k === 0)) dot(x + k, y, z - j, Math.abs(k) === 2 ? mul(col, 0.7) : j > 2 && j < 6 && Math.abs(k) < 2 ? 0xf4ecd4 : col); }
+  let empty = false; // a castle that was given up: no colours fly there any more
+  function flag(x, y, z, col) { if (empty) return; line([x, y, z], [x, y, z + 13], 0x3f3226); for (let j = 0; j < 5; j++) for (let k = 1; k < 9; k++) dot(x + k, y, z + 13 - j - (k > 4 ? 1 : 0), j === 2 ? 0xf4ecd4 : col); }
   function rubble(x, y, sd) { for (let q = 0; q < 14; q++) { const a = h2(sd, q, 1) * 6.283, r = h2(sd, q, 2) * 24, s = 2 + h2(sd, q, 3) * 4; box(frame(x + Math.cos(a) * r, y + Math.sin(a) * r * 0.7, h2(sd, q, 4) * 3), -s, -s * 0.7, s, s * 0.7, 0, 2 + h2(sd, q, 5) * 6, 0x8d877a, 0xa59f92); } }
   function draw(p, ox, oy, S, castBox, nat) {
-    const c = p.c, cs = c.castle, g = geo(c), col = nat.col, base = mix(p.e.stoneC, 0xa49d8e, 0.4), wall = slit(base), walk = MAT.slabs(mul(base, 0.92), 4), roofC = [0x46586e, 0x8d3f33, 0x55606c][Math.abs(c.x + c.y) % 3], next = cs.progress < cs.segs.length ? cs.order[cs.progress] : null;
+    empty = p.c.gone !== undefined; const c = p.c, cs = c.castle, g = geo(c), col = nat.col, base = mix(p.e.stoneC, 0xa49d8e, 0.4), wall = slit(base), walk = MAT.slabs(mul(base, 0.92), 4), roofC = [0x46586e, 0x8d3f33, 0x55606c][Math.abs(c.x + c.y) % 3], next = cs.progress < cs.segs.length ? cs.order[cs.progress] : null;
     cs.segs.forEach((s, k) => {
       const [x, y] = g.P[k]; if (x < ox - 70 || y < oy - 50 || x > ox + S + 70 || y > oy + S + 100) return;
       if (!s.on) { if (s === next) { for (const [a, b] of [[-14, -6], [14, -6], [-14, 8], [14, 8]]) line([x + a, y + b, 0], [x + a, y + b, 24], 0x8a6236, 2); for (const z of [9, 20]) { line([x - 14, y + 8, z], [x + 14, y + 8, z], 0xa97b45, 2); line([x - 14, y - 6, z], [x + 14, y - 6, z], 0xa97b45, 2); } box(frame(x, y), -12, -5, 12, 6, 0, 8, wall, walk); } return; }
