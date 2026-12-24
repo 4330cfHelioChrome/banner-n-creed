@@ -14,13 +14,13 @@ const TownView = (() => {
     if (!TownGround.whole) { // the level before shows wherever a chunk is not ready yet: only there while the camera moves, painted once while it rests
       if (stillFor < 1) { ctx.save(); ctx.clip(TownGround.gaps()); before(s, now); ctx.restore(); } else drawStill('before', fineGround.ver + '|' + forestVer + '|' + TownMini.version(), () => before(s, now), 900);
     }
-    const wait = TownGround.whole ? 0 : 200; drawStill('ground', TownGround.version(), () => TownGround.draw('g', now), wait, TownGround.whole ? 700 : 0);
+    const wait = TownGround.whole ? 0 : 200; drawStill('ground', TownGround.version(), () => TownGround.draw('g', now), wait, TownGround.whole ? 900 : 0);
     TownGround.draw('surf', now);
     const N = world.size, x = -cam.x * s + canvas.width / 2, y = -cam.y * s + canvas.height / 2;
     ctx.globalAlpha = Math.min(1, 0.07 * SETTINGS.tint); ctx.drawImage(terrainCache.tint.cv, x, y, N * s, N * s); ctx.globalAlpha = 1;
     borders(s);
     safeDraw(TownLife.under, now);
-    drawStill('tall', TownGround.version(), () => TownGround.draw('o', now), wait, TownGround.whole ? 700 : 0);
+    drawStill('tall', TownGround.version(), () => TownGround.draw('o', now), wait, TownGround.whole ? 900 : 0);
     safeDraw(TownLife.over, now);
   }
   function before(s, now) { drawGroundCache(0); safeDraw(drawRoutes, 4, now); safeDraw(forest, s); safeDraw(TownMini.draw, 'm'); }
