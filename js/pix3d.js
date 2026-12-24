@@ -66,13 +66,13 @@ const Pix3D = (() => {
     for (let k = 0; k <= n; k++) { const t = k / n; dot(a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t, col, r); }
   }
   // A ready-made upright picture {w, h, c (ABGR), ax, ay = foot} standing at (x, y, z)
-  function stamp(sp, x, y, z = 0, flip = false) {
+  function stamp(sp, x, y, z = 0, flip = false) { // (sp.ord: a plant, it grows from its foot outward: morph.js)
     const X = Math.round(x - OX) - sp.ax, Y = Math.round(y - z - OY) - sp.ay;
     if (X >= W || Y >= H || X + sp.w <= 0 || Y + sp.h <= 0) return;
     for (let j = 0; j < sp.h; j++) {
       const b = Y + j; if (b < 0 || b >= H) continue;
       const zz = z + (sp.ay - j);
-      for (let k = 0; k < sp.w; k++) { const v = sp.c[j * sp.w + (flip ? sp.w - 1 - k : k)]; if (!v) continue; const a = X + k; if (a < 0 || a >= W) continue; const i = b * W + a; if (zz >= Z[i]) { C[i] = v; Z[i] = zz; if (I) I[i] = who; } }
+      for (let k = 0; k < sp.w; k++) { const q = j * sp.w + (flip ? sp.w - 1 - k : k), v = sp.c[q]; if (!v) continue; const a = X + k; if (a < 0 || a >= W) continue; const i = b * W + a; if (zz >= Z[i]) { C[i] = v; Z[i] = zz; if (I) I[i] = sp.ord ? who | sp.ord[q] << 16 : who; } }
     }
   }
   // Go over what has been painted on a turned piece of ground (w x d, no higher than h): fn(colour, x, z, y) -> colour, by the foot of each pixel
