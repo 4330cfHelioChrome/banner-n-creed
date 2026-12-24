@@ -9,7 +9,9 @@ const OPEN_MIN_POP = 26000, OPEN_MIN_SIZE = 13; // for a castle that holds only 
 const SEG_HP = { wall: 100, tower: 180, gate: 70 };
 const REPAIR_RATE = 0.015, REBUILD_WAIT = 15, REBUILD_START = 0.1; // repair per year (share of max hp), years before a razed part is rebuilt, hp it comes back with
 const REPAIR_COST = 0.3, REBUILD_COST = 0.8; // gold per hit point (scaled by the price level)
-const CASTLE_BUILD_STEP = 4;     // wall segments finished per year
+const CASTLE_YEARS = 100, PIECE_YEARS = 60; // a ring of walls takes this long; one piece of it this long, from the trench to the battlements
+// How far the q-th piece to be built is (0: not begun, 1: finished). The masons begin one piece after the other, many are under way at once
+const pieceWork = (cs, q, year) => (year - cs.since - q * (CASTLE_YEARS - PIECE_YEARS) / cs.segs.length) / PIECE_YEARS;
 const CASTLE_WATER_GAP = 2;      // no water within R + this many tiles of the city (no castles on the coast)
 
 // The wall follows the city: the region inside the walls starts from the built-up core of the city, gets a margin, is
@@ -42,6 +44,18 @@ function keepCenterAndFill(m, D, H) { // only the blob that contains the centre,
   return out2;
 }
 
+// Walls, moat and river keep apart: what lies on the river, next to it or beyond it stays outside. null when that cannot be (the middle of the
+// town is too near the river, a spring rises inside, or a house of `core` that the walls must hold would be left out)
+function clearOfRivers(world, c, m, D, H, core) {
+  const size = world.size, wet = new Uint8Array(D * D); let any = false;
+  for (let y = 0; y < D; y++) for (let x = 0; x < D; x++) for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) if (world.river[(c.y + y + dy - H) * size + c.x + x + dx - H]) { wet[y * D + x] = 1; if (m[y * D + x]) any = true; }
+  if (!any) return m;
+  m = keepCenterAndFill(morph(morph(m.map((v, i) => (wet[i] ? 0 : v)), D, 1, false), D, 1, true), D, H);
+  if (!m || m.some((v, i) => v && wet[i])) return null;
+  if (core) for (const i of core) for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) if (!m[i + dy * D + dx]) return null;
+  return m;
+}
+
 // core > 0: the walls hold only the first tiles of the town (its middle), the rest of it lies outside (`castle.open`)
 function castleShape(world, state, c, extra = 0, core0 = 0) {
   if (!core0 && (c.dock || c.rdock || c.lakeDock)) return null;
@@ -64,6 +78,7 @@ function castleShape(world, state, c, extra = 0, core0 = 0) {
     for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) { const xx = hx + dx, yy = hy + dy; if (xx >= 0 && yy >= 0 && xx < D && yy < D) m[yy * D + xx] = 1; }
   }
   m = keepCenterAndFill(m, D, H);
+  if (m) m = clearOfRivers(world, c, m, D, H, core0 ? null : core);
   if (!m) return null;
   const region = [];
   for (let y = 0; y < D; y++) for (let x = 0; x < D; x++) if (m[y * D + x]) { if (x === 0 || y === 0 || x === D - 1 || y === D - 1) return null; region.push([x, y]); }
@@ -184,14 +199,14 @@ function planCastle(world, state, c, extra = 0, core = 0) {
 }
 
 function rebuildCastleMaps(state) {
-  const block = new Set(), zone = new Map(), size = state.size;
+  const block = new Set(), site = new Set(), zone = new Map(), size = state.size;
   for (const c of state.cities) {
     const cs = c.castle;
     if (!cs) continue;
-    for (const g of cs.segs) if (g.on && g.hp > 0 && g.type !== 'gate') block.add(g.i);
+    for (const g of cs.segs) if (g.type !== 'gate') { if (!g.on) site.add(g.i); else if (g.hp > 0) block.add(g.i); }
     if (castleBuilt(c)) for (const t of cs.region) zone.set(t, c);
   }
-  state.wallBlock = block; state.castleZone = zone;
+  state.wallBlock = block; state.wallSite = site; /* where a wall is going up: no new road there */ state.castleZone = zone;
 }
 
 // Corps of enemies that stand near a castle (they are the besiegers)
@@ -304,12 +319,13 @@ function stepCastles(world, state) {
       const cost = spend(state, CASTLE_COST, id) * (open ? 0.5 : 1);
       if (c.gold < cost * 2 || n.gold < cost) continue; // castles need real wealth
       if (rnd() > 0.05 * (atWar(state, id) ? 4 : 1) * (c.capital ? 2 : 1)) continue;
-      const plan = planCastle(world, state, c, 0, open ? clamp(Math.round(c.size * 0.24), 7, 13) : 0);
+      const heart = clamp(Math.round(c.size * 0.24), 7, 13); let plan = planCastle(world, state, c, 0, open ? heart : 0);
+      if (!plan && !open) plan = planCastle(world, state, c, 0, heart); // (a river in the way: only the heart of the town is walled in)
       if (!plan) { c.noCastle = state.year; continue; }
       c.gold -= cost * 0.6; n.gold -= cost * 0.4;
       c.castle = plan;
       have.set(id, (have.get(id) || 0) + 1);
-      logEvent(state, open ? `${c.name} (${n.name}) builds a castle round its heart` : `${c.name} (${n.name}) begins to build castle walls`);
+      logEvent(state, plan.open ? `${c.name} (${n.name}) builds a castle round its heart` : `${c.name} (${n.name}) begins to build castle walls`);
       dropRoadsThroughWall(state, c);
       changed = true;
     }
@@ -321,8 +337,8 @@ function stepCastles(world, state) {
     if (!cs) continue;
     const id = owner[c.y * size + c.x];
     if (id < 0) continue;
-    if (cs.progress < cs.segs.length) { // the wall rises a few segments a year
-      for (let k = 0; k < CASTLE_BUILD_STEP && cs.progress < cs.segs.length; k++) { const g = cs.order[cs.progress++]; g.on = true; g.hp = g.max; }
+    if (cs.progress < cs.segs.length) { // the pieces that are finished this year
+      while (cs.progress < cs.segs.length && pieceWork(cs, cs.progress, state.year) >= 1) { const g = cs.order[cs.progress++]; g.on = true; g.hp = g.max; }
       if (cs.progress >= cs.segs.length) logEvent(state, `${c.name} (${nations[id].name}) has finished its castle walls`);
       changed = true;
     }
