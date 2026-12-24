@@ -14,19 +14,19 @@ const TownView = (() => {
     if (!TownGround.whole) { // the level before shows wherever a chunk is not ready yet: only there while the camera moves, painted once while it rests
       if (stillFor < 1) { ctx.save(); ctx.clip(TownGround.gaps()); before(s, now); ctx.restore(); } else drawStill('before', fineGround.ver + '|' + forestVer + '|' + TownMini.version(), () => before(s, now), 900);
     }
-    const wait = TownGround.whole ? 0 : 200; drawStill('ground', TownGround.version(), () => TownGround.draw('g', now), wait);
+    const wait = TownGround.whole ? 0 : 200; drawStill('ground', TownGround.version(), () => TownGround.draw('g', now), wait, TownGround.whole ? 700 : 0);
     TownGround.draw('surf', now);
     const N = world.size, x = -cam.x * s + canvas.width / 2, y = -cam.y * s + canvas.height / 2;
     ctx.globalAlpha = Math.min(1, 0.07 * SETTINGS.tint); ctx.drawImage(terrainCache.tint.cv, x, y, N * s, N * s); ctx.globalAlpha = 1;
     borders(s);
     safeDraw(TownLife.under, now);
-    drawStill('tall', TownGround.version(), () => TownGround.draw('o', now), wait);
+    drawStill('tall', TownGround.version(), () => TownGround.draw('o', now), wait, TownGround.whole ? 700 : 0);
     safeDraw(TownLife.over, now);
   }
   function before(s, now) { drawGroundCache(0); safeDraw(drawRoutes, 4, now); safeDraw(forest, s); safeDraw(TownMini.draw, 'm'); }
   function forest(s) { const w = canvas.width / 2 / s, h = canvas.height / 2 / s, N = world.size; if (s >= SETTINGS.treeZoom) drawForest(Math.max(0, Math.floor(cam.x - w) - 1), Math.min(N - 1, Math.ceil(cam.x + w)), Math.max(0, Math.floor(cam.y - h) - 1), Math.min(N - 1, Math.ceil(cam.y + h)), s, 4, null); } // the woods of the level before, until the chunks are ready
   function borders(s) { // borders between two nations as rows of painted stones (not along the sea or free land)
-    const b = terrainCache.borders, N = world.size, w = Math.max(2, Math.round(s / 24)), col = ['#d8cfb8', '#e0483a', '#e0b43c', '#fff0d6'], q = s / 4;
+    const b = terrainCache.borders, N = world.size, w = Math.max(2, Math.round(s / 24)), col = ['#d8cfb8', '#e0483a', '#e0b43c', '#e0483a'], q = s / 4;
     for (let k = 0; k < b.length; k += 3) {
       const i = b[k], x = i % N, y = (i / N) | 0, j = b[k + 1] ? i + N : i + 1, px = (x - cam.x) * s + canvas.width / 2, py = (y - cam.y) * s + canvas.height / 2;
       if (px < -s || py < -s || px > canvas.width || py > canvas.height || state.owner[i] < 0 || state.owner[j] < 0 || isWater(world, x, y) || isWater(world, j % N, (j / N) | 0)) continue;
