@@ -5,6 +5,7 @@
 // Cities on a coast or with a harbor never get walls (and a castle city never builds a harbor).
 const CASTLE_COST = 3000;        // base price (scaled by the price level)
 const CASTLE_MIN_POP = 70000, CASTLE_MIN_SIZE = 24;
+const OPEN_MIN_POP = 26000, OPEN_MIN_SIZE = 13; // for a castle that holds only the middle of a town
 const SEG_HP = { wall: 100, tower: 180, gate: 70 };
 const REPAIR_RATE = 0.015, REBUILD_WAIT = 15, REBUILD_START = 0.1; // repair per year (share of max hp), years before a razed part is rebuilt, hp it comes back with
 const REPAIR_COST = 0.3, REBUILD_COST = 0.8; // gold per hit point (scaled by the price level)
@@ -41,14 +42,15 @@ function keepCenterAndFill(m, D, H) { // only the blob that contains the centre,
   return out2;
 }
 
-function castleShape(world, state, c, extra = 0) {
-  if (c.dock || c.rdock || c.lakeDock) return null;
+// core > 0: the walls hold only the first tiles of the town (its middle), the rest of it lies outside (`castle.open`)
+function castleShape(world, state, c, extra = 0, core0 = 0) {
+  if (!core0 && (c.dock || c.rdock || c.lakeDock)) return null;
   const size = world.size, H = 10, D = 2 * H + 1, id = state.owner[c.y * size + c.x];
   if (c.x < H + 3 || c.y < H + 3 || c.x >= size - H - 3 || c.y >= size - H - 3) return null;
   let m = new Uint8Array(D * D);
   m[H * D + H] = 1;
   const core = [H * D + H]; // every house the walls are meant to hold
-  for (let k = 0; k < c.size + extra && k < c.footprint.length; k++) {
+  for (let k = 0; k < (core0 || c.size + extra) && k < c.footprint.length; k++) {
     if (c.kinds[k] === 'bridge') continue;
     const t = c.footprint[k], x = (t % size) - c.x + H, y = ((t / size) | 0) - c.y + H;
     if (x >= 0 && y >= 0 && x < D && y < D) { m[y * D + x] = 1; core.push(y * D + x); }
@@ -89,9 +91,11 @@ function castleShape(world, state, c, extra = 0) {
 // (Bridges over rivers are part of the city anyway.)
 function castleHolds(c, k) {
   const cs = c.castle, tile = c.footprint[k];
-  if (!cs || k < (cs.planSize || 0) || c.kinds[k] === 'bridge') return true; // (the planned part is inside by design, bar steep ground)
-  if (!cs.rset) { const wall = new Set(cs.segs.map(g => g.i)); cs.rset = new Set(cs.region.filter(t => !wall.has(t))); } // the wall ring itself is not building land
-  return cs.rset.has(tile);
+  if (!cs || cs.open || k < (cs.planSize || 0) || c.kinds[k] === 'bridge') return true; // (the planned part is inside by design, bar steep ground)
+  return castleInside(c).has(tile);
+}
+function castleInside(c) { // the ground inside the walls (the wall ring itself is not building land)
+  const cs = c.castle; if (!cs.rset) { const wall = new Set(cs.segs.map(g => g.i)); cs.rset = new Set(cs.region.filter(t => !wall.has(t))); } return cs.rset;
 }
 // Roads that cross a new wall anywhere but at a gate are removed (they get rebuilt through a gate later)
 function dropRoadsThroughWall(state, c) {
@@ -135,8 +139,8 @@ function castleShields(state, tile) {
   return !!c && castleHealth(c).wall > 0.25;
 }
 
-function planCastle(world, state, c, extra = 0) {
-  const shape = castleShape(world, state, c, extra);
+function planCastle(world, state, c, extra = 0, core = 0) {
+  const shape = castleShape(world, state, c, extra, core);
   if (!shape) return null;
   const size = world.size, wallSet = new Map(shape.wall.map(([x, y], k) => [y * size + x, k])), n = shape.wall.length;
   const has = (x, y) => wallSet.has(y * size + x);
@@ -161,9 +165,12 @@ function planCastle(world, state, c, extra = 0) {
     for (const g of straight) { const d = Math.max(Math.abs(g.x - gx), Math.abs(g.y - gy)); if (d < bd) { bd = d; best = g; } }
     if (best && far(best, 4) && gates.size < 5) gates.add(best);
   }
-  while (gates.size < 2 && straight.length) {
+  if (core) for (let q = 0; q < c.streets.length; q += 3) for (const k of [c.streets[q], c.streets[q + 1]]) if (c.streets[q + 2] === 1) { // the main streets of the town go through gates
+    const g = straight.find(s => s.y * size + s.x === c.footprint[k]); if (g && far(g, 3) && gates.size < 5) gates.add(g);
+  }
+  while (gates.size < (c.fort ? 1 : 2) && straight.length) {
     let best = null, bv = -1;
-    for (const g of straight) { if (gates.has(g)) continue; const v = gates.size ? Math.min(...[...gates].map(t => Math.hypot(t.x - g.x, t.y - g.y))) : 0; if (v > bv) { bv = v; best = g; } }
+    for (const g of straight) { if (gates.has(g)) continue; const v = c.fort ? (g.y > c.y ? 3 : 1) + (g.orient === 'h' ? 2 : 0) + Math.random() : gates.size ? Math.min(...[...gates].map(t => Math.hypot(t.x - g.x, t.y - g.y))) : 0; if (v > bv) { bv = v; best = g; } }
     if (!best) break;
     gates.add(best);
   }
@@ -173,7 +180,7 @@ function planCastle(world, state, c, extra = 0) {
   });
   // the wall rises from a random point round the circle (the pieces are sorted by their angle)
   const start = Math.floor(Math.random() * n), order = segs.map((g, k) => segs[(start + k) % n]);
-  return { R: shape.R, region: shape.region, planSize: c.size + extra, segs, order, progress: 0, since: state.year, siege: null, nextWorks: 0 };
+  return { R: shape.R, region: shape.region, planSize: core || c.size + extra, open: core > 0, segs, order, progress: 0, since: state.year, siege: null, nextWorks: 0 };
 }
 
 function rebuildCastleMaps(state) {
@@ -221,7 +228,8 @@ function captureCastle(world, state, c, att, def, troops) {
   nations[att].gold += loot; c.gold -= loot;
   c.pop *= 0.85; c.army = troops * 0.3; c.damage = Math.min(1, (c.damage || 0) + 0.3); c.warYear = state.year;
   for (const g of c.castle.segs) if (g.on) g.hp = Math.max(g.hp, g.max * 0.4);
-  c.castle.siege = null; c.castle.breached = false;
+  c.castle.siege = null; c.castle.breached = false; c.decline = null;
+  if (c.fort && Math.random() < 0.35) c.slighted = true; // the victor pulls it down (stepCastles)
   logEvent(state, `${nations[att].name} storms and takes the castle of ${c.name} from ${nations[def].name}`);
 }
 
@@ -256,6 +264,12 @@ function stepSiege(world, state, c, foes) {
     if (e) for (const t of ['ram', 'cat', 'bal']) if (e[t] && rnd() < 0.05 * (0.3 + h.towers) * (c.army / (A + c.army))) e[t]--;
   }
   if (age > 3) { c.pop *= 0.985; c.army *= 0.99; } // hunger
+  if (cs.open) { // the town outside the walls lies open to the enemy: it burns
+    if (!cs.burnt || state.year - cs.burnt > 40) { cs.burnt = state.year; logEvent(state, `${nations[att].name} burns the town outside the walls of ${c.name}`); }
+    c.damage = Math.min(0.8, (c.damage || 0) + 0.04); c.pop *= 0.992; c.warYear = state.year;
+    castleInside(c);
+    const t = c.footprint[Math.floor(rnd() * c.size)]; if (!cs.rset.has(t) && c.ruins.size < c.size * 0.4) { c.ruins.set(t, state.year); pushEffect(state, t % size + 0.5, ((t / size) | 0) + 0.5, 'boom'); }
+  }
   const foe0 = foes.reduce((m, k) => (k.troops > m.troops ? k : m), foes[0]);
   if (age >= 2 && c.army >= 100 && rnd() < 0.3) sortieFrom(state, c, foe0);
   // the assault: only through a breach, or after a long siege when the defenders are starved
@@ -279,21 +293,23 @@ function stepCastles(world, state) {
   // 1. New castles: only big, rich, inland cities. Wars and capitals make the nation more eager.
   if (state.year % 3 === 0) {
     const have = new Map();
-    for (const c of cities) if (c.castle) { const id = owner[c.y * size + c.x]; have.set(id, (have.get(id) || 0) + 1); }
+    for (const c of cities) if (c.castle && !c.fort) { const id = owner[c.y * size + c.x]; have.set(id, (have.get(id) || 0) + 1); }
     for (const c of cities) {
       const id = owner[c.y * size + c.x];
-      if (id < 0 || c.castle || c.dock || c.rdock || c.pop < CASTLE_MIN_POP || c.size < CASTLE_MIN_SIZE || state.year - (c.noCastle ?? -99) < 30) continue;
-      const n = nations[id], mine = (state.byNation.get(id) || []).length;
-      if ((have.get(id) || 0) >= Math.max(1, Math.floor(mine / 3))) continue;
-      const cost = spend(state, CASTLE_COST, id);
+      const whole = !c.dock && !c.rdock && c.pop >= CASTLE_MIN_POP && c.size >= CASTLE_MIN_SIZE; // big enough for a wall round all of it
+      if (id < 0 || c.castle || c.fort || c.decline || c.pop < OPEN_MIN_POP || c.size < OPEN_MIN_SIZE || nations[id].rebel || state.year - (c.noCastle ?? -99) < 30) continue;
+      const n = nations[id], mine = realCities(state, id).length, open = (c.x * 7 + c.y * 13) % 10 < 5 || !!(c.dock || c.rdock); // some towns wall in only their middle, others wait until they can pay for a wall round everything
+      if (!whole && !open) continue;
+      if ((have.get(id) || 0) >= Math.max(1, Math.ceil(mine * 0.45))) continue;
+      const cost = spend(state, CASTLE_COST, id) * (open ? 0.5 : 1);
       if (c.gold < cost * 2 || n.gold < cost) continue; // castles need real wealth
       if (rnd() > 0.05 * (atWar(state, id) ? 4 : 1) * (c.capital ? 2 : 1)) continue;
-      const plan = planCastle(world, state, c);
+      const plan = planCastle(world, state, c, 0, open ? clamp(Math.round(c.size * 0.24), 7, 13) : 0);
       if (!plan) { c.noCastle = state.year; continue; }
       c.gold -= cost * 0.6; n.gold -= cost * 0.4;
       c.castle = plan;
       have.set(id, (have.get(id) || 0) + 1);
-      logEvent(state, `${c.name} (${n.name}) begins to build castle walls`);
+      logEvent(state, open ? `${c.name} (${n.name}) builds a castle round its heart` : `${c.name} (${n.name}) begins to build castle walls`);
       dropRoadsThroughWall(state, c);
       changed = true;
     }
@@ -347,6 +363,7 @@ function stepCastles(world, state) {
       if (!cs.segs.some(g => g.on && g.hp <= 0)) cs.breached = false;
     }
   }
+  for (const c of cities.filter(q => q.slighted)) { const o = owner[c.y * size + c.x]; if (o >= 0) logEvent(state, `${nations[o].name} pulls down the castle ${c.name}`); abandonCity(world, state, c, true); changed = true; }
   // castles of cities that no longer exist disappear with them (the list changes when cities merge)
   if (changed || state.year % 8 === 0) rebuildCastleMaps(state);
 }
