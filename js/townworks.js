@@ -147,8 +147,16 @@ const TownCastle = (() => {
     });
     g = { P, nb, out }; geos.set(cs.segs, g); return g;
   }
-  function moat(p, disc) {
-    const cs = p.c.castle, g = geo(p.c); if (cs.progress < cs.segs.length * 0.5) return;
+  // How far a piece of the wall is (render-only, by the clock all pictures share): 0 nothing yet, 1 the trench and the first stones, 2-4 it rises
+  // course by course between scaffolds, 5 it has its full height, 6 the battlements are on and the scaffold still stands, 7 finished
+  const ranks = new WeakMap();
+  function stage(c, s) {
+    if (s.on) return 7; if (c.gone !== undefined) return 0; const cs = c.castle; let r = ranks.get(cs.segs); if (!r) ranks.set(cs.segs, r = new Map(cs.order.map((g, q) => [g, q])));
+    const v = pieceWork(cs, r.get(s), WoodView.year); return v <= 0 ? 0 : 1 + Math.min(5, Math.floor(v * 6));
+  }
+  const by = (x, y) => TownGround.river(x, y, 15); // too near a river for a ditch (walls of old saves may stand there)
+  function moat(p, disc0) {
+    const cs = p.c.castle, g = geo(p.c), disc = (x, y, r, k) => { if (!by(x, y)) disc0(x, y, r, k); };
     cs.segs.forEach((s, k) => { if (s.type === 'gate' || !s.on) return; for (const j of g.nb[k]) { if (cs.segs[j].type === 'gate') continue; for (let u = 0; u < 0.52; u += 0.04) disc(g.P[k][0] + (g.P[j][0] - g.P[k][0]) * u + (g.out[k][0] * (1 - u) + g.out[j][0] * u) * 21, g.P[k][1] + (g.P[j][1] - g.P[k][1]) * u + (g.out[k][1] * (1 - u) + g.out[j][1] * u) * 21, 6, k); } });
   }
   const H = 27, TH = 44;
@@ -170,17 +178,54 @@ const TownCastle = (() => {
     if (round) for (let q = 0; q < 9; q++) { const a = q / 9 * 6.283, h = 7 + h2(sd, q, 64) * 15; box(frame(x + Math.cos(a) * 11, y + Math.sin(a) * 11, a + 1.571), -4.3, -2, 4.3, 2, 0, h, slit(base), mul(base, 1.04)); }
     for (let q = 0; q < 16; q++) { const [a, b] = ways[q % ways.length] || [0, 0], t = h2(sd, q, 65), side = h2(sd, q, 66) < 0.65 ? 1 : -1, o = side * (10 + h2(sd, q, 67) ** 2 * 18), z = 1 + h2(sd, q, 68) ** 2 * 2.4; box(frame(x + a * t + n[0] * o, y + b * t + n[1] * o, h2(sd, q, 69) * 3), -z, -z * 0.7, z, z * 0.7, 0, z * 1.3, mul(base, 0.84), mul(base, 1.08)); }
   }
+  // A piece that is still being built. The masonry goes up in level courses, its ends stepped where the next stones will be joined; poles, ledgers
+  // and boards stand before and behind it and grow with it; a crane lifts the stones for the towers and gates
+  const T1 = 0xc79a5e, T2 = 0xa97b45, T3 = 0x8a6236, BOARD = 0xd8b070;
+  function side(f, x0, x1, y, h, sd) { // one side of the scaffold, from x0 to x1 at y
+    const n = Math.max(1, Math.round((x1 - x0) / 11)); for (let q = 0; q <= n; q++) { const u = x0 + (x1 - x0) * q / n; line(pt(f, u, y, 0), pt(f, u, y, h + 4 + h2(sd, q, 71) * 3), T1); }
+    for (let z = 7; z <= h + 2; z += 9) { line(pt(f, x0, y, z), pt(f, x1, y, z), T3); const o = y > 0 ? -1 : 1; for (const k of [1, 2]) line(pt(f, x0, y + o * k, z + 0.5), pt(f, x1, y + o * k, z + 0.5), k === 1 ? BOARD : T1); }
+    if (h > 6) line(pt(f, x0, y, 0), pt(f, x0 + (x1 - x0) / n, y, 7), T2);
+  }
+  function crane(x, y, h, sd) { // a mast with a boom, a rope and a stone on it
+    const a = h2(sd, 1, 72) * 6.283, X = x + Math.cos(a) * 13, Y = y + Math.sin(a) * 6; line([x, y, h], [x, y, h + 17], T3, 2); line([x, y, h + 15], [X, Y, h + 19], T2, 2); line([x, y, h + 7], [x + (X - x) * 0.55, y + (Y - y) * 0.55, h + 17], T3); line([X, Y, h + 19], [X, Y, h + 7], 0x4a4036); for (let j = 0; j < 3; j++) for (let k = -2; k <= 2; k++) dot(X + k, Y, h + 4 + j, j === 2 ? 0xc9c1b0 : 0xa9a192);
+  }
+  function rise(st, s, k, g, c, x, y, base, wall, walk, castBox, ox, oy) {
+    const share = [0, 0.1, 0.34, 0.6, 0.84, 1, 1][st], n = g.out[k], earth = 0x8a6f48, stones = (f, X, Y, m) => { for (let q = 0; q < m; q++) box(f, X + (q % 3) * 3.4, Y, X + (q % 3) * 3.4 + 3, Y + 2.6, ((q / 3) | 0) * 2.2, ((q / 3) | 0) * 2.2 + 2, mul(base, 0.86 + h2(s.i, q, 73) * 0.2), mul(base, 1.1)); };
+    for (const j of g.nb[k]) {
+      const q = g.P[j], dx = q[0] - x, dy = q[1] - y, len = Math.hypot(dx, dy) / 2, m = Math.max(1, Math.round(len / 6)), w = len / m, f = frame(x, y, Math.atan2(dy, dx)), sy = n[0] * -f.s + n[1] * f.c > 0 ? 1 : -1, o = stage(c, c.castle.segs[j]);
+      for (let v = -11; v <= 11; v++) for (let u = 0; u < len; u++) if (h2(s.i + u, v, 74) < 1.25 - Math.abs(v) / 11) { const e = pt(f, u, v, 0); flat(e[0], e[1], mul(earth, 0.86 + h2(s.i + u, v, 75) * 0.24)); }
+      if (st > 1) castBox(x + dx / 4, y + dy / 4, f.a, len, 13, H * share, ox, oy); let top = 0;
+      for (let u = 0; u < m; u++) {
+        const lower = o < st && s.type !== 'gate' ? Math.max(0, u - m + 3) * 3.4 : 0, h = Math.max(1.6, Math.round((H * share - (st < 5 ? lower + (h2(s.i, u + j * 9, 76) < 0.4 ? 1.7 : 0) : 0)) / 1.7) * 1.7); if (st === 5 || st === 6) top = H; else top = Math.max(top, h);
+        const hh = st > 4 ? H : h; box(f, u * w, st < 2 ? -7.5 : -6.5, (u + 1) * w + 0.3, st < 2 ? 7.5 : 6.5, 0, hh, (a, b) => wall(a + u * w + s.x * 64, b), st > 4 ? walk : (a, b) => mul(h2(a / 3 | 0, b / 3 | 0, s.i + u) < 0.3 ? 0xb9ad94 : base, 0.9 + h2(a / 2 | 0, b / 2 | 0, 77) * 0.16)); if (st < 6) continue;
+        box(f, u * w, sy * 6.5 - 1.2, (u + 1) * w + 0.3, sy * 6.5 + 1.2, H - 2, H + 2, wall, mul(base, 1.08)); box(f, u * w + 0.8, sy * 6.5 - 1.2, u * w + w * 0.62, sy * 6.5 + 1.2, H + 2, H + 6, wall, mul(base, 1.15)); box(f, u * w, -sy * 6.3 - 0.6, (u + 1) * w + 0.3, -sy * 6.3 + 0.6, H, H + 2, wall, base);
+      }
+      if (st > 1) for (const e of [-10.5, 10.5]) side(f, s.type === 'wall' ? 0 : 14, len, e, top, s.i * 3 + j); else for (const e of [-9, 9]) line(pt(f, 0, e, 2), pt(f, len, e, 2), 0xd8ceb0);
+      if (st < 5 && h2(s.i, j, 78) < 0.7) stones(f, len * 0.35, -sy * 16, 3 + (h2(s.i, j, 79) * 5 | 0));
+    }
+    if (s.type === 'wall') return; const f = frame(x, y);
+    if (s.type === 'tower') {
+      const big = (s.i % 3) === 0, r = big ? 15 : 13, h = st < 2 ? 2.5 : (big ? TH + 8 : TH) * share; drum(f, 0, 0, r + 1.5, r, 16, 0, Math.min(h, 6), wall); drum(f, 0, 0, r, r, 16, 0, h, wall, st > 4 ? walk : mul(base, 0.95)); if (st < 2) return; castBox(x, y, 0, r * 1.8, r * 1.8, h, ox, oy);
+      if (st > 5) { drum(f, 0, 0, r, r + 2.6, 16, h - 5, h, mul(base, 0.86)); drum(f, 0, 0, r + 2.6, r + 2.6, 16, h, h + 3, wall, walk); for (let q = 0; q < 12; q++) { const a = q / 12 * 6.283; box(frame(x + Math.cos(a) * (r + 1.6), y + Math.sin(a) * (r + 1.6), a), -1.2, -2.2, 1.2, 2.2, h + 3, h + 7, wall, mul(base, 1.15)); } }
+      const R = r + 5, at = (q) => [x + Math.cos(q / 8 * 6.283) * R, y + Math.sin(q / 8 * 6.283) * R]; for (let q = 0; q < 8; q++) { const a = at(q), b = at(q + 1); line([a[0], a[1], 0], [a[0], a[1], h + 5], T1); for (let z = 9; z <= h + 2; z += 10) { line([a[0], a[1], z], [b[0], b[1], z], T3); line([a[0], a[1], z + 1], [b[0], b[1], z + 1], BOARD); } }
+      if (st < 6) crane(x, y, h, s.i);
+    } else {
+      const F = frame(x, y, Math.atan2(n[1], n[0]) - Math.PI / 2), h = st < 2 ? 2 : 34 * share, face = (u, v) => { const d = Math.abs(u - 11); return d < 6.2 && v < 17 && (v < 11 || d * d + (v - 11) * (v - 11) < 38) ? (d > 5 ? 0xd6cbb0 : 0x17130f) : wall(u, v); }; if (st > 1) castBox(x, y, F.a, 40, 22, h, ox, oy);
+      box(F, -11, -10, 11, 10, 0, h, [face, wall, face, wall], st > 4 ? walk : mul(base, 0.95)); for (const q of [-15, 15]) { const w = pt(F, q, 4, 0); drum(frame(w[0], w[1]), 0, 0, 7.6, 7.6, 14, 0, st < 2 ? 2.5 : (34 + 8) * share, wall, walk); if (st > 5) drum(frame(w[0], w[1]), 0, 0, 9, 9, 14, 42, 45, wall, walk); }
+      if (st > 5) for (let q = -11; q < 11; q += 5) for (const e of [8.6, -10.4]) box(F, q, e, q + 3, e + 1.8, 34, 38, wall, mul(base, 1.15)); if (st > 1) { side(F, -24, -8, 16, h, s.i); side(F, 8, 24, 16, h, s.i + 1); if (st < 6) crane(x, y - 4, h, s.i); }
+    }
+  }
   function draw(p, ox, oy, S, castBox, nat) {
-    empty = p.c.gone !== undefined; const c = p.c, cs = c.castle, g = geo(c), col = nat.col, base = mix(p.e.stoneC, 0xa49d8e, 0.4), wall = slit(base), walk = MAT.slabs(mul(base, 0.92), 4), roofC = [0x46586e, 0x8d3f33, 0x55606c][Math.abs(c.x + c.y) % 3], next = cs.progress < cs.segs.length ? cs.order[cs.progress] : null;
+    empty = p.c.gone !== undefined; const c = p.c, cs = c.castle, g = geo(c), col = nat.col, base = mix(p.e.stoneC, 0xa49d8e, 0.4), wall = slit(base), walk = MAT.slabs(mul(base, 0.92), 4), roofC = [0x46586e, 0x8d3f33, 0x55606c][Math.abs(c.x + c.y) % 3];
     cs.segs.forEach((s, k) => {
       Pix3D.own(Morph.owner(s.x + 0.5, s.y + 0.5, s.hp < s.max * 0.98)); const [x, y] = g.P[k]; if (x < ox - 70 || y < oy - 50 || x > ox + S + 70 || y > oy + S + 100) return;
-      if (!s.on) { if (s === next) { for (const [a, b] of [[-14, -6], [14, -6], [-14, 8], [14, 8]]) line([x + a, y + b, 0], [x + a, y + b, 24], 0x8a6236, 2); for (const z of [9, 20]) { line([x - 14, y + 8, z], [x + 14, y + 8, z], 0xa97b45, 2); line([x - 14, y - 6, z], [x + 14, y - 6, z], 0xa97b45, 2); } box(frame(x, y), -12, -5, 12, 6, 0, 8, wall, walk); } return; }
+      if (!s.on) { const st = stage(c, s); if (st) rise(st, s, k, g, c, x, y, base, wall, walk, castBox, ox, oy); return; }
       const hp = s.hp / s.max, n = g.out[k]; if (hp <= 0) { rubble(x, y, s, g.nb[k].map(j => [(g.P[j][0] - x) / 2, (g.P[j][1] - y) / 2]), n, base); return; }
       for (const j of g.nb[k]) { // half the wall toward each neighbour, in short lengths so damage can bite pieces out
         const q = g.P[j], dx = q[0] - x, dy = q[1] - y, len = Math.hypot(dx, dy) / 2, m = Math.max(1, Math.round(len / 6)), st = len / m, f = frame(x, y, Math.atan2(dy, dx)), sy = n[0] * -f.s + n[1] * f.c > 0 ? 1 : -1;
         castBox(x + dx / 4, y + dy / 4, f.a, len, 13, H, ox, oy);
         for (let u = 0; u < m; u++) {
-          const r = h2(s.i, u + j * 9, 3), open = cs.segs[j].on && cs.segs[j].hp <= 0 ? m - 1 - u : 9 /* steps to a breach: the wall breaks off raggedly toward it */, hit = open < 3 || (hp < 0.8 && r < (1 - hp) * 0.9), hh = open < 3 ? H * (0.4 + open * 0.2 + h2(s.i, u, 5) * 0.14) : hit ? H * (0.45 + h2(s.i, u, 5) * 0.4) : H, sw = (a, b) => wall(a + u * st + s.x * 64, b);
+          const r = h2(s.i, u + j * 9, 3), open = cs.segs[j].on && cs.segs[j].hp <= 0 ? m - 1 - u : 9 /* steps to a breach: the wall breaks off raggedly toward it */, hit = open < 3 || (hp < 0.8 && r < (1 - hp) * 0.9), hh = open < 3 ? H * (0.4 + open * 0.2 + h2(s.i, u, 5) * 0.14) : hit ? H * (0.45 + h2(s.i, u, 5) * 0.4) : H, wet = TownGround.river(x + dx * (u + 0.5) / m / 2, y + dy * (u + 0.5) / m / 2, 2), sw = (a, b) => (wet && b < 13 ? (b > 11.4 ? 0xd6cbb0 : Math.floor(a) % 3 === 0 || Math.floor(b) % 4 === 0 ? 0x6a6f76 : 0x1c3242) : wall(a + u * st + s.x * 64, b)); /* the river goes in through an arch with a grating */
           box(f, u * st, -6.5, (u + 1) * st + 0.3, 6.5, 0, hh, sw, walk); if (hit) continue;
           box(f, u * st, sy * 6.5 - 1.2, (u + 1) * st + 0.3, sy * 6.5 + 1.2, hh - 2, hh + 2, wall, mul(base, 1.08)); // parapet, merlons outside, a low rail inside
           box(f, u * st + 0.8, sy * 6.5 - 1.2, u * st + st * 0.62, sy * 6.5 + 1.2, hh + 2, hh + 6, wall, mul(base, 1.15)); box(f, u * st, -sy * 6.3 - 0.6, (u + 1) * st + 0.3, -sy * 6.3 + 0.6, hh, hh + 2, wall, base);
@@ -206,6 +251,6 @@ const TownCastle = (() => {
       }
     });
   }
-  const close = (c, x, y, r) => { const g = geo(c); for (let k = 0; k < g.P.length; k++) if (c.castle.segs[k].on && Math.hypot(g.P[k][0] - x + g.out[k][0] * 11, g.P[k][1] - y + g.out[k][1] * 11) < r) return true; return false; }; // on the wall or in its ditch
-  return { draw, moat, geo, close, H, TH };
+  const close = (c, x, y, r) => { const g = geo(c); for (let k = 0; k < g.P.length; k++) if (stage(c, c.castle.segs[k]) && Math.hypot(g.P[k][0] - x + g.out[k][0] * 11, g.P[k][1] - y + g.out[k][1] * 11) < r) return true; return false; }; // on the wall or in its ditch
+  return { draw, moat, geo, close, stage, H, TH };
 })();
