@@ -531,7 +531,7 @@ function stepTransfers(world, state) {
   const { owner, size, nations } = state;
   for (const n of nations) {
     if (!n.tiles || atWar(state, n.id)) continue;
-    const list = (state.byNation.get(n.id) || []).filter(c => !c.barracks);
+    const list = (state.byNation.get(n.id) || []).filter(c => !c.barracks && !c.fort);
     if (list.length < 2 || state.corps.filter(k => k.nation === n.id && k.mode === 'transfer').length >= 4) continue;
     const info = transferInfo(state, n, list);
     const sources = info.filter(i => i.spare >= CORPS_MIN * 1.2 && state.year - (i.c.sentYear ?? -9) >= 3 && !castleBesieged(state, i.c)).sort((a, b) => b.spare - a.spare);
@@ -684,7 +684,7 @@ function stepCorps(world, state, edges) {
     // cities send new corps where the deficit is largest (near sectors first)
     let count = mine.length;
     for (const city of cities) {
-      if (count >= maxCorps || state.year - (city.sentYear ?? -9) < 3) continue;
+      if (city.fort || count >= maxCorps || state.year - (city.sentYear ?? -9) < 3) continue;
       let nearFront = Infinity;
       for (const s of sectors) nearFront = Math.min(nearFront, Math.hypot(city.x - s.x, city.y - s.y));
       const avail = city.army * (nearFront < 10 ? 0.5 : 0.7) - city.army * 0.15; // a threatened city keeps more at home
