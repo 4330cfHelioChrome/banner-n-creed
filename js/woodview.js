@@ -2,12 +2,12 @@
 // The trees change all the time, a little everywhere. If every picture followed at once, all would be painted without end, and two pictures
 // side by side would show the same tree at different ages. So they all look at one copy, and at one clock (`year`, `burnt`), which stands
 // still while anybody paints (`hold`): all that is painted in one go shows the same moment, so nothing that reaches over the edge of a
-// picture is cut. Every WOOD ms half of the tiles, scattered about, are brought up to date (no blocks: they would show as squares).
+// picture is cut. Every WOOD ms a quarter of the tiles, scattered about, are brought up to date (no blocks: they would show as squares).
 const WoodView = (() => {
-  const TICK = 2500, WOOD = 14000, V = { world: null, state: null }, holds = new Map(); let year = 0, at = 0, woodAt = 0, turn = 0, ver = 0, loss = new Map();
+  const TICK = 2500, WOOD = 7000, V = { world: null, state: null }, holds = new Map(); let year = 0, at = 0, woodAt = 0, turn = 0, ver = 0, loss = new Map();
   function take(part) { // copy the tiles whose turn it is (-1: all)
     const w = V.state.wood; for (let i = 0; i < V.sig.length; i++) {
-      if (part >= 0 && (Math.imul(i ^ (i >>> 7), 40503) >>> 9 & 1) !== part) continue; V.land[i] = w.land[i]; const k1 = w.k1[i], k2 = w.k2[i], c1 = k1 ? (w.c1[i] + 15) >> 4 : 0, c2 = k2 ? (w.c2[i] + 15) >> 4 : 0;
+      if (part >= 0 && (Math.imul(i ^ (i >>> 7), 40503) >>> 9 & 3) !== part) continue; V.land[i] = w.land[i]; const k1 = w.k1[i], k2 = w.k2[i], c1 = k1 ? (w.c1[i] + 15) >> 4 : 0, c2 = k2 ? (w.c2[i] + 15) >> 4 : 0;
       V.k1[i] = k1; V.k2[i] = k2; V.c1[i] = c1; V.c2[i] = c2; const r1 = V.r1[i] = k1 ? Math.min(30, Math.sqrt(w.a1[i] / Forest.LIFE[k1 - 1]) * 20) : 0, r2 = V.r2[i] = k2 ? Math.min(30, Math.sqrt(w.a2[i] / Forest.LIFE[k2 - 1]) * 20) : 0;
       V.sig[i] = c1 + c2 ? Math.imul(k1 + k2 * 11 + (c1 + c2 * 17) * 121 + 1, 40503) ^ Math.imul((r1 | 0) + (r2 | 0) * 31 + 7, 65599) ^ w.land[i] : w.land[i] * 7 + (w.dry[i] >> 1);
     }
@@ -20,7 +20,7 @@ const WoodView = (() => {
       year = state.year; burn(); take(-1); woodAt = now; at = now; ver++; return;
     }
     if (year === state.year || now - at < TICK) return; for (const t of holds.values()) if (now - t < 1200) return; // someone is painting
-    year = state.year; at = now; ver++; burn(); if (now - woodAt > WOOD) { woodAt = now; take(turn ^= 1); }
+    year = state.year; at = now; ver++; burn(); if (now - woodAt > WOOD) { woodAt = now; take(turn = (turn + 1) & 3); }
   }
   function burn() { loss = new Map(); for (const i of state.loss.keys()) loss.set(i, Math.ceil(burntShare(i) * 16) / 16); }
   const burnt = (i) => loss.get(i) || 0;
