@@ -38,6 +38,8 @@ const WoodView = (() => {
     const N = world.size; if (x < 0 || y < 0 || x >= N || y >= N) return 0; const i = y * N + x, c = (V.c1[i] + V.c2[i]) * 16; if (!c || V.land[i] > T.FOREST) return 0;
     if (V.land[i] !== T.FOREST) return 0.15 * Math.min(1, c / 32); return (c < 32 ? 0.18 : Math.min(1, (0.55 + c / 64) / 3.2)) * (1 - burnt(i)); // a thin wood still has a tree here and there
   }
+  // The trees of a tile for one who sees no single one: [kind and age, share of them, ...]
+  function stand(i) { const c = V.c1[i] + V.c2[i]; if (!c) return null; const name = (k, r) => { const a = ((r + 0.5) / 20) ** 2; return Forest.NAMES[k - 1] + (a < 0.03 ? 0 : a < 0.09 ? 1 : a < 0.22 ? 2 : a < 0.5 ? 3 : a < 0.8 ? 4 : 5); }; return [V.c1[i] ? name(V.k1[i], V.r1[i]) : null, V.c1[i] / c, V.c2[i] ? name(V.k2[i], V.r2[i]) : null, V.c2[i] / c]; }
   // The tree on a spot at (u, v) between the middles of four tiles (cx, cy the first): of one of them, the nearer the likelier. p, q, k, a: the spot's own luck
   function tree(cx, cy, u, v, p, q, k, a) {
     const N = world.size; let X = cx + (p < u ? 1 : 0), Y = cy + (q < v ? 1 : 0), i = Y * N + X, ok = X >= 0 && Y >= 0 && X < N && Y < N && V.c1[i] + V.c2[i] > 0;
@@ -46,5 +48,5 @@ const WoodView = (() => {
     if (rel > 1.16) return k * 97 % 1 < 0.5 ? 'log' : 'stump'; if (rel > 1) return /pine|spruce/.test(Forest.NAMES[kind - 1]) ? 'snag' : 'dead';
     return Forest.NAMES[kind - 1] + (rel < 0.03 ? 0 : rel < 0.09 ? 1 : rel < 0.22 ? 2 : rel < 0.5 ? 3 : rel < 0.8 ? 4 : 5);
   }
-  return { look, colour, landAt, cover, tree, burnt, sig: (i) => V.sig[i] ^ Math.imul(burnt(i) * 16, 7919) ^ Math.imul(V.col[i], 1540483477), hold: (who) => holds.set(who, performance.now()), free: (who) => holds.delete(who), get year() { look0(); return year; }, get ver() { return ver; }, past, forget: () => { before = null; if (!laid || laid.year !== state.year) laid = landNow(); }, get then() { return back ? before.land : null; }, get back() { return back; }, get split() { return !!before; } };
+  return { look, colour, landAt, cover, stand, tree, burnt, sig: (i) => V.sig[i] ^ Math.imul(burnt(i) * 16, 7919) ^ Math.imul(V.col[i], 1540483477), hold: (who) => holds.set(who, performance.now()), free: (who) => holds.delete(who), get year() { look0(); return year; }, get ver() { return ver; }, past, forget: () => { before = null; if (!laid || laid.year !== state.year) laid = landNow(); }, get then() { return back ? before.land : null; }, get back() { return back; }, get split() { return !!before; } };
 })();
