@@ -74,7 +74,7 @@ const TownGround = (() => {
       for (const l of p.lanes) put(l.pts[4][0], l.pts[4][1], l.len / 2 + 12, l.sub === undefined ? l.k + 1 : 1000 + l.sub, (l.pts[4][0] * 31 + l.pts[4][1] * 1009) | 0, -2, l);
       if (p.harbor) for (const q of p.harbor.piers) put(q.x, q.y, q.l + 20, q.min, (q.x * 31 + q.y * 1009) | 0, -1);
     }
-    let h = 1; const l = g.get(cy * 1024 + cx), size = TownHarbor.portSize(p.c); if (l) for (const [need, id, e, it] of l) { const v = !it ? (need <= size ? 1 : 0) : e === -1 ? TownPlan.stage(p.c, it) : e === -2 ? TownPlan.laneShown(p.c, it) * 10 : Homes.street(p.c, it.k, it.pts[4][0], it.pts[4][1], laneLaid(p.c, e) > 0.05) * 10; if (v) h = Math.imul(h ^ id + v * 7919, 16777619) | 0; }
+    let h = 1; const l = g.get(cy * 1024 + cx), size = TownHarbor.portSize(p.c); if (l) for (const [need, id, e, it] of l) { const v = !it ? (need <= size ? 1 : 0) : e === -1 ? TownPlan.stage(p.c, it) : e === -2 ? TownPlan.laneShown(p.c, it) * 20 : Homes.street(p.c, it.k, it.pts[4][0], it.pts[4][1], laneLaid(p.c, e) > 0.05) * 20; if (v) h = Math.imul(h ^ id + v * 7919, 16777619) | 0; }
     return h;
   }
   function signature(cx, cy) { // changes whenever the picture of the chunk would
@@ -83,14 +83,14 @@ const TownGround = (() => {
     for (let y = y0 - 1; y <= y0 + CH; y++) for (let x = x0 - 1; x <= x0 + CH; x++) {
       if (x < 0 || y < 0 || x >= N || y >= N) continue; const i = y * N + x;
       if (state.loss.size && state.loss.has(i)) add(i * 5 + ((burntShare(i) * 4 + 0.99) | 0));
-      add(WoodView.sig(i)); const hm = Homes.tile(i); if (hm) add(i * 3 + hm.town * 80 + hm.wild * 8);
+      add(WoodView.sig(i)); const hm = Homes.tile(i); if (hm) add(i * 3 + hm.town * 272 + hm.wild * 16);
       }
     for (let y = y0 - 2; y <= y0 + CH + 1; y++) for (let x = x0 - 2; x <= x0 + CH + 1; x++) if (x >= 0 && y >= 0 && x < N && y < N) { const rm = roadMark(y * N + x); if (rm) add((y * N + x) * 3 ^ rm); } // (what grows beside a road reaches two tiles)
     for (const p of plansIn(x0 * A, y0 * A, (x0 + CH) * A, (y0 + CH) * A)) {
       const c = p.c; add(planPart(p, cx, cy)); add((c.size > 9) + (c.size > 34) * 2); const o = state.nations[state.owner[c.y * N + c.x]]; add(o ? o.id + (o.color.charCodeAt(2) << 8) : 0);
       if (c.castle) for (const g of c.castle.segs) if (g.x >= x0 - 1 && g.y >= y0 - 1 && g.x <= x0 + CH && g.y <= y0 + CH + 1) add(g.i * 9 + (g.on ? 1 + (g.hp <= 0 ? 0 : Math.ceil(g.hp / g.max * 4)) : 0));
     }
-    const f = TownPlan.farmland(); for (let y = y0 - 1; y <= y0 + CH; y++) for (let x = x0 - 1; x <= x0 + CH; x++) if (f.has(y * N + x)) add(y * N + x);
+    const f = TownPlan.farmland(); for (let y = y0 - 1; y <= y0 + CH; y++) for (let x = x0 - 1; x <= x0 + CH; x++) { const g = f.get(y * N + x); if (g) { add(y * N + x); if (g.m) add(g.w * 32 + 77); } } add(Farm.sig(x0 - 1, y0 - 1, x0 + CH + 1, y0 + CH + 1));
     for (const net of Farm.nets(x0 - 1, y0 - 1, x0 + CH + 1, y0 + CH + 1)) add(net.h);
     return h;
   }
@@ -120,7 +120,7 @@ const TownGround = (() => {
     const plans = plansIn(ox - 60, oy - 60, ox + S + 60, oy + S + 60), farms = TownPlan.farmland(), cols = terrainCache.cols;
     // tile facts, with a border of two tiles
     const D = CH + 4, kind = new Uint8Array(D * D), town = new Float32Array(D * D), farm = new Array(D * D).fill(null), hgt = new Float32Array(D * D);
-    const townSet = new Map(); for (const p of plans) for (let k = 0; k < p.c.size && k < p.c.footprint.length; k++) townSet.set(p.c.footprint[k], p);
+    const townSet = new Map(); for (const p of plans) for (let k = 0; k < p.c.size && k < p.c.footprint.length; k++) townSet.set(p.c.footprint[k], p); const yards = plans.filter(p => p.c.fort && p.c.castle), yardAt = (x, y) => yards.find(p => { const a = ((x - p.ox) / 2) | 0, b = ((y - p.oy) / 2) | 0; return x >= p.ox && y >= p.oy && a < p.gw && b < p.gh && p.occ[b * p.gw + a] < 5; }); // the yard of a small castle: trodden from wall to wall
     let anyWet = false, anyLand = false, anyTown = false, anyFarm = false, anyMtn = false;
     for (let y = 0; y < D; y++) for (let x = 0; x < D; x++) {
       const X = clamp(ctw + x - 2, 0, N - 1), Y = clamp(cth + y - 2, 0, N - 1), i = Y * N + X, t = WoodView.landAt(i), q = y * D + x;
@@ -186,6 +186,7 @@ const TownGround = (() => {
         }
         const tw = anyTown ? f(3) + (n2 - 0.5) * 0.45 : 0;
         if (anyFarm) { const q = farm[((y / A | 0) + 2) * D + (x / A | 0) + 2], v = q ? Farm.pixel(q, wx, wy, r, n1, false) : 0; if (v) { G[p] = v; land[p] = 3; continue; } }
+        const yd = yards.length ? yardAt(wx, wy) : null; if (yd) { G[p] = n1 + n2 * 0.5 > 1.08 ? shade(col, m * 0.97) : pack(yd.dirt, 0.94 + lv * 0.025 + (n2 - 0.5) * 0.08 + (r < 0.05 ? -0.1 : r > 0.96 ? 0.08 : 0)); continue; }
         if (tw > 0.5) { // trodden town ground
           const pl = plans.length === 1 ? plans[0] : townSet.get(clamp((wy / A) | 0, 0, N - 1) * N + clamp((wx / A) | 0, 0, N - 1)) || plans[0], g = tw > 0.72 || h2(wx >> 1, wy >> 1, 3) < (tw - 0.5) * 4 ? 1 : 0;
           if (g) { const green = n1 + n2 * 0.5 > 0.86; G[p] = green ? shade(col, m * 0.97) : pack(pl.dirt, 0.94 + lv * 0.025 + (r < 0.05 ? -0.1 : r > 0.96 ? 0.08 : 0)); continue; }
@@ -214,12 +215,19 @@ const TownGround = (() => {
       }
     };
     const blend = (a, c, k) => { const q = (z) => ((a >>> z) & 255) + (((c >>> z) & 255) - ((a >>> z) & 255)) * k; return (0xff000000 | q(16) << 16 | q(8) << 8 | q(0)) >>> 0; };
+    const ditch = (d) => { // a channel (or a pond) between grassy banks. It is dug from the water toward the fields; one that is given up silts up
+      const lay = (qx, qy, r0) => { const e = r0 + 3, X0 = Math.max(0, Math.floor(qx - e - ox)), X1 = Math.min(S - 1, Math.ceil(qx + e - ox)), Y0 = Math.max(0, Math.floor(qy - e - oy)), Y1 = Math.min(S - 1, Math.ceil(qy + e - oy)); for (let y = Y0; y <= Y1; y++) for (let x = X0; x <= X1; x++) { const p = y * S + x; if (!land[p] || land[p] === 2) continue; const X = x + ox, Y = y + oy, D = Math.hypot(X + 0.5 - qx, Y + 0.5 - qy) + (h2(X >> 1, Y >> 1, 81) - 0.5) * 1.2, v = D < r0 ? 3 : D < r0 + 1.3 ? 2 : D < r0 + 2.6 ? 1 : 0; if (v > (bed.get(p) || 0)) bed.set(p, v); } }, bed = new Map();
+      if (d.pond) { for (const [a, b, r] of d.pond) lay(a, b, r * (0.3 + 0.7 * d.part)); way.push(...d.pond); for (const [a, b, r] of d.pond) for (let q = 0; q < 8; q++) way.push([a + Math.cos(q * 0.785) * r * 0.8, b + Math.sin(q * 0.785) * r * 0.8]); }
+      const n = (d.pts.length - 1) * d.part; for (let k = 0; k < n; k++) { const a = d.pts[k], b = d.pts[k + 1], m = Math.max(1, Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / 2)); for (let j = 0; j < m; j++) lay(a[0] + (b[0] - a[0]) * j / m, a[1] + (b[1] - a[1]) * j / m, 2.6); way.push(a); }
+      for (const [p, v] of bed) { const X = p % S + ox, Y = ((p / S) | 0) + oy, r = h2(X, Y, 61); if (d.wear < 1 && h2(X >> 1, Y >> 1, 64) * 0.55 + h2(X >> 3, Y >> 3, 65) * 0.45 > d.wear) continue; if (v === 3) { G[p] = d.wear < 0.6 ? pack(0x6f7a4a, 0.9 + r * 0.15) : pack(0x4c8fb5, 0.95 + (r < 0.05 ? 0.35 : 0)); if (d.wear > 0.6) land[p] = 2; } else G[p] = v === 2 ? pack(0x6d5a3a, 0.9 + r * 0.12) : pack(r < 0.5 ? 0x86a552 : 0x7a9a4a, 0.92 + r * 0.14); }
+    };
     const way = []; // points of the field tracks, so that nothing grows on them (beside the roads `verge` decides)
+    if (anyFarm) for (const net of Farm.nets(ctw - 1, cth - 1, ctw + CH + 1, cth + CH + 1)) for (const d of net.ditches) if (d.x1 > ox - 8 && d.x0 < ox + S + 8 && d.y1 > oy - 8 && d.y0 < oy + S + 8) ditch(d); // the channels that bring the water to the paddies
     if (anyFarm) for (const net of Farm.nets(ctw - 1, cth - 1, ctw + CH + 1, cth + CH + 1)) for (const l of net.links) { seg(l, 5, 0xb09a68, false); for (const q of l) way.push(q); } // tracks from the fields
     for (const r of roadLines().slice().sort((a, b) => fadeOf(a) - fadeOf(b))) {
       if (!r.path.some(t => { const x = t % N, y = (t / N) | 0; return x >= ctw - 1 && y >= cth - 1 && x <= ctw + CH && y <= cth + CH; })) continue;
       const cv = routeCurve(r), t0 = r.path[0]; let run = [];
-      const flush = () => { if (run.length > 1) seg(run, r.rural ? 7 : 9, world.tiles[(t0 / N) | 0][t0 % N] === T.DESERT ? 0xcfae72 : 0xb59d6e, false, fadeOf(r), r.old); run = []; };
+      const flush = () => { if (run.length > 1) seg(run, r.rural ? 8.5 : 11, world.tiles[(t0 / N) | 0][t0 % N] === T.DESERT ? 0xcfae72 : 0xb59d6e, false, fadeOf(r), r.old); run = []; };
       for (let k = 0; k < cv.length; k++) { const x = r.path[k] % N, y = (r.path[k] / N) | 0; if ((!r.old && !roadTileLaid(r, k)) || x < ctw - 2 || y < cth - 2 || x > ctw + CH + 1 || y > cth + CH + 1) { flush(); continue; } if (run.length) for (const u of [0.25, 0.5, 0.75]) { const q = routePoint(cv, k - 1 + u); run.push([q[0] * A, q[1] * A]); } run.push([cv[k][0] * A, cv[k][1] * A]); }
       flush();
     }
@@ -254,7 +262,7 @@ const TownGround = (() => {
       if (c.castle) TownCastle.draw(p, ox, oy, S, castBox, na);
     }
     for (const t of anyFarm ? Farm.objects(ox - 40, oy - 40, ox + S + 40, oy + S + 60) : []) { // farmsteads, orchards, avenues, hay
-      if (t.it) { const c = t.f.city, p = TownPlan.get(c), it = Object.assign({ x: t.x, y: t.y }, t.it); castBox(t.x, t.y, it.a, it.w, it.d, 14, ox, oy); TownPlan.drawItem(p, it, { size: 1 }, null); }
+      if (t.it) { const c = t.f.city, p = TownPlan.get(c), it = Object.assign({ x: t.x, y: t.y }, t.it); castBox(t.x, t.y, it.a, it.w, it.d, [1, Homes.WORN, Homes.SCAFFOLD].includes(t.st & 15) ? 14 : 4, ox, oy); TownPlan.drawItem(p, it, { size: 1 }, null, t.st); }
       else { const sp = Flora.put(t.kind, t.sd, t.x, t.y); if (sp.h > 8) fillShadow(ovalAt(t.x + sp.shadow * 0.8, t.y - 1, sp.shadow, sp.shadow * 0.45), ox, oy); }
     }
     yield; aim(); yield* wild(ctw, cth, plans, farms, ox, oy, dab, way, aim); yield;
@@ -299,7 +307,7 @@ const TownGround = (() => {
   // outside of them (meadows, mountains) and for the undergrowth.
   const { TREES, NAMES } = Forest, score = new Float32Array(NAMES.length);
   const bell = (v, best, width) => { const q = (v - best) / width; return Math.exp(-q * q); };
-  // The kind of tree for a spot (tiles) and its age 0-3. shade 0 (open) - 1 (deep in the wood), fresh: how much of the wood is new
+  // The kind of tree for a spot (tiles) and its age 0-5. shade 0 (open) - 1 (deep in the wood), fresh: how much of the wood is new
   // growth after a fire (0-1), k and a: this tree's own luck
   function treeFor(x, y, shade, fresh, k, a, high = 0) {
     const N = world.size, sn = smooth(clim.snow, x, y), ho = smooth(clim.hot, x, y), wa = smooth(clim.water, x, y), n1 = gridNoise(gen.stand, x + 5, y + 5) - 0.5;
@@ -312,8 +320,8 @@ const TownGround = (() => {
       sum += score[q] = v * v * Math.sqrt(v); // the best suited kind rules the stand, the others are guests
     }
     let r = k * sum, q = 0; while (q < NAMES.length - 1 && (r -= score[q]) > 0) q++;
-    const t = TREES[NAMES[q]], old = (shade * 0.55 + 0.45) * (0.45 + t.life * 0.55), up = 1 - high * 0.55; let age = (old * 3.1 + (a - 0.5) * 1.5) * up; if (fresh > 0) age = Math.min(age, (1 - fresh) * (1.2 + t.grow * 3) + a * 0.6);
-    return NAMES[q] + clamp(Math.round(age), 0, 3);
+    const t = TREES[NAMES[q]], old = (shade * 0.55 + 0.45) * (0.45 + t.life * 0.55), up = 1 - high * 0.55; let age = (old * 4.9 + (a - 0.5) * 2) * up; if (fresh > 0) age = Math.min(age, (1 - fresh) * (1.8 + t.grow * 4) + a);
+    return NAMES[q] + clamp(Math.round(age), 0, 5);
   }
   // What grows on spot (gx, gy) of tile i? null = it lies in water; kind null = nothing but grass
   function plant(i, tx, ty, t, gx, gy, step, cold, hot) {
@@ -325,7 +333,7 @@ const TownGround = (() => {
       const cover = (WoodView.cover(cx, cy) * (1 - fu) + WoodView.cover(cx + 1, cy) * fu) * (1 - fv) + (WoodView.cover(cx, cy + 1) * (1 - fu) + WoodView.cover(cx + 1, cy + 1) * fu) * fv, burnt = t === T.FOREST ? burntShare(i) : 0;
       const shade = t === T.FOREST ? clamp(smooth(clim.deep, X, Y) / 4) : 0, gap = gridNoise(gen.grove, X + 90, Y + 40), glade = gap < 0.2 && burnt < 0.02 ? 0.25 : 1; // clearings where an old giant fell
       if (r < cover * glade * (0.94 - shade * 0.14)) {
-        kind = WoodView.tree(cx, cy, fu, fv, h2(i, q, 79), h2(i, q, 80), k, a); if (kind && burnt > 0.12 && /[1-3]$/.test(kind)) kind = kind.slice(0, -1) + (burnt > 0.45 ? 0 : 1); // new growth after a fire
+        kind = WoodView.tree(cx, cy, fu, fv, h2(i, q, 79), h2(i, q, 80), k, a); if (kind && burnt > 0.12 && /[1-5]$/.test(kind)) kind = kind.slice(0, -1) + (burnt > 0.6 ? 0 : burnt > 0.35 ? 1 : 2); // new growth after a fire
       } else if (burnt > 0.15 && r < 0.6) kind = k < 0.5 ? 'char' : k < 0.75 ? 'burnt' : null;
       else if (t === T.FOREST) { // the floor: ferns and mushrooms in the shade, bushes and saplings where light falls in
         const open = glade < 1 || shade < 0.35;
@@ -333,14 +341,14 @@ const TownGround = (() => {
         else kind = k < 0.36 ? 'fern' : k < 0.44 ? 'shroom' : k < 0.52 ? 'log' : k < 0.56 ? 'rock' : null;
       } else { // meadow: a few old trees standing alone, bushes and young trees creeping out of the woods, willows by the water
         const near = 1 - clamp(smooth(clim.wood, X, Y) / 2.6), bank = 1 - clamp(smooth(clim.water, X, Y) / 1.6), clump = gridNoise(gen.grove, X + 20, Y + 70), p = 0.012 + near * near * 0.12 + bank * 0.05 + Math.max(0, clump - 0.72) * 0.5;
-        if (r < p) kind = k < 0.62 - near * 0.2 ? (k < 0.03 ? 'cherry2' : k < 0.05 ? 'apple2' : treeFor(X, Y, near > 0.3 ? 0.1 : 0.75, near * 0.5, k * 1.6 % 1, a)) : 'bush'; else if (r > 0.992) kind = 'rock';
+        if (r < p) kind = k < 0.62 - near * 0.2 ? (k < 0.03 ? 'cherry3' : k < 0.05 ? 'apple3' : treeFor(X, Y, near > 0.3 ? 0.1 : 0.75, near * 0.5, k * 1.6 % 1, a)) : 'bush'; else if (r > 0.992) kind = 'rock';
       }
-    } else if (t === T.DESERT) { const oasis = 1 - clamp(smooth(clim.water, X, Y) / 1.8); kind = r < oasis * 0.22 ? 'palm' : r < 0.04 + (gridNoise(gen.grove, X, Y) > 0.6 ? 0.07 : 0) ? 'cactus' : r > 0.95 ? 'sandrock' : r > 0.94 ? 'dead' : null; }
-    else if (t === T.BEACH) { const temp = smooth(clim.snow, X, Y) < 6 ? 0 : smooth(clim.hot, X, Y) < 9 ? 2 : 1; kind = r < 0.05 ? (temp === 0 ? 'spruce1' : temp === 2 || gridNoise(gen.stand, X + 60, Y) > 0.6 ? 'palm' : k < 0.45 ? 'pine1' : 'bush') : r < 0.08 ? 'rock' : null; }
+    } else if (t === T.DESERT) { const oasis = 1 - clamp(smooth(clim.water, X, Y) / 1.8); kind = r < oasis * 0.22 ? 'palm' + (a * 6 | 0) : r < 0.04 + (gridNoise(gen.grove, X, Y) > 0.6 ? 0.07 : 0) ? 'cactus' + (a * 6 | 0) : r > 0.95 ? 'sandrock' : r > 0.94 ? 'dead' : null; }
+    else if (t === T.BEACH) { const temp = smooth(clim.snow, X, Y) < 6 ? 0 : smooth(clim.hot, X, Y) < 9 ? 2 : 1; kind = r < 0.05 ? (temp === 0 ? 'spruce2' : temp === 2 || gridNoise(gen.stand, X + 60, Y) > 0.6 ? 'palm' + (a * 6 | 0) : k < 0.45 ? 'pine2' : 'bush') : r < 0.08 ? 'rock' : null; }
     else if (t >= T.MOUNTAIN) { // woods at the foot, thinning out in clumps and growing smaller up to the tree line, bare rock above
       const hg = (landHeight(X, Y) - mtnLo) / (mtnHi - mtnLo), up = clamp((hg + (gridNoise(gen.a, X, Y) - 0.5) * 0.35) / 0.62), dry = t === T.SNOW ? 0 : dryness(X, Y), wood = woodland(X, Y, t === T.SNOW), stone = 0.03 + up * 0.05;
-      if (r < wood && wood > (t === T.SNOW ? 0.05 : SOIL + 0.015)) { if (k < 0.03 + up * 0.2) kind = 'dead'; else { kind = t === T.SNOW ? 'snowspruce' + clamp(Math.round((2.6 - up * 2.4) * (0.6 + a * 0.6)), 0, 3) : treeFor(X, Y, 0.6, 0, k, a, up * 0.8 + 0.2); if (up > 0.12 ? !/^(snow|spruce|pine)/.test(kind) : /^(willow|dry)/.test(kind)) kind = (gridNoise(gen.grove, X, Y + 60) > 0.6 ? 'pine' : 'spruce') + kind.slice(-1); if (kind.startsWith('snow') && smooth(clim.snow, X, Y) > 1.2 + a * 2) kind = kind.slice(4); if (dry > 0.35 && t !== T.SNOW) kind = (a < 0.5 ? 'dry' : 'pine') + kind.slice(-1); } }
-      else if (dry > 0.3 && r < wood + 0.06 * dry * (1 - up)) kind = k < 0.55 ? 'cactus' : k < 0.75 ? 'dead' : 'bush'; // what grows on dry slopes
+      if (r < wood && wood > (t === T.SNOW ? 0.05 : SOIL + 0.015)) { if (k < 0.03 + up * 0.2) kind = 'dead'; else { kind = t === T.SNOW ? 'snowspruce' + clamp(Math.round((4.4 - up * 4) * (0.6 + a * 0.6)), 0, 5) : treeFor(X, Y, 0.6, 0, k, a, up * 0.8 + 0.2); if (up > 0.12 ? !/^(snow|spruce|pine)/.test(kind) : /^(willow|dry)/.test(kind)) kind = (gridNoise(gen.grove, X, Y + 60) > 0.6 ? 'pine' : 'spruce') + kind.slice(-1); if (kind.startsWith('snow') && smooth(clim.snow, X, Y) > 1.2 + a * 2) kind = kind.slice(4); if (dry > 0.35 && t !== T.SNOW) kind = (a < 0.5 ? 'dry' : 'pine') + kind.slice(-1); } }
+      else if (dry > 0.3 && r < wood + 0.06 * dry * (1 - up)) kind = k < 0.55 ? 'cactus' + (a * 6 | 0) : k < 0.75 ? 'dead' : 'bush'; // what grows on dry slopes
       else if (r > 1 - stone) kind = t === T.SNOW ? 'snowrock' : dry > 0.5 && up < 0.5 ? 'sandrock' : 'rock';
     }
     if (roadside(X, Y)) { const was = kind; kind = verge(kind, t, RV.d * A, RV.w, RV.half, X, Y, h2(i, q, 77), a); return { kind, s, x, y, verge: t <= T.FOREST || t === T.MOUNTAIN ? kind !== was || (!kind && RV.d < 0.5 && t === T.MOUNTAIN && soilAt(X, Y) > SOIL && dryness(X, Y) < 0.4) : false }; }
@@ -351,10 +359,10 @@ const TownGround = (() => {
   function verge(kind, t, d, w, half, X, Y, k, a) {
     const clear = (half + 3) * Math.min(1, w * 1.5); if (d < clear) return null;
     const reach = (7 + gridNoise(gen.grove, X + 70, Y + 15) * 30) * (0.1 + 0.9 * w), u = (d - clear) / reach; if (u >= 1.7) return kind;
-    const tree = kind ? /^[a-z]+[0-3]$/.test(kind) : false, green = t === T.FOREST || (t === T.MOUNTAIN && soilAt(X, Y) > SOIL && dryness(X, Y) < 0.4);
-    if (u >= 1) { if (!tree) return kind; const top = u < 1.3 ? 1 : 2; return kind.charCodeAt(kind.length - 1) - 48 > top ? kind.slice(0, -1) + top : kind; }
+    const tree = kind ? /^[a-z]+[0-5]$/.test(kind) : false, green = t === T.FOREST || (t === T.MOUNTAIN && soilAt(X, Y) > SOIL && dryness(X, Y) < 0.4);
+    if (u >= 1) { if (!tree) return kind; const top = u < 1.2 ? 2 : u < 1.45 ? 3 : 4; return kind.charCodeAt(kind.length - 1) - 48 > top ? kind.slice(0, -1) + top : kind; }
     if (!tree) return kind || (green && k < 0.12 + u * 0.12 ? (k < 0.09 ? 'fern' : 'bush') : null);
-    return a < u * 0.75 - 0.1 ? kind.slice(0, -1) + '0' : !green ? null : k < 0.26 ? 'bush' : k < 0.5 ? 'fern' : null;
+    return a < u * 0.75 - 0.1 ? kind.slice(0, -1) + (u > 0.55 ? '1' : '0') : !green ? null : k < 0.26 ? 'bush' : k < 0.5 ? 'fern' : null;
   }
   // Trees, bushes, rocks, haystacks... outside the towns; every spot is decided by its own tile, so chunks agree
   const STEP = (t) => (t === T.FOREST ? 11 : t === T.PLAIN ? 14 : 18);
@@ -367,7 +375,7 @@ const TownGround = (() => {
       yield; const cold = snowNear(tx, ty), hot = hotNear(tx, ty), step = STEP(t);
       for (let gy = 0; gy < A; gy += step) for (let gx = 0; gx < A; gx += step) {
         if (part < 1 && h2(i, gy * A + gx, 78) >= part) continue; const v = plant(i, tx, ty, t, gx, gy, step, cold, hot); if (!v || (built.has(i) && plans.some(p => { const o = TownPlan.taken(p, v.x, v.y); return o === 4 || (o && part < 0.8); }))) continue;
-        const { kind, s, x, y } = v; if ((t === T.PLAIN && Farm.covers(x, y))) continue;
+        const { s, x, y } = v; let kind = v.kind; if ((t === T.PLAIN && Farm.covers(x, y))) continue; const idle = part < 1 ? part - h2(i, gy * A + gx, 78) : t === T.PLAIN ? Farm.idle(x, y) : 1; if (idle < 1) { if (!kind && v.kind === null) { const u = h2(i, gy * A + gx, 79) * 0.5; if (idle > 0.1 + u) kind = u < 0.06 ? 'bush' : u < 0.13 ? 'fern' : u < 0.17 ? 'oak1' : null; } kind = Flora.young(kind, idle); }
         if ((t === T.FOREST || t === T.PLAIN || v.verge) && (!kind || kind === 'fern')) for (let j = 0; j < (t === T.PLAIN || v.verge ? 3 : 1); j++) { // tufts and flowers right on the ground
           const X = x + (h2(s, j, 81) - 0.5) * 12, Y = y + (h2(s, j, 82) - 0.5) * 12, m = h2(s >> 4, j, 83), fl = h2(i, j, 84) < 0.4 && m < 0.55;
           if (wetness(X, Y) > 0.4 || (roadside(X / A, Y / A) && RV.w > 0.5 && RV.d * A < RV.half + 1)) continue;
@@ -425,7 +433,7 @@ const TownGround = (() => {
     const recheck = checkedYear !== state.year && t0 - checkedAt > 500; if (recheck) { checkedYear = state.year; checkedAt = t0; }
     for (let y = v.y0; y <= v.y1; y++) for (let x = v.x0; x <= v.x1; x++) {
       const key = y * 1024 + x; let ch = chunks.get(key); if (ch) { ch.used = stamp; if (recheck || ch.look) { const sg = signature(x, y); ch.look = false; ch.old = sg !== ch.sig; } }
-      if ((!ch || (ch.old && t0 - ch.at > 3500)) && !(failed.get(key) > t0)) todo.push([ch ? 1 : 0, Math.hypot((x + 0.5) * CH - cam.x, (y + 0.5) * CH - cam.y), x, y, key]);
+      if ((!ch || (ch.old && t0 - ch.at > 2000)) && !(failed.get(key) > t0)) todo.push([ch ? 1 : 0, Math.hypot((x + 0.5) * CH - cam.x, (y + 0.5) * CH - cam.y), x, y, key]);
     }
     todo.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
     // One chunk at a time is painted, a piece per frame if need be: a whole one takes 30 ms in a dense wood (much more on a phone)
