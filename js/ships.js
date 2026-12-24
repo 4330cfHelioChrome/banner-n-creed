@@ -49,7 +49,7 @@ function seaTrade(world, state, ports) {
   const a = ids[Math.floor(Math.random() * ids.length)], b = ids[Math.floor(Math.random() * ids.length)];
   if (a === b) return;
   const key = pairKey(a, b);
-  if (state.trades.has(key) || state.wars.has(key)) return;
+  if (state.trades.has(key) || state.wars.has(key) || state.nations[a].rebel || state.nations[b].rebel) return;
   const comps = id => ports.get(id).map(c => world.waterComp[c.dock.y * size + c.dock.x]);
   const cb = comps(b);
   if (!comps(a).some(c => cb.includes(c))) return;
@@ -172,7 +172,7 @@ function merchantRoute(world, state, ports, from, to) {
 // A merchant reached the far city: the two cities swap goods according to what they really have and need.
 function arrive(world, state, s) {
   const { owner, size, nations } = state, a = s.from, b = s.to;
-  if (owner[a.y * size + a.x] !== s.nation || owner[b.y * size + b.x] !== s.partner || !state.trades.has(pairKey(s.nation, s.partner)) || nations[s.partner].tiles === 0) { s.dead = true; return; }
+  if (owner[a.y * size + a.x] !== s.nation || owner[b.y * size + b.x] !== s.partner || !state.trades.has(pairKey(s.nation, s.partner)) || nations[s.partner].tiles === 0) { layUp(world, state, s); return; }
   exchangeGoods(a, b);
   state.voyages = (state.voyages || 0) + 1;
   s.from = b; s.to = a; // sail back, trading again at the other end
@@ -181,7 +181,7 @@ function arrive(world, state, s) {
 
 // A war ship that is back in port takes on soldiers again from its home city
 // War ships wear out: after SHIP_LIFE years, shortened by every naval battle the ship has been through, a ship sails home and is retired
-const SHIP_LIFE = 70, BATTLE_AGING = 15, SHIP_LIFE_MIN = 20;
+const SHIP_LIFE = 95, BATTLE_AGING = 15, SHIP_LIFE_MIN = 20;
 const WRECK_LIFE = 12000; // ms a sinking ship and what floats up from it are shown
 const shipLife = (s) => Math.max(SHIP_LIFE_MIN, SHIP_LIFE - BATTLE_AGING * (s.battles || 0));
 // How many war ships a harbor can hold: its dock and berths, at least two
@@ -196,6 +196,52 @@ function retireShip(state, s) { // taken out of service in its home port: the so
   const { owner, size } = state;
   if (s.troops && s.city && state.cities.includes(s.city) && owner[s.city.y * size + s.city.x] === s.nation) s.city.army += s.troops;
   s.troops = 0; s.dead = true;
+  if (s.river) return; // (a river barge is no more than some planks)
+  const c = state.cities.filter(q => q.dock && Math.hypot(q.dock.x - s.x, q.dock.y - s.y) < 9).sort((a, b) => Math.hypot(a.dock.x - s.x, a.dock.y - s.y) - Math.hypot(b.dock.x - s.x, b.dock.y - s.y))[0];
+  if (!c) { scuttle(state, s); return; }
+  yardsOf(state).push({ id: s.id, city: c, kind: s.kind, type: s.type, nation: s.nation, start: state.year, years: BREAK_YEARS, breaking: true, x: s.x, y: s.y });
+}
+// ---- shipyards ----
+// Nothing appears out of thin air: a ship is laid down on the slipway of a port, grows from keel and ribs to a rigged hull and is launched when it
+// is done; an old one is taken out of the water there and broken up for its timber. `state.yards` holds both ({ city, kind, type, nation, start,
+// years, breaking }). A yard goes with its city: whoever takes the port gets the ship on the stocks.
+const BUILD_YEARS = { galleon: 20, longship: 16, sloop: 12, cog: 14, caravel: 16 }, BREAK_YEARS = 16, FIT_YEARS = 24; // (fitting out: a new ship lies off the slipway before its first voyage)
+const yardsOf = (state) => state.yards || (state.yards = []); // (missing in saves from before the shipyards)
+function layDown(state, c, kind, extra) { state.shipId = (state.shipId || 0) + 1; const id = state.shipId, type = (kind === 'trade' ? TRADE_TYPES : WAR_TYPES)[id % 3]; yardsOf(state).push(Object.assign({ id, city: c, kind, type, nation: state.owner[c.y * state.size + c.x], start: state.year, years: BUILD_YEARS[type] }, extra)); }
+const yardRoom = (state, c) => yardsOf(state).filter(y => y.city === c && !y.breaking && !y.dead).length < (c.size >= 26 ? 2 : 1);
+function stepYards(world, state, ports, occ) {
+  const { owner, size, nations } = state, alive = new Set(state.cities);
+  for (const y of yardsOf(state)) {
+    if (!alive.has(y.city) || !y.city.dock) { y.dead = true; continue; }
+    if (y.slot === undefined) { // two slipways in a port: the next one waits for its turn
+      const taken = state.yards.filter(q => q.city === y.city && !q.dead && q.slot !== undefined).map(q => q.slot), k = [0, 1].find(q => !taken.includes(q));
+      if (k === undefined) { y.waits = (y.waits || 0) + 1; y.start = state.year; if (y.waits > 60) y.dead = true; continue; } y.slot = k; y.start = state.year;
+    }
+    const o = owner[y.city.y * size + y.city.x]; if (o < 0) { y.dead = true; continue; }
+    if (o !== y.nation) { y.nation = o; if (y.kind === 'trade' && !y.breaking) { y.kind = 'war'; if (!TROOPS[y.type]) y.type = 'longship'; } } // the new master of the port fits it out for himself
+    if (state.year - y.start < y.years) continue;
+    if (y.breaking) { y.dead = true; continue; }
+    const c = y.city, spot = freeSpot(c, occ, size); if (!spot) continue; // no berth free: it stays on the slipway
+    let ship = null;
+    if (y.kind === 'war') { ship = makeShip(state, { kind: 'war', type: y.type, nation: o, x: spot.x, y: spot.y, home: c.dock, city: c }); const cap = TROOPS[y.type], men = Math.min(cap, c.army * 0.6); c.army -= men; ship.troops = men; }
+    else {
+      const to = y.to, d = to !== undefined && nations[to] && nations[to].tiles && state.trades.has(pairKey(o, to)) ? (ports.get(to) || []).filter(q => world.waterComp[q.dock.y * size + q.dock.x] === world.waterComp[c.dock.y * size + c.dock.x]) : [];
+      const e = d.length ? d[Math.floor(Math.random() * d.length)] : null, path = e && seaPath(world, spot, e.dock);
+      if (!path) { if (state.year - y.start > y.years + 30) { y.breaking = true; y.start = state.year; y.years = BREAK_YEARS; } continue; } // nobody to trade with: it waits, then it is taken apart again
+      ship = makeShip(state, { kind: 'trade', type: y.type, nation: o, partner: to, x: spot.x, y: spot.y, home: c.dock, city: c, path, i: 0, from: c, to: e, river: false });
+    }
+    ship.slip = c; ship.slot = y.slot; ship.fit = state.year + FIT_YEARS; state.ships.push(ship); occ.set(ship.y * size + ship.x, ship); y.dead = true;
+  }
+  state.yards = state.yards.filter(y => !y.dead);
+}
+// A merchant whose trade has come to an end sails to the nearest port that will have it (its own nation's first) and is broken up there
+function layUp(world, state, s) {
+  if (s.river) { s.retiring = true; s.layup = false; if (!s.path || s.i >= s.path.length - 1) s.dead = true; return; } // a barge goes on to the end of its way
+  s.retiring = true; s.layup = false; s.path = null; s.i = 0; s.wait = 0;
+  const { owner, size } = state, comp = world.waterComp[s.y * size + s.x], list = state.cities.filter(c => c.dock && owner[c.y * size + c.x] >= 0 && world.waterComp[c.dock.y * size + c.dock.x] === comp);
+  let best = null, bd = Infinity; for (const c of list) { const d = Math.hypot(c.dock.x - s.x, c.dock.y - s.y) + (owner[c.y * size + c.x] === s.nation ? 0 : 60); if (d < bd) { bd = d; best = c; } }
+  if (!best) { scuttle(state, s); return; }
+  s.home = best.dock; s.city = best; const path = seaPath(world, { x: s.x, y: s.y }, best.dock); if (path && path.length > 1) s.path = path;
 }
 
 function reload(state, s) {
@@ -237,7 +283,7 @@ function findLandingSite(world, state, from, enemy, near) { // near: a beachhead
   const { owner, size, nations } = state, rnd = Math.random, cap = nations[enemy].capital, comp0 = world.waterComp[from.y * size + from.x];
   // First choice: a shore next to an enemy city (a city gives the army a safe base and supplies), the nearest cities first, never the capital
   if (!near) {
-    const targets = state.cities.filter(c => owner[c.y * size + c.x] === enemy && !c.capital && Math.hypot(c.x - cap.x, c.y - cap.y) >= 8)
+    const targets = state.cities.filter(c => owner[c.y * size + c.x] === enemy && !c.capital && !c.fort && Math.hypot(c.x - cap.x, c.y - cap.y) >= 8)
       .map(c => ({ c, d: Math.hypot(c.x - from.x, c.y - from.y) * (0.6 + rnd() * 0.8) })).sort((p, q) => p.d - q.d).slice(0, 6);
     for (const { c } of targets) {
       let best = -1, bd = Infinity, wx = -1, wy = -1;
@@ -424,11 +470,12 @@ function scuttle(state, s) { s.dead = true; state.wrecks.push({ ship: s, t0: per
 function relocateShips(world, state, ports) {
   const { owner, size, nations } = state, lost = new Map(), taken = new Map(), load = warLoad(state);
   for (const s of state.ships) {
-    if (s.battle || s.dead || s.orphan) continue;
+    if (s.battle || s.dead || s.orphan || s.retiring && s.kind === 'trade') continue;
+    if (s.layup) { layUp(world, state, s); continue; }
     if (s.adrift) { if (Math.random() < SCUTTLE_RATE) scuttle(state, s); continue; }
     const homeTile = s.river ? s.from : s.city;
     const home = s.kind === 'trade' && !s.river ? s.from : s.city || (s.city = state.cities.find(c => c.dock && c.dock.x === s.home.x && c.dock.y === s.home.y));
-    if (s.river) { if (s.from && owner[s.from.y * size + s.from.x] !== s.nation && owner[s.to.y * size + s.to.x] !== s.nation) s.dead = true; continue; }
+    if (s.river) { if (s.from && owner[s.from.y * size + s.from.x] !== s.nation && owner[s.to.y * size + s.to.x] !== s.nation) layUp(world, state, s); continue; }
     if (home && owner[home.y * size + home.x] === s.nation) continue;
     const comp = world.waterComp[s.y * size + s.x];
     const options = (ports.get(s.nation) || []).filter(c => c !== home && world.waterComp[c.dock.y * size + c.dock.x] === comp && (s.kind !== 'war' || (load.get(c) || 0) < portCap(c))); // a full harbor takes no more ships
@@ -448,7 +495,7 @@ function relocateShips(world, state, ports) {
     if (s.kind === 'trade') {
       s.from = best;
       const route = seaPath(world, { x: s.x, y: s.y }, s.to.dock);
-      if (route) { s.path = route; s.i = 0; } else s.dead = true;
+      if (route) { s.path = route; s.i = 0; } else layUp(world, state, s);
     } else { s.path = path; s.i = 0; }
   }
   for (const [id, n] of lost) logEvent(state, `${nations[id].name} loses ${n} ship${n > 1 ? 's' : ''} with its last harbor on that sea`);
@@ -540,6 +587,8 @@ function stepShips(world, state) {
     } else stations.set(s.nation, (stations.get(s.nation) || 0) + 1);
   }
   const homeLoad = warLoad(state), hunters = new Map();
+  stepYards(world, state, ports, occ); ships = state.ships;
+  for (const y of state.yards) if (!y.breaking) { if (y.kind === 'war') { warCount.set(y.nation, (warCount.get(y.nation) || 0) + 1); homeLoad.set(y.city, (homeLoad.get(y.city) || 0) + 1); } else merchCount.set(y.nation + '>' + y.to, 1); }
   if (ships.length < MAX_SHIPS) {
     // Ports build war ships: expensive, and each is loaded with soldiers from its home city
     for (const n of nations) {
@@ -549,23 +598,21 @@ function stepShips(world, state) {
       if ((warCount.get(n.id) || 0) >= want || n.gold < cost * 4 || rnd() > 0.02 + 0.01 * Math.min(15, want - (warCount.get(n.id) || 0))) continue; // the further under its limit, the faster it builds
       const open = p.filter(q => (homeLoad.get(q) || 0) < portCap(q)); // only harbors with room
       if (!open.length) continue;
-      const c = open[Math.floor(rnd() * open.length)], spot = freeSpot(c, occ, size);
-      if (!spot) continue;
-      const sh = makeShip(state, { kind: 'war', nation: n.id, x: spot.x, y: spot.y, home: c.dock, city: c });
-      const cap = TROOPS[sh.type];
-      if (c.army < cap * 1.3) continue; // not enough soldiers in the city to man it
-      n.gold -= cost; c.army -= cap; sh.troops = cap;
-      ships.push(sh); occ.set(sh.y * size + sh.x, sh); homeLoad.set(c, (homeLoad.get(c) || 0) + 1);
+      const c = open[Math.floor(rnd() * open.length)];
+      if (!yardRoom(state, c) || c.army < 180 || c.decline) continue; // the slipway is taken, or there are not enough soldiers in the city to man a ship
+      n.gold -= cost; layDown(state, c, 'war'); homeLoad.set(c, (homeLoad.get(c) || 0) + 1);
       warCount.set(n.id, (warCount.get(n.id) || 0) + 1);
     }
     // Merchant ships (sea or river) between cities of trading nations: they trade the cities' real goods
     for (const key of state.trades) {
       for (const [from, to] of [pairIds(key), pairIds(key).reverse()]) {
-        if (merchCount.get(from + '>' + to) || rnd() > 0.05) continue;
+        if (merchCount.get(from + '>' + to) || rnd() > 0.1) continue;
         const cost = spend(state, MERCHANT_COST, from);
         if (nations[from].gold < cost * 3) continue;
         const route = merchantRoute(world, state, ports, from, to);
-        if (!route || occ.has(route.start.y * size + route.start.x)) continue;
+        if (!route) continue;
+        if (!route.river) { if (!yardRoom(state, route.c)) continue; nations[from].gold -= cost; layDown(state, route.c, 'trade', { to }); merchCount.set(from + '>' + to, 1); continue; }
+        if (occ.has(route.start.y * size + route.start.x)) continue;
         nations[from].gold -= cost;
         const sh = makeShip(state, { kind: 'trade', nation: from, partner: to, x: route.start.x, y: route.start.y, home: route.start, city: route.c, path: route.path, i: 0, from: route.c, to: route.d, river: route.river });
         ships.push(sh); occ.set(sh.y * size + sh.x, sh);
@@ -575,13 +622,12 @@ function stepShips(world, state) {
     // Colony expeditions: a ship carries settlers to free land, or builders to our own coast
     for (const n of nations) {
       const p = ports.get(n.id), cost = spend(state, SETTLER_COST, n.id);
-      if (!p || n.gold < cost * 3 || n.tiles < 150 || colonizing.has(n.id) || rnd() > 0.004) continue;
-      const site = (rnd() < 0.5 ? findPortSite(world, state, p, n) : null) || findColonySite(world, state, p);
-      if (!site || occ.has(site.from.y * size + site.from.x)) continue;
-      n.gold -= cost;
-      const sh = makeShip(state, { kind: 'war', nation: n.id, x: site.from.x, y: site.from.y, home: site.from, path: site.path, i: 0, mission: { target: site.target }, troops: 0 });
-      sh.city = p.find(c => c.dock === site.from) || p[0];
-      ships.push(sh); occ.set(sh.y * size + sh.x, sh);
+      if (n.rebel || !p || n.gold < cost * 3 || n.tiles < 150 || colonizing.has(n.id) || rnd() > 0.006) continue;
+      const idle = (c) => ships.find(s => s.kind === 'war' && s.nation === n.id && s.city === c && !s.path && !s.battle && !s.dead && !s.adrift && !s.retiring && !s.transfer && !s.invasion && !s.station && !s.escortOf && Math.hypot(s.x - c.dock.x, s.y - c.dock.y) <= 3), from = p.filter(idle); if (!from.length) continue; // a ship that lies in port takes the settlers on board
+      const site = (rnd() < 0.5 ? findPortSite(world, state, from, n) : null) || findColonySite(world, state, from);
+      const home = site && from.find(c => c.dock === site.from), sh = home && idle(home); if (!sh) continue;
+      const way = seaPath(world, { x: sh.x, y: sh.y }, { x: site.path[site.path.length - 1] % size, y: (site.path[site.path.length - 1] / size) | 0 }); if (!way || way.length < 2) continue;
+      n.gold -= cost; home.army += sh.troops || 0; sh.troops = 0; sh.hunt = null; sh.mission = { target: site.target }; sh.path = way; sh.i = 0; sh.wait = 0;
       logEvent(state, site.port ? `${n.name} sends builders to found a new port city` : `${n.name} sends a fleet with settlers toward unclaimed land`);
     }
     // Invasions and reinforcements: in a war idle war ships that carry soldiers sail to the enemy coast and land them (this is how island
@@ -636,6 +682,7 @@ function stepShips(world, state) {
   // and never above one tile a year. It waits if the next tile is taken (after a long wait a convoy squeezes past).
   for (const s of ships) {
     if (s.battle || s.dead) continue; // ships in a fight hold their position until it is decided
+    if (s.fit > state.year) continue; // still being fitted out
     if (s.path) {
       s.acc = (s.acc || 0) + (s.kind === 'trade' ? (s.river ? 0.3 : 0.36) : 0.5);
       if (s.acc < 1) continue;
@@ -654,7 +701,7 @@ function stepShips(world, state) {
           }
           // Never share a tile with another ship. After a very long jam a merchant gives up its trip and a plain
           // returning war ship stops where it is; everything else keeps waiting.
-          if (s.wait >= 60 && s.kind === 'trade') s.dead = true;
+          if (s.wait >= 60 && s.kind === 'trade') layUp(world, state, s);
           else if (s.wait >= 60 && !s.mission && !s.invasion && !s.transfer) { s.path = null; s.wait = 0; }
           continue;
         }
@@ -662,7 +709,7 @@ function stepShips(world, state) {
         s.i++; s.x = j % size; s.y = (j / size) | 0; s.wait = 0;
       }
       if (s.i >= s.path.length - 1) {
-        if (s.kind === 'trade') arrive(world, state, s);
+        if (s.kind === 'trade' && !s.retiring) arrive(world, state, s);
         else if (s.mission) settle(world, state, s);
         else if (s.invasion) landArmy(world, state, s);
         else if (s.transfer) arriveTransfer(world, state, s);
@@ -672,7 +719,7 @@ function stepShips(world, state) {
       }
       continue;
     }
-    if (s.kind === 'trade') { s.dead = true; continue; } // a merchant without a route has nothing to do
+    if (s.kind === 'trade' && !s.retiring) { layUp(world, state, s); continue; } // a merchant without a route has nothing to do
     if (s.retiring) { // an old ship lies up in its home port
       if (Math.hypot(s.x - s.home.x, s.y - s.home.y) <= 1.5) { retireShip(state, s); continue; }
       homeTrip(world, s);
@@ -780,6 +827,8 @@ function stepShips(world, state) {
 // The yearly step of the whole city system: new cities, city growth and economy, roads, caravans, river trade, ships
 function stepCities(world, state) {
   if (state.year % 5 === 0) growCities(world, state);
+  if (state.year % 5 === 3) stepForts(world, state);
+  if (state.year % 10 === 7) stepDecline(world, state);
   if (state.year % 4 === 0) updateCities(world, state);
   if (state.year % 6 === 0) recenterCities(world, state);
   if (state.year % 8 === 0) buildRoutes(world, state);
