@@ -206,7 +206,7 @@ class MinHeap {
     while (i > 0) {
       const p = (i - 1) >> 1;
       if (k[p] <= k[i]) break;
-      [k[p], k[i]] = [k[i], k[p]]; [v[p], v[i]] = [v[i], v[p]];
+      const a = k[p], b = v[p]; k[p] = k[i]; v[p] = v[i]; k[i] = a; v[i] = b;
       i = p;
     }
   }
@@ -221,7 +221,7 @@ class MinHeap {
         if (l < k.length && k[l] < k[m]) m = l;
         if (r < k.length && k[r] < k[m]) m = r;
         if (m === i) break;
-        [k[m], k[i]] = [k[i], k[m]]; [v[m], v[i]] = [v[i], v[m]];
+        const a = k[m], b = v[m]; k[m] = k[i]; v[m] = v[i]; k[i] = a; v[i] = b;
         i = m;
       }
     }
