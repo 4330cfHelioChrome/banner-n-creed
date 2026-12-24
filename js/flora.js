@@ -121,10 +121,13 @@ const Flora = (() => {
     if (HABIT[k]) return leafy(k, sd, age); if (NEEDLE[k]) return needled(k, sd, age); if (k === 'snowspruce') return needled('spruce', sd, age, true); if (k === 'palm') return palm(sd, age); if (k === 'cactus') return cactus(sd, age);
     return k === 'snag' ? snag(sd) : k === 'sandrock' ? PAINT.rock(sd, 0xc09a66) : k === 'snowrock' ? PAINT.rock(sd, 0xc4ced6) : PAINT[k](sd);
   }
-  function get(kind, seed) { const v = (h2(seed | 0, 77) * VAR) | 0, key = kind + '_' + v; let s = cache.get(key); if (!s) { s = make(kind, v); s.shadow = Math.min(9, s.w * 0.34); cache.set(key, s); } return s; }
+  function get(kind, seed) { const v = (h2(seed | 0, 77) * VAR) | 0, key = kind + '_' + v; let s = cache.get(key); if (!s) { s = make(kind, v); s.shadow = Math.min(9, s.w * 0.34); Morph.order(s); cache.set(key, s); } return s; }
   function put(kind, seed, x, y) { const s = get(kind, seed); stamp(s, x, y, 0, h2(seed | 0, 78) < 0.5 && kind !== 'log'); return s; }
   // What comes up where nobody keeps the ground free any more: at first seedlings, then the trees of the place (kind) in their young years.
   // d = how long this spot has been left, 0-1
   const young = (kind, d) => { if (!kind || !/^[a-z]+[0-5]$/.test(kind)) return kind === 'rock' || kind === 'stump' || kind === 'log' ? null : kind === 'bush' && d < 0.12 ? 'fern' : kind; const top = Math.floor(d * 7); return kind.charCodeAt(kind.length - 1) - 48 > top ? kind.slice(0, -1) + top : kind; };
-  return { put, get, young };
+  // The mean colour of a kind of tree and how much of the ground it hides (art pixels): for pictures in which no single tree can be seen
+  const means = new Map();
+  function mean(kind) { let m = means.get(kind); if (!m) { let r = 0, g = 0, b = 0, n = 0; for (let v = 0; v < 4; v++) for (const c of get(kind, v).c) if (c) { r += c & 255; g += (c >>> 8) & 255; b += (c >>> 16) & 255; n++; } means.set(kind, m = [r / n * 0.93, g / n * 0.93, b / n * 0.93, n / 4]); } return m; } // (0.93: the dark outline)
+  return { put, get, young, mean };
 })();
