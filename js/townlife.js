@@ -46,7 +46,7 @@ const TownLife = (() => {
     for (const m of close) { const X = Math.floor((x - m.x0) / m.f), Y = Math.floor((y - m.y0) / m.f); if (X >= 0 && Y >= 0 && X < m.W && Y < m.H) v = m.z[Y * m.W + X] || v; } return v;
   }
   function drawStood() {
-    minis = S >= TOWN_ZOOM ? [] : TownPlan.all().filter(c => seen(c.x, c.y, c.village ? 5 : 18)).map(c => TownMini.get(c, 32)).filter(m => m && m.z); stood.sort((a, b) => a.y - b.y);
+    minis = S >= TOWN_ZOOM ? [] : TownPlan.all().filter(c => seen(c.x, c.y, c.village ? 5 : 18)).map(c => TownMini.get(c)).filter(m => m && m.z); stood.sort((a, b) => a.y - b.y);
     for (const { p, x, y, z, flip, al } of stood) {
       ctx.globalAlpha = al; const foot = y * A + 1.5, x0 = Math.round(x * A - (flip ? p.w - p.ax : p.ax)), y0 = Math.round(y * A - p.ay - z), hid = (px, py) => { const t = topAt(px, py); return t > 0 && py + t > foot; };
       if (S < TOWN_ZOOM) { close = minis.filter(m => x0 + p.w > m.x0 && x0 < m.x0 + m.W * m.f && y0 + p.h > m.y0 && y0 < m.y0 + m.H * m.f); if (!close.length) { put(p, x, y, z, flip); continue; } }
@@ -144,28 +144,17 @@ const TownLife = (() => {
   }
   const drillOf = new WeakMap(); let late2 = [];
   const putCart = (p, x, y) => stand(p, x, y), RIDDEN = new Set(['cover', 'spice', 'gold']); // (their drivers sit on the wagon)
-  function driver(r, look, gone, moving = true) { if (!r) return; const hx = Math.cos(r.h), hy = Math.sin(r.h), v = Math.abs(hy) > Math.abs(hx) ? (hy > 0 ? 1 : 2) : 0; stand(TownFolk.figure(look, v, moving ? Math.floor(gone * A / 2.1) & 3 : 4, 'staff', 'man'), r.x + hx * 0.2 + r.side[0] * 0.12, r.y + hy * 0.2 + r.side[1] * 0.12, 0, v === 0 && hx < 0); }
+  function driver(r, look, gone, moving = true) { if (!r) return; const hx = Math.cos(r.h), hy = Math.sin(r.h), v = Math.abs(hy) > Math.abs(hx) ? (hy > 0 ? 1 : 2) : 0; stand(TownFolk.figure(look, v, moving ? Math.floor(gone * A / 2.1) & 3 : 4, 'staff', 'man'), r.x + hx * 0.15 + r.side[0] * 0.1, r.y + hy * 0.15 + r.side[1] * 0.1, 0, v === 0 && hx < 0); }
   function caravans(now) {
-    for (const car of state.caravans) {
-      const n = car.route.path.length - 1, u = clamp(car.idx + car.dir * car.acc, 0, n); let e = ease.get(car); if (!e) ease.set(car, e = { u, t: now, gone: 0, id: (h2(car.route.a.x * 77 + car.route.b.x, car.route.a.y + car.route.b.y * 9, 5) * 999) | 0 }); const u1 = e.u; e.u += (u - e.u) * Math.min(1, (now - e.t) / 400); if (Math.abs(u - e.u) > 3) e.u = u; e.go = (e.go || 0) * 0.94 + Math.min(1, Math.abs(e.u - u1) / Math.max(1, now - e.t) * 4000) * 0.06; e.t = now; e.gone += Math.abs(e.u - u1);
-      const cv = routeCurve(car.route), a = routePoint(cv, clamp(e.u, 0, n)); if (!seen(a[0], a[1], 5)) continue; const cargo = caravanCargo(car), load = car.returning && cargo === 'empty' ? 0 : 1; let back = 0;
-      for (let k = 0; k < 3; k++) { // each wagon comes out of the town by itself, and goes in by itself
-        const head = e.u - car.dir * back, kind = k === 1 && !RIDDEN.has(cargo) ? cargo : k === 2 ? (e.id % 3 === 0 ? 'cover' : cargo) : cargo; back += Wagons.length(kind) + 0.12; if (head < 0.3 || head > n - 0.3) continue;
-        ctx.globalAlpha = clamp((Math.min(head, n - head) - 0.3) * 1.6); const r = Wagons.drive(putCart, (d) => { const q = head - car.dir * d; return q < 0 || q > n ? null : routePoint(cv, q); }, kind, load, e.gone, e.id + k, e.go > 0.04); if (r && e.go > 0.04) { heard('cart', r.x, r.y); heard('plod', r.x, r.y); } if (!RIDDEN.has(kind)) driver(r, (e.id + k * 37) % 160, e.gone, e.go > 0.04);
-      }
-      const g = clamp(e.u + car.dir * 0.22, 0, n); ctx.globalAlpha = clamp(Math.min(g, n - g) * 1.5); const q = routePoint(cv, g), w = routePoint(cv, clamp(g + car.dir * 0.2, 0, n)), dx = w[0] - q[0], dy = w[1] - q[1], v = Math.abs(dy) > Math.abs(dx) ? (dy > 0 ? 1 : 2) : 0; stand(TownFolk.figure(e.id % 160, v, e.go > 0.04 ? Math.floor(e.gone * A / 2.1) & 3 : 4, 'spear', 'guard'), q[0], q[1], 0, v === 0 && dx < 0); ctx.globalAlpha = 1;
+    for (const m of Traffic.list) {
+      const go = !m.stopped && m.v > 0.03, at = (d) => Traffic.place(m.w, m.s - d); ctx.globalAlpha = m.al; const r = Wagons.drive(putCart, at, m.cargo, m.load, m.gone, m.id, go), guard = m.k === 0 && !m.field && m.src.list.length > 1; if (!r) continue;
+      Traffic.rig(m, at(guard ? -0.24 : -0.04), at(Wagons.length(m.cargo))); if (go) { heard('cart', r.x, r.y); heard('plod', r.x, r.y); } else if (m.stopped) heard('crate', r.x, r.y);
+      if (guard) { const q = at(-0.2), w = at(-0.3), dx = w[0] - q[0], dy = w[1] - q[1], v = Math.abs(dy) > Math.abs(dx) ? (dy > 0 ? 1 : 2) : 0; stand(TownFolk.figure(m.id % 160, v, go ? Math.floor(m.gone * A / 2.1) & 3 : 4, 'spear', 'guard'), q[0], q[1], 0, v === 0 && dx < 0); }
+      if (m.stopped) { const w = Math.floor(now / 300) & 1; for (const s of [0.13, -0.13]) stand(worker(w ^ (s > 0 ? 1 : 0)), r.x + r.side[0] * s, r.y + r.side[1] * s, 0, s < 0); } else if (!RIDDEN.has(m.cargo)) driver(r, m.id % 160, m.gone, go);
     }
-    // the carts of the villages: the one that sells in the town, and others that bring the harvest in from the fields
-    const load = (cg, pts, u, dir, man, id, go) => { const n = pts.length - 1, a = routePoint(pts, clamp(u, 0, n)); if (!seen(a[0], a[1])) return; const full = cg !== 'empty' ? 1 : 0, r = Wagons.drive(putCart, (d) => { const q = u - dir * d, e = q < 0 ? 0 : q > n ? n : q, b = routePoint(pts, e); if (q === e) return b; const c = routePoint(pts, clamp(e + dir * 0.3, 0, n)), l = Math.hypot(c[0] - b[0], c[1] - b[1]) || 1, o = Math.abs(q - e); return [b[0] - (c[0] - b[0]) / l * o, b[1] - (c[1] - b[1]) / l * o]; }, cg, full, u * dir, id, go); if (r) { if (go) { heard('cart', r.x, r.y); heard('plod', r.x, r.y); } else if (man !== undefined) heard('crate', r.x, r.y); } if (go || man === undefined) driver(r, id % 160, u * dir, go); if (man !== undefined && r) for (const s of [0.16, -0.16]) stand(worker(man ^ (s > 0 ? 1 : 0)), r.x + r.side[0] * s, r.y + r.side[1] * s, 0, s < 0); };
-    for (const v of state.villages || []) {
-      if (!seen(v.x, v.y, 26)) continue; const c = villageCart(v), st = Math.floor(now / 300) & 1;
-      if (c) { let e = ease.get(v); if (!e || e.pts !== c.pts) ease.set(v, e = { u: c.u, t: now, pts: c.pts }); const u1 = e.u; e.u += (c.u - e.u) * Math.min(1, (now - e.t) / 400); if (Math.abs(c.u - e.u) > 6) e.u = c.u; e.go = (e.go || 0) * 0.94 + Math.min(1, Math.abs(e.u - u1) / Math.max(1, now - e.t) * 4000) * 0.06; e.t = now; load(c.cargo, c.pts, e.u, c.dir, v.cart.at === 'field' && Math.abs(v.cart.t / CART_LOADING - 0.5) < 0.12 ? st : undefined, v.id * 7, e.go > 0.04); }
-      if (v.ruin > 0.5 || !seen(v.x, v.y, 9)) continue;
-      Farm.cartWays(v).forEach((way, k) => { if (!k || k > 4) return; const n = way.length - 1, T = n * 7200 + 26000, w = ((now + h2(v.id, k) * T * 2) % (T * 2)) / T, f = w > 1 ? 2 - w : w, g = clamp((f * T - 13000) / (n * 7200)), cg = VILLAGE_CARGO[v.kind]; if (g <= 0) return; ctx.globalAlpha = clamp(g * n * 2); load(w > 1 ? (cg === 'grain' && k & 1 ? 'hay' : cg) : 'empty', way, g * n, w > 1 ? -1 : 1, g > 0.999 ? st : undefined, v.id * 7 + k, g < 0.999); ctx.globalAlpha = 1; });
-    }
+    ctx.globalAlpha = 1;
     for (const r of roadLines()) { if (roadDone(r)) continue; const n = r.path.length, l = Math.floor(r.laid), cv = routeCurve(r); for (const u of r.rural ? [l - 1] : [Math.ceil(l / 2) - 0.3, n - 1 - Math.floor(l / 2) + 0.3]) { if (u < 0 || u > n - 1) continue; const q = routePoint(cv, u); if (seen(q[0], q[1])) heard(world.tiles[q[1] | 0]?.[q[0] | 0] === T.FOREST ? 'chop' : 'pick', q[0], q[1]); if (seen(q[0], q[1])) for (let k = 0; k < 4; k++) stand(worker(Math.floor(now / 300 + k * 0.4) & 1), q[0] + (h2(k, 1) - 0.5) * 0.4, q[1] + (h2(k, 2) - 0.5) * 0.3, 0, k & 1); } }
   }
-  const ease = new WeakMap();
 
   // ---- soldiers. pose: 0/1 marching, 2/3 fighting, 4 fallen ----
   const STEEL = 0xc2cad2, WOOD = 0x7a5a38;
@@ -779,9 +768,9 @@ const TownLife = (() => {
   function under(now) {
     stood = [];
     view(); plans.length = 0; const N = world.size; for (const c of TownPlan.towns()) if (state.owner[c.y * N + c.x] >= 0 && seen(c.x, c.y, c.village ? 5 : 18)) { const p = TownPlan.peek(c); if (p) plans.push(p); }
-    if (S >= TOWN_ZOOM) { safeDraw(sea, now); safeDraw(animals, now); } safeDraw(() => TownFolk.draw(now, plans, tools)); late2 = []; safeDraw(drills, now); safeDraw(caravans, now); safeDraw(camps, now); safeDraw(fallen, now); late = []; safeDraw((t) => { late = armies(t); }, now);
+    if (S >= TOWN_ZOOM) { safeDraw(sea, now); safeDraw(animals, now); } safeDraw(Traffic.step, now); safeDraw(() => TownFolk.draw(now, plans, tools)); late2 = []; safeDraw(drills, now); safeDraw(caravans, now); safeDraw(camps, now); safeDraw(fallen, now); late = []; safeDraw((t) => { late = armies(t); }, now);
   }
   function over(now) { view(); safeDraw(drawStood); stood = []; safeDraw(roofs, now); safeDraw(ships, now); safeDraw(garrisons, now); for (const f of late) f(); late = []; for (const f of late2) f(); late2 = []; ctx.globalAlpha = 1; safeDraw(fires, now); safeDraw(effects, now); if (S >= TOWN_ZOOM) safeDraw(birds, now); }
-  function far(now) { view(); plans.length = 0; for (const c of state.cities) if (state.owner[c.y * world.size + c.x] >= 0 && seen(c.x, c.y, 18) && TownMini.get(c, 16)) { const p = TownPlan.peek(c); if (p) plans.push(p); } safeDraw(ships, now); ctx.globalAlpha = 1; ctx.imageSmoothingEnabled = true; } // LOD 3: ships only
+  function far(now) { view(); plans.length = 0; for (const c of state.cities) if (state.owner[c.y * world.size + c.x] >= 0 && seen(c.x, c.y, 18) && TownMini.get(c)) { const p = TownPlan.peek(c); if (p) plans.push(p); } safeDraw(ships, now); ctx.globalAlpha = 1; ctx.imageSmoothingEnabled = true; } // LOD 3: ships only
   return { under, over, far, get fleet() { return fleet; }, sails, pics, barrier };
 })();
