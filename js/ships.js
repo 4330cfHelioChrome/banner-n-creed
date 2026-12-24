@@ -826,6 +826,7 @@ function stepShips(world, state) {
 
 // The yearly step of the whole city system: new cities, city growth and economy, roads, caravans, river trade, ships
 function stepCities(world, state) {
+  stepTreks(world, state);
   if (state.year % 5 === 0) growCities(world, state);
   if (state.year % 5 === 3) stepForts(world, state);
   if (state.year % 10 === 7) stepDecline(world, state);
