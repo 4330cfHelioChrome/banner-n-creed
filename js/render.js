@@ -411,14 +411,39 @@ function forestChunkSig(cx, cy, built) {
 // Trees, orchards and farmsteads of the near views: the very plants of the town view (TownGround.plant, Farm.objects), shrunk
 // (TownMini.tree) and stamped into pictures of TREE_CHUNK x TREE_CHUNK tiles, painted a few milliseconds per frame.
 let forestVer = 0;
-function forestShow(ch, dim) { if (!ch.cv) { ch.cv = document.createElement('canvas'); ch.cv.width = ch.cv.height = dim; } if (ch.n || ch.drawn) ch.cv.getContext('2d').putImageData(Morph.view(ch.px.c, dim, dim), 0, 0); ch.drawn = true; }
+function forestShow(ch, dim) { if (!ch.cv) { ch.cv = document.createElement('canvas'); ch.cv.width = ch.cv.height = dim; } if (ch.n || ch.drawn) ch.cv.getContext('2d').putImageData(Morph.view(ch.px.c, dim, dim), 0, 0); ch.drawn = true; ch.moved = true; }
+// The towns are drawn over the woods, but a tree that stands south of a house stands before it: the parts of such trees that reach up into the
+// tiles of a town are drawn once more on top (else their tops look cut off). `tint`: with the colour of the nation over them, as on the rest of the wood.
+let frontCv = null;
+function drawForestFront(s, tint) {
+  const tc = treeChunks, CH = TREE_CHUNK, lod = lodOf(s), R = lod === 4 ? 32 : 16, dim = (CH + 2) * R, f = TOWN_ART / R, N = world.size, W = canvas.width, H = canvas.height, built = housedTiles(), L = [];
+  const X0 = cam.x - W / 2 / s, X1 = cam.x + W / 2 / s, Y0 = cam.y - H / 2 / s, Y1 = cam.y + H / 2 / s;
+  for (let cy = Math.max(0, Math.floor((Y0 - 1) / CH)); cy <= Math.floor((Y1 + 1) / CH); cy++) for (let cx = Math.max(0, Math.floor((X0 - 1) / CH)); cx <= Math.floor((X1 + 1) / CH); cx++) {
+    const ch = tc.map.get(lod * 1000000 + cy * 1000 + cx); if (!ch || !ch.n) continue;
+    if (ch.px && (ch.moved || ch.built !== built)) {
+      ch.moved = false; ch.built = built; let c = null; ch.fronts = [];
+      for (let y = -1; y <= CH; y++) for (let x = -1; x <= CH; x++) {
+        const tx = cx * CH + x, ty = cy * CH + y; if (tx < 0 || ty < 0 || tx >= N || ty >= N - 1 || !built.has(ty * N + tx) || built.has(ty * N + N + tx)) continue;
+        const px = (x + 1) * R, py = (y + 1) * R, im = new ImageData(R, R), out = new Uint32Array(im.data.buffer); let any = 0;
+        for (let v = 0; v < R; v++) for (let u = 0; u < R; u++) { const i = (py + v) * dim + px + u, col = ch.px.c[i]; if (col >>> 24 && (v + 0.5) * f + ch.px.z[i] >= TOWN_ART) { out[v * R + u] = col; any++; } }
+        if (!any) continue; if (!c) { if (!ch.front) { ch.front = document.createElement('canvas'); ch.front.width = ch.front.height = dim; } c = ch.front.getContext('2d'); }
+        { c.putImageData(im, px, py); ch.fronts.push([x, y]); }
+      }
+    }
+    if (ch.fronts) for (const [x, y] of ch.fronts) { const X = (cx * CH + x - cam.x) * s + W / 2, Y = (cy * CH + y - cam.y) * s + H / 2; if (X > -s && Y > -s && X < W && Y < H) L.push([ch.front, (x + 1) * R, (y + 1) * R, X, Y, cx * CH + x, cy * CH + y]); } // only these tiles are drawn: whole chunks cost 14 ms a frame
+  }
+  if (!L.length) return; const to = ctx, cut = (v) => Math.round(v); let c = to; // (whole screen pixels: no seams between neighbouring tiles)
+  if (tint) { if (!frontCv) frontCv = document.createElement('canvas'); if (frontCv.width !== W || frontCv.height !== H) { frontCv.width = W; frontCv.height = H; } c = frontCv.getContext('2d'); c.globalCompositeOperation = 'source-over'; c.globalAlpha = 1; c.clearRect(0, 0, W, H); }
+  c.imageSmoothingEnabled = s !== R; c.imageSmoothingQuality = 'medium'; for (const [cv, u, v, x, y] of L) { const a = cut(x), b = cut(y); c.drawImage(cv, u, v, R, R, a, b, cut(x + s) - a, cut(y + s) - b); } c.imageSmoothingEnabled = false;
+  if (tint) { c.globalCompositeOperation = 'source-atop'; c.globalAlpha = Math.min(1, tintAt(s) * SETTINGS.tint); const T1 = terrainCache.tint.cv, k = T1.width / N; for (const [, , , x, y, tx, ty] of L) { const a = cut(x), b = cut(y); c.drawImage(T1, tx * k, ty * k, k, k, a, b, cut(x + s) - a, cut(y + s) - b); } c.globalAlpha = 1; c.globalCompositeOperation = 'source-over'; for (const [, , , x, y] of L) { const a = cut(x), b = cut(y), w = cut(x + s) - a, h = cut(y + s) - b; to.drawImage(frontCv, a, b, w, h, a, b, w, h); } }
+}
 function forestTurns(here, t0, dim) { // every tree on its way from the old picture into the new one
   const tc = treeChunks, step = t0 - (tc.turnAt || 0) > (drawMs > 20 ? 280 : 130), seen = new Set(here.map(h => h[2])); let any = false, going = false; if (step) tc.turnAt = t0;
   for (const [key, ch] of tc.map) {
     if (!seen.has(key)) { if (ch.turn) { ch.px = ch.turn.px; ch.n = ch.turn.n; ch.turn = ch.play = null; forestShow(ch, ch.cv.width); any = true; } else if (ch.px && ch.seenAt < t0 - 15000) ch.px = null; continue; }
     ch.seenAt = t0; const n = ch.turn; if (!n) continue; if (!ch.px) { ch.px = n.px; ch.n = n.n; ch.turn = null; forestShow(ch, dim); any = true; continue; } going = true;
     if (!ch.play) { if (performance.now() - t0 > 6) continue; const a = ch.px, b = n.px, at = Morph.begin(); ch.play = { at, layer: Morph.layer(ch.cv, a.c, b.c, dim, dim, Morph.things(a, b, dim * dim, at, ch.left), [[a.who, b.who], [a.z, b.z]]) }; ch.left = null; ch.n = Math.max(1, ch.n, n.n); }
-    else if (step) { const slot = Morph.slot(ch.play.at); if (Morph.step(ch.play.layer, slot)) any = true; if (slot >= Morph.STEPS) { ch.n = n.n; ch.turn = ch.play = null; } }
+    else if (step) { const slot = Morph.slot(ch.play.at); if (Morph.step(ch.play.layer, slot)) any = ch.moved = true; if (slot >= Morph.STEPS) { ch.n = n.n; ch.turn = ch.play = null; ch.moved = true; } }
   }
   if (any) forestVer++; if (going) showSoon();
 }
@@ -1174,10 +1199,10 @@ function draw() {
   if (lod === 4) { // close-up: the town view's own people, armies and ships, small, with the shrunk towns and trees
     safeDraw(TownMini.update, true); safeDraw(drawStill, 'yards', TownMini.version(), () => TownMini.draw('g')); safeDraw(drawRoadBridges, lod);
     safeDraw(TownLife.under, now);
-    safeDraw(drawStill, 'tall', forestVer + '|' + SETTINGS.treeZoom + '|' + TownMini.version(), () => { if (s >= SETTINGS.treeZoom) safeDraw(drawForest, x0, x1, y0, y1, s, lod); safeDraw(TownMini.draw, 'o'); }, 100); safeDraw(TownLife.over, now); ctx.globalAlpha = 1; ctx.imageSmoothingEnabled = true;
+    safeDraw(drawStill, 'tall', forestVer + '|' + SETTINGS.treeZoom + '|' + TownMini.version(), () => { if (s >= SETTINGS.treeZoom) safeDraw(drawForest, x0, x1, y0, y1, s, lod); safeDraw(TownMini.draw, 'o'); if (s >= SETTINGS.treeZoom) safeDraw(drawForestFront, s, false); }, 100); safeDraw(TownLife.over, now); ctx.globalAlpha = 1; ctx.imageSmoothingEnabled = true;
   } else {
     if (lod === 3) safeDraw(drawRoadBridges, lod);
-    if (lod === 1) safeDraw(drawCities, lod, now); else { safeDraw(TownMini.update, false); safeDraw(drawStill, 'towns', TownMini.version(), () => TownMini.draw('m')); ctx.imageSmoothingEnabled = true; }
+    if (lod === 1) safeDraw(drawCities, lod, now); else { safeDraw(TownMini.update, false); safeDraw(drawStill, 'towns', TownMini.version() + (lod === 3 && s >= SETTINGS.treeZoom ? '|' + forestVer : ''), () => { TownMini.draw('m'); if (lod === 3 && s >= SETTINGS.treeZoom) safeDraw(drawForestFront, s, true); }, lod === 3 ? 150 : 0); ctx.imageSmoothingEnabled = true; }
     if (lod === 3) safeDraw(TownLife.far, now);
     const art = lod === 3; if (art) beginArt(s); // small things go through the pixel-art layer in the near view
     // Every object pass is guarded: a bug in one of them must never leave `ctx` pointing at the pixel-art layer (that froze
@@ -2078,7 +2103,7 @@ function pixWake(x0, wy, sw, now, seed) {
 // a limited rate. Under way the escorts sail in line astern on the same curve; at rest they drift to their own places round the leader.
 // In a battle both sides form a line and trade broadsides. Everything is kept in `shipMoves` (a WeakMap), so saves stay clean.
 const FIRE_SHIP = [-1.35, 0.5]; // the burning boat drifts right up to the enemy
-const FLEET_SLOTS = [[-2.1, 0.9], [2.3, 1.0], [-0.7, -1.8], [1.9, -1.6]]; // places at rest, tiles from the leader
+const FLEET_SLOTS = [[-2.7, 1.3], [2.9, 1.5], [-1.0, -2.6], [2.5, -2.4]]; // places at rest, tiles from the leader
 const BATTLE_SLOTS = [[0.15, 2.1], [0.2, -2.1], [1.7, 1.1], [1.7, -1.1]];  // places in the line of battle: away from the enemy, along the line
 // the same for the tactics (tactics.js) that do not lie in a plain line, and how far the leader itself lies off the middle of the fight
 const TACTIC_SLOTS = {
@@ -2216,7 +2241,7 @@ function updateShipVisual(sh, now) {
     const r = shipMoves.get(e) || newShipMove(e, e.px, e.py, m.a), ph = id * 1.7 + k * 2.3, B = bt && tac === 'fire' && k === 0 && prog > 0.12 ? FIRE_SHIP : (bt && TACTIC_SLOTS[tac] || BATTLE_SLOTS)[k], q = m.bt;
     let tx = x + e.slot[0] + ((side || (m.sx > x ? -1 : 1)) * B[0] - e.slot[0]) * q, ty = y + e.slot[1] + (B[1] - e.slot[1]) * q;
     if (f > 0.001) {
-      const pair = 1 + (k >> 1), d = (form === 'wedge' ? 0.2 + pair * 1.35 : form === 'abreast' ? 0.3 + pair * 0.35 : 1.9 + k * 1.75) + 0.25 * Math.sin(now / 7000 + ph), u = m.u - d; trailSmooth(tr, u, shipQ, port); trailSmooth(tr, u - 0.6, shipR, port);
+      const pair = 1 + (k >> 1), d = (form === 'wedge' ? 0.2 + pair * 1.35 : form === 'abreast' ? 0.3 + pair * 0.35 : 2.3 + k * 2.15) + 0.25 * Math.sin(now / 7000 + ph), u = m.u - d; trailSmooth(tr, u, shipQ, port); trailSmooth(tr, u - 0.6, shipR, port);
       const dx = shipQ[0] - shipR[0], dy = shipQ[1] - shipR[1], l = Math.hypot(dx, dy) || 1, lat = (k & 1 ? 1 : -1) * Math.min(port ? portSlack(shipQ[0], shipQ[1]) : 9, (form === 'wedge' ? pair * 1.15 : form === 'abreast' ? pair * 1.6 : 0.5) * Math.min(1, l * 2)); tx += (shipQ[0] - dy / l * lat - tx) * f; ty += (shipQ[1] + dx / l * lat - ty) * f;
     }
     const rd = drift(r, tx, ty); [tx, ty] = afloat(sh.x, sh.y, tx + r.ox * rd, ty + r.oy * rd, 0.8);
@@ -2252,7 +2277,7 @@ function fightFx(cx, y, w, dmg, now, seed, dir, s) {
 // Ships that crowd together make room for each other: every hull in view is a particle of a thick, slow fluid (pressure where it is
 // crowded, viscosity that makes neighbours move alike). The flow only builds up a small, slowly changing shift (ox, oy) that
 // updateShipVisual adds to a ship's own course, so nothing is ever bounced away. Render-only: the simulation never sees it.
-const CROWD = { hSame: 1.5, hOther: 2.6, rho0: 0.05, K: 110, nu: 6, drag: 2.5, vmax: 0.9, back: 0.25, most: 2.4 };
+const CROWD = { hSame: 2.1, hOther: 3.4, rho0: 0.05, K: 110, nu: 6, drag: 2.5, vmax: 0.9, back: 0.25, most: 3 };
 let crowdT = 0;
 function crowdShips(now) {
   const dt = Math.min(0.1, Math.max(0.001, (now - crowdT) / 1000)), L = [], cells = new Map(), C = CROWD; crowdT = now;
