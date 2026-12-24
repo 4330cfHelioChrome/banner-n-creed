@@ -69,7 +69,13 @@ const Traffic = (() => {
     if (!on) { o.stuck = 0; return false; } if (!o.stuck) o.stuck = now; if (now - o.stuck > 7000) { o.pass = now + 5000; o.stuck = 0; } return true;
   }
   // How far somebody at (x, y) steps aside for the wagons there: [dx, dy] in tiles, or null. `keep` remembers the side he took
-  function avoid(x, y, keep, side = 0, right = null) { // (right: where his right hand is, he goes to that side)
+  // (and 1 as the third when he cannot get clear of them, squeezed between two)
+  const hit = (x, y) => { for (const r of around(x, y)) { const dx = x - r.bx, dy = y - r.by, a = dx * r.hx + dy * r.hy, b = Math.abs(-dx * r.hy + dy * r.hx); if (a > 0 && a < r.l && b < 0.08) return true; } return false; };
+  function avoid(x, y, keep, side = 0, right = null) {
+    const v = aside(x, y, keep, side, right); if (!v || !hit(x + v[0], y + v[1])) return v; // pushed out of the way of one and in front of another: the other side then
+    for (const s of [1, -1]) { const w = aside(x, y, null, s, null); if (w && !hit(x + w[0], y + w[1])) { if (keep) keep.side = s; return w; } } v[2] = 1; return v;
+  }
+  function aside(x, y, keep, side, right) { // (right: where his right hand is, he goes to that side)
     let X = 0, Y = 0, on = false; for (const r of around(x, y)) {
       const dx = x + X - r.bx, dy = y + Y - r.by, a = dx * r.hx + dy * r.hy; if (a < -0.14 || a > r.l + 0.36) continue; const b = -dx * r.hy + dy * r.hx; if (b >= r.right || b <= -r.left) continue;
       let s = side; if (keep) { if (keep.rig !== r.o) { keep.rig = r.o; keep.side = b > (r.right - r.left) / 2 ? 1 : -1; } s = keep.side; } else if (right) s = -right[0] * r.hy + right[1] * r.hx > 0 ? 1 : -1; else if (!s) s = b > 0 ? 1 : -1;
