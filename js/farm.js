@@ -19,7 +19,7 @@ const Farm = (() => {
       regions = new Map(); for (const [i, g] of f) { let r = regions.get(g.seed); if (!r) regions.set(g.seed, r = { f: g, tiles: [], x0: 1e9, y0: 1e9, x1: 0, y1: 0 }); r.tiles.push(i); const x = i % N, y = (i / N) | 0; r.x0 = Math.min(r.x0, x); r.x1 = Math.max(r.x1, x); r.y0 = Math.min(r.y0, y); r.y1 = Math.max(r.y1, y); }
     }
     if (touched.length) for (const [seed, r] of regions) if (touched.some(i => { const x = i % N, y = (i / N) | 0; return x >= r.x0 - 5 && x <= r.x1 + 5 && y >= r.y0 - 5 && y <= r.y1 + 5; })) { for (const m of [things, yards, serves]) m.drop(seed); epoch.set(seed, (epoch.get(seed) || 0) + 1); }
-    forWorld = world; forBuilt = b; forFarms = f; cur = null;
+    forWorld = world; forBuilt = b; if (forFarms !== f) nearAt = new Map(); forFarms = f; cur = null;
   }
   // What is known of the farmland of one town: asked for every pixel, so the last one is kept at hand and nothing is looked up by text.
   // epoch = counted up when the land around it has changed: what the blocks remember (`ok`: 1 field, 2 none, by cell) is then worked out anew
@@ -36,7 +36,7 @@ const Farm = (() => {
     const tw = town(f), key = (c + 9000) * 20000 + r + 9000; let b = tw.blocks.get(key); if (b) return b;
     const n = smooth(c / 1.8, r / 1.8, f.seed + 5), h = h2(c, r, f.seed + 6), sd = (Math.imul(c, 7919) ^ Math.imul(r, 104729) ^ f.seed) | 0;
     let kind = f.ind === 'Rice' ? (h < 0.82 ? PADDY : h < 0.92 ? GARDEN : STRIP) : f.ind === 'Orchard' ? (h < 0.72 ? ORCHARD : h < 0.86 ? GARDEN : PASTURE) : f.ind === 'Corn' ? (h < 0.72 ? STRIP : h < 0.84 ? GARDEN : PASTURE) : f.wet && n < (f.ind === 'Grain' ? 0.6 : 0.3) ? PADDY : f.ind === 'Cattle' && h < 0.6 ? PASTURE : f.ind === 'Spice' && h < 0.55 ? SPICE : h < 0.56 ? STRIP : h < 0.72 ? GARDEN : h < 0.85 ? PASTURE : ORCHARD;
-    b = { kind, sd, c, r, stage: 0, U: null, V: null, ep: tw.ep, raw: new Uint8Array(96), ok: new Uint8Array(96) }; // (cells: row j x 12 + column i)
+    b = { kind, sd, c, r, stage: 0, U: null, V: null, ep: tw.ep, raw: new Uint8Array(96), ok: new Uint8Array(96), mid: new Int32Array(96) }; // (cells: row j x 12 + column i)
     const cut = (len, n2, j, s) => { const l = [0]; for (let k = 1; k < n2; k++) l.push((k + (h2(s, k, 8) - 0.5) * j) * len / n2); l.push(len); return l; };
     if (kind === PADDY) { const q = h2(sd, 9); b.stage = q < 0.12 ? 0 : q < 0.36 ? 1 : q < 0.68 ? 2 : q < 0.8 ? 3 : q < 0.94 ? 4 : 5; b.V = cut(PH, 5, 0.35, sd); b.U = b.V.map((_, k) => cut(PW, 4 + (h2(sd, k, 10) * 2 | 0), 0.55, sd + k * 31)); }
     else if (kind === STRIP) { b.tall = h2(sd, 11) < 0.45; b.V = b.tall ? cut(PH, 3, 0, sd) : cut(PH, 6, 0.5, sd); b.U = b.V.map(() => (b.tall ? cut(PW, 8, 0.5, sd) : cut(PW, 4, 0, sd))); }
@@ -47,7 +47,7 @@ const Farm = (() => {
   // may a field lie here? (open land of this town, clear of roads, rivers and houses)
   function open(x, y, seed) {
     const N = world.size, tx = Math.floor(x / A), ty = Math.floor(y / A); if (tx < 1 || ty < 1 || tx >= N - 1 || ty >= N - 1) return false;
-    const i = ty * N + tx; if (world.tiles[ty][tx] !== T.PLAIN) return false; const o = forFarms.get(i); if (o && o.seed !== seed) return false;
+    const i = ty * N + tx; if (world.tiles[ty][tx] !== T.PLAIN) return false; const o = near(tx, ty); if (o && o.seed !== seed) return false; // (the ground between two towns' fields belongs to one of them: `near`)
     for (let b = -1; b <= 1; b++) for (let a = -1; a <= 1; a++) { // roads run from tile middle to tile middle
       const j = i + b * N + a; if (!state.roadTiles.has(j)) { if (!a && !b && forBuilt.has(j)) return false; continue; } const px = x - (tx + a + 0.5) * A, py = y - (ty + b + 0.5) * A; if (px * px + py * py < 400) return false;
       for (const [dx, dy] of DIRS8) if (state.roadTiles.has(j + dy * N + dx)) { const l2 = A * A * (dx * dx + dy * dy), t = (px * dx + py * dy) * A / l2; if (t > 0 && t < 1) { const ex = px - dx * A * t, ey = py - dy * A * t; if (ex * ex + ey * ey < 400) return false; } }
@@ -71,40 +71,60 @@ const Farm = (() => {
     remind(f, b, y); mem.set(key, y); b.yep = b.ep; b.yard = y; return y;
   }
   const yardAt = (f, c, r) => !!yardOf(f, block(f, c, r));
-  function served(f, b, x, y) {
+  // How much of its block hangs together with this cell (0-1, 1 with a farmstead on it)? A scrap beyond a road or a brook, one bed or one strip, is worth nobody's way
+  function partOf(f, b, i, j) {
+    remember(town(f), b); if (b.pep !== b.ep) { b.pep = b.ep; b.part = null; } if (!b.part) {
+      const l = new Float32Array(96), seen = new Uint8Array(96), y = yardOf(f, b), size = (I, J) => (b.U[J][I + 1] - b.U[J][I]) * (b.V[J + 1] - b.V[J]) / (PW * PH), has = (I, J) => J >= 0 && J < b.V.length - 1 && I >= 0 && I < b.U[J].length - 1 && !seen[J * 12 + I] && rawOk(f, b, I, J);
+      for (let J = 0; J < b.V.length - 1; J++) for (let I = 0; I < b.U[J].length - 1; I++) { if (!has(I, J)) continue; const q = [[I, J]]; seen[J * 12 + I] = 1; let n = 0; for (let k = 0; k < q.length; k++) { const [a, c] = q[k]; n += size(a, c); const u0 = b.U[c][a], u1 = b.U[c][a + 1]; for (const [A2, C] of [[a - 1, c], [a + 1, c]]) if (has(A2, C)) { seen[C * 12 + A2] = 1; q.push([A2, C]); } for (const C of [c - 1, c + 1]) if (C >= 0 && C < b.V.length - 1) for (let A2 = 0; A2 < b.U[C].length - 1; A2++) if (b.U[C][A2] < u1 - 4 && b.U[C][A2 + 1] > u0 + 4 && has(A2, C)) { seen[C * 12 + A2] = 1; q.push([A2, C]); } if (y && u0 < y.p + YW && u1 > y.p && b.V[c] < y.q + YH && b.V[c + 1] > y.q) n = 1; }
+        for (const [a, c] of q) l[c * 12 + a] = n; } b.part = l; }
+    return b.part[j * 12 + i];
+  }
+  function served(f, b, x, y, part) {
     const key = b.c + '_' + b.r, mem = serves.of(f.seed); let s = mem.get(key);
     if (s === undefined) { s = yardAt(f, b.c, b.r) || yardAt(f, b.c - 1, b.r) || yardAt(f, b.c + 1, b.r); for (const d of [-1, 1]) if (!s) { const c = Math.floor((b.c * BW + BW / 2 - shift(f, b.r) + shift(f, b.r + d)) / BW); s = yardAt(f, c, b.r + d); } mem.set(key, s); }
-    if (s) return true; const c = f.city, N = world.size; for (let k = 0; k < c.size && k < c.footprint.length; k++) if (Math.hypot((c.footprint[k] % N + 0.5) * A - x, (((c.footprint[k] / N) | 0) + 0.5) * A - y) < 210) return true; return false;
+    if (s && part > 0.24) return true; if (part < 0.09) return false; const c = f.city, N = world.size; for (let k = 0; k < c.size && k < c.footprint.length; k++) if (Math.hypot((c.footprint[k] % N + 0.5) * A - x, (((c.footprint[k] / N) | 0) + 0.5) * A - y) < 210) return true; return false;
   }
   function cellOk(f, b, i, j) {
     const e = j * 12 + i; remember(town(f), b); if (b.ok[e]) return b.ok[e] === 1; if (!rawOk(f, b, i, j)) { b.ok[e] = 2; return false; }
-    const m = toMap(f.seed, b.c * BW + LANE - shift(f, b.r) + (b.U[j][i] + b.U[j][i + 1]) / 2, b.r * BH + WAY + (b.V[j] + b.V[j + 1]) / 2), k = served(f, b, m[0], m[1]); b.ok[e] = k ? 1 : 2; return k;
+    const m = toMap(f.seed, b.c * BW + LANE - shift(f, b.r) + (b.U[j][i] + b.U[j][i + 1]) / 2, b.r * BH + WAY + (b.V[j] + b.V[j + 1]) / 2), k = served(f, b, m[0], m[1], partOf(f, b, i, j)); b.ok[e] = k ? 1 : 2; return k;
   }
   function rawOk(f, b, i, j) {
     const e = j * 12 + i; remember(town(f), b); if (b.raw[e]) return b.raw[e] === 1;
     const u0 = b.c * BW + LANE - shift(f, b.r) + b.U[j][i], u1 = u0 + b.U[j][i + 1] - b.U[j][i], v0 = b.r * BH + WAY + b.V[j], v1 = v0 + b.V[j + 1] - b.V[j], N = world.size, m = toMap(f.seed, (u0 + u1) / 2, (v0 + v1) / 2), t = forFarms.get(Math.floor(m[1] / A) * N + Math.floor(m[0] / A));
-    let k = !!t && t.seed === f.seed; for (let q = 0; q < 9 && k; q++) { const p = toMap(f.seed, u0 + 2 + (u1 - u0 - 4) * (q % 3) / 2, v0 + 2 + (v1 - v0 - 4) * ((q / 3) | 0) / 2); if (!open(p[0], p[1], f.seed)) k = false; }
+    b.mid[e] = Math.floor(m[1] / A) * N + Math.floor(m[0] / A); let k = !!t && t.seed === f.seed; for (let q = 0; q < 9 && k; q++) { const p = toMap(f.seed, u0 + 2 + (u1 - u0 - 4) * (q % 3) / 2, v0 + 2 + (v1 - v0 - 4) * ((q / 3) | 0) / 2); if (!open(p[0], p[1], f.seed)) k = false; }
     b.raw[e] = k ? 1 : 2; return k;
   }
   const shift = (f, r) => { const m = town(f).shifts; let v = m.get(r); if (v === undefined) m.set(r, v = h2(r, f.seed, 3) * BW); return v; }, find = (l, v) => { let k = 0; while (k < l.length - 2 && v >= l[k + 1]) k++; return k; };
 
   // Fields that are being cleared or have been given up cover only part of their tiles, in ragged patches: is this spot still (or already) field?
-  const bare = (f, x, y) => { const q = f.q; return q === undefined || q > 15 ? 0 : (h2(x >> 3, y >> 3, 65) * 0.55 + h2(x >> 1, y >> 1, 64) * 0.45) * 16 - q; }; // > 0: grass, just below: weeds
+  // (every field goes by the tile its middle lies on: the tiles under it are not all at the same point, and it would be cut along their edges)
+  const share = (b, i, j) => { const t = forFarms.get(b.mid[j * 12 + i]); return t ? t.q : 0; };
+  const bare = (q, x, y) => { q = q < 0 ? undefined : q; return q === undefined || q > 15 ? 0 : (h2(x >> 3, y >> 3, 65) * 0.55 + h2(x >> 1, y >> 1, 64) * 0.45) * 16 - q; }; // > 0: grass, just below: weeds
   const own = (x, y) => forFarms.get(Math.floor(y / A) * world.size + Math.floor(x / A));
   // Where in the farmland is this point? Fills `P` and returns true when a field, a lane or a canal is there
-  const P = { b: null, i: 0, j: 0, a: 0, d: 0, w: 0, h: 0, p: 0, q: 0, way: 0, g: 0, u: 0, v: 0, yard: false };
+  const P = { b: null, i: 0, j: 0, s: 16,  a: 0, d: 0, w: 0, h: 0, p: 0, q: 0, way: 0, g: 0, u: 0, v: 0, yard: false };
   function at(f, x, y) {
     const ax = axis(f.seed), u = x * ax.c + y * ax.s + bendU(y, ax.p), v = -x * ax.s + y * ax.c + bendV(x, ax.p), r = Math.floor(v / BH), qv = v - r * BH, uu = u + shift(f, r), c = Math.floor(uu / BW), qu = uu - c * BW;
     P.u = u; P.v = v; P.way = 0; P.yard = false;
     if (qv < WAY) { // between two rows of blocks: a canal or a lane, where there is a field on either side
-      const up = side(f, r - 1, u, PH - 2), dn = side(f, r, u, 2); if (!up && !dn) return false; P.way = (r & 1) === 0 && f.wet ? 2 : 1; P.g = qv; P.a = u; P.b = dn || up; const e0 = uu - c * BW, u1 = u + shift(f, r - 1), e1 = u1 - Math.floor(u1 / BW) * BW; P.cross = (dn && e0 < LANE + 1) || (up && e1 < LANE + 1); return true;
+      const up = side(f, r - 1, u, PH - 2), dn = side(f, r, u, 2); if (!up && !dn) return false; P.way = (r & 1) === 0 && f.wet ? 2 : 1; P.g = qv; P.a = u; P.b = dn || up; P.s = Math.max(up ? sideQ(f, r - 1, u, PH - 2) : 0, dn ? sideQ(f, r, u, 2) : 0); const e0 = uu - c * BW, u1 = u + shift(f, r - 1), e1 = u1 - Math.floor(u1 / BW) * BW; P.cross = (dn && e0 < LANE + 1) || (up && e1 < LANE + 1); return true;
     }
     const b = block(f, c, r);
-    if (qu < LANE) { const q = qv - WAY, o = block(f, c - 1, r), jb = find(b.V, q), jo = find(o.V, q); if (!cellOk(f, b, 0, jb) && !cellOk(f, o, o.U[jo].length - 2, jo)) return false; P.way = 3; P.g = qu; P.a = v; P.b = b; return true; }
-    P.b = b; P.p = qu - LANE; P.q = qv - WAY; const j = P.j = find(b.V, P.q), U = b.U[j], i = P.i = find(U, P.p); if (!cellOk(f, b, i, j)) return false;
+    if (qu < LANE) { const q = qv - WAY, o = block(f, c - 1, r), jb = find(b.V, q), jo = find(o.V, q), io = o.U[jo].length - 2, k0 = cellOk(f, b, 0, jb), k1 = cellOk(f, o, io, jo); if (!k0 && !k1) return false; P.way = 3; P.s = Math.max(k0 ? share(b, 0, jb) : 0, k1 ? share(o, io, jo) : 0); P.g = qu; P.a = v; P.b = b; return true; }
+    P.b = b; P.p = qu - LANE; P.q = qv - WAY; const j = P.j = find(b.V, P.q), U = b.U[j], i = P.i = find(U, P.p); if (!cellOk(f, b, i, j)) return false; P.s = share(b, i, j);
     P.a = P.p - U[i]; P.d = P.q - b.V[j]; P.w = U[i + 1] - U[i]; P.h = b.V[j + 1] - b.V[j]; const yd = yardOf(f, b); if (yd && P.p >= yd.p && P.p < yd.p + YW && P.q >= yd.q && P.q < yd.q + YH) { P.yard = true; P.yp = P.p - yd.p; P.yq = P.q - yd.q; P.gate = P.yp > 34 && P.yp < 44 && (yd.q ? P.yq > 40 : P.yq < 20); } return true;
   }
   function side(f, r, u, q) { const uu = u + shift(f, r), c = Math.floor(uu / BW), qu = uu - c * BW, b = block(f, c, r), j = find(b.V, q); return cellOk(f, b, find(b.U[j], Math.max(0, qu - LANE)), j) ? b : null; }
+
+  function sideQ(f, r, u, q) { const uu = u + shift(f, r), c = Math.floor(uu / BW), b = block(f, c, r), j = find(b.V, q); return share(b, find(b.U[j], Math.max(0, uu - c * BW - LANE)), j); }
+  // How far the point P is from the edge of its pasture: from the nearest side beyond which there is no more of it
+  function penEdge(f) {
+    const b = P.b, i = P.i, j = P.j, last = b.U[j].length - 2, on = (I, J) => J >= 0 && J < b.V.length - 1 && I >= 0 && I <= last && cellOk(f, b, I, J) && share(b, I, J) > 7; let e = 99; P.up = false;
+    if (P.a < 5 && !on(i - 1, j)) { e = P.a; P.up = true; } if (P.w - P.a < 5 && P.w - P.a < e && !on(i + 1, j)) { e = P.w - P.a; P.up = true; }
+    if (P.d < 5 && P.d < e && !on(i, j - 1)) { e = P.d; P.up = false; } if (P.h - P.d < 5 && P.h - P.d < e && !on(i, j + 1)) { e = P.h - P.d; P.up = false; }
+    if (e > 5) for (const [I, J, x, y] of [[-1, -1, P.a, P.d], [1, -1, P.w - P.a, P.d], [-1, 1, P.a, P.h - P.d], [1, 1, P.w - P.a, P.h - P.d]]) if (x < 4 && y < 4 && !on(i + I, j + J)) { e = Math.max(x, y); P.up = x > y; } // (round a corner)
+    return e;
+  }
 
   // ---- colours ----
   const CROP = [ // [furrow, plant, light, plants stand apart]
@@ -112,8 +132,9 @@ const Farm = (() => {
   const BERRY = [0xb084c0, 0xc8483a, 0x4f8a3e, 0xe0a83a], grass = (n1, r) => pack(0x8fb95e, 0.92 + (n1 - 0.5) * 0.22 + (r < 0.07 ? 0.1 : r > 0.95 ? -0.1 : 0));
   // The colour of one pixel (canvas order), 0 = no field here. r = a random number of the pixel, n1 = smooth noise 0..1.
   // far: the plain colour for the pictures of the distant views (one pixel there covers 8 x 8 of these)
+  const iv0 = Math.floor;
   function pixel(f, x, y, r, n1, far) {
-    const gone = bare(f, x, y); if (gone >= 0 && gone) return 0; if (!at(f, x, y)) return 0; if (gone > -3 && gone) return pack(r < 0.5 ? 0x8aa650 : r < 0.8 ? 0x9aa858 : 0x9a9458, 0.94 + r * 0.1);
+    if (!at(f, x, y)) return 0; const gone = bare(P.s, x, y); if (P.b.kind === PASTURE && !P.way && !P.yard && !far && P.s > 7 && P.a > 0) { const e = penEdge(f); if (e > 2 && e < 4) { const l = P.up ? iv0(P.v) : iv0(P.u); return pack(((l % 9) + 9) % 9 < 2 ? 0x6b4b2c : 0xa9875a, 1); } } if (gone > 0) return 0; if (gone > -3 && gone) return pack(r < 0.5 ? 0x8aa650 : r < 0.8 ? 0x9aa858 : 0x9a9458, 0.94 + r * 0.1);
     const b = P.b, iu = Math.floor(P.u), iv = Math.floor(P.v);
     if (P.way === 2) { // canal: banks, water, a plank here and there
       const e = Math.min(P.g, WAY - P.g); if (far) return pack(0x6fa3bd, 1); if (((iu % 170) + 170) % 170 < 7 || P.cross) return pack(iu & 1 ? 0x9b7443 : 0xb08a55, 1);
@@ -154,16 +175,16 @@ const Farm = (() => {
       const q = Math.floor(P.q) % 9; return q < 5 ? pack(r < 0.22 && q < 4 ? c : q === 0 ? 0x86b456 : q < 3 ? 0x5f9440 : 0x44702f, 0.95 + r * 0.1) : pack(0xa98a5a, q === 5 ? 0.78 : 0.95 + r * 0.06);
     }
     if (far) return pack(b.kind === PASTURE ? 0x92bd60 : 0x86b058, 1);
-    if (b.kind === PASTURE && edge > 2 && edge < 4) { const l = P.p < 5 || PW - P.p < 5 ? iv : iu; return pack(((l % 9) + 9) % 9 < 2 ? 0x6b4b2c : 0xa9875a, 1); } // the fence
     return grass(n1, r);
   }
   // What grows or lies here: 'paddy', 'pasture', ... or null (for the animals and the farm hands)
   const NAMES = [null, 'paddy', 'strip', 'garden', 'pasture', 'orchard', 'spice'];
-  function kindAt(x, y) { fresh(); const f = near(Math.floor(x / A), Math.floor(y / A)); return f && !(bare(f, x, y) > -3 && f.q < 16) && at(f, x, y) && !P.way ? (P.yard ? 'yard' : NAMES[P.b.kind]) : null; }
-  const covers = (x, y) => { const f = near(Math.floor(x / A), Math.floor(y / A)); return !!f && !(f.q < 16 && bare(f, x, y) >= 0) && at(f, x, y); };
+  function kindAt(x, y) { fresh(); const f = near(Math.floor(x / A), Math.floor(y / A)); return f && at(f, x, y) && !P.way && !(bare(P.s, x, y) > -3 && P.s < 16) ? (P.yard ? 'yard' : NAMES[P.b.kind]) : null; }
+  const covers = (x, y) => { const f = near(Math.floor(x / A), Math.floor(y / A)); return !!f && at(f, x, y) && !(P.s < 16 && bare(P.s, x, y) >= 0); };
   // how long this spot has lain idle since it was a field, 0-1 (1: it never was one, or is only being cleared)
-  const idle = (x, y) => { const f = own(x, y); return f && f.m && f.m[1] === HOME_LEFT ? Math.max(0.01, Math.min(1, bare(f, x, y) / 16 + (f.w - 0.4))) : 1; };
-  function near(tx, ty) { const N = world.size, f = forFarms.get(ty * N + tx); if (f) return f; for (const [dx, dy] of DIRS8) { const g = forFarms.get((ty + dy) * N + tx + dx); if (g) return g; } return null; }
+  const idle = (x, y) => { const f = own(x, y); return f && f.m && f.m[1] === HOME_LEFT ? Math.max(0.01, Math.min(1, bare(f.q, x, y) / 16 + (f.w - 0.4))) : 1; };
+  let nearAt = new Map(); // the farmland a tile beside it belongs to: always the same answer, whoever asks, or a field would be cut at the edge of the tile
+  function near(tx, ty) { const N = world.size, f = forFarms.get(ty * N + tx); if (f) return f; let b = nearAt.get(ty * N + tx); if (b !== undefined) return b; b = null; for (const [dx, dy] of DIRS8) { const g = forFarms.get((ty + dy) * N + tx + dx); if (g && (!b || g.seed < b.seed)) b = g; } nearAt.set(ty * N + tx, b); return b; }
 
   // ---- what stands in the fields: trees along the lanes, orchards, hay, scarecrows, farmsteads ----
   function thingsOf(f, b) {
