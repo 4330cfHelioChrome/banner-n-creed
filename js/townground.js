@@ -50,6 +50,7 @@ const TownGround = (() => {
     for (let c = 0; c < 3; c++) { const green = ALP[i][c] * (1 - u) + ALP[i + 1][c] * u, dust = DUST[0][c] + (DUST[1][c] - DUST[0][c]) * t / 2; FOOT[c] = smooth(clim.rgb[c], x, y) * e / k + (green + (dust - green) * dry) * w; }
     return k;
   }
+  const OB = S + 4; let OH = null; // what stands on the ground is painted two pixels wider on every side: its outline needs to know what is next to it, or things that touch the edge of a chunk look cut off
   let G = null, O = null, OZ = null, OW = null, shp = null; // buffers of the chunk being painted
 
   // which town plans reach into this rectangle (art pixels)?
@@ -69,7 +70,7 @@ const TownGround = (() => {
     let g = parts.get(p); if (!g) {
       parts.set(p, g = new Map());
       const put = (x, y, m, need, id, e, it) => { for (let Y = Math.floor((y - m) / S); Y <= (y + m) / S; Y++) for (let X = Math.floor((x - m) / S); X <= (x + m) / S; X++) { const k = Y * 1024 + X; if (!g.has(k)) g.set(k, []); g.get(k).push([need, id, e, it]); } };
-      for (const i of p.items) put(i.x, i.y - i.h / 2, i.big + i.h / 2 + 4, i.sub ? 1000 + i.sub : Math.max(i.k + 1, i.k > 0 && i.min ? i.min : 0), (i.x * 31 + i.y * 1009 + i.w * 7) | 0, -1, i);
+      for (const i of p.items) put(i.x, i.y - TownPlan.tall(i) / 2, i.big + TownPlan.tall(i) / 2 + 4, i.sub ? 1000 + i.sub : Math.max(i.k + 1, i.k > 0 && i.min ? i.min : 0), (i.x * 31 + i.y * 1009 + i.w * 7) | 0, -1, i);
       for (const s of p.streets) put((s.pts[0][0] + s.pts[8][0]) / 2, (s.pts[0][1] + s.pts[8][1]) / 2, s.len / 2 + 12, s.k + 1, (s.pts[4][0] * 31 + s.pts[4][1] * 1009) | 0, s.e * 3, s);
       for (const l of p.lanes) put(l.pts[4][0], l.pts[4][1], l.len / 2 + 12, l.sub === undefined ? l.k + 1 : 1000 + l.sub, (l.pts[4][0] * 31 + l.pts[4][1] * 1009) | 0, -2, l);
       if (p.harbor) { // the whole port: piers, quay, what stands on them, and the breakwater
@@ -116,7 +117,7 @@ const TownGround = (() => {
   }
   function* paint(cx, cy, ch) { // a chunk piece by piece: every `yield` is a place where the frame may end (update)
     const N = world.size, ox = cx * S, oy = cy * S, ctw = cx * CH, cth = cy * CH, sd = world.seed | 0;
-    if (!G) { G = new Uint32Array(S * S); O = new Uint32Array(S * S); OZ = new Float32Array(S * S); OW = new Uint16Array(S * S); shp = new Uint8Array(S * S); }
+    if (!G) { G = new Uint32Array(S * S); O = new Uint32Array(OB * OB); OZ = new Float32Array(OB * OB); OW = new Uint16Array(OB * OB); shp = new Uint8Array(S * S); }
     O.fill(0); OZ.fill(-1e9); OW.fill(0); shp.fill(0);
     const plans = plansIn(ox - 60, oy - 60, ox + S + 60, oy + S + 60), farms = TownPlan.farmland(), cols = terrainCache.cols;
     // tile facts, with a border of two tiles
@@ -249,14 +250,14 @@ const TownGround = (() => {
       for (let y = Math.max(0, Math.floor(wy - r - 2 - oy)); y <= Math.min(S - 1, wy + r + 2 - oy); y++) for (let x = Math.max(0, Math.floor(wx - r - 2 - ox)); x <= Math.min(S - 1, wx + r + 2 - ox); x++) { const d = Math.hypot(x + ox + 0.5 - wx, y + oy + 0.5 - wy), q = y * S + x; if (d > r + 2 || !land[q] || land[q] === 4) continue; if (d < r) { land[q] = 4; G[q] = pack(SEA[4], 0.86 + h2((x + ox) >> 2, y + oy, 7) * 0.14); } else if (land[q] !== 4) G[q] = pack(0x7d6a48, 0.85); }
     });
     // things standing on the ground
-    const aim = () => Pix3D.target(S, S, ox, oy, O, OZ, OW); aim(); let nr = 0; // (others paint with Pix3D between two frames)
+    const aim = () => Pix3D.target(OB, OB, ox - 2, oy - 2, O, OZ, OW); aim(); let nr = 0; // (others paint with Pix3D between two frames)
     const worn = new Map(); ch.worn = worn; // the colours of the castles in this picture
     const nat = (c) => { const n = state.nations[state.owner[c.y * N + c.x]]; return { col: n ? hex(n.color) : 0x888888 }; };
     for (const p of plans) {
       const c = p.c, na = nat(c); if (c.castle) worn.set(c, na.col);
       for (const it of p.items) {
         if ((++nr & 31) === 0) { yield; aim(); }
-        const m = it.big + 12; if (it.x < ox - m || it.x > ox + S + m || it.y < oy - m || it.y > oy + S + m + it.h) continue;
+        const m = it.big + 12; if (it.x < ox - m || it.x > ox + S + m || it.y < oy - m || it.y > oy + S + m + TownPlan.tall(it)) continue;
         const st = TownPlan.stage(c, it), s1 = st & 15; if (!s1) continue;
         if (it.h > 5) { if (s1 !== Homes.WEEDS) castBox(it.x, it.y, it.a, it.w * 0.94, it.d * 0.94, s1 !== 1 && s1 !== Homes.WORN && s1 !== Homes.SCAFFOLD ? 5 : Math.min(30, it.h * 0.75), ox, oy); } else if (it.t === 'prop' && it.v < 0.55) fillShadow(ovalAt(it.x + 4, it.y, 7, 3), ox, oy);
         Pix3D.own(Morph.owner(it.x, it.y, s1 === Homes.BURNT)); TownPlan.drawItem(p, it, c, na, st);
@@ -270,10 +271,10 @@ const TownGround = (() => {
     }
     yield; aim(); yield* wild(ctw, cth, plans, farms, ox, oy, dab, way, aim); yield;
     for (let p = 0; p < S * S; p++) if (shp[p] && land[p]) G[p] = shade(G[p], 0.68);
-    yield; aim(); Pix3D.outline(S, S, O, OZ); yield;
+    yield; aim(); Pix3D.outline(OB, OB, O, OZ); yield;
     // the finished picture: g = ground, o = what stands on it, with whose each pixel is and how high (morph.js)
-    if (!ch.g) { ch.g = new Uint32Array(S * S); ch.o = { c: new Uint32Array(S * S), who: new Uint16Array(S * S), z: null }; } Morph.spread(O, OW, S, S);
-    ch.g.set(G); ch.o.c.set(O); ch.o.who.set(OW); ch.o.z = heights(O, OZ, S, S, ch.o.z);
+    if (!ch.g) { ch.g = new Uint32Array(S * S); ch.o = { c: new Uint32Array(S * S), who: new Uint16Array(S * S), z: new Uint8Array(S * S) }; } Morph.spread(O, OW, OB, OB); OH = heights(O, OZ, OB, OB, OH);
+    ch.g.set(G); for (const [to, from] of [[ch.o.c, O], [ch.o.who, OW], [ch.o.z, OH]]) for (let y = 0; y < S; y++) { const i = (y + 2) * OB + 2; to.set(from.subarray(i, i + S), y * S); }
     ch.surf = anyWet && anyLand ? surf(land, ch.surf) : null;
     ch.wet = anyWet;
   }
@@ -327,7 +328,14 @@ const TownGround = (() => {
     return NAMES[q] + clamp(Math.round(age), 0, 5);
   }
   // What grows on spot (gx, gy) of tile i? null = it lies in water; kind null = nothing but grass
+  // Nothing is cut off at the edge of the map: whatever grows there is small enough to fit
+  const FITS = [15, 30, 44, 52], WIDE = [8, 13, 17, 21];
   function plant(i, tx, ty, t, gx, gy, step, cold, hot) {
+    const v = sprout(i, tx, ty, t, gx, gy, step, cold, hot); if (!v || !v.kind) return v; const d = Math.min(v.x, world.size * A - v.x); if (v.y >= 52 && d >= 21) return v;
+    if (!/[0-5]$/.test(v.kind)) { if (v.y < 32 || d < 14) v.kind = null; return v; }
+    let a = +v.kind.slice(-1); while (a > 0 && (v.y < FITS[Math.min(3, a - 1)] || d < WIDE[Math.min(3, a - 1)])) a--; v.kind = v.y < 8 || d < 6 ? null : v.kind.slice(0, -1) + a; return v;
+  }
+  function sprout(i, tx, ty, t, gx, gy, step, cold, hot) {
     const N = world.size, q = gy * A + gx, r = h2(i, q, 71), x = tx * A + gx + h2(i, q, 72) * step, y = ty * A + gy + h2(i, q, 73) * step, k = h2(i, q, 74), a = h2(i, q, 76), s = i * 131 + q;
     if (wetness(x, y) > 0.35 || river(x, y, 5)) return null;
     const X = x / A, Y = y / A; let kind = null;
