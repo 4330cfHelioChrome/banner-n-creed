@@ -98,6 +98,7 @@ function homeField(world, state, id, only, noBarracks) { // only: a field that l
 // Walk one year along the way home (downhill in the distance field). Returns the city reached, if any.
 // Rivers: the way home never steps into a river tile without a bridge. When the downhill step would, the corps takes an A* route
 // (c.hroute, kept apart from the march route) to the nearest city over bridges, and wades (c.ford) only if there is no such route.
+const intoTown = (c, city) => { const dx = city.x + 0.5 - c.x, dy = city.y + 0.5 - c.y, d = Math.hypot(dx, dy) || 1, q = Math.min(1, 1.3 / d); return [c.x + dx * q, c.y + dy * q]; }; // where soldiers who come home are last seen: among the first houses
 function walkHome(world, state, c, fld, budget) {
   const { size } = state;
   c.route = null; // (a march route is of no use on the way home)
@@ -105,13 +106,14 @@ function walkHome(world, state, c, fld, budget) {
     const x = Math.floor(c.x), y = Math.floor(c.y), i = y * size + x, here = fld.dist[i];
     if (here < 0 && !c.hroute) return null;
     if (here === 0) return fld.cityAt.get(i) || null;
+    const near = homeAt(state, x, y, fld); if (near) return near;
     let tx, ty;
     if (c.hroute) { // following the detour to the city
       if (routeCut(world, state, c, c.hroute, c.hi)) { c.hroute = null; continue; }
       const h = routeHead(world, state, c, c.hroute, c.hi);
       c.hi = h[2]; tx = h[0]; ty = h[1];
       const last = c.hroute[c.hroute.length - 1];
-      if (Math.hypot((last % size) + 0.5 - c.x, ((last / size) | 0) + 0.5 - c.y) < 0.9) { c.hroute = null; continue; }
+      if (Math.hypot((last % size) + 0.5 - c.x, ((last / size) | 0) + 0.5 - c.y) < 0.3) { c.hroute = null; continue; }
     } else {
       let bx = -1, by = -1, bd = here, riverStep = false;
       for (const [dx, dy] of DIRS8) {
@@ -146,7 +148,7 @@ function walkHome(world, state, c, fld, budget) {
     if (mv < d) break;
   }
   const i = Math.floor(c.y) * size + Math.floor(c.x);
-  return fld.dist[i] === 0 ? fld.cityAt.get(i) || null : null;
+  return fld.dist[i] === 0 ? fld.cityAt.get(i) || null : homeAt(state, Math.floor(c.x), Math.floor(c.y), fld);
 }
 
 // Render-only record of troops that disappear from the map (walk into their city, fall, starve, surrender), so the picture
@@ -250,6 +252,40 @@ function frontSectors(world, state, id, edges) {
 // Castles: nobody walks over a standing wall (only through a gate or a breach), and enemy corps cannot enter the ground inside the
 // walls, gates included, while the walls hold: they have to besiege it. A corps caught inside when the castle changes hands may leave.
 function corpsBlocked(state, c, ix, iy) {
+  const m = townMask(state).m, i = iy * state.size + ix;
+  if (m[i] && !(c.through > state.year) && (c.x === undefined || !m[Math.floor(c.y) * state.size + Math.floor(c.x)])) return true; // (a corps that finds itself among houses may leave them any way)
+  return corpsWalled(state, c, ix, iy);
+}
+// Armies do not march through houses: the built tiles of towns and villages are closed to them, but for the country roads that run through.
+// They muster at the edge of their town (`musterSpot`), go round other towns, and are home when they reach the first houses (`homeAt`).
+// Where a town leaves no way round at all, a corps may go through it for a while (`c.through`, see `corpsRoute`).
+const townMasks = { state: null, year: -1, n: -1, m: null, at: null };
+function townMask(state) { // m: 1 = houses, at: which city's
+  const t = townMasks, n = state.cities.length;
+  if (t.state === state && t.year === state.year && t.n === n) return t;
+  const m = new Uint8Array(state.size * state.size), at = new Map(), roads = state.roadTiles || new Map();
+  for (const c of state.cities) for (let k = 0; k < c.size && k < c.footprint.length; k++) { const i = c.footprint[k]; at.set(i, c); if (!roads.has(i)) m[i] = 1; }
+  for (const v of state.villages || []) for (let k = 0, q = villageSize(v); k < q; k++) if (!roads.has(v.ground[k])) m[v.ground[k]] = 1;
+  if (state.castleZone) for (const [i, c] of state.castleZone) at.set(i, c);
+  t.state = state; t.year = state.year; t.n = n; t.m = m; t.at = at; return t;
+}
+function homeAt(state, x, y, fld) { // the town of this field whose first houses (or gate) are next to the tile
+  const at = townMask(state).at, size = state.size;
+  for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) { const c = at.get((y + dy) * size + x + dx); if (c && fld.cityAt.get(c.y * size + c.x) === c && !(dx && dy && state.wallBlock && state.wallBlock.has(y * size + x + dx) && state.wallBlock.has((y + dy) * size + x))) return c; }
+  return null;
+}
+// Where the soldiers of a town fall in for a march to (tx, ty): on the open ground beside its last houses, best on a road; before a gate of its castle
+function musterSpot(world, state, c, tx, ty) {
+  const size = state.size, { m, at } = townMask(state), own = state.owner[c.y * size + c.x], cs = c.castle && !c.castle.open ? c.castle : null, from = cs ? cs.segs.filter(s => s.type === 'gate').map(s => s.i) : c.footprint.slice(0, c.size), wall = new Set(cs ? cs.segs.map(s => s.i) : []);
+  let best = null, bv = Infinity;
+  for (const i of from) for (const [dx, dy] of DIRS8) {
+    const x = i % size + dx, y = ((i / size) | 0) + dy, j = y * size + x;
+    if (x < 1 || y < 1 || x >= size - 1 || y >= size - 1 || m[j] || wall.has(j) || isWater(world, x, y) || world.river[j] || state.owner[j] !== own || (cs ? at.get(j) === c || (dx && dy) : at.has(j)) || corpsWalled(state, { nation: own }, x, y)) continue;
+    const v = Math.hypot(x + 0.5 - tx, y + 0.5 - ty) - (state.roadTiles.has(j) ? 2.5 : 0); if (v < bv) { bv = v; best = [x + 0.5, y + 0.5]; }
+  }
+  return best || [c.x + 0.5, c.y + 0.5];
+}
+function corpsWalled(state, c, ix, iy) {
   const i = iy * state.size + ix;
   if (state.wallBlock && state.wallBlock.has(i)) return true;
   const city = state.castleZone && state.castleZone.get(i);
@@ -271,6 +307,7 @@ function openSpot(world, state, nation, x, y) {
   if (ok(ix, iy)) return [x, y];
   let best = null, bd = Infinity;
   for (let dy = -5; dy <= 5; dy++) for (let dx = -5; dx <= 5; dx++) { const d = Math.hypot(ix + dx + 0.5 - x, iy + dy + 0.5 - y); if (d < bd && ok(ix + dx, iy + dy)) { bd = d; best = [ix + dx + 0.5, iy + dy + 0.5]; } }
+  if (!best) for (let q = 1; q < 400 && !best; q++) { const a = q * 2.4, d = 5 + q * 0.03, X = Math.floor(x + Math.cos(a) * d), Y = Math.floor(y + Math.sin(a) * d); if (ok(X, Y)) best = [X + 0.5, Y + 0.5]; } // (the middle of a big town)
   return best || [clamp(x, 0.5, size - 0.5), clamp(y, 0.5, size - 0.5)];
 }
 
@@ -297,16 +334,21 @@ function lineClear(world, state, c, x0, y0, x1, y1) {
 }
 // A* over land from the corps to a goal tile: no water, no river without a bridge, no castle interiors; with a field `fld` only tiles
 // it can reach (so a corps going home never cuts across a third country). Returns tile numbers, or null.
+// A goal among the houses of a town is reached at its first houses.
 function corpsRoute(world, state, c, goal, fld) {
-  const size = world.size, N = size * size, start = Math.floor(c.y) * size + Math.floor(c.x), gx = goal % size, gy = (goal / size) | 0;
-  if (start === goal || corpsBlocked(state, c, gx, gy)) return null;
+  const r = findCorpsRoute(world, state, c, goal, fld); if (r || c.through > state.year) return r;
+  const old = c.through; c.through = state.year + 40; const q = findCorpsRoute(world, state, c, goal, fld); if (!q) c.through = old; return q; // no way round the towns: through the streets
+}
+function findCorpsRoute(world, state, c, goal, fld) {
+  const size = world.size, N = size * size, start = Math.floor(c.y) * size + Math.floor(c.x), gx = goal % size, gy = (goal / size) | 0, at = townMask(state).at, town = at.get(goal);
+  if (start === goal || (town ? corpsWalled(state, c, gx, gy) : corpsBlocked(state, c, gx, gy))) return null;
   const heap = new MinHeap(), g = new Map([[start, 0]]), from = new Map(), done = new Set();
   heap.push(0, start);
   for (let n = 0; heap.size && n < 6000; n++) {
     const i = heap.pop();
     if (done.has(i)) continue;
     done.add(i);
-    if (i === goal) { const path = [i]; for (let k = i; from.has(k); k = from.get(k)) path.push(from.get(k)); return path.reverse().slice(1); }
+    if (i === goal || (town && i !== start && DIRS.some(([dx, dy]) => at.get(i + dy * size + dx) === town))) { const path = [i]; for (let k = i; from.has(k); k = from.get(k)) path.push(from.get(k)); return path.reverse().slice(1); }
     const x = i % size, y = (i / size) | 0;
     for (const [dx, dy] of DIRS) {
       const nx = x + dx, ny = y + dy;
@@ -380,10 +422,11 @@ function giveEngines(state, c) {
   c.engines = { ram, cat, bal: Math.max(0, k - ram - cat) };
 }
 
-function sendCorps(state, city, enemy, sector, troops) {
+function sendCorps(world, state, city, enemy, sector, troops) {
   const id = state.owner[city.y * state.size + city.x];
   city.army -= troops; city.sentYear = state.year;
-  const c = { stuck: 0, id: corpsId++, nation: id, ref: state.nations[id], enemy, x: city.x + 0.5, y: city.y + 0.5, troops, tx: sector.x, ty: sector.y, home: city, mode: 'march', fight: null, fx: sector.x - city.x, fy: sector.y - city.y, born: state.year };
+  const [mx, my] = city.barracks ? [city.x + 0.5, city.y + 0.5] : musterSpot(world, state, city, sector.x, sector.y);
+  const c = { stuck: 0, id: corpsId++, nation: id, ref: state.nations[id], enemy, x: mx, y: my, troops, tx: sector.x, ty: sector.y, home: city, mode: 'march', fight: null, fx: sector.x - mx, fy: sector.y - my, born: state.year };
   state.corps.push(c);
   return c;
 }
@@ -393,7 +436,7 @@ function sendCorps(state, city, enemy, sector, troops) {
 // (state.camps is read by the renderer and by nothing else) and are taken down some years after the corps leaves or the war ends.
 function stepCamps(world, state) {
   if (!state.camps) state.camps = new Map();
-  const { owner, size, nations } = state, camps = state.camps;
+  const { owner, size, nations } = state, camps = state.camps, houses = townMask(state).at; // (no tents and barricades among houses)
   let nBar = 0;
   for (const v of camps.values()) if (v.kind === 'barricade') nBar++;
   for (const c of state.corps) {
@@ -402,7 +445,7 @@ function stepCamps(world, state) {
     const cx = Math.floor(c.x), cy = Math.floor(c.y);
     let has = false;
     for (const v of camps.values()) if (v.kind === 'camp' && v.ref === c.ref && Math.abs(v.x - cx) <= 3 && Math.abs(v.y - cy) <= 3) { v.seen = state.year; v.big = v.big || c.troops >= 300; has = true; break; }
-    if (!has && camps.size < 160 && !isWater(world, cx, cy)) camps.set(cy * size + cx, { kind: 'camp', nation: c.nation, ref: c.ref, enemy: c.enemy, x: cx, y: cy, born: state.year, seen: state.year, big: c.troops >= 300 });
+    if (!has && camps.size < 160 && !isWater(world, cx, cy) && !houses.has(cy * size + cx)) camps.set(cy * size + cx, { kind: 'camp', nation: c.nation, ref: c.ref, enemy: c.enemy, x: cx, y: cy, born: state.year, seen: state.year, big: c.troops >= 300 });
     let made = 0;
     for (let dy = -5; dy <= 5; dy++) for (let dx = -5; dx <= 5; dx++) {
       const x = cx + dx, y = cy + dy;
@@ -411,7 +454,7 @@ function stepCamps(world, state) {
       if (owner[i] !== c.nation || (state.castleZone && state.castleZone.has(i))) continue;
       const old = camps.get(i);
       if (old) { if (old.kind === 'barricade') old.seen = state.year; continue; }
-      if (made >= 1 || nBar >= 90 || camps.size >= 160 || isWater(world, x, y)) continue;
+      if (made >= 1 || nBar >= 90 || camps.size >= 160 || isWater(world, x, y) || houses.has(i)) continue;
       for (const [ex, ey] of DIRS) {
         const nx = x + ex, ny = y + ey;
         if (nx >= 0 && ny >= 0 && nx < size && ny < size && owner[ny * size + nx] === c.enemy) { camps.set(i, { kind: 'barricade', nation: c.nation, ref: c.ref, enemy: c.enemy, x, y, dx: ex, dy: ey, born: state.year, seen: state.year }); made++; nBar++; break; }
@@ -419,7 +462,7 @@ function stepCamps(world, state) {
     }
   }
   for (const [i, v] of camps) {
-    if (nations[v.nation] !== v.ref || state.year - v.seen > 5 || !state.wars.has(pairKey(v.nation, v.enemy)) || (v.kind === 'barricade' && owner[i] !== v.nation)) camps.delete(i);
+    if (nations[v.nation] !== v.ref || state.year - v.seen > 5 || !state.wars.has(pairKey(v.nation, v.enemy)) || houses.has(i) || (v.kind === 'barricade' && owner[i] !== v.nation)) camps.delete(i);
   }
 }
 
@@ -496,7 +539,7 @@ function closeBarracks(world, state, b, real, why) {
     let near = null, nd = Infinity;
     for (const c of state.cities) if (state.owner[c.y * state.size + c.x] === b.nation) { const d = Math.hypot(c.x - b.x, c.y - b.y); if (d < nd) { nd = d; near = c; } }
     if (near) {
-      const k = sendCorps(state, b, -1, { x: near.x + 0.5, y: near.y + 0.5 }, b.troops);
+      const k = sendCorps(world, state, b, -1, { x: near.x + 0.5, y: near.y + 0.5 }, b.troops);
       k.mode = 'home'; k.home = near;
       return;
     }
@@ -546,7 +589,7 @@ function stepTransfers(world, state) {
       if (amount < CORPS_MIN) continue;
       const fld = homeField(world, state, n.id, best.c), si = src.c.y * size + src.c.x;
       if (fld.dist[si] < 0 || fld.foreign[si] !== 0 || fld.dist[si] > 110) continue; // no way over its own land
-      const k = sendCorps(state, src.c, -1, { x: best.c.x + 0.5, y: best.c.y + 0.5 }, amount);
+      const k = sendCorps(world, state, src.c, -1, { x: best.c.x + 0.5, y: best.c.y + 0.5 }, amount);
       k.mode = 'transfer'; k.dest = best.c; k.tfld = fld;
       best.need -= amount; made++;
     }
@@ -698,7 +741,7 @@ function stepCorps(world, state, edges) {
       }
       if (!best) continue;
       const amount = Math.min(avail, Math.max(minCorps, best.want - best.have));
-      const sent = sendCorps(state, city, best.enemy, best, amount);
+      const sent = sendCorps(world, state, city, best.enemy, best, amount);
       if (best.siege) giveEngines(state, sent);
       best.have += amount; count++;
     }
@@ -758,7 +801,7 @@ function stepCorps(world, state, edges) {
       if (!dest || !state.cities.includes(dest) || owner[dest.y * size + dest.x] !== c.nation || c.tfld.dist[idx] < 0) c.mode = 'home';
       else {
         const city = walkHome(world, state, c, c.tfld, CORPS_SPEED * g.speed);
-        if (city) { city.army += c.troops; c.home = city; addFade(state, c, city.x + 0.5, city.y + 0.5, 2600); c.dead = true; }
+        if (city) { city.army += c.troops; c.home = city; addFade(state, c, ...intoTown(c, city), 2600); c.dead = true; }
         continue;
       }
     }
@@ -778,7 +821,7 @@ function stepCorps(world, state, edges) {
       if (sec) { c.enemy = sec.enemy; c.tx = sec.x; c.ty = sec.y; c.front = undefined; }
       else c.mode = 'home';
     }
-    if (corpsBlocked(state, { nation: c.nation, mode: c.mode }, Math.floor(c.x), Math.floor(c.y)) && !c.sortie) { // caught behind the walls of a castle that is an enemy's now: out through a gate first
+    if (corpsWalled(state, { nation: c.nation, mode: c.mode }, Math.floor(c.x), Math.floor(c.y)) && !c.sortie) { // caught behind the walls of a castle that is an enemy's now: out through a gate first
       const [ox, oy] = openSpot(world, state, c.nation, c.x, c.y), [hx, hy] = headingTo(world, state, c, ox, oy, null);
       c.hroute = null; c.fx = ox - c.x; c.fy = oy - c.y; const wx = c.x, wy = c.y; marchCorps(world, state, c, hx, hy); // (a way home found from in here leads back through the castle)
       if (Math.hypot(c.x - wx, c.y - wy) > 0.02) c.caught = 0;
@@ -791,7 +834,7 @@ function stepCorps(world, state, edges) {
     }
     if (c.mode === 'home') {
       const city = walkHome(world, state, c, fld, CORPS_SPEED * g.speed);
-      if (city) { city.army += c.troops; c.home = city; addFade(state, c, city.x + 0.5, city.y + 0.5, 2600); c.dead = true; }
+      if (city) { city.army += c.troops; c.home = city; addFade(state, c, ...intoTown(c, city), 2600); c.dead = true; }
       continue;
     }
     if (Math.hypot(c.tx - c.x, c.ty - c.y) >= 0.8) { c.fx = c.tx - c.x; c.fy = c.ty - c.y; }
