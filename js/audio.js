@@ -275,9 +275,7 @@ function lifeStep() {
     if (c.recruits > 1 && z < 16 && sndRand() < 0.08 * near) go('drill', c.x + 0.5, c.y + 0.5);
   }
   if (z >= 16) { const b = TownFolk.ringing(now), m = TownFolk.ringing(now, 2); if (b) playSound('bell', b.x / 64, b.y / 64); if (m) playSound('hymn', m.x / 64, m.y / 64); } // the bells call to church, then they sing
-  if (z < 16) for (const car of state.caravans || []) { // farther out: wheels and oxen of the caravans, by their tile
-    const i = car.route && car.route.path[car.idx]; if (i === undefined) continue; const x = (i % size) + 0.5, y = ((i / size) | 0) + 0.5; if (inV(x, y, 1) && sndRand() < 0.2 * near) { go(sndPick(['cart', 'cart', 'cow']), x, y); break; }
-  }
+  if (z < 16) for (const m of Traffic.list) if (inV(m.x, m.y, 1) && sndRand() < 0.06 * near) { go(sndPick(['cart', 'cart', 'cow']), m.x, m.y); break; } // farther out: wheels and oxen on the roads
   if (z < 16) for (const r of state.routes || []) { // roads being laid: picks, axes and hammers at the two working ends
     if (roadDone(r) || !r.path) continue; const k = Math.min(r.path.length - 1, Math.floor((r.laid || 0) / 2)), e = sndRand() < 0.5 ? r.path[k] : r.path[r.path.length - 1 - k], x = (e % size) + 0.5, y = ((e / size) | 0) + 0.5; if (inV(x, y, 1) && sndRand() < 0.4 * near) { go(sndPick(['pick', 'chop', 'build', 'pick']), x, y); break; }
   }
