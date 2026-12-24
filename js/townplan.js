@@ -289,7 +289,7 @@ const TownPlan = (() => {
   // finished, though its town has changed meanwhile: begun anew every time, it was never ready while the years ran.
   const doing = new WeakMap();
   function start(c, key) { let d = doing.get(c); if (!d || d.world !== world) doing.set(c, d = { world, run: build(c, key) }); d.want = key; d.year = state.year; return d; }
-  function* build(c, key) { const w = world, p = yield* make(c); p.key = key; p.world = w; p.rev = ++revs; if (w === world) plans.set(c, p); doing.delete(c); }
+  function* build(c, key) { const w = world, p = yield* make(c); p.key = key; p.world = w; p.at = performance.now(); p.rev = ++revs; if (w === world) plans.set(c, p); doing.delete(c); }
   function current(c) { // is the plan of this town up to date? (else its new key)
     const p = plans.get(c); if (p && p.world === world && p.year === state.year) return true; const d = doing.get(c); if (d && d.world === world && d.year === state.year) return d.want;
     const key = planKey(c); if (p && p.world === world && p.key === key) { p.year = state.year; return true; } start(c, key); return key;
@@ -297,7 +297,7 @@ const TownPlan = (() => {
   const old = (c) => { const p = plans.get(c); return p && p.world === world ? p : null; };
   function* finish(c) { for (let tries = 0; ;) { const key = current(c); if (key === true) return; const d = start(c, key); try { if (d.run.next().done) return; } catch (e) { doing.delete(c); if (++tries > 3) throw e; } yield; } } // (a town that merged in the middle of it: once more)
   function* need(c) { while (!old(c)) yield* finish(c); }
-  function peek(c) { if (current(c) !== true) later(c, () => finish(c)); return old(c); }
+  function peek(c) { const q = old(c); if (q && performance.now() - q.at < 9000) return q; if (current(c) !== true) later(c, () => finish(c)); return old(c); }
   let revs = 0;
   // where the streets of a city cross on footprint tile k (art pixels)
   function corner(c, k) { const N = world.size, t = c.footprint[k], seed = (c.x * 977 + c.y * 31) | 0, st = c.styles[k], j = k === 0 || world.river[t] || (c.castle && c.castle.segs.some(g => g.i === t)) ? 0 : st === 'G' ? 4 : st === 'R' ? 12 : 26; return [(t % N + 0.5) * A + (h2(t, 1, seed) - 0.5) * j, (((t / N) | 0) + 0.5) * A + (h2(t, 2, seed) - 0.5) * j]; }
@@ -594,7 +594,7 @@ const TownPlan = (() => {
   const FIELD = { Grain: 2.6, Cattle: 1.8, Spice: 1.7 }, CROPS = { rice: 'Rice', grain: 'Corn', orchard: 'Orchard', cattle: 'Cattle', spice: 'Spice' };
   let farmYear = -1, farmAt = 0, farmState = null, farms = null; // (what is built meanwhile is kept clear by Farm itself)
   function farmland() {
-    if (farms && farmState === state) { if (state.year >= farmYear && state.year - farmYear < 12 || performance.now() - farmAt < 5000) return farms; later('farms', layFarms); return farms; }
+    if (farms && farmState === state) { if (state.year >= farmYear && state.year - farmYear < 12 || performance.now() - farmAt < 15000) return farms; later('farms', layFarms); return farms; }
     for (const run = layFarms(); !run.next().done;); return farms;
   }
   function* layFarms() {
