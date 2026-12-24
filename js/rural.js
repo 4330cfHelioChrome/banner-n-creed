@@ -121,7 +121,7 @@ function stepRural(world, state) {
     stepCart(state, v);
   }
   if (state.year % 12 === 5) stepMines(world, state);
-  if (list.some(v => v.dead)) { for (const v of list) if (v.dead && v.track) leaveTrace(state, v.track); state.villages = state.villages.filter(v => !v.dead); } // its track lies on for a while
+  if (list.some(v => v.dead)) { for (const v of list) if (v.dead) { if (v.track) leaveTrace(state, v.track); leaveRemains(state, v, v.ground, villageSize(v)); v.cart = v.track = v.path = v.city = null; } state.villages = state.villages.filter(v => !v.dead); } // its track lies on for a while
   // enemy armies on the march burn what they pass
   for (const a of state.corps) {
     if (a.mode !== 'march' || a.fight || a.troops < 60) continue;
