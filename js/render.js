@@ -1181,7 +1181,7 @@ function draw() {
       ctx.globalAlpha = 1;
     }
   }
-  flushText(); if (SETTINGS.cityNames) safeDraw(drawCityNames, lod); if (SETTINGS.nationLabels) safeDraw(drawLabels);
+  safeDraw(drawStandards, lod); flushText(); if (SETTINGS.cityNames) safeDraw(drawCityNames, lod); if (SETTINGS.nationLabels) safeDraw(drawLabels);
   if (lod === 4) safeDraw(TownView.prebake);
 }
 const drawErrors = new Set();
@@ -2460,7 +2460,7 @@ function moveArmies(now) {
 }
 // ---------- armies on the front ----------
 function drawSoldier(x, y, s, col, fx, fy, fine, leader, now, h) {
-  const u = Math.max(3, s * 0.28);
+  const u = fine ? Math.max(3, s * 0.28) : soldierSize(s);
   if (fine && artOn) { // close-up: pixel soldier (sprites.js) with a spear toward the enemy, a shield and the leader's banner
     const q = PX, side = fx >= 0 ? 1 : -1;
     if (fy < 0) { ctx.strokeStyle = '#8a6a3f'; ctx.lineWidth = q; ctx.beginPath(); ctx.moveTo(x, y - 4 * q); ctx.lineTo(x + fx * 7 * q, y - 4 * q + fy * 7 * q); ctx.stroke(); } // spear behind him
@@ -2498,9 +2498,33 @@ function easedFront(a, now) { // the width of a battle line grows and shrinks, i
   if (m.fr === undefined || now - m.ft > 1500) m.fr = Math.min(1.2, a.front); else m.fr += (a.front - m.fr) * (1 - Math.exp(-(now - m.ft) / 900));
   m.ft = now; return m.fr;
 }
+// Armies on the far map: a block of men in the nation's colour, as wide as their line, its point toward where they march. It keeps a size that can
+// be seen however far one is away; the light rim sets it off from land of the same colour.
+const armyMark = (men, s) => 5 + s * 0.7 + Math.min(5, Math.sqrt(men) * 0.075); // depth in screen pixels
+function drawArmyMark(x, y, fx, fy, d, wide, shift, col, glow) {
+  const tip = Math.min(wide / 2, d * 0.62), shape = (e) => { // e: how far outside the block
+    const w = wide / 2 + e, back = d * 0.42 + e, front = d * 0.12 + e, t = tip + e * 0.6; ctx.beginPath();
+    ctx.moveTo(-w, back); ctx.lineTo(-w, -front); ctx.lineTo(-t, -front); ctx.lineTo(0, -front - d * 0.6 - e * 0.5); ctx.lineTo(t, -front); ctx.lineTo(w, -front); ctx.lineTo(w, back); ctx.closePath(); ctx.fill();
+  };
+  ctx.save(); ctx.translate(x, y); ctx.rotate(Math.atan2(fx, -fy)); ctx.translate(shift, 0);
+  if (glow) { ctx.fillStyle = glow; shape(4.5); } ctx.fillStyle = '#15110d'; shape(2.4); ctx.fillStyle = '#f6ecd0'; shape(1.2); ctx.fillStyle = col; shape(0);
+  ctx.fillStyle = 'rgba(20,14,8,0.45)'; for (let k = 1; k < 3; k++) ctx.fillRect(-wide / 2, d * (0.42 - k * 0.18) - 0.5, wide, 1); // the ranks
+  ctx.restore();
+}
+// Near view: men no smaller than this on the screen (`soldierSize`), and so far apart (tiles) that they do not melt together
+const soldierSize = (s) => Math.max(6.5, s * 0.28), rankGap = (s) => Math.max(0.2, 4 / s);
+// Over every army of the near views waves the flag of its nation on a pole, so it is found among trees and houses
+function drawStandards(lod) {
+  const s = cam.scale; if (lod < 3 || lod > 4 || !state.corps) return; const W = canvas.width, H = canvas.height, k = lod === 4 ? clamp((34 - s) / 6, 0, 1) : 1; if (!k) return; const sm = ctx.imageSmoothingEnabled; ctx.imageSmoothingEnabled = false; ctx.globalAlpha = k;
+  for (const a of state.corps) {
+    const cv = state.nations[a.nation]?.canvas; if (!cv || a.vx === undefined) continue; const x = Math.round((a.vx - cam.x) * s + W / 2), y = Math.round((a.vy - cam.y) * s + H / 2 - (lod === 4 ? 0.65 * s + 19 : (a.vtop || 12) + 11)); if (x < -30 || y < -30 || x > W + 30 || y > H + 40) continue;
+    ctx.fillStyle = '#15110d'; ctx.fillRect(x - 10, y - 14, 3, SETTINGS.armyCounts ? 16 : 26); ctx.fillStyle = '#c9a25e'; ctx.fillRect(x - 9, y - 13, 1, SETTINGS.armyCounts ? 14 : 24); ctx.fillStyle = '#15110d'; ctx.fillRect(x - 8, y - 13, 17, 12); ctx.drawImage(cv, x - 7, y - 12, 15, 10);
+  }
+  ctx.globalAlpha = 1; ctx.imageSmoothingEnabled = sm;
+}
 function drawArmies(lod, now) {
   const corps = state.corps;
-  if (lod < 2 || !corps || !corps.length) return;
+  if (!corps || !corps.length) return;
   const W = canvas.width, H = canvas.height, s = cam.scale;
   moveArmies(now);
   for (const a of corps) {
@@ -2508,24 +2532,13 @@ function drawArmies(lod, now) {
     if (cx0 < -s * 3 || cy0 < -s * 3 || cx0 > W + s * 3 || cy0 > H + s * 3) continue;
     const col = state.nations[a.nation].color, fighting = !!a.fight, stranded = a.mode === 'stranded';
     if (stranded) ctx.globalAlpha = 0.55 + 0.25 * Math.sin(now / 400 + a.id); // starving: pale and flickering
-    if (lod === 2) {
-      const d = Math.max(3, Math.min(s * 1.4, s * 0.5 + Math.sqrt(a.vtr) * s * 0.012));
-      let wide = d, sh = 0;
-      if (a.front && a.mode === 'march' && !a.sortie && a.nx !== undefined) { // in a battle line: stretched along the border, but only over land
-        const half = easedFront(a, now) * clamp(a.vtr / Math.max(a.vtr, a.peak || a.vtr), 0.15, 1) / 2, rm = lineRoom(a.vx, a.vy, -a.vfy, a.vfx, half, a.nation, a.enemy ?? -1);
-        wide = Math.max(d, (rm[0] + rm[1]) * s); sh = (rm[1] - rm[0]) / 2 * s;
+    if (lod <= 2) {
+      const d = armyMark(a.vtr, s); let wide = d * 1.35, sh = 0;
+      if (lod === 2 && a.front && a.mode === 'march' && !a.sortie && a.nx !== undefined) { // in a battle line: stretched along the border, but only over land
+        const half = easedFront(a, now) * clamp(a.vtr / Math.max(a.vtr, a.peak || a.vtr), 0.15, 1) / 2, rm = lineRoom(a.vx, a.vy, -a.vfy, a.vfx, half, a.nation, a.enemy ?? -1), w = (rm[0] + rm[1]) * s;
+        if (w > wide) { wide = w; sh = (rm[1] - rm[0]) / 2 * s; }
       }
-      if (wide > d) {
-        ctx.save(); ctx.translate(cx0, cy0); ctx.rotate(Math.atan2(a.vfx, -a.vfy)); ctx.translate(sh, 0); // the bar lies across the way the corps faces, like the rows of soldiers when zoomed in
-        if (fighting) { ctx.fillStyle = (now / 200) % 1 < 0.5 ? '#ff9a2a' : '#fff2b0'; ctx.fillRect(-wide / 2 - 3, -d / 2 - 3, wide + 6, d + 6); } // the glow follows the shape of the line
-        ctx.fillStyle = '#111'; ctx.fillRect(-wide / 2 - 1, -d / 2 - 1, wide + 2, d + 2);
-        ctx.fillStyle = col; ctx.fillRect(-wide / 2, -d / 2, wide, d);
-        ctx.restore();
-      } else {
-        if (fighting) { ctx.fillStyle = (now / 200) % 1 < 0.5 ? '#ff9a2a' : '#fff2b0'; ctx.fillRect(cx0 - d / 2 - 3, cy0 - d / 2 - 3, d + 6, d + 6); }
-        ctx.fillStyle = '#111'; ctx.fillRect(cx0 - d / 2 - 1, cy0 - d / 2 - 1, d + 2, d + 2);
-        ctx.fillStyle = col; ctx.fillRect(cx0 - d / 2, cy0 - d / 2, d, d);
-      }
+      drawArmyMark(cx0, cy0, a.vfx, a.vfy, d, wide, sh, col, fighting ? ((now / 200) % 1 < 0.5 ? '#ff9a2a' : '#fff2b0') : null);
       ctx.globalAlpha = 1;
       continue;
     }
@@ -2540,17 +2553,18 @@ function drawArmies(lod, now) {
       if (fw < 0.5) { front = 0; fw = 0; shift = 0; } // no room for a line here: the corps stands bunched up
       else front = fw / shrink;
     }
-    const pix = fine && artOn, gapL = pix ? pixGap(nx, ny) : 0.2, gapD = pix ? pixGap(fx, fy) : 0.2; // pixel soldiers stand apart, one pixel figure each
+    const pix = fine && artOn, gapL = pix ? pixGap(nx, ny) : rankGap(s), gapD = pix ? pixGap(fx, fy) : rankGap(s); // pixel soldiers stand apart, one pixel figure each
     let count = front ? clamp(Math.round((6 + front * 5 + Math.sqrt(a.vtr) * 0.2) * shrink), 3, fine ? 44 : 30) : clamp(Math.round(3 + Math.sqrt(a.vtr) * (fine ? 0.5 : 0.3)), 3, fine ? 28 : 16);
-    if (pix) count = Math.min(count, front ? Math.max(3, (Math.floor(fw / gapL) + 1) * 2) : 16);
-    const cols = front ? Math.ceil(count / (count > 14 ? (count > 26 ? 3 : 2) : 1)) : Math.ceil(Math.sqrt(count * 1.6));
+    if (!pix) count = Math.min(count, front ? Math.max(5, (Math.floor(fw / gapL) + 1) * 3) : 15); else count = Math.min(count, front ? Math.max(3, (Math.floor(fw / gapL) + 1) * 2) : 16);
+    const cols = front ? Math.ceil(count / (pix ? (count > 14 ? (count > 26 ? 3 : 2) : 1) : Math.min(3, Math.ceil(count / (Math.floor(fw / gapL) + 1))))) : Math.ceil(Math.sqrt(count * 1.6));
     const wet = riverNear(world, Math.floor(a.vx), Math.floor(a.vy), 3), h0 = hash(a.id * 977 + a.nation), form = corpsForm(state, a), prog = fighting ? clamp((state.year - a.fight.start) / a.fight.dur, 0, 1) : 0;
     for (let k2 = 0; k2 < count; k2++) {
       const hh = hash(h0 + k2), row = Math.floor(k2 / cols), col2 = k2 % cols, inRow = Math.min(cols, count - row * cols);
-      const lat = shift + (col2 - (inRow - 1) / 2) * (front ? (pix ? Math.max(gapL, Math.min(gapL * 1.3, fw / Math.max(1, cols - 1))) : clamp(fw / Math.max(1, cols - 1), 0.16, 0.3)) : gapL) + ((hh & 7) - 3.5) * (pix ? 0.004 : 0.01), depth = -row * gapD + ((hh >> 3 & 7) - 3.5) * (pix ? 0.004 : 0.01);
+      const lat = shift + (col2 - (inRow - 1) / 2) * (front ? (pix ? Math.max(gapL, Math.min(gapL * 1.3, fw / Math.max(1, cols - 1))) : clamp(fw / Math.max(1, cols - 1), gapL * 0.8, gapL * 1.5)) : gapL) + ((hh & 7) - 3.5) * (pix ? 0.004 : 0.01), depth = -row * gapD + ((hh >> 3 & 7) - 3.5) * (pix ? 0.004 : 0.01);
       const lunge = fighting ? Math.max(0, Math.sin(now / 170 + hh)) * 0.12 : 0, bob = fighting ? 0 : Math.abs(Math.sin(now / 220 + hh)) * 0.025;
       const o = formShape(form, (col2 - (inRow - 1) / 2) * 2 / Math.max(1, cols), prog, a.id & 1 ? 1 : -1, Math.max(0.3, fw / 2), fighting), la = lat + o[0], de = depth + lunge + (fighting ? 0.25 : 0) + o[1];
       let mx = a.vx + nx * la + fx * de, my = a.vy + ny * la + fy * de; if (wet && inStream(mx, my)) { let q = 0; for (; q < 6 && inStream(mx, my); q++) { mx += (a.vx - mx) * 0.3; my += (a.vy - my) * 0.3; } if (q === 6) continue; } // nobody stands in the river
+      if (gapL > 0.2 && isWater(world, Math.floor(mx), Math.floor(my))) { mx = a.vx + (mx - a.vx) * 0.35; my = a.vy + (my - a.vy) * 0.35; } // nor in the sea
       const x = (mx - cam.x) * s + W / 2, y = (my - cam.y - bob) * s + H / 2;
       drawSoldier(x, y, s, col, fx, fy, fine, k2 === 0, now, hh);
       if (fighting && fine && (hh & 3) === 0) { // an arrow flying toward the enemy
@@ -2560,8 +2574,9 @@ function drawArmies(lod, now) {
     }
     if (a.engines) drawEngines(a, cx0, cy0, fx, fy, s, now, fine);
     if (fighting && (now / 260 + a.id) % 1 < 0.35) { ctx.fillStyle = '#fff2b0'; disc(cx0 + fx * s * 0.55, cy0 + fy * s * 0.55 - s * 0.1, Math.max(2, s * 0.1)); } // clash
+    a.vtop = Math.max(s * (0.35 + Math.ceil(count / cols) * 0.1) + 4, 15);
     if (s >= 7 && SETTINGS.armyCounts) { // troop count
-      const label = Math.round(a.vtr).toString(), ly = cy0 - s * (0.35 + Math.ceil(count / cols) * 0.1) - 4;
+      const label = Math.round(a.vtr).toString(), ly = cy0 - a.vtop;
       textJobs.push({ size: clamp(s * 0.28, 9, 14), text: label, x: cx0, y: ly }); // drawn by flushText after the pixel-art layer
     }
     ctx.globalAlpha = 1;
@@ -2572,14 +2587,14 @@ function drawArmies(lod, now) {
 // surrendered fade out where they stood. Render-only (state.fades is never read by the simulation).
 function drawFades(lod, now) {
   const fades = state.fades;
-  if (!fades || !fades.length || lod < 2) return;
+  if (!fades || !fades.length || !lod) return;
   const W = canvas.width, H = canvas.height, s = cam.scale;
   state.fades = fades.filter(f => now - f.t0 < f.dur);
   for (const f of state.fades) {
     const t = (now - f.t0) / f.dur, col = state.nations[f.nation] ? state.nations[f.nation].color : '#888';
     const moving = !f.fell && (f.tx !== f.x || f.ty !== f.y);
-    if (lod === 2) {
-      const px = (f.x + (f.tx - f.x) * t - cam.x) * s + W / 2, py = (f.y + (f.ty - f.y) * t - cam.y) * s + H / 2, d = Math.max(3, s * 0.5);
+    if (lod <= 2) {
+      const px = (f.x + (f.tx - f.x) * t - cam.x) * s + W / 2, py = (f.y + (f.ty - f.y) * t - cam.y) * s + H / 2, d = armyMark(f.troops, s) * 0.8;
       if (px < -s || py < -s || px > W + s || py > H + s) continue;
       if (moving) { ctx.globalAlpha = 1 - t; ctx.fillStyle = col; ctx.fillRect(px - d / 2, py - d / 2, d, d); }
       else { ctx.globalAlpha = 1 - clamp((t - 0.6) / 0.4, 0, 1); ctx.fillStyle = t < 0.12 ? col : '#7a1a1a'; ctx.fillRect(px - d / 2, py - d / 2, d, d * (t < 0.12 ? 1 : 0.45)); } // the fallen: the dot turns dark red and flattens
@@ -2591,7 +2606,7 @@ function drawFades(lod, now) {
     const h0 = hash(f.id * 977 + f.nation);
     for (let k = 0; k < count; k++) {
       const hh = hash(h0 + k), row = Math.floor(k / cols), c2 = k % cols, inRow = Math.min(cols, count - row * cols);
-      const pix = fine && artOn, lat = (c2 - (inRow - 1) / 2) * (pix ? pixGap(nx, ny) : 0.2), depth = -row * (pix ? pixGap(fx, fy) : 0.2);
+      const pix = fine && artOn, lat = (c2 - (inRow - 1) / 2) * (pix ? pixGap(nx, ny) : rankGap(s)), depth = -row * (pix ? pixGap(fx, fy) : rankGap(s));
       let a, ox, oy, fall = -1; // each soldier has its own moment to vanish: the front rows go first, the rest follow
       if (moving) {
         const delay = (k / count) * 0.45, u = clamp((t - delay * 0.5) / 0.55, 0, 1); // walk toward the gate
