@@ -6,9 +6,9 @@
 const Traffic = (() => {
   const { h2 } = Pix3D, KEEP = 0.022, PASS = 0.078, LEFT = 0.105, RIGHT = 0.175; // tiles: how far a wagon keeps from the middle of the road, by itself and when another one comes the other way; how far people keep from its middle (its driver walks on the right)
   let seed = 987654321; const dice = () => { seed = (Math.imul(seed, 1664525) + 1013904223) | 0; return (seed >>> 8) / 16777216; };
-  // How many times faster than a walk the wheels go: with the speed of the game (less than in proportion, or one would only see flashes), and more
-  // the further one is away, where a slow wagon would seem to stand still
-  const warp = () => Math.max(0.5, Math.min(3.5, Math.pow(typeof speed === 'number' ? speed : 1, 0.6))), haste = () => warp() * (4 + 4 * Math.max(0, Math.min(1, Math.log2(40 / cam.scale) / 2.3)));
+  // How many times faster than a walk the wheels go: more the further one is away, where a slow wagon would seem to stand still
+  // (the speed of the game is in `now` already: playNow)
+  const haste = () => (4 + 4 * Math.max(0, Math.min(1, Math.log2(40 / cam.scale) / 2.3)));
   const LEGS = 0.45; // tiles a second at most that legs and wheels are seen to turn (faster they would only flicker)
   let sources = new Map(), idle = new WeakSet(), forState = null, last = 0, looked = 0, rigs = [], fresh = [], grid = new Map(), list = [];
   // ---- ways ----
@@ -60,7 +60,7 @@ const Traffic = (() => {
     }
   }
   function step(now) {
-    if (now === last) return; const dt = Math.min(0.25, Math.max(0, (now - last) / 1000)) /* after a slow frame they come late, but do not leap */, W = canvas.width / 2 / cam.scale, H = canvas.height / 2 / cam.scale, x0 = cam.x - W, x1 = cam.x + W, y0 = cam.y - H, y1 = cam.y + H, hs = haste(), near = (a, b, c, d) => a < x1 && c > x0 && b < y1 && d > y0, close = cam.scale >= 16; last = now;
+    if (now === last) return; const dt = Math.min(0.6, Math.max(0, (now - last) / 1000)) /* after a slow frame they come late, but do not leap */, W = canvas.width / 2 / cam.scale, H = canvas.height / 2 / cam.scale, x0 = cam.x - W, x1 = cam.x + W, y0 = cam.y - H, y1 = cam.y + H, hs = haste(), near = (a, b, c, d) => a < x1 && c > x0 && b < y1 && d > y0, close = cam.scale >= 16; last = now;
     if (forState !== state) { forState = state; sources = new Map(); looked = 0; fresh = []; } rigs = fresh; fresh = []; grid.clear(); for (const r of rigs) { const k = (r.fy | 0) * 512 + (r.fx | 0); const l = grid.get(k); if (l) l.push(r); else grid.set(k, [r]); }
     if (now > (sources.next || 0)) { sources.next = now + 500; look(near); } list = [];
     for (const [key, src] of sources) {
@@ -69,7 +69,7 @@ const Traffic = (() => {
         if (m.wait > now) continue; if (!live && !m.until && m.x !== undefined && !m.field) hurry(m); else if (live) m.last = false;
         if (m.until) { if (now < m.until) continue; m.until = 0; if (!live) { m.dead = true; continue; } if (m.stopped) { m.cargo = m.goods(false); m.load = 1; m.stopped = false; m.v = 0; } else { if (!m.field) m.back = !m.back; if (!newWay(m)) { m.dead = true; continue; } } }
         if (!m.field) { let meets = false; if (m.x !== undefined && m.hx !== undefined) for (const r of rigs) { if (r.o === m) continue; const dx = r.fx - m.x, dy = r.fy - m.y; if (dx * dx + dy * dy < 1.4 + m.v * m.v * 4 && r.hx * m.hx + r.hy * m.hy < -0.2) { meets = true; break; } } m.w.off += ((meets ? PASS : KEEP) - m.w.off) * Math.min(1, dt * (1.6 + m.v * 2)); } const f = place(m.w, m.s + 0.02), g = place(m.w, m.s - 0.02), l = Math.hypot(f[0] - g[0], f[1] - g[1]) || 1; m.hx = (f[0] - g[0]) / l; m.hy = (f[1] - g[1]) / l; m.x = f[0]; m.y = f[1];
-        const stop = m.field && m.s < m.w.stop ? m.w.stop : m.w.L, wait = close && (m.yield > now || blocked(m, f[0], f[1], m.hx, m.hy, now)), want = wait ? 0 : Math.min(m.pace * hs * (m.last ? 1.7 : 1), m.pace * 0.3 + (stop - m.s) * 1.4); m.v += (want - m.v) * Math.min(1, dt * (want < m.v ? 6 : 2.5)); const d = m.v * dt; m.s = Math.min(stop, m.s + d); m.gone += Math.min(d, dt * LEGS);
+        const stop = m.field && m.s < m.w.stop ? m.w.stop : m.w.L, wait = close && (m.yield > now || blocked(m, f[0], f[1], m.hx, m.hy, now)), want = wait ? 0 : Math.min(m.pace * hs * (m.last ? 1.7 : 1), m.pace * 0.3 + (stop - m.s) * 1.4); m.v += (want - m.v) * Math.min(1, dt * (want < m.v ? 6 : 2.5)); const d = m.v * dt; m.s = Math.min(stop, m.s + d); m.gone += Math.min(d, dt * LEGS / Math.max(1, playRate()));
         if (m.s >= stop - 0.02) { m.until = now + (stop < m.w.L ? 5000 + dice() * 3000 : 5000 + dice() * 9000) / Math.max(1, hs / 3); m.stopped = stop < m.w.L; if (m.stopped) { m.at = now; m.v = 0; } }
         const ends = Math.min(1, Math.max(0, Math.min(m.s, m.w.L - m.s) - 0.05) * 1.7); m.al = Math.min(ends, m.al + dt * Math.max(0.9, m.v * 1.5));
       }
@@ -115,5 +115,5 @@ const Traffic = (() => {
     }
     ctx.globalAlpha = 1;
   }
-  return { step, warp, far, rig, avoid, giveWay, roadShown, blocked, place, get list() { return list; }, get rigs() { return rigs; }, get fresh() { return fresh; } };
+  return { step, far, rig, avoid, giveWay, roadShown, blocked, place, get list() { return list; }, get rigs() { return rigs; }, get fresh() { return fresh; } };
 })();
