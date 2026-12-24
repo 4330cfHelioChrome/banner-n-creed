@@ -173,7 +173,7 @@ const TownCastle = (() => {
   function draw(p, ox, oy, S, castBox, nat) {
     empty = p.c.gone !== undefined; const c = p.c, cs = c.castle, g = geo(c), col = nat.col, base = mix(p.e.stoneC, 0xa49d8e, 0.4), wall = slit(base), walk = MAT.slabs(mul(base, 0.92), 4), roofC = [0x46586e, 0x8d3f33, 0x55606c][Math.abs(c.x + c.y) % 3], next = cs.progress < cs.segs.length ? cs.order[cs.progress] : null;
     cs.segs.forEach((s, k) => {
-      const [x, y] = g.P[k]; if (x < ox - 70 || y < oy - 50 || x > ox + S + 70 || y > oy + S + 100) return;
+      Pix3D.own(Morph.owner(s.x + 0.5, s.y + 0.5, s.hp < s.max * 0.98)); const [x, y] = g.P[k]; if (x < ox - 70 || y < oy - 50 || x > ox + S + 70 || y > oy + S + 100) return;
       if (!s.on) { if (s === next) { for (const [a, b] of [[-14, -6], [14, -6], [-14, 8], [14, 8]]) line([x + a, y + b, 0], [x + a, y + b, 24], 0x8a6236, 2); for (const z of [9, 20]) { line([x - 14, y + 8, z], [x + 14, y + 8, z], 0xa97b45, 2); line([x - 14, y - 6, z], [x + 14, y - 6, z], 0xa97b45, 2); } box(frame(x, y), -12, -5, 12, 6, 0, 8, wall, walk); } return; }
       const hp = s.hp / s.max, n = g.out[k]; if (hp <= 0) { rubble(x, y, s, g.nb[k].map(j => [(g.P[j][0] - x) / 2, (g.P[j][1] - y) / 2]), n, base); return; }
       for (const j of g.nb[k]) { // half the wall toward each neighbour, in short lengths so damage can bite pieces out
