@@ -702,7 +702,8 @@ function drawRoadWorks(lod, now) {
   }
 }
 // Caravans: carts with an ox walking the roads at a constant pace
-const CARAVAN_VIEW = ['s', 'fd', 'f', 'fd', 's', 'bd', 'b', 'bd']; // sprite view per compass octant (see drawCaravans)
+// A wagon with its team in the pixel-art layer, about as big as a tile (x, y on the screen, going `a` radians)
+function drawFarCart(cargo, load, a, x, y, gone) { const f = 0.42 * Math.min(1, cam.scale / ART); let sp = spriteScaled(Wagons.small(cargo, a, load, Math.floor(gone * 6) & 1), f); drawSprite(sp, x - sp.w * PX / 2, y - sp.h * PX * 0.62, PX, false); }
 function drawCaravans(lod, now) {
   if (lod < 2) return;
   const W = canvas.width, H = canvas.height, s = cam.scale, size = world.size;
@@ -715,13 +716,9 @@ function drawCaravans(lod, now) {
       const from = car.dir > 0 ? car.route.a : car.route.b, no = state.owner[from.y * size + from.x];
       ctx.fillStyle = '#000'; ctx.fillRect(x - 2, y - 2, 4, 4); ctx.fillStyle = no >= 0 && state.nations[no] ? state.nations[no].color : '#e8c070'; ctx.fillRect(x - 1, y - 1, 2, 2); continue;
     }
-    if (artOn) { // the pixel caravan: one of eight views by the way it walks (west-facing ones mirrored), its load by what it carries
+    if (artOn) { // the pixel caravan: its look by what it carries (wagons.js)
       const ah = routePoint(routeCurve(car.route), clamp(car.idx + car.dir * (f + 0.35), 0, n)), dx = ah[0] - cp[0], dy = ah[1] - cp[1];
-      const oct = (Math.round(Math.atan2(dy, dx) / (Math.PI / 4)) + 8) & 7; // 0 east, 1 south-east, 2 south ... 7 north-east
-      const view = CARAVAN_VIEW[oct], fz = Math.min(1, s / ART);
-      let sp = spriteCanvas('car_' + caravanCargo(car) + '_' + view);
-      if (fz < 0.97) sp = spriteScaled(sp, fz);
-      drawSprite(sp, x - sp.w * PX / 2, y - sp.h * PX + 2 * PX, PX, oct >= 3 && oct <= 5);
+      drawFarCart(caravanCargo(car), 1, Math.atan2(dy, dx), x, y, car.idx + car.acc);
       continue;
     }
     const face = ((b % size) - (a % size)) >= 0 ? 1 : -1;
@@ -739,8 +736,8 @@ function drawVillageCarts(lod) {
   for (const v of state.villages || []) {
     if (Math.abs(v.x - cam.x) > W / 2 / s + 40 || Math.abs(v.y - cam.y) > H / 2 / s + 40) continue; const c = villageCart(v); if (!c) continue;
     const a = routePoint(c.pts, c.u), x = (a[0] - cam.x) * s + W / 2, y = (a[1] - cam.y) * s + H / 2; if (x < -s || y < -s || x > W + s || y > H + s) continue;
-    const b = routePoint(c.pts, clamp(c.u + c.dir * 0.35, 0, c.pts.length - 1)), oct = (Math.round(Math.atan2(b[1] - a[1], b[0] - a[0]) / (Math.PI / 4)) + 8) & 7; let sp = spriteCanvas('car_' + c.cargo + '_' + CARAVAN_VIEW[oct]);
-    if (s < ART * 0.97) sp = spriteScaled(sp, s / ART); drawSprite(sp, x - sp.w * PX / 2, y - sp.h * PX + 2 * PX, PX, oct >= 3 && oct <= 5);
+    const b = routePoint(c.pts, clamp(c.u + c.dir * 0.35, 0, c.pts.length - 1));
+    drawFarCart(c.cargo, c.cargo !== 'empty' ? 1 : 0, Math.atan2(b[1] - a[1], b[0] - a[0]), x, y, c.u);
   }
 }
 
