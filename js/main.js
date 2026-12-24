@@ -60,7 +60,7 @@ let lastLegend = '', lastUi = 0;
 function updateLegend() {
   const sorted = state.nations.filter(n => n.tiles > 0).sort((a, b) => b.tiles - a.tiles);
   const html = sorted.map(n => {
-    return `<li data-id="${n.id}"${n.id === selected ? ' class="sel"' : ''}><img class="flag" src="${n.url}" alt=""><span>${n.name}</span><b>${n.tiles}</b></li>`;
+    return `<li data-id="${n.id}"${n.id === selected ? ' class="sel"' : ''}${n.rebel ? ` title="${t('inRevolt', { n: n.rebel.of.name, y: n.rebel.since })}"` : ''}><img class="flag" src="${n.url}" alt=""><span>${n.name}${n.rebel ? ' &#9876;' : ''}</span><b>${n.tiles}</b></li>`;
   }).join('');
   if (html !== lastLegend) { lastLegend = html; legendEl.innerHTML = html; } // only touch the page when something changed
   document.getElementById('year').textContent = t('year', { n: state.year });
@@ -93,24 +93,32 @@ function updateInfo() {
     `<div>${t('territory', { n: n.tiles })}</div><div>${t('population')}: ${Math.round(n.pop).toLocaleString()} ${popTrend(n)}</div>` +
     `<div>${t('army')}: ${Math.round(n.army).toLocaleString()}</div><div>${t('treasury', { g: Math.round(n.gold).toLocaleString(), w: Math.round(n.wealth || n.gold).toLocaleString() })}</div>` +
     `<div>${t('mainIndustry')}: ${term(n.industry)}</div><div>${t('resources')}: ${top || t('none')}</div>` +
-    vassalLine() + planLine() + cityLine() + rel(t('allies'), mine(state.alliances.keys())) + rel(t('atWar'), mine(state.wars)) + rel(t('trade'), mine(state.trades));
+    revoltLine() + vassalLine() + planLine() + cityLine() + rel(t('allies'), mine(state.alliances.keys())) + rel(t('atWar'), mine(state.wars)) + rel(t('trade'), mine(state.trades));
   function cityBlock() { // details of the clicked city: its people, army, money, goods
     const c = selectedCity;
     if (!c || state.owner[c.y * state.size + c.x] !== n.id) return '';
+    if (c.fort) { // a small castle: a garrison and walls, no town
+      const h = castleHealth(c);
+      return `<div class="citybox"><h3>${c.name} (${t('fortress')})</h3><div>${t('garrison')}: ${Math.round(c.army).toLocaleString()}</div><div>${t('castle', { w: Math.round(h.wall * 100), t: Math.round(h.towers * 100), g: c.castle.segs.filter(g => g.type === 'gate').length })}${castleBesieged(state, c) ? ' &mdash; <b>' + t('underSiege') + '</b>' : ''}${c.castle.progress < c.castle.segs.length ? ' (' + t('underConstruction') + ')' : ''}</div></div>`;
+    }
     const goods = [];
     for (let r = 1; r < 8; r++) if (c.stock[r] > 0.5) goods.push(`${term(RES_NAMES[r])} ${c.stock[r].toFixed(0)} (${t('price', { p: cityPrice(c, r).toFixed(0) })})`);
-    return `<div class="citybox"><h3>${c.name}${c.capital ? ' &#9813; ' + t('capital') : ''}${c.merged ? ' (' + t('metropolis') + ')' : ''}</h3>` +
+    return `<div class="citybox"><h3>${c.name}${c.capital ? ' &#9813; ' + t('capital') : ''}${c.merged ? ' (' + t('metropolis') + ')' : ''}${c.decline ? ' (' + t('declining') + ')' : ''}</h3>` +
       `<div>${t('population')}: ${Math.round(c.pop).toLocaleString()} &middot; ${t('army')}: ${Math.round(c.army).toLocaleString()}</div>` +
       `<div>${t('training', { n: Math.round(c.recruits || 0).toLocaleString(), k: trainingYards(c) })}</div>` +
       `<div>${t('cityTreasury', { g: Math.round(c.gold).toLocaleString(), i: Math.round(c.income).toLocaleString() })}</div>` +
       `<div>${t('mainIndustry')}: ${term(c.industry)}${c.dock ? ', ' + t('harbor') : c.lakeDock ? ', ' + t('fishingHarbor') : ''}${c.rdock ? ', ' + t('riverPort') : ''}</div>` +
       `<div>${t('goods')}: ${goods.length ? goods.join(', ') : t('none')}</div>` +
       (c.damage > 0.05 ? `<div>${t('warDamage')}: ${Math.round(c.damage * 100)}%</div>` : '') +
-      (c.castle ? `<div>${t('castle', { w: Math.round(castleHealth(c).wall * 100), t: Math.round(castleHealth(c).towers * 100), g: c.castle.segs.filter(g => g.type === 'gate').length })}${castleBesieged(state, c) ? ' &mdash; <b>' + t('underSiege') + '</b>' : ''}${c.castle.progress < c.castle.segs.length ? ' (' + t('underConstruction') + ')' : ''}</div>` : '') + `</div>`;
+      (c.castle && c.castle.open ? `<div>${t('openCastle')}</div>` : '') + (c.castle ? `<div>${t('castle', { w: Math.round(castleHealth(c).wall * 100), t: Math.round(castleHealth(c).towers * 100), g: c.castle.segs.filter(g => g.type === 'gate').length })}${castleBesieged(state, c) ? ' &mdash; <b>' + t('underSiege') + '</b>' : ''}${c.castle.progress < c.castle.segs.length ? ' (' + t('underConstruction') + ')' : ''}</div>` : '') + `</div>`;
   }
   function planLine() { // the strategy of a nation at war (tactics.js)
     const l = [n.plan, n.seaPlan].filter(Boolean).map(p => t('p_' + p.kind));
     return l.length ? `<div>${t('strategy')}: ${l.join(' &middot; ')}</div>` : '';
+  }
+  function revoltLine() {
+    const r = rebelsOf(state, n.id).map(q => q.name);
+    return (n.rebel ? `<div><b>${t('inRevolt', { n: n.rebel.of.name, y: n.rebel.since })}</b></div>` : '') + (r.length ? `<div><b>${t('civilWar')}: ${r.join(', ')}</b></div>` : '');
   }
   function vassalLine() {
     const v = state.vassals.get(n.id);
@@ -121,7 +129,7 @@ function updateInfo() {
     return out;
   }
   function cityLine() {
-    const mineC = state.cities.filter(c => state.owner[c.y * state.size + c.x] === n.id);
+    const mineC = state.cities.filter(c => !c.fort && state.owner[c.y * state.size + c.x] === n.id);
     const top = [...mineC].sort((a, b) => b.pop - a.pop).slice(0, 3).map(c => `${c.name} ${Math.round(c.pop).toLocaleString()} (${term(c.industry)})`).join('; ');
     return (top ? `<div>${t('topCities')}: ${top}</div>` : '') + `<div>${t('citiesLine', { c: mineC.length, p: mineC.filter(c => c.dock).length, w: state.ships.filter(sh => sh.nation === n.id && sh.kind !== 'trade').length, m: state.ships.filter(sh => sh.nation === n.id && sh.kind === 'trade').length })}</div>`;
   }
@@ -134,7 +142,7 @@ function updateInfo() {
 const escapeHtml = (t) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 function logHtml(line) {
   const m = /^\[Year (\d+)\] (.*)$/.exec(line), year = m ? m[1] : '', raw = m ? m[2] : line, text = escapeHtml(translateLog(raw)); // stored in English, shown in the chosen language
-  const cls = /war|battle|siege|sinks|storm|revolt|plague|famine|overrun|surrender|falls|razed|ERROR/i.test(raw) ? 'bad' : /peace|alliance|trad|road|harbor|founded|colony|merge|castle|finished/i.test(raw) ? 'good' : '';
+  const cls = /war|battle|siege|sinks|storm|revolt|rising|decline|deserted|burns|pulls down|exhausted|plague|famine|overrun|surrender|falls|razed|ERROR/i.test(raw) ? 'bad' : /peace|alliance|trad|road|harbor|founded|colony|merge|castle|finished/i.test(raw) ? 'good' : '';
   return `<div class="ln ${cls}">${year ? `<span class="yr">${year}</span>` : ''}${text}</div>`;
 }
 
