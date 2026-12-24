@@ -163,7 +163,7 @@ function addFade(state, c, tx, ty, dur, fell, to) { // to: where the men go (`ci
   const x = c.vx ?? c.x, y = c.vy ?? c.y;
   let fx = c.vfx ?? c.fx ?? 1, fy = c.vfy ?? c.fy ?? 0;
   if (!fx && !fy) fx = 1;
-  state.fades.push({ x, y, tx: fell ? x : tx, ty: fell ? y : ty, fell: !!fell, nation: c.nation, troops: c.troops, fx, fy, t0: performance.now(), dur: dur || 2400, id: c.id, ...to });
+  state.fades.push({ x, y, tx: fell ? x : tx, ty: fell ? y : ty, fell: !!fell, nation: c.nation, troops: c.troops, fx, fy, t0: playNow(), dur: dur || 2400, id: c.id, ...to });
 }
 
 // Soldiers of a nation that are out in the field
