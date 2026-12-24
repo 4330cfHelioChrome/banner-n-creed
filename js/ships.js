@@ -836,6 +836,7 @@ function stepCities(world, state) {
   layLanes(world, state);
   stepCaravans(world, state);
   stepRural(world, state);
+  stepHomes(state);
   stepShips(world, state);
   indexCities(state); assignCapitals(state); // cities may have changed hands this year: one capital per nation, always
 }
