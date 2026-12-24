@@ -26,7 +26,7 @@ const TownGround = (() => {
     return false;
   }
   function ready() { ensureTerrainCache(); landReady(); if (fineGround.world !== world) ensureFineGround(); fields(); }
-  function fields() { if (gen.world !== world) { gen.world = world; const N = world.size, sd = world.seed | 0; gen.a = noiseGrid(N, 2.3, sd + 41); gen.b = noiseGrid(N, 8, sd + 43); gen.c = noiseGrid(N, 0.9, sd + 47); gen.d = noiseGrid(N, 19, sd + 53); gen.stand = noiseGrid(N * 2, 0.2, sd + 59); gen.grove = noiseGrid(N * 2, 0.5, sd + 61); climate(); chunks.clear(); } }
+  function fields() { if (gen.world !== world) { gen.world = world; const N = world.size, sd = world.seed | 0; gen.a = noiseGrid(N, 2.3, sd + 41); gen.b = noiseGrid(N, 8, sd + 43); gen.c = noiseGrid(N, 0.9, sd + 47); gen.d = noiseGrid(N, 19, sd + 53); gen.stand = noiseGrid(N * 2, 0.2, sd + 59); gen.grove = noiseGrid(N * 2, 0.5, sd + 61); climate(); chunks.clear(); } else if (world.eco && world.eco.types - gen.types > 40 && performance.now() - gen.climAt > 45000) climate(); }
   const gen = { world: null }, chunks = new Map();
   // How much soil a mountain has at a place (tiles), 0-1: deep at the foot, thinning out in clumps up to the tree line. Trees grow only
   // where there is SOIL or more (`woodland`), and hardly any do by a desert (`dryness`); next to open meadow the wood begins loosely.
@@ -83,7 +83,7 @@ const TownGround = (() => {
     for (let y = y0 - 1; y <= y0 + CH; y++) for (let x = x0 - 1; x <= x0 + CH; x++) {
       if (x < 0 || y < 0 || x >= N || y >= N) continue; const i = y * N + x;
       if (state.loss.size && state.loss.has(i)) add(i * 5 + ((burntShare(i) * 4 + 0.99) | 0));
-      const hm = Homes.tile(i); if (hm) add(i * 3 + hm.town * 80 + hm.wild * 8);
+      add(WoodView.sig(i)); const hm = Homes.tile(i); if (hm) add(i * 3 + hm.town * 80 + hm.wild * 8);
       }
     for (let y = y0 - 2; y <= y0 + CH + 1; y++) for (let x = x0 - 2; x <= x0 + CH + 1; x++) if (x >= 0 && y >= 0 && x < N && y < N) { const rm = roadMark(y * N + x); if (rm) add((y * N + x) * 3 ^ rm); } // (what grows beside a road reaches two tiles)
     for (const p of plansIn(x0 * A, y0 * A, (x0 + CH) * A, (y0 + CH) * A)) {
@@ -123,7 +123,7 @@ const TownGround = (() => {
     const townSet = new Map(); for (const p of plans) for (let k = 0; k < p.c.size && k < p.c.footprint.length; k++) townSet.set(p.c.footprint[k], p);
     let anyWet = false, anyLand = false, anyTown = false, anyFarm = false, anyMtn = false;
     for (let y = 0; y < D; y++) for (let x = 0; x < D; x++) {
-      const X = clamp(ctw + x - 2, 0, N - 1), Y = clamp(cth + y - 2, 0, N - 1), i = Y * N + X, t = world.tiles[Y][X], q = y * D + x;
+      const X = clamp(ctw + x - 2, 0, N - 1), Y = clamp(cth + y - 2, 0, N - 1), i = Y * N + X, t = WoodView.landAt(i), q = y * D + x;
       kind[q] = t; hgt[q] = world.height[i]; if (t <= T.SHALLOW) anyWet = true; else anyLand = true; if (t === T.MOUNTAIN || t === T.SNOW) anyMtn = true;
       if (townSet.has(i)) { const v = Homes.tile(i); town[q] = v ? v.town : townSet.get(i).c.gone === undefined ? 1 : 0; if (town[q]) anyTown = true; } const f = farms.get(i); if (f) farm[q] = f;
     }
@@ -274,14 +274,14 @@ const TownGround = (() => {
   const ovalAt = (x, y, rx, ry) => { const p = []; for (let k = 0; k < 10; k++) p.push([x + Math.cos(k * 0.6283) * rx, y + Math.sin(k * 0.6283) * ry]); return p; };
 
   // ---- what grows where ----
-  // How far each tile is from snow, desert, water (sea, lake or river) and the edge of its wood, in tiles. The terrain never changes.
+  // How far each tile is from snow, desert, water (sea, lake or river) and the edge of its wood, in tiles. Made again now and then, when woods and deserts have moved.
   let clim = null;
   function climate() {
     const N = world.size, t = world.tiles, field = (is, max) => { // distance to the nearest tile for which is(...) holds, spread out in rings
       const d = new Float32Array(N * N).fill(max); let ring = []; for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) if (is(t[y][x], y * N + x)) { d[y * N + x] = 0; ring.push(y * N + x); }
       for (let r = 1; r < max && ring.length; r++) { const next = []; for (const i of ring) { const x = i % N; for (const j of [x ? i - 1 : -1, x < N - 1 ? i + 1 : -1, i - N, i + N]) if (j >= 0 && j < N * N && d[j] > r) { d[j] = r; next.push(j); } } ring = next; } return d;
     };
-    clim = { snow: field(v => v === T.SNOW, 14), hot: field(v => v === T.DESERT, 12), water: field((v, i) => v <= T.SHALLOW || world.river[i], 9), deep: field(v => v !== T.FOREST, 7), wood: field(v => v === T.FOREST, 6), mild: field(v => v === T.PLAIN || v === T.FOREST, 14), low: field(v => v > T.SHALLOW && v !== T.MOUNTAIN, 6) };
+    gen.types = world.eco ? world.eco.types : 0; gen.climAt = performance.now(); clim = { snow: field(v => v === T.SNOW, 14), hot: field(v => v === T.DESERT, 12), water: field((v, i) => v <= T.SHALLOW || world.river[i], 9), deep: field(v => v !== T.FOREST, 7), wood: field(v => v === T.FOREST, 6), mild: field(v => v === T.PLAIN || v === T.FOREST, 14), low: field(v => v > T.SHALLOW && v !== T.MOUNTAIN, 6) };
     clim.rgb = lowland();
   }
   function lowland() { // the ground colour of every tile that is no mountain, carried a few tiles into the mountains (3 fields: red, green, blue)
@@ -295,22 +295,9 @@ const TownGround = (() => {
     return out;
   }
   function smooth(d, x, y) { const N = world.size, fx = clamp(x - 0.5, 0, N - 1.001), fy = clamp(y - 0.5, 0, N - 1.001), X = fx | 0, Y = fy | 0, u = fx - X, v = fy - Y, i = Y * N + X, r = X < N - 1 ? 1 : 0, b = Y < N - 1 ? N : 0; return (d[i] * (1 - u) + d[i + r] * u) * (1 - v) + (d[i + b] * (1 - u) + d[i + b + r] * u) * v; }
-  // The trees and what they like. temp 0 (snow line) - 1 (desert), wet 0-1: best value and how much they put up with. light: how much
-  // sun they need (1: only edges, gaps and burnt ground; 0: also deep under others). grow: how fast; life: how long they live and how
-  // big they get; common: how often a stand of them is met. A birch (light, quick, short-lived) comes first on burnt ground and is
-  // pushed out by beech and oak in old woods.
-  const TREES = {
-    snowspruce: { temp: 0.0, tt: 0.11, wet: 0.5, wt: 0.9, light: 0.2, grow: 0.35, life: 0.8, common: 1.4 },
-    spruce: { temp: 0.24, tt: 0.19, wet: 0.5, wt: 0.5, light: 0.15, grow: 0.5, life: 0.9, common: 1.2 },
-    pine: { temp: 0.42, tt: 0.22, wet: 0.12, wt: 0.3, light: 0.35, grow: 0.7, life: 0.8, common: 1.35 },
-    birch: { temp: 0.36, tt: 0.24, wet: 0.5, wt: 0.5, light: 0.8, grow: 1, life: 0.35, common: 0.95 },
-    beech: { temp: 0.56, tt: 0.17, wet: 0.5, wt: 0.25, light: 0, grow: 0.3, life: 1, common: 1.2 },
-    oak: { temp: 0.66, tt: 0.2, wet: 0.38, wt: 0.32, light: 0.5, grow: 0.25, life: 1, common: 1.1 },
-    maple: { temp: 0.5, tt: 0.12, wet: 0.62, wt: 0.2, light: 0.4, grow: 0.5, life: 0.6, common: 0.62 },
-    gold: { temp: 0.38, tt: 0.13, wet: 0.6, wt: 0.25, light: 0.9, grow: 0.9, life: 0.35, common: 0.5 },
-    willow: { temp: 0.6, tt: 0.26, wet: 1, wt: 0.16, light: 0.8, grow: 0.8, life: 0.6, common: 1.2 },
-    dry: { temp: 0.93, tt: 0.13, wet: 0.2, wt: 0.4, light: 0.8, grow: 0.4, life: 0.6, common: 1.3 },
-  }, NAMES = Object.keys(TREES), score = new Float32Array(NAMES.length);
+  // The kinds of trees and what they like stand in forest.js, which also decides what grows in the woods; `treeFor` is for those that stand
+  // outside of them (meadows, mountains) and for the undergrowth.
+  const { TREES, NAMES } = Forest, score = new Float32Array(NAMES.length);
   const bell = (v, best, width) => { const q = (v - best) / width; return Math.exp(-q * q); };
   // The kind of tree for a spot (tiles) and its age 0-3. shade 0 (open) - 1 (deep in the wood), fresh: how much of the wood is new
   // growth after a fire (0-1), k and a: this tree's own luck
@@ -335,11 +322,10 @@ const TownGround = (() => {
     const X = x / A, Y = y / A; let kind = null;
     if (t === T.FOREST || t === T.PLAIN) {
       const cu = X - 0.5 + (gridNoise(gen.grove, X + 11, Y + 53) - 0.5) * 1.1, cv = Y - 0.5 + (gridNoise(gen.grove, X + 47, Y + 5) - 0.5) * 1.1, cx = Math.floor(cu), cy = Math.floor(cv), fu = cu - cx, fv = cv - cy; // blended between the tiles and warped, so that no edge of a wood follows the grid
-      const cover = (treeCover(cx, cy) * (1 - fu) + treeCover(cx + 1, cy) * fu) * (1 - fv) + (treeCover(cx, cy + 1) * (1 - fu) + treeCover(cx + 1, cy + 1) * fu) * fv, burnt = t === T.FOREST ? burntShare(i) : 0;
+      const cover = (WoodView.cover(cx, cy) * (1 - fu) + WoodView.cover(cx + 1, cy) * fu) * (1 - fv) + (WoodView.cover(cx, cy + 1) * (1 - fu) + WoodView.cover(cx + 1, cy + 1) * fu) * fv, burnt = t === T.FOREST ? burntShare(i) : 0;
       const shade = t === T.FOREST ? clamp(smooth(clim.deep, X, Y) / 4) : 0, gap = gridNoise(gen.grove, X + 90, Y + 40), glade = gap < 0.2 && burnt < 0.02 ? 0.25 : 1; // clearings where an old giant fell
       if (r < cover * glade * (0.94 - shade * 0.14)) {
-        kind = treeFor(X, Y, glade < 1 ? 0.2 : shade, burnt, k, a); const age = kind.charCodeAt(kind.length - 1) - 48, tr = TREES[kind.slice(0, -1)];
-        if (age > 1 && a > 0.985 - (1 - tr.life) * 0.03) kind = 'dead'; // the short-lived die sooner
+        kind = WoodView.tree(cx, cy, fu, fv, h2(i, q, 79), h2(i, q, 80), k, a); if (kind && burnt > 0.12 && /[1-3]$/.test(kind)) kind = kind.slice(0, -1) + (burnt > 0.45 ? 0 : 1); // new growth after a fire
       } else if (burnt > 0.15 && r < 0.6) kind = k < 0.5 ? 'char' : k < 0.75 ? 'burnt' : null;
       else if (t === T.FOREST) { // the floor: ferns and mushrooms in the shade, bushes and saplings where light falls in
         const open = glade < 1 || shade < 0.35;
@@ -377,7 +363,7 @@ const TownGround = (() => {
     const spots = [];
     for (let ty = ty0 - 1; ty <= ty0 + CH + 1; ty++) for (let tx = tx0 - 1; tx <= tx0 + CH; tx++) {
       if (tx < 0 || ty < 0 || tx >= N || ty >= N) continue;
-      const i = ty * N + tx, t = world.tiles[ty][tx]; const part = built.has(i) ? Homes.wild(i) : 1; if (t <= T.SHALLOW || !part) continue;
+      const i = ty * N + tx, t = WoodView.landAt(i); const part = built.has(i) ? Homes.wild(i) : 1; if (t <= T.SHALLOW || !part) continue;
       yield; const cold = snowNear(tx, ty), hot = hotNear(tx, ty), step = STEP(t);
       for (let gy = 0; gy < A; gy += step) for (let gx = 0; gx < A; gx += step) {
         if (part < 1 && h2(i, gy * A + gx, 78) >= part) continue; const v = plant(i, tx, ty, t, gx, gy, step, cold, hot); if (!v || (built.has(i) && plans.some(p => { const o = TownPlan.taken(p, v.x, v.y); return o === 4 || (o && part < 0.8); }))) continue;
