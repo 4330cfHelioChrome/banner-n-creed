@@ -289,7 +289,7 @@ function hoverAt(e) {
     if (near) for (const m of sh.mates || []) pts.push([m.px, m.py]);
     for (const [px, py] of pts) { const d = Math.hypot(px + (near ? 0.5 : 0) - wx, py + (near ? 0.55 : 0) - wy); if (d < bd) { bd = d; best = sh; html = ''; } }
   }
-  if (s >= 1.6) for (const a of state.corps || []) { // armies show from the middle zoom on
+  for (const a of state.corps || []) {
     const d = Math.hypot((a.vx ?? a.x) - wx, (a.vy ?? a.y) - wy - (near ? 0.1 : 0));
     if (d < bd) { bd = d; best = a; html = 'corps'; }
   }
