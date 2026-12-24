@@ -11,8 +11,9 @@ const Morph = (() => {
   function owner(x, y, now = false) { const id = 1 + ((h2(Math.round(x * 4), Math.round(y * 4), 211) * 65534) | 0); if (now) hot.add(id); else if (hot.size) hot.delete(id); return id; }
   const first = new Uint8Array(65536), pace = new Uint8Array(65536); for (let i = 1; i < 65536; i++) { first[i] = 2 + h2(i, 3, 212) * 46; pace[i] = 3 + h2(i, 4, 213) * 11; }
   const STEPS = SLOTS + 14, late = (id, up) => (up * pace[id]) | 0; // up: 0-1, how late within its own change. (One that begins at the end of the round goes on beyond it)
+  // (lead: ms until it shall begin. Pictures side by side need the same one, or whoever stands on the edge changes in one of them a round later)
   // The clock of the rounds: `begin()` is taken when a change is worked out, `slot(b)` = how many steps have gone by since then (all is done at STEPS)
-  const begin = () => { const ms = span(); return { ms, at: Math.floor(performance.now() / ms * SLOTS) }; }, slot = (b) => Math.floor(performance.now() / b.ms * SLOTS) - b.at;
+  const begin = (lead = 0) => { const ms = span(); return { ms, at: Math.floor(performance.now() / ms * SLOTS) + Math.min(40, Math.ceil(lead / ms * SLOTS)) }; }, slot = (b) => Math.floor(performance.now() / b.ms * SLOTS) - b.at;
   let at0 = 0, run = 0; const after = (s) => 1 + ((s - at0) % SLOTS + SLOTS) % SLOTS, goes = new Uint32Array(65536), waits = new Uint32Array(65536);
   // An owner whose moment is just now is asked: is the rest of an earlier change still to come (then it goes on), or does something new begin? Something
   // new waits for the next round. Else the battlements would come now and the wall under them a round later
@@ -55,9 +56,16 @@ const Morph = (() => {
   const view = (c, w, h) => new ImageData(new Uint8ClampedArray(c.buffer, c.byteOffset, w * h * 4), w, h);
   const layer = (cv, cur, next, w, h, plan, also = []) => ({ c2: cv.getContext('2d'), img: view(cur, w, h), cur, next, w, plan, also, k: 0 });
   function step(l, slot) { // bring a layer to this slot; true when something changed
-    const { at, idx } = l.plan, a = at[l.k], b = at[Math.min(STEPS, slot)]; if (b <= a) { l.k = Math.max(l.k, Math.min(STEPS, slot)); return false; }
+    if (slot < 1) return false;    const { at, idx } = l.plan, a = at[l.k], b = at[Math.min(STEPS, slot)]; if (b <= a) { l.k = Math.max(l.k, Math.min(STEPS, slot)); return false; }
     let x0 = 1e9, x1 = -1, y0 = 1e9, y1 = -1; for (let k = a; k < b; k++) { const i = idx[k], x = i % l.w, y = (i / l.w) | 0; l.cur[i] = l.next[i]; for (const [p, q] of l.also) p[i] = q[i]; if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
     l.k = Math.min(STEPS, slot); l.c2.putImageData(l.img, 0, 0, x0, y0, x1 - x0 + 1, y1 - y0 + 1); return true;
   }
-  return { STEPS, begin, slot, owner, spread, things, floor, layer, view, step };
+  // The picture beside this one is new already: whoever reaches over to it (side 0 left, 1 right, 2 top, 3 bottom) changes at once, and the ground near the edge runs into the other
+  function settle(things, floor, S, side) {
+    const at = (u, q) => (side < 2 ? u * S + (side ? S - 1 - q : q) : (side === 3 ? S - 1 - q : q) * S + u), c = things.cur, n = things.next, [w0, w1] = things.also[0], who = new Set();
+    for (let q = 0; q < 3; q++) for (let u = 0; u < S; u++) { const i = at(u, q); if (c[i] !== n[i]) { if (w0[i]) who.add(w0[i]); if (w1[i]) who.add(w1[i]); } }
+    if (who.size) { for (let i = 0; i < c.length; i++) if (c[i] !== n[i] && (who.has(w0[i]) || who.has(w1[i]))) { c[i] = n[i]; for (const [p, q] of things.also) p[i] = q[i]; } things.c2.putImageData(things.img, 0, 0); }
+    let any = false; for (let q = 0; q < 26; q++) for (let u = 0; u < S; u++) { const i = at(u, q); if (floor.cur[i] !== floor.next[i] && h2(u, q, 217) > q / 26) { floor.cur[i] = floor.next[i]; any = true; } } if (any) floor.c2.putImageData(floor.img, 0, 0);
+  }
+  return { STEPS, settle, begin, slot, owner, spread, things, floor, layer, view, step };
 })();
