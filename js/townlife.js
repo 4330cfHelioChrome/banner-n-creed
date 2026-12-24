@@ -42,7 +42,7 @@ const TownLife = (() => {
     const t = world.tiles, b = builtTiles(), X = x | 0, Y = y | 0; v = (t[Y]?.[X] === T.FOREST && !b.has(i)) || (low === 1 && t[Y + 1]?.[X] === T.FOREST && !b.has(i + N)); woodAt.set(k, v); return v;
   }
   let shines = false; // the men of an army in a wood shine faintly through the crowns above them (else a whole army would be gone in a forest)
-  function stand(p, x, y, z = 0, flip = false) { const w = woods(x, y); if (S < TOWN_ZOOM && S >= SETTINGS.treeZoom && w) { put(p, x, y, z, flip); if (shines) stood.push({ p, x, y, z, flip, al: ctx.globalAlpha * SHINE, far: true }); } else stood.push({ p, x, y, z, flip, al: ctx.globalAlpha, ghost: shines && w }); } // (the small trees of LOD 4 have no heights: they cover who walks among them)
+  function stand(p, x, y, z = 0, flip = false) { const w = woods(x, y); if (S < TOWN_ZOOM && w) { put(p, x, y, z, flip); if (shines) stood.push({ p, x, y, z, flip, al: ctx.globalAlpha * SHINE, far: true }); } else stood.push({ p, x, y, z, flip, al: ctx.globalAlpha, ghost: shines && w }); } // (the small trees of LOD 4 have no heights: they cover who walks among them)
   function topAt(x, y) { // the height of what is drawn at a place (art pixels)
     if (S >= TOWN_ZOOM) return TownGround.top(x, y); let v = 0;
     for (const m of close) { const X = Math.floor((x - m.x0) / m.f), Y = Math.floor((y - m.y0) / m.f); if (X >= 0 && Y >= 0 && X < m.W && Y < m.H) v = m.z[Y * m.W + X] || v; } return v;
@@ -164,7 +164,7 @@ const TownLife = (() => {
   }
 
   // ---- streets: townsfolk, dogs and carts (townfolk.js) ----
-  const plans = [], tools = { stand, seen, beast, put, lay, glow: (...q) => glow(...q) };
+  const plans = [], tools = { stand, seen, beast, put, lay, tent: (...q) => tent(...q), smoke: (...q) => smoke(...q), glow: (...q) => glow(...q) };
   // The training grounds: recruits in rows that thrust and step in time (not quite together), men at the dummies, archers at the butts,
   // a drill master and a drummer. How many there are comes from the recruits of the city.
   function drills(now) {
@@ -889,7 +889,9 @@ const TownLife = (() => {
       const wa = a.g ? 1 / (a.l + 0.2) : 0, wb = b.g ? 1 / (b.l + 0.2) : 0, push = Math.min(deep, dt * 1.1);
       for (const [q, e] of [[b, wb / (wa + wb)], [a, -wa / (wa + wb)]]) if (e) for (const t of [0, 0.9, -0.9, 1.7, -1.7]) { const c1 = Math.cos(t) * push * e, s1 = Math.sin(t) * push * e, x = q.x + nx * c1 - ny * s1, y = q.y + nx * s1 + ny * c1; if (!dry(x, y, q.r * A)) { q.x = x; q.y = y; break; } } // straight away from it, or past the shore
     }
-    for (const b of B) if (b.g) { const d = Math.hypot(b.x - b.bx, b.y - b.by), k = d > 2.4 ? 2.4 / d : 1; b.g.x = (b.x - b.bx) * k; b.g.y = (b.y - b.by) * k; b.x = inside(b.bx + b.g.x); b.y = inside(b.by + b.g.y); }
+    for (const b of B) if (b.g) { const d = Math.hypot(b.x - b.bx, b.y - b.by), k = d > 2.4 ? 2.4 / d : 1; let x = (b.x - b.bx) * k, y = (b.y - b.by) * k; const g = b.g;
+      if (b.wk && dt > 0) { const e = Math.min(0.4, dt * 2.5), f = Math.exp(-dt * 0.45); let vx = (x - g.x) / dt, vy = (y - g.y) / dt; const v = Math.hypot(vx, vy); if (v > 1) { vx /= v; vy /= v; } g.vx = (g.vx || 0) * (1 - e) + vx * e; g.vy = (g.vy || 0) * (1 - e) + vy * e; x = g.x * f + g.vx * dt; y = g.y * f + g.vy * dt; } // a fishing boat has some weight: pushed left and right in turn it stays where it is instead of trembling
+      g.x = x; g.y = y; b.x = inside(b.bx + b.g.x); b.y = inside(b.by + b.g.y); }
     if (gives.size > 400) for (const [k, g] of gives) if (now - g.t > 5000) gives.delete(k);
   }
   // ---- a new ship drops into the sea ----
@@ -921,11 +923,11 @@ const TownLife = (() => {
     for (let k = 0; k < nb; k++) {
       const r = boatWay(p, R[k % R.length]), len = r.length - 1; if (len < 1) continue; const id = 'f' + p.seed + '_' + k, T = 44000 + len * 900 + h2(p.seed, k, 9) * 12000, ph = (now / T + k * 0.37 + h2(p.seed, k, 10) * 0.2) % 1, at = (w) => { w = clamp(w, 0, len); const i = Math.min(len - 1, w | 0), a = r[i], b = r[i + 1]; return [a[0] + (b[0] - a[0]) * (w - i) + 0.5, a[1] + (b[1] - a[1]) * (w - i) + 0.6]; };
       let to, fish = false; if (ph < 0.3) to = at(ph / 0.3 * len); else if (ph < 0.68) { const e = at(len), o = [e[0] + Math.cos(k * 2.4 + p.seed) * 1.1, e[1] + Math.sin(k * 2.4 + p.seed) * 0.8]; if (o[0] > 0.6 && o[1] > 0.6 && o[0] < world.size - 0.6 && o[1] < world.size - 0.6 && TownGround.wetness(o[0] * A, o[1] * A) > 0.8 && portRoom(o[0] - 0.5, o[1] - 0.6) > 40) { e[0] = o[0]; e[1] = o[1]; } const th = (ph - 0.3) * T / 1000 * 0.3, q = [e[0] + Math.cos(th) * 0.55, e[1] + Math.sin(th) * 0.4]; to = TownGround.wetness(q[0] * A, q[1] * A) > 0.8 && portRoom(q[0] - 0.5, q[1] - 0.6) > 26 ? q : at(len - 2 + 2 * Math.cos(th)); fish = true; } else to = at((1 - Math.min(1, (ph - 0.68) / 0.28)) * len);
-      let q = crews.get(id); if (!q) crews.set(id, q = { x: to[0], y: to[1], a: h2(k, p.seed) * TAU, al: 0, v: 0, p }); q.seen = now; const dx = to[0] - q.x, dy = to[1] - q.y, d = Math.hypot(dx, dy); if (d > 3) { q.al -= dt * 1.2; if (q.al <= 0) { q.x = to[0]; q.y = to[1]; q.al = 0; } } else q.al = Math.min(1, q.al + dt * 1.2);
+      let q = crews.get(id); if (!q) crews.set(id, q = { x: to[0], y: to[1], a: h2(k, p.seed) * TAU, al: 0, v: 0, p }); q.seen = now; q.p = p; /* (a town gets a new plan now and then: a boat tied to the old one was put on the water by every port in view, and its doubles pushed each other to and fro) */ const dx = to[0] - q.x, dy = to[1] - q.y, d = Math.hypot(dx, dy); if (d > 3) { q.al -= dt * 1.2; if (q.al <= 0) { q.x = to[0]; q.y = to[1]; q.al = 0; } } else q.al = Math.min(1, q.al + dt * 1.2);
       const v = Math.min(d * 1.6, fish ? 0.3 : 1.2); q.v += (v - q.v) * Math.min(1, dt * 2.5); if (d > 0.004) { q.x += dx / d * Math.min(d, q.v * dt); q.y += dy / d * Math.min(d, q.v * dt); if (d > 0.02) q.a += clamp(angleOff(Math.atan2(dy, dx), q.a) * 2.2, -1.5, 1.5) * dt; }
       q.fish = fish && ph > 0.33 && ph < 0.66; q.col = CLOTH[k]; q.k = k; q.gap = TownHarbor.pierGap(p, q.x * A, q.y * A);
     }
-    for (const [id, q] of crews) { if (q.p !== p && plans.includes(q.p)) continue; if (q.seen !== now) { if (q.drawn === now) continue; q.al -= dt * 1.2; if (q.al <= 0) { crews.delete(id); continue; } } q.drawn = now; add(q.x, q.y, 'boat', q.col, q.a, false, { v: Math.max(0.3, q.v), id: q.k, wk: id, fish: q.fish, alpha: Math.min(q.al, clamp((q.gap - 4) / 9)) }); }
+    for (const [id, q] of crews) { if (q.drawn === now || (q.p !== p && plans.includes(q.p))) continue; if (q.seen !== now) { q.al -= dt * 1.2; if (q.al <= 0) { crews.delete(id); continue; } } q.drawn = now; add(q.x, q.y, 'boat', q.col, q.a, false, { v: Math.max(0.3, q.v), id: q.k, wk: id, fish: q.fish, alpha: Math.min(q.al, clamp((q.gap - 4) / 9)) }); }
   }
   // Merchants of the port's own: each has a berth to itself (no ship of the simulation is given it), lies there, sails out to sea and comes back
   const coasters = new Map(), portSeen = new WeakMap(), ownBerths = (p) => { const L = p.harbor.slots.filter(s => !s.small && s.min <= p.c.size); return L.length < 4 ? [] : L.filter(s => h2(s.x | 0, s.y | 0, 5) < 0.3).slice(0, L.length >> 1); };
@@ -997,7 +999,7 @@ const TownLife = (() => {
     for (const b of all) if (!b.furl && b.type !== 'barge') { // the whole long hull keeps to the water: it is eased off any shore it touches
       const m = SHIP[b.type] || SHIP.sloop, c = Math.cos(b.a), s = Math.sin(b.a), R = m.L * 0.46; let x = b.x * A, y = b.y * A, ok = false;
       for (let it = 0; it < 9; it++) { let px = 0, py = 0; for (const [u, v] of [[R, 0], [R * 0.4, m.B * 0.6], [R * 0.4, -m.B * 0.6], [-R * 0.5, m.B * 0.6], [-R * 0.5, -m.B * 0.6], [-R, 0]]) { const dx = u * c - v * s, dy = u * s + v * c; if (TownGround.wetness(x + dx, y + dy) < 0.5 || atWorks(x + dx, y + dy)) { const l = Math.hypot(dx, dy); px -= dx / l; py -= dy / l; } } if (!px && !py) { ok = true; break; } x += px * 7; y += py * 7; }
-      const h = b.h; if (!h) { if (ok) { b.x = x / A; b.y = y / A; } else if (!b.wk) b.type = 'sloop'; continue; }
+      const h = b.h; if (!h && b.wk && b.g) { const g = b.g, k = Math.min(1, dt * 4); if (ok) { g.sx = (g.sx || 0) + (x / A - b.x - (g.sx || 0)) * k; g.sy = (g.sy || 0) + (y / A - b.y - (g.sy || 0)) * k; } b.x += g.sx || 0; b.y += g.sy || 0; continue; } if (!h) { if (ok) { b.x = x / A; b.y = y / A; } else if (!b.wk) b.type = 'sloop'; continue; }
       const k = now - h.t > 1000 ? 1 : 1 - Math.exp(-dt * 6), px = h.px, py = h.py; h.t = now; if (ok) { h.px += (x / A - b.x - h.px) * k; h.py += (y / A - b.y - h.py) * k; const d = Math.hypot(h.px - px, h.py - py); if (k < 1 && d > dt * 2.4) { h.px = px + (h.px - px) * dt * 2.4 / d; h.py = py + (h.py - py) * dt * 2.4 / d; } } else h.small = now;
       b.x = inside(b.x + h.px); b.y = inside(b.y + h.py); if (now - h.small < 4000) b.type = 'sloop'; h.x = b.x; h.y = b.y; // no room for a big hull here
     }
@@ -1040,7 +1042,7 @@ const TownLife = (() => {
   function under(now) {
     stood = [];
     view(); plans.length = 0; const N = world.size; for (const c of TownPlan.towns()) if (state.owner[c.y * N + c.x] >= 0 && seen(c.x, c.y, c.village ? 5 : 18)) { const p = TownPlan.peek(c); if (p) plans.push(p); }
-    if (S >= TOWN_ZOOM) { safeDraw(sea, now); safeDraw(animals, now); } safeDraw(Traffic.step, now); safeDraw(() => TownFolk.draw(now, plans, tools)); late2 = []; safeDraw(drills, now); safeDraw(caravans, now); safeDraw(pontoons, now); safeDraw(camps, now); safeDraw(fallen, now); late = []; safeDraw((t) => { late = armies(t); }, now); safeDraw((t) => HouseFire.under(t, plans, tools), now);
+    if (S >= TOWN_ZOOM) { safeDraw(sea, now); safeDraw(animals, now); } safeDraw(Traffic.step, now); safeDraw(() => TownFolk.draw(now, plans, tools)); safeDraw(Settlers.draw, now, plans, tools); late2 = []; safeDraw(drills, now); safeDraw(caravans, now); safeDraw(pontoons, now); safeDraw(camps, now); safeDraw(fallen, now); late = []; safeDraw((t) => { late = armies(t); }, now); safeDraw((t) => HouseFire.under(t, plans, tools), now);
   }
   function over(now) { view(); safeDraw(drawStood); stood = []; safeDraw(roofs, now); safeDraw((t) => HouseFire.over(t, tools), now); safeDraw(ships, now); safeDraw(garrisons, now); for (const f of late) f(); late = []; for (const f of late2) f(); late2 = []; ctx.globalAlpha = 1; safeDraw(fires, now); safeDraw(effects, now); if (S >= TOWN_ZOOM) safeDraw(birds, now); }
   function far(now) { view(); plans.length = 0; for (const c of state.cities) if (state.owner[c.y * world.size + c.x] >= 0 && seen(c.x, c.y, 18) && TownMini.get(c)) { const p = TownPlan.peek(c); if (p) plans.push(p); } safeDraw(ships, now); safeDraw((t) => { HouseFire.under(t, plans, { ...tools, stand: put }); HouseFire.over(t, tools, true); fires(t, true); }, now); ctx.globalAlpha = 1; ctx.imageSmoothingEnabled = true; } // LOD 3: ships only
