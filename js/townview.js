@@ -15,7 +15,7 @@ const TownView = (() => {
       if (stillFor < 1) { ctx.save(); ctx.clip(TownGround.gaps()); before(s, now); ctx.restore(); } else drawStill('before', fineGround.ver + '|' + forestVer + '|' + TownMini.version(), () => before(s, now), 900);
     }
     const wait = TownGround.whole ? 0 : 200; drawStill('ground', TownGround.version(), () => TownGround.draw('g', now), wait);
-    TownGround.draw('surf', now);
+    safeDraw(RiverFlow.draw, 5, now); TownGround.draw('surf', now);
     const N = world.size, x = -cam.x * s + canvas.width / 2, y = -cam.y * s + canvas.height / 2;
     ctx.globalAlpha = Math.min(1, 0.07 * SETTINGS.tint); ctx.drawImage(terrainCache.tint.cv, x, y, N * s, N * s); ctx.globalAlpha = 1;
     borders(s);
