@@ -1,0 +1,195 @@
+// ---------- realm.js: how a realm is laid out ----------
+// Where new towns stand (in the heart of the land, not on its border), old towns that waste away and are given up, small castles that
+// guard borders, passes and crossings, and civil wars: the rebels first have to win on the field before they are a nation of their own.
+
+// ---- distance to foreign soil ----
+// Steps from every owned tile to the nearest tile of another nation, over its own land (99: none near). Looked up again every few years.
+const borderDist = { world: null, state: null, year: -99, d: null };
+function borderField(world, state) {
+  const b = borderDist;
+  if (b.world === world && b.state === state && state.year - b.year < 4 && state.year >= b.year) return b.d;
+  const { owner, size } = state, N = size * size, d = new Uint8Array(N).fill(99), q = new Int32Array(N); let h = 0, t = 0;
+  for (let i = 0; i < N; i++) {
+    const o = owner[i], x = i % size; if (o < 0) continue;
+    for (const j of [x + 1 < size ? i + 1 : -1, x > 0 ? i - 1 : -1, i + size < N ? i + size : -1, i - size]) if (j >= 0 && owner[j] >= 0 && owner[j] !== o) { d[i] = 1; q[t++] = i; break; }
+  }
+  while (h < t) { const i = q[h++], x = i % size, v = d[i] + 1; if (v > 60) break; for (const j of [x + 1 < size ? i + 1 : -1, x > 0 ? i - 1 : -1, i + size < N ? i + size : -1, i - size]) if (j >= 0 && d[j] === 99 && owner[j] === owner[i]) { d[j] = v; q[t++] = j; } }
+  b.world = world; b.state = state; b.year = state.year; b.d = d; return d;
+}
+
+// ---- new towns ----
+// How many towns a nation of this size founds by itself (it can get more by conquest and mergers)
+const cityLimit = (n) => Math.min(9, 1 + Math.floor(n.tiles / 850));
+const realCities = (state, id) => (state.byNation.get(id) || []).filter(c => !c.fort && !c.barracks);
+// The best of several candidate sites: good land, on a river or a road, well away from the border and from other towns, not too far from the
+// middle of the realm. Ports are looked for half of the time.
+function growCities(world, state) {
+  const { nations, owner, cities, size } = state, rnd = Math.random, field = borderField(world, state);
+  indexCities(state);
+  for (const n of nations) {
+    if (n.tiles === 0) continue;
+    const mine = realCities(state, n.id);
+    if (mine.length >= cityLimit(n)) continue;
+    const wantPort = rnd() < 0.45, small = n.tiles < 260 || !mine.length, r0 = Math.sqrt(n.tiles);
+    let best = null, bestScore = -Infinity, found = 0;
+    for (let t = 0; t < 320 && found < 30; t++) {
+      const i = Math.floor(rnd() * size * size);
+      if (owner[i] !== n.id || world.river[i] || field[i] < (small ? 3 : 7)) continue;
+      const x = i % size, y = (i / size) | 0, terr = world.tiles[y][x];
+      if (!(terr === T.PLAIN || terr === T.BEACH || terr === T.FOREST)) continue;
+      const rv = riverNear(world, x, y, 3);
+      let near = Infinity;
+      for (const c of cities) near = Math.min(near, Math.hypot(c.x - x, c.y - y) + (c.fort ? 9 : 0));
+      if (near < (rv > 0 ? 17 : 24)) continue;
+      if (wantPort && !findDock(world, x, y)) continue;
+      found++;
+      const score = Math.min(near, 45) * 0.7 + Math.min(rv, 8) * 3 + Math.min(field[i], 16) * 1.6 - (n.cx === undefined ? 0 : Math.hypot(x - n.cx, y - n.cy) / r0 * 12) + Math.min(citySuit(world, x, y), 12) * 1.2 + (state.roadTiles.has(i) ? 6 : 0) + rnd() * 6;
+      if (score > bestScore) { bestScore = score; best = { x, y }; }
+    }
+    if (best) addCity(world, state, best.x, best.y, 1);
+  }
+}
+
+// ---- decline ----
+// Old towns do not last for ever: a poor one, one ruined by war or lying on a contested border, or one too many for its land loses its
+// people over some decades. What is left of it is a village, or nothing.
+const DECLINE_AGE = 200, DECLINE_WHY = { war: 'the war has ruined it', land: 'its fields are exhausted', trade: 'trade has moved away', border: 'the border is too close' };
+function stepDecline(world, state) {
+  const { nations } = state, rnd = Math.random, field = borderField(world, state), N = state.size;
+  for (const n of nations) {
+    if (!n.tiles) continue;
+    const list = realCities(state, n.id), over = list.length - cityLimit(n);
+    for (const c of list) if (c.decline && (c.capital || list.length < 3 || (over <= 0 && !(c.damage > 0.3) && rnd() < 0.03))) c.decline = null; // it finds its feet again
+    if (list.length < 3 || list.filter(c => c.decline).length >= 1 + Math.floor(list.length / 7)) continue;
+    const mean = list.reduce((a, c) => a + c.pop, 0) / list.length; let best = null, bv = 0, why = '';
+    for (const c of list) {
+      if (c.capital || c.castle || c.decline || c.merged || state.year - c.born < DECLINE_AGE) continue;
+      const b = field[c.y * N + c.x], w = { war: Math.max(0, (c.damage || 0) - 0.3) * 0.06, land: Math.max(0, 0.7 - c.pop / mean) * 0.025, border: b < 5 ? 0.007 : 0, trade: over > 1 ? 0.007 * over : 0.0007 };
+      const p = w.war + w.land + w.border + w.trade, v = p * (0.6 + rnd() * 0.8); if (rnd() > p * 2 || v < bv) continue;
+      bv = v; best = c; why = Object.keys(w).reduce((x, y) => (w[y] > w[x] ? y : x));
+    }
+    if (best) { best.decline = { since: state.year, why }; logEvent(state, `${best.name} (${n.name}) is in decline (${DECLINE_WHY[why]})`); }
+  }
+}
+// One step (every 4 years) of a town that wastes away: people leave for the nearest town, the outer houses fall empty and in ruins
+function wasteAway(state, c, list) {
+  const gone = c.pop * 0.09; c.pop -= gone; let near = null, nd = 90;
+  for (const q of list) if (q !== c && !q.fort && !q.decline) { const d = Math.hypot(q.x - c.x, q.y - c.y); if (d < nd) { nd = d; near = q; } }
+  if (near) near.pop += gone * 0.6;
+  for (let k = 0; k < 2 && c.size > 3; k++) { c.size--; if (Math.random() < 0.5 && c.size > 4) c.ruins.set(c.footprint[Math.floor(c.size * (0.4 + Math.random() * 0.6))], state.year); }
+  return c.size <= 4 || c.pop < 700;
+}
+function abandonCity(world, state, c, quiet) {
+  const N = state.size, id = state.owner[c.y * N + c.x], n = state.nations[id]; if (state.cities.indexOf(c) < 0) return;
+  state.cities.splice(state.cities.indexOf(c), 1); state.cityNames.delete(c.name);
+  const own = state.cities.filter(q => state.owner[q.y * N + q.x] === id).sort((a, b) => Math.hypot(a.x - c.x, a.y - c.y) - Math.hypot(b.x - c.x, b.y - c.y)), next = own.find(q => !q.fort) || own[0];
+  if (next) { next.army += c.army + (c.recruits || 0); next.gold += Math.max(0, c.gold); }
+  for (const s of state.ships) { // its ships look for another port
+    if (s.city === c) s.city = null;
+    if (s.kind === 'trade' && (s.from === c || s.to === c)) s.layup = true;
+  }
+  for (const y of state.yards || []) if (y.city === c) y.dead = true;
+  const v = !c.fort && next && !next.fort ? makeVillage(world, state, c.x, c.y, next, c.footprint) : null;
+  if (v) v.pop = Math.min(400, Math.max(120, c.pop * 0.4)); else if (next && !next.fort) next.pop += c.pop * 0.5;
+  indexCities(state); if (c.castle) rebuildCastleMaps(state);
+  if (!quiet && n) logEvent(state, v ? `${c.name} (${n.name}) is only a village now` : `${c.name} (${n.name}) is deserted`);
+}
+
+// ---- small castles ----
+// A keep, a yard and a ring of walls with a garrison: no town, no market. In the data it is a city with `fort: true` (so sieges, garrisons
+// and walls work as for the castle of a town), but it does not count as one: it never grows, is never a capital and earns nothing.
+const FORT_COST = 1100, FORT_GAP = 17, FORT_TILES = 4;
+const FORT_B = ['crag', 'hold', 'watch', 'helm', 'guard', 'rock', 'spire', 'peak'];
+const fortLimit = (n) => (n.tiles < 300 ? 0 : Math.min(6, 1 + Math.floor(n.tiles / 750)));
+function fortSite(world, state, n) {
+  const { owner, size, cities } = state, rnd = Math.random, field = borderField(world, state), roads = state.roadTiles; let best = null, bv = -Infinity, found = 0;
+  const h = (x, y) => world.height[y * size + x];
+  for (let t = 0; t < 500 && found < 24; t++) {
+    const i = Math.floor(rnd() * size * size), x = i % size, y = (i / size) | 0; if (owner[i] !== n.id || field[i] < 4 || x < 15 || y < 15 || x >= size - 15 || y >= size - 15) continue;
+    let ok = true, rock = 0, river = 0, road = 0;
+    for (let dy = -6; dy <= 6 && ok; dy++) for (let dx = -6; dx <= 6; dx++) {
+      const X = x + dx, Y = y + dy, j = Y * size + X, r = Math.max(Math.abs(dx), Math.abs(dy)), tt = world.tiles[Y][X];
+      if (r <= 5 && tt <= T.SHALLOW) { ok = false; break; } if (r <= 3 && (world.river[j] || roads.has(j) || owner[j] !== n.id || (r < 2 && (tt === T.MOUNTAIN || tt === T.SNOW)))) { ok = false; break; }
+      if (tt === T.MOUNTAIN) rock++; if (world.river[j]) river = 1; if (roads.has(j)) road = 1;
+    }
+    if (!ok || cities.some(c => Math.hypot(c.x - x, c.y - y) < (c.fort ? FORT_GAP : 13 + Math.sqrt(c.size) * 0.5)) || (state.villages || []).some(v => Math.hypot(v.x - x, v.y - y) < 4.5)) continue;
+    found++; const rise = h(x, y) - (h(x - 6, y) + h(x + 6, y) + h(x, y - 6) + h(x, y + 6)) / 4;
+    const v = (field[i] < 30 ? 16 - Math.abs(field[i] - 9) * 0.9 : 0) + (rock > 4 ? 9 : 0) + river * 8 + road * 10 + clamp(rise * 90, -5, 9) + rnd() * 7; if (v > bv) { bv = v; best = { x, y }; }
+  }
+  return best;
+}
+function fortName(state) {
+  state.cityNames = state.cityNames || new Set();
+  for (let t = 0; t < 80; t++) { const s = CITY_A[(Math.random() * CITY_A.length) | 0] + FORT_B[(Math.random() * FORT_B.length) | 0]; if (!state.cityNames.has(s)) { state.cityNames.add(s); return s; } }
+  return cityName(state);
+}
+function addFort(world, state, n, x, y) {
+  const fp = buildFootprint(world, x, y, FORT_TILES + 1);
+  if (fp.tiles.length < FORT_TILES || fp.tiles.some(t => world.river[t])) return null;
+  const c = {
+    x, y, level: 1, fort: true, born: state.year, footprint: fp.tiles, parents: fp.parents, name: '', dock: null, lakeDock: null, rdock: null, berths: [], lakeBerths: [], suit: 0, size: FORT_TILES,
+    pop: 160, army: 0, gold: 300, income: 0, capital: false, stock: new Array(8).fill(0), prod: new Array(8).fill(0), ruins: new Map(), damage: 0, industry: 'Crafts', resCount: new Array(8).fill(0),
+  };
+  buildStreets(world, c); c.kinds = c.footprint.map((t, k) => (k ? 'barracks' : 'keep'));
+  const plan = planCastle(world, state, c); if (!plan) return null;
+  c.castle = plan; c.name = fortName(state); state.cities.push(c); dropRoadsThroughWall(state, c); indexCities(state); return c;
+}
+const fortGarrison = (state, c, n) => clamp(70 + n.army * 0.01, 80, 380) * (atWar(state, n.id) ? 1.4 : 1);
+function stepForts(world, state) {
+  const { nations } = state, rnd = Math.random, field = borderField(world, state), N = state.size;
+  for (const n of nations) {
+    if (!n.tiles) continue;
+    const all = state.byNation.get(n.id) || [], forts = all.filter(c => c.fort), towns = realCities(state, n.id); if (!towns.length) continue;
+    const cost = spend(state, FORT_COST, n.id), war = atWar(state, n.id);
+    if (forts.length < fortLimit(n) && n.gold > cost * 3 && rnd() < (war ? 0.3 : 0.16) && !n.rebel) {
+      const s = fortSite(world, state, n), c = s && addFort(world, state, n, s.x, s.y);
+      if (c) { n.gold -= cost; forts.push(c); logEvent(state, `${n.name} raises the castle ${c.name} to guard its land`); }
+    }
+    for (const c of forts) {
+      if (castleBesieged(state, c)) continue;
+      // the garrison is sent by the nearest town, which also takes back what is too many; the crown pays for the walls
+      let near = null, nd = 80; for (const q of towns) { const d = Math.hypot(q.x - c.x, q.y - c.y); if (d < nd) { nd = d; near = q; } }
+      const gap = fortGarrison(state, c, n) - c.army; if (near) { const k = gap > 0 ? Math.min(gap, 60, near.army * 0.2) : Math.max(gap, -80); c.army += k; near.army -= k; }
+      const px = priceLevel(state, n.id), short = 500 * px - c.gold; if (short > 0 && n.gold > 0) { const g = Math.min(short, 160 * px, n.gold * 0.05); c.gold += g; n.gold -= g; }
+      c.pop += (150 + c.army * 0.5 - c.pop) * 0.2;
+    }
+    // a castle nobody needs any more (the border has moved far away) is left to fall down
+    const idle = forts.filter(c => state.year - c.born > 160 && !castleBesieged(state, c) && field[c.y * N + c.x] > 24); if (forts.length > fortLimit(n) + 1 && forts.length && rnd() < 0.1) idle.push(forts.reduce((a, b) => (a.born < b.born ? a : b)));
+    if (idle.length && rnd() < 0.04) { logEvent(state, `${n.name} gives up the old castle ${idle[0].name}`); abandonCity(world, state, idle[0], true); }
+  }
+}
+
+// ---- civil war ----
+// Rebels are kept as a nation of their own (`n.rebel = { of, since, tiles }`), as they hold land, cities and armies, but nobody treats them as
+// one: no trade, no treaties, no other wars, a dotted border on the map. The armies decide: the rising is put down and its land goes back,
+// or it holds out and becomes a nation.
+const REVOLT_MIN = 25; // years before a rising can end by the course of the war
+const rebelsOf = (state, id) => state.nations.filter(n => n.tiles > 0 && n.rebel && n.rebel.of === state.nations[id]);
+const isRebelPair = (state, a, b) => { const x = state.nations[a], y = state.nations[b]; return !!((x.rebel && x.rebel.of === y) || (y.rebel && y.rebel.of === x)); };
+function raiseRebels(state, parent, rebel, count) { // the armies of the rising: the garrisons of its towns, their field armies, and the people
+  const { owner, size } = state; rebel.rebel = { of: parent, since: state.year, tiles: count };
+  indexCities(state); const list = state.byNation.get(rebel.id) || [], mine = new Set(list);
+  for (const c of list) { c.army += c.pop * (c.fort ? 0 : 0.014); if (c.fort) c.army = Math.max(c.army, 40); c.drillOf = rebel.name; }
+  for (const k of state.corps) if (k.nation === parent.id && mine.has(k.home) && !k.fight && !k.sortie && owner[Math.floor(k.y) * size + Math.floor(k.x)] === rebel.id) { k.nation = rebel.id; k.ref = rebel; k.enemy = parent.id; k.mode = 'march'; k.tx = k.x; k.ty = k.y; k.route = null; k.hroute = null; k.goalYear = undefined; k.front = undefined; }
+}
+function endRevolt(state, rebel, free) {
+  const p = rebel.rebel.of, alive = state.nations[p.id] === p && p.tiles > 0, key = alive ? pairKey(p.id, rebel.id) : null;
+  rebel.rebel = null;
+  if (key) { state.wars.delete(key); state.warStart.delete(key); state.seaWars.delete(key); }
+  if (free || !alive) { logEvent(state, `${rebel.name} wins its independence${alive ? ` from ${p.name}` : ''}`); return; }
+  for (const c of state.byNation.get(rebel.id) || []) { c.pop *= 0.94; c.army *= 0.5; } // the rebels go home, their leaders do not
+  for (const k of state.corps) if (k.nation === rebel.id) k.troops *= 0.5;
+  logEvent(state, `The rising of ${rebel.name} is put down by ${p.name}`); mergeNations(state, p.id, rebel.id, p.id, true); indexCities(state);
+}
+function stepRevolts(state) {
+  for (const n of state.nations) {
+    if (!n.rebel || !n.tiles) continue;
+    const p = n.rebel.of, y = state.year - n.rebel.since;
+    if (state.nations[p.id] !== p || !p.tiles) { endRevolt(state, n, true); continue; }
+    state.wars.add(pairKey(p.id, n.id));
+    const land = n.tiles / Math.max(1, n.rebel.tiles), s = support(state, n.id), share = s / (s + support(state, p.id)), towns = realCities(state, n.id).length;
+    if (!towns || land < 0.2) { endRevolt(state, n, false); continue; }
+    if (!realCities(state, p.id).length || p.tiles < n.tiles * 0.3) { endRevolt(state, n, true); continue; }
+    if (y >= REVOLT_MIN && Math.random() < 0.012 + (y - REVOLT_MIN) * 0.0006) endRevolt(state, n, Math.random() < clamp(0.54 + (share - 0.45) * 1.8 + (land - 0.9) * 0.9, 0.04, 0.96));
+  }
+}
