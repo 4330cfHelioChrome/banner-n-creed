@@ -81,7 +81,7 @@ function wasteAway(state, c, list) {
 }
 function abandonCity(world, state, c, quiet) {
   const N = state.size, id = state.owner[c.y * N + c.x], n = state.nations[id]; if (state.cities.indexOf(c) < 0) return;
-  state.cities.splice(state.cities.indexOf(c), 1); state.cityNames.delete(c.name);
+  state.cities.splice(state.cities.indexOf(c), 1); state.cityNames.delete(c.name); leaveRemains(state, c, c.footprint, c.size);
   const own = state.cities.filter(q => state.owner[q.y * N + q.x] === id).sort((a, b) => Math.hypot(a.x - c.x, a.y - c.y) - Math.hypot(b.x - c.x, b.y - c.y)), next = own.find(q => !q.fort) || own[0];
   if (next) { next.army += c.army + (c.recruits || 0); next.gold += Math.max(0, c.gold); }
   for (const s of state.ships) { // its ships look for another port
@@ -192,4 +192,43 @@ function stepRevolts(state) {
     if (!realCities(state, p.id).length || p.tiles < n.tiles * 0.3) { endRevolt(state, n, true); continue; }
     if (y >= REVOLT_MIN && Math.random() < 0.012 + (y - REVOLT_MIN) * 0.0006) endRevolt(state, n, Math.random() < clamp(0.54 + (share - 0.45) * 1.8 + (land - 0.9) * 0.9, 0.04, 0.96));
   }
+}
+
+// ---- the life of houses ----
+// Nothing is there or gone at once: every built tile of a town or village remembers what last happened to it, and the houses on it go
+// through it in their own time (stages in homes.js). `c.homes`: tile -> [year, what, how far gone it was then (0 whole - 1 nothing left), burnt].
+// Towns and villages that are given up go on as ruins in `state.remains` (the same objects, `gone` = the year): nobody lives there, nothing reads
+// them but the pictures. All of this is written for the pictures only, and without random numbers: no outcome depends on it.
+const HOME_UP = 1, HOME_LEFT = 2, HOME_BURNT = 3, UP_YEARS = 70, LEFT_YEARS = 220, REMAINS_MAX = 70;
+function homeWear(m, year) { // how far gone a tile is
+  const age = Math.max(0, year - m[0]); return m[1] === HOME_UP ? Math.max(0, m[2] - age / UP_YEARS) : m[1] === HOME_LEFT ? Math.min(1, m[2] + age / LEFT_YEARS) : m[2];
+}
+function markHomes(state, c, ground, size, ruins) {
+  const y = state.year; size = Math.min(size, ground.length);
+  if (!c.homes) { c.homes = new Map(); c.homesAt = size; if (c.born !== undefined && y - c.born < 4) for (let k = 0; k < size; k++) c.homes.set(ground[k], [y, HOME_UP, 1, 0]); }
+  const h = c.homes, turn = (t, what, burnt) => { const m = h.get(t); h.set(t, [y, what, m ? homeWear(m, y) : what === HOME_UP ? 1 : 0, burnt ?? (m ? m[3] : 0)]); };
+  for (let k = c.homesAt; k < size; k++) turn(ground[k], HOME_UP);
+  for (let k = size; k < c.homesAt && k < ground.length; k++) turn(ground[k], HOME_LEFT);
+  c.homesAt = size;
+  for (const t of ruins) { const m = h.get(t); if (!m || m[1] !== HOME_BURNT) h.set(t, [y, HOME_BURNT, m ? homeWear(m, y) : 0, 1]); }
+  if (!h.size) return; let at = null;
+  for (const [t, m] of h) {
+    if (m[1] === HOME_BURNT) { if (ruins.has(t)) continue; at = at || new Map(ground.map((q, k) => [q, k])); const k = at.get(t); if (k === undefined) h.delete(t); else h.set(t, [y, k < size ? HOME_UP : HOME_LEFT, Math.max(0.45, m[2]), 1]); }
+    else if (y - m[0] > (m[1] === HOME_UP ? UP_YEARS : LEFT_YEARS) + 20) h.delete(t);
+  }
+}
+function leaveRemains(state, c, ground, size) { // a town or village that is given up
+  if (!state.remains) state.remains = []; if (c.gone !== undefined) return; c.gone = state.year; if (!c.homes) c.homes = new Map(); size = Math.min(size, ground.length); c.left = size;
+  for (let k = 0; k < size; k++) { const t = ground[k], m = c.homes.get(t); c.homes.set(t, [state.year, HOME_LEFT, m ? homeWear(m, state.year) : 0, m && m[1] === HOME_BURNT ? 1 : 0]); }
+  state.remains.push(c); if (state.remains.length > REMAINS_MAX) state.remains.shift();
+}
+function stepHomes(state) {
+  const none = new Set();
+  for (const c of state.cities) markHomes(state, c, c.footprint, c.size, c.ruins);
+  for (const v of state.villages || []) markHomes(state, v, v.ground, villageSize(v), v.ruin > 0.06 ? new Set(v.ground.filter(t => ((hash(t * 31 + 9) >>> 0) % 1000) / 1000 < v.ruin * 1.1)) : none);
+  if (!state.remains || !state.remains.length) return;
+  for (const c of state.remains) if (c.castle) { // the walls fall piece by piece: the people round about fetch the stones
+    const age = state.year - c.gone; c.castle.siege = null; for (const g of c.castle.segs) if (g.on) { const r = ((hash(g.i) >>> 0) % 1000) / 1000, q = 1 - (age - 25 - r * 60) / 110; if (q < 1) g.hp = Math.min(g.hp, Math.max(0, g.max * q)); if (age > 175 + r * 70) g.on = false; }
+  }
+  state.remains = state.remains.filter(c => state.year - c.gone < (c.castle ? 260 : LEFT_YEARS + 20));
 }
