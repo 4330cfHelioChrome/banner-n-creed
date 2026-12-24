@@ -87,7 +87,7 @@ const TownGround = (() => {
     }
     for (const p of plansIn(x0 * A, y0 * A, (x0 + CH) * A, (y0 + CH) * A)) {
       const c = p.c; add(planPart(p, cx, cy)); add((c.size > 9) + (c.size > 34) * 2); const o = state.nations[state.owner[c.y * N + c.x]]; add(o ? o.id + (o.color.charCodeAt(2) << 8) : 0);
-      if (c.castle) for (const g of c.castle.segs) if (g.x >= x0 - 1 && g.y >= y0 - 1 && g.x <= x0 + CH && g.y <= y0 + CH + 1) add(g.i * 9 + (g.on ? 1 + (g.hp <= 0 ? 0 : Math.ceil(g.hp / g.max * 4)) : 0));
+      if (c.castle) for (const g of c.castle.segs) if (g.x >= x0 - 1 && g.y >= y0 - 1 && g.x <= x0 + CH && g.y <= y0 + CH + 1) add(g.i * 16 + (g.on ? 1 + (g.hp <= 0 ? 0 : Math.ceil(g.hp / g.max * 4)) : 6 + TownCastle.stage(c, g)));
     }
     const f = TownPlan.farmland(); for (let y = y0 - 2; y <= y0 + CH + 2; y++) for (let x = x0 - 2; x <= x0 + CH + 2; x++) { const g = f.get(y * N + x); if (g) { add(y * N + x); if (g.m) add(g.w * 32 + 77); } } add(Farm.sig(x0 - 1, y0 - 1, x0 + CH + 1, y0 + CH + 1));
     for (const net of Farm.nets(x0 - 1, y0 - 1, x0 + CH + 1, y0 + CH + 1)) add(net.h);
@@ -442,9 +442,9 @@ const TownGround = (() => {
     for (const [key, ch] of chunks) {
       if (!ch.turn) continue; if (ch.used !== stamp || !ch.px) { any = true; end(ch, true); continue; } going = true; const n = ch.turn; // (nobody sees it)
       if (!ch.play) { // what changes, and when: worked out for a few chunks per frame
-        if (performance.now() - t0 > 6) continue; const x = (key & 1023) * S, y = (key >> 10) * S, p = ch.px, at = Morph.begin(), top = Morph.things(p.o, n.o, S * S, at), low = Morph.floor(p.g, n.g, p.o, n.o, S, S, x, y, 1, at);
+        if (performance.now() - t0 > 6) continue; const x = (key & 1023) * S, y = (key >> 10) * S, p = ch.px, at = Morph.begin(), top = Morph.things(p.o, n.o, S * S, at, ch.left && ch.left[0]), low = Morph.floor(p.g, n.g, p.o, n.o, S, S, x, y, 1, at, ch.left && ch.left[1]); ch.left = null;
         ch.play = { at, layers: [Morph.layer(ch.o, p.o.c, n.o.c, S, S, top, [[p.o.who, n.o.who], [p.o.z, n.o.z]]), Morph.layer(ch.g, p.g, n.g, S, S, low)] };
-      } else if (step) { const slot = Morph.slot(ch.play.at); for (const l of ch.play.layers) if (Morph.step(l, slot)) any = true; if (slot >= Morph.SLOTS) end(ch, false); }
+      } else if (step) { const slot = Morph.slot(ch.play.at); for (const l of ch.play.layers) if (Morph.step(l, slot)) any = true; if (slot >= Morph.STEPS) end(ch, false); }
     }
     if (any) ver++; if (going) showSoon();
   }
@@ -476,7 +476,7 @@ const TownGround = (() => {
   function finish(here, t0) { // everything is painted: has something happened meanwhile (a house burnt, a newer plan)? Then those again, else it begins
     let more = false; if (batch.round++ < 2) for (const [x, y, , ch] of here) if (ch) { const sg = signature(x, y); if (sg === (ch.next || ch).sig) continue; if (ch.next) { keep(ch.next); ch.next = null; } ch.old = true; if (sg !== ch.sig) more = true; else ch.old = false; }
     if (more) return; let any = false;
-    for (const [, , , ch] of here) if (ch) { const n = ch.next; ch.next = null; if (!n) continue; any = true; if (ch.turn) keep(ch.turn); ch.turn = n; ch.play = null; ch.surf = n.surf; ch.wet = n.wet; ch.sig = n.sig; ch.old = false; }
+    for (const [, , , ch] of here) if (ch) { const n = ch.next; ch.next = null; if (!n) continue; any = true; if (ch.turn) keep(ch.turn); ch.turn = n; ch.left = ch.play && ch.play.layers; ch.play = null; ch.surf = n.surf; ch.wet = n.wet; ch.sig = n.sig; ch.old = false; }
     batch = null; batchAt = t0; WoodView.free('ground'); if (any) showSoon();
   }
   const recheck = () => { for (const ch of chunks.values()) ch.look = true; }; // something in the background has been finished
