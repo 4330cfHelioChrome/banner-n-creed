@@ -667,5 +667,7 @@ const TownPlan = (() => {
     for (const l of bySeed.values()) for (const [i, f] of l) if (sound(i) && !out.has(i)) leave(i, f); // nobody works them any more
     farms = out; farmYear = state.year; farmState = state; farmAt = performance.now(); agedYear = -1; agedAt = 0; ageFarms();
   }
-  return { tall, get, peek, need, towns, hamlet, corner, laneShown, drawItem, taken, farmland, get farmAge() { return farmAge; }, seedOf: (c) => farmSeeds.get(c), level, shown, burnt, suburb, all, stage, MODELS, STYLES };
+  // A young town has trodden earth where later its main streets and its square are paved
+  const paved = (p) => !!(p.c.village || p.c.size > 9 || p.c.castle || p.c.capital || p.c.fort), paving = (p) => (paved(p) ? p.pave : mul(p.dirt, 1.04));
+  return { tall, get, peek, need, paved, paving, towns, hamlet, corner, laneShown, drawItem, taken, farmland, get farmAge() { return farmAge; }, seedOf: (c) => farmSeeds.get(c), level, shown, burnt, suburb, all, stage, MODELS, STYLES };
 })();
