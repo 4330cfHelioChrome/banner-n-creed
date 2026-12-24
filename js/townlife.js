@@ -121,7 +121,7 @@ const TownLife = (() => {
   }
 
   // ---- streets: townsfolk, dogs and carts (townfolk.js) ----
-  const plans = [], tools = { stand, seen, beast };
+  const plans = [], tools = { stand, seen, beast, put, glow: (...q) => glow(...q) };
   // The training grounds: recruits in rows that thrust and step in time (not quite together), men at the dummies, archers at the butts,
   // a drill master and a drummer. How many there are comes from the recruits of the city.
   function drills(now) {
@@ -202,7 +202,6 @@ const TownLife = (() => {
     if (u <= 0 || u >= 1) return; const z = z0 * (1 - u) + Math.sin(Math.PI * u) * hi, dz = -z0 + Math.PI * Math.cos(Math.PI * u) * hi, x = x0 + (x1 - x0) * u, y = y0 + (y1 - y0) * u;
     if (stone) put(pic('ball' + stone, 8, 8, 4, 4, (set) => { for (let j = -2; j <= 2; j++) for (let k = -2; k <= 2; k++) if (j * j + k * k <= stone) set(4 + k, 4 + j, j + k < 0 ? 0x8a8680 : 0x3a3836); }), x, y, z); else put(arrow(head16((x1 - x0) * A, (y1 - y0) * A - dz)), x, y, z);
   }
-  const inRiver = (x, y) => TownGround.river(x * A, y * A, 0) && !(state.bridgeTiles && state.bridgeTiles.has((y | 0) * world.size + (x | 0)));
   let crowd = 1; // fewer soldiers per army when very many armies are in view
   const MIXES = [['shield', 'pike', 'pike', 'gun', 'bow', 'sword'], ['pike', 'shield', 'axe', 'bow', 'gun', 'sword'], ['shield', 'sword', 'pike', 'gun', 'gun', 'bow']];
   function armies(now) {
@@ -228,6 +227,12 @@ const TownLife = (() => {
     if (!open(tx, ty)) { tx = spot[0]; ty = spot[1]; } // his place is inside a house or a wall: he stands beside it
     if (!m[k + 6]) { m[k] = tx; m[k + 1] = ty; m[k + 2] = m[k + 3] = 0; m[k + 4] = h * 8; m[k + 5] = left ? 1 : 0; m[k + 6] = 1; return k; }
     const f = o.w0 + (o.w1 - o.w0) * g, dt = w.dt, x0 = m[k], y0 = m[k + 1]; if (!dt) return k;
+    if (floods.length && dryPart(x0, y0, tx, ty) < 1) { // a river lies between him and his place: he goes the way the army went, over the bridge
+      const L = w.trail || (w.trail = column(a)); let n = -1, bd = 9; for (let q = 0; q < L.length; q++) { const d = (L[q][0] - x0) ** 2 + (L[q][1] - y0) ** 2; if (d < bd) { bd = d; n = q; } }
+      if (n < 0 || (n === 0 && bd > 0.04)) { if (Math.hypot(tx - x0, ty - y0) > 7) m[k + 6] = 0; return k; }
+      const v = (1.7 + g * 0.8 + Math.max(0, n * 0.1 - 1) * 1.6) * dt, on = bd < 0.12, p = L[on ? Math.max(0, n - 2 - Math.floor(v * 10)) : n], side = (h - 0.5) * 0.2; let X = p[0] - p[3] * side, Y = p[1] + p[2] * side; const l = Math.hypot(X - x0, Y - y0) || 1, c = Math.min(1, v / l); X = x0 + (X - x0) * c; Y = y0 + (Y - y0) * c;
+      if (!open(X, Y)) { X = spot[0]; Y = spot[1]; } m[k] = X; m[k + 1] = Y; m[k + 2] = (X - x0) / dt; m[k + 3] = (Y - y0) / dt; m[k + 4] = (m[k + 4] + Math.min(Math.hypot(X - x0, Y - y0) / 0.05, dt * (6 + h * 3))) % 1024; if (Math.abs(X - x0) > 0.1 * dt) m[k + 5] = X < x0 ? 1 : 0; return k;
+    }
     const e = Math.exp(-f * dt); let sx = 0, sy = 0; // critically damped spring, exact for any frame time
     for (let j = 0; j < 2; j++) { const t = j ? ty : tx, d = m[k + j] - t, q = (m[k + 2 + j] + f * d) * dt; m[k + 2 + j] = (m[k + 2 + j] - f * q) * e; const z = t + (d + q) * e; if (j) sy = z - y0; else sx = z - x0; }
     // of his own he goes no faster than a man can run; the march of the whole army is added to that, less a bit of lag
@@ -271,11 +276,32 @@ const TownLife = (() => {
       for (let Y = Math.floor((i.y - r - y0) / 4); Y <= (i.y + r - y0) / 4; Y++) for (let X = Math.floor((i.x - r - x0) / 4); X <= (i.x + r - x0) / 4; X++) { const px = x0 + X * 4 + 2 - i.x, py = y0 + Y * 4 + 2 - i.y; if (Math.abs(px * cs2 + py * sn) <= hw && Math.abs(-px * sn + py * cs2) <= hd) set(X, Y); }
     }
     if (cs) cs.segs.forEach((s, k) => { if (!s.on || s.hp <= 0 || s.type === 'gate') return; const nb = TownCastle.geo(c).nb[k], r = s.type === 'tower' ? 15 : 10; for (const n of nb.concat(k)) for (let u = 0; u <= 0.5; u += 0.08) { const wx = P[k][0] + (P[n][0] - P[k][0]) * u, wy = P[k][1] + (P[n][1] - P[k][1]) * u, q = u < 0.2 ? r : 10; for (let Y = Math.floor((wy - q - y0) / 4); Y <= (wy + q - y0) / 4; Y++) for (let X = Math.floor((wx - q - x0) / 4); X <= (wx + q - x0) / 4; X++) if (Math.hypot(x0 + X * 4 + 2 - wx, y0 + Y * 4 + 2 - wy) <= q) set(X, Y); } });
-    let ring = []; const DD = [1, -1, w, -w]; // spread the open ground into the solid cells, ring by ring
-    for (const i of full) for (const d of DD) { const j = i + d; if (j >= 0 && j < m.length && m[j] === -1) { ring.push(i, j); break; } }
-    while (ring.length) { const next = []; for (let q = 0; q < ring.length; q += 2) { const i = ring[q]; if (m[i] !== -2) continue; m[i] = ring[q + 1]; for (const d of DD) { const j = i + d; if (j >= 0 && j < m.length && m[j] === -2) next.push(j, ring[q + 1]); } } ring = next; }
+    spread(m, w, full);
     grounds.set(c, g = { m, w, h, x0, y0, key, year: state.year, size: c.size }); return g;
   }
+  function spread(m, w, full) { // the open ground (-1) spreads into the solid cells (-2), ring by ring: each gets its nearest open cell
+    let ring = []; const DD = [1, -1, w, -w];
+    for (const i of full) for (const d of DD) { const j = i + d; if (j >= 0 && j < m.length && m[j] === -1) { ring.push(i, j); break; } }
+    while (ring.length) { const next = []; for (let q = 0; q < ring.length; q += 2) { const i = ring[q]; if (m[i] !== -2) continue; m[i] = ring[q + 1]; for (const d of DD) { const j = i + d; if (j >= 0 && j < m.length && m[j] === -2) next.push(j, ring[q + 1]); } } ring = next; }
+  }
+  // Rivers in the same way, in blocks of 8 x 8 tiles (and one tile around): the water but for the decks of its bridges
+  const FLOOD = 8, floodMaps = new Map(); let floodOf = null, floods = [];
+  function floodMap(bx, by) {
+    const N = world.size, key = by * 1000 + bx, x0 = bx * FLOOD - 1, y0 = by * FLOOD - 1, D = FLOOD + 2; let sig = 0, any = false, had = floodMaps.get(key); if (had && had.year === state.year) return had.m ? had : null;
+    for (let y = Math.max(0, y0); y < Math.min(N, y0 + D); y++) for (let x = Math.max(0, x0); x < Math.min(N, x0 + D); x++) { const i = y * N + x; if (!world.river[i]) continue; any = true; const l = state.bridgeTiles && state.bridgeTiles.get && state.bridgeTiles.get(i); if (l) for (const j of l) sig = (sig + (i + 1) * (j + 7)) % 1e9; }
+    if (had && had.sig === sig) { had.year = state.year; return had.m ? had : null; }
+    if (!any) { floodMaps.set(key, { year: state.year, sig, m: null }); return null; }
+    const w = D * 16, m = new Int32Array(w * w).fill(-1), full = [];
+    for (let y = 0; y < w; y++) for (let x = 0; x < w; x++) { const X = x0 + (x + 0.5) / 16, Y = y0 + (y + 0.5) / 16; if (TownGround.river(X * A, Y * A, 2) && !onBridge(X, Y, 0.15)) { m[y * w + x] = -2; full.push(y * w + x); } }
+    spread(m, w, full); const g = { m, w, h: w, x0: x0 * A, y0: y0 * A, year: state.year, sig }; floodMaps.set(key, g); return g;
+  }
+  function floodsNear(x, y, r) {
+    if (floodOf !== world) { floodOf = world; floodMaps.clear(); } if (floodMaps.size > 400) floodMaps.clear();
+    const L = []; for (let b = Math.floor((y - r) / FLOOD); b <= (y + r) / FLOOD; b++) for (let a = Math.floor((x - r) / FLOOD); a <= (x + r) / FLOOD; a++) if (a >= 0 && b >= 0) { const g = floodMap(a, b); if (g) L.push(g); } return L;
+  }
+  const flooded = (x, y) => { for (const g of floods) { const X = Math.floor((x * A - g.x0) / 4), Y = Math.floor((y * A - g.y0) / 4); if (X >= 0 && Y >= 0 && X < g.w && Y < g.h && g.m[Y * g.w + X] !== -1) return true; } return false; };
+  // How far (0-1) can one walk straight from one place to another before a river is in the way? (1 = all the way)
+  function dryPart(x0, y0, x1, y1) { const n = Math.ceil(Math.hypot(x1 - x0, y1 - y0) / 0.07); let was = flooded(x0, y0); for (let k = 1; k <= n; k++) { const now = flooded(x0 + (x1 - x0) * k / n, y0 + (y1 - y0) * k / n); if (now && !was) return (k - 1) / n; was = now; } return 1; }
   const spot = [0, 0];
   function open(x, y) { // is this place (tiles) solid? then the nearest open one is in `spot`
     for (const g of blocked) { const X = Math.floor((x * A - g.x0) / 4), Y = Math.floor((y * A - g.y0) / 4); if (X < 0 || Y < 0 || X >= g.w || Y >= g.h) continue; const t = g.m[Y * g.w + X]; if (t < 0) continue; spot[0] = (g.x0 + (t % g.w) * 4 + 2) / A; spot[1] = (g.y0 + ((t / g.w) | 0) * 4 + 2) / A; return false; } return true;
@@ -291,13 +317,13 @@ const TownLife = (() => {
     const form = corpsForm(state, a), tac = fight ? (fight.a === a ? fight.ta : fight.tb) : '', wing = a.id & 1 ? 1 : -1, ring = form === 'square' || form === 'circle'; let pr = fight ? clamp((state.year - fight.start) / fight.dur) : 0; pr = w.pr = fight && w.fight === fight ? w.pr + (pr - w.pr) * (1 - Math.exp(-w.dt / 0.6)) : pr; w.fight = fight;
     const rout = fight && fight.loser === a ? clamp((pr - 0.8) / 0.2) * 0.5 : 0;
     const slots = ranks(w, a, total, form === 'column' ? 7 : Math.max(4, Math.min(Math.round(width / G), Math.ceil(total / (form === 'wall' ? 6 : 3)))), mixr, Math.atan2(fy, fx)), cols = w.cols, gl = line || fight ? Math.min(G * 1.6, width / cols) : G; if (fight) fallenField(fight, a, cols * gl, now);
-    blocked = TownPlan.all().filter(q => Math.hypot(q.x - a.vx, q.y - a.vy) < 9 + (q.castle ? q.castle.R : 5)).map(solidGround).filter(Boolean);
+    blocked = TownPlan.all().filter(q => Math.hypot(q.x - a.vx, q.y - a.vy) < 9 + (q.castle ? q.castle.R : 5)).map(solidGround).filter(Boolean); floods = floodsNear(a.vx, a.vy, 6); blocked.push(...floods); w.trail = null;
     const near = castlesNear(a, 9), shut = near.filter(q => state.owner[q.y * world.size + q.x] !== a.nation).map(keep).filter(k => !inKeep(k, a.vx, a.vy));
     const pose = fight ? 2 : 0, all = [], stranded = a.mode === 'stranded'; if (stranded) ctx.globalAlpha = 0.6;
     const snake = !line && !fight && !ring && !a.engines ? column(a) : null, tail = snake ? (snake.length - 1) * 0.1 : 0;
     const at2 = snake ? (lat, dep) => { const q = -dep, p = snake[clamp(Math.round(q * 10), 0, snake.length - 1)], o = q < 0 ? -q : 0; return q > tail + 0.15 ? null : [p[0] - p[3] * lat * p[4] + p[2] * o, p[1] + p[2] * lat * p[4] + p[3] * o]; } : (lat, dep) => [a.vx + nx * (lat + shift) + fx * (dep + ahead), a.vy + ny * (lat + shift) + fy * (dep + ahead)];
     const foot = fight ? { loose: 0.035, every: 900, w0: 4, w1: 10, far: 0.4, hold: true } : moving ? { loose: 0.07, every: 1500, w0: 2.4, w1: 6.5, far: 0.5 } : { loose: line ? 0.035 : 0.055, every: 5200, w0: 2.6, w1: 6, far: 0.5 }, ride = { ...foot, loose: foot.loose * 2, w0: 2.2, w1: 5 }, roll = { loose: 0, every: 9999, w0: 2, w1: 3, far: 0.4, hold: true };
-    const add = (i, at, kind, hh, r, o) => { if (!at) { w.m[i * MF + 6] = 0; return; } let [x, y] = at; for (let q = 0; q < 14 && shut.some(k => inKeep(k, x, y)); q++) { x += (a.vx - x) * 0.14; y += (a.vy - y) * 0.14; } const k = walk(w, a, i, x, y, now, left, o); all.push([w.m[k], w.m[k + 1], kind, hh, r, k]); };
+    const add = (i, at, kind, hh, r, o) => { if (!at) { w.m[i * MF + 6] = 0; return; } let [x, y] = at; for (let q = 0; q < 14 && shut.some(k => inKeep(k, x, y)); q++) { x += (a.vx - x) * 0.14; y += (a.vy - y) * 0.14; } if (floods.length) { const p = snake || dryPart(a.vx, a.vy, x, y); if (p < 1) { const q = Math.max(0, p * (0.96 - hh * 0.3)); x = a.vx + (x - a.vx) * q; y = a.vy + (y - a.vy) * q; } } const k = walk(w, a, i, x, y, now, left, o); all.push([w.m[k], w.m[k + 1], kind, hh, r, k]); };
     for (let q = 0; q < total; q++) {
       const [r, c, kind] = slots[q], hh = h2(a.id, q), h3 = h2(a.id, q, 2), beat = Math.floor(now / (450 + h3 * 900) + hh * 20), rush = fight && r < 3 ? (h2(q, beat, 28) - 0.45) * 0.2 : 0; // each man steps in and back at his own moments
       if (ring && total > 30) { const o = ringPlace(form, q, total, G * 1.15); add(q, at2(o[0], o[1] - (fight ? 0.35 : 0) + rush - rout), r < 1 ? 'pike' : kind, hh, r, foot); continue; }
@@ -311,14 +337,14 @@ const TownLife = (() => {
     if (snake) lastMen.set(a.id, { men: all.map(q => [q[0], q[1], q[2]]), way: snake.map(q => [q[0], q[1]]), t: now }); else lastMen.delete(a.id);
     all.sort((p, q) => p[1] - q[1]);
     for (const [x, y, kind, hh, r, k] of all) {
-      if (!seen(x, y, 0.5) || TownGround.wetness(x * A, y * A) > 0.5 || (!a.ford && inRiver(x, y))) continue;
+      if (!seen(x, y, 0.5) || TownGround.wetness(x * A, y * A) > 0.5 || (floods.length && inStream(x, y))) continue;
       if (kind === 'cannon') { stand(cannon(head16(fx, fy)), x, y); if (fight) { const u = (now / 3800 + hh) % 1; if (u < 0.03) late.push(() => put(flash(), x + fx * 0.2, y + fy * 0.2, 7, left)); late.push(() => { smoke(x + fx * 0.22, y + fy * 0.22, 8, u * 2.4); shoot(x + fx * 0.2, y + fy * 0.2, x + fx * 3.4 + nx * (hh - 0.5), y + fy * 3.4 + ny * (hh - 0.5), 8, u * 6, 14, 3); if (u > 0.166 && u < 0.36) put(boom(Math.floor((u - 0.166) * 60), Math.floor(hh * 3)), x + fx * 3.4 + nx * (hh - 0.5), y + fy * 3.4 + ny * (hh - 0.5)); }); } continue; }
       const walks = Math.hypot(w.m[k + 2], w.m[k + 3]) > 0.045, step = Math.floor(w.m[k + 4]) & 1, blow = Math.floor(now / (170 + hh * 150) + hh * 9);
       const pic1 = soldier(kind, col, fight ? 2 + (blow & 1 && h2(blow >> 2, r * 31 + (hh * 997 | 0), 30) < 0.75 ? 1 : 0) : walks ? step : 0), up = walks && step && !fight ? 1 : 0, flip = w.m[k + 5] > 0; stand(pic1, x, y, up, flip);
       if (fight && kind === 'gun') { const u = (now / 2600 + hh) % 1; if (u < 0.04) late.push(() => put(flash(), x + (left ? -0.18 : 0.18), y, 9, left)); if (u < 0.45) late.push(() => smoke(x + (left ? -0.26 : 0.26), y, 9, u * 2.2, puffs, 2)); }
       if (fight && kind === 'bow') { const u = (now / 1900 + hh) % 1; if (u < 0.6) late.push(() => shoot(x, y, x + fx * (1.4 + hh) + nx * (hh - 0.5) * 0.6, y + fy * (1.4 + hh) + ny * (hh - 0.5) * 0.6, 10, u / 0.6, 34)); }
     }
-    if (tac === 'night') for (let q = 0; q < Math.min(14, total / 8); q++) { const k = q * 7 * MF; if (q * 7 < total && w.m[k + 6]) { const x = w.m[k], y = w.m[k + 1]; late.push(() => { put(flame(Math.floor(now / 110 + q) % 5), x + 0.05, y, 12); }); } } // torches of the night raid
+    if (tac === 'night') for (let q = 0; q < Math.min(14, total / 8); q++) { const k = q * 7 * MF; if (q * 7 < total && w.m[k + 6]) { const x = w.m[k], y = w.m[k + 1]; late.push(() => { put(tongue(0, Math.floor(now / 75 + q) % 8), x + 0.05, y, 12); }); } } // torches of the night raid
     ctx.globalAlpha = 1;
     if (a.engines) siegeCrew(a, now, late);
     if (SETTINGS.armyCounts) textJobs.push({ size: 15, text: Math.round(a.vtr).toString(), x: CX + a.vx * S, y: CY + (a.vy - 0.65) * S });
@@ -326,7 +352,7 @@ const TownLife = (() => {
   // A marching column on the way the army has come: a point for every 0.1 tiles behind its head, [x, y, direction, room]. Among houses it draws in.
   function column(a) {
     const way = armyWay(a), out = []; if (!way) return out; const at = townMask(state).at, N = world.size; let x = a.vx, y = a.vy, need = 0, sx = a.vfx, sy = a.vfy;
-    const put1 = (X, Y) => out.push([X, Y, sx, sy, at.has(Math.floor(Y) * N + Math.floor(X)) ? 0.62 : 1]); put1(x, y); need = 0.1;
+    const put1 = (X, Y) => out.push([X, Y, sx, sy, world.river[Math.floor(Y) * N + Math.floor(X)] ? 0.4 : at.has(Math.floor(Y) * N + Math.floor(X)) ? 0.62 : 1]); put1(x, y); need = 0.1;
     for (let k = way.length - 1; k >= 0; k--) { const [qx, qy] = way[k], d = Math.hypot(qx - x, qy - y); if (d < 1e-4) continue; const ux = (x - qx) / d, uy = (y - qy) / d; sx += (ux - sx) * 0.35; sy += (uy - sy) * 0.35; const l = Math.hypot(sx, sy) || 1; sx /= l; sy /= l; let u = need; while (u <= d) { put1(x - ux * u, y - uy * u); u += 0.1; } need = u - d; x = qx; y = qy; }
     for (let k = 1; k < out.length; k++) out[k][4] = Math.min(out[k][4], out[k - 1][4] + 0.08); for (let k = out.length - 2; k >= 0; k--) out[k][4] = Math.min(out[k][4], out[k + 1][4] + 0.08);
     return out;
@@ -337,12 +363,23 @@ const TownLife = (() => {
     if (f.a !== a) return; const lost = clamp((f.a0 + f.b0 - f.a.troops - f.b.troops) / Math.max(1, f.a0 + f.b0)), n = Math.round(lost * 150 * crowd) + 4, b = f.b, mx = (a.vx + (b.vx ?? b.x)) / 2, my = (a.vy + (b.vy ?? b.y)) / 2, nx = -a.vfy, ny = a.vfx, ca = colOf(a.nation), cb = colOf(b.nation);
     for (let q = 0; q < n; q++) { const u = (h2(q, a.id, 11) - 0.5) * width, v = (h2(q, a.id, 12) - 0.5) * 1.5, x = mx + nx * u + a.vfx * v, y = my + ny * u + a.vfy * v; if (seen(x, y) && TownGround.wetness(x * A, y * A) < 0.4) put(soldier(q % 9 ? 'pike' : 'horse', v < 0 ? ca : cb, 4), x, y, 0, q & 1); }
   }
+  // Where an engine really stands: on the march the engines come behind one another on the army's way (and so over its bridges), at a siege they
+  // fan out. It rolls from one place to the other, and never into a river, the sea or a house.
+  const parks = new WeakMap();
+  function parked(a, k, x, y, L, now) {
+    let P = parks.get(a); if (!P) parks.set(a, P = []); let e = P[k]; const way = L && L.length > 4 ? L[Math.min(L.length - 1, 14 + k * 9)] : null, wet = (X, Y) => TownGround.wetness(X * A, Y * A) > 0.3 || flooded(X, Y);
+    if (way) { x = way[0]; y = way[1]; } else { const q = floods.length ? dryPart(a.vx, a.vy, x, y) : 1; if (q < 1) { x = a.vx + (x - a.vx) * q * 0.85; y = a.vy + (y - a.vy) * q * 0.85; } for (let n = 0; n < 8 && wet(x, y); n++) { x += (a.vx - x) * 0.25; y += (a.vy - y) * 0.25; } }
+    if (!e || now - e.t > 1500) P[k] = e = { x, y, t: now }; const f = 1 - Math.exp(-Math.min(0.25, (now - e.t) / 1000) * 3.5); e.t = now; e.x += (x - e.x) * f; e.y += (y - e.y) * f;
+    if (floods.length && flooded(e.x, e.y)) { if (way && !flooded(x, y)) { e.x = x; e.y = y; } else if (!open(e.x, e.y)) { e.x = spot[0]; e.y = spot[1]; } }
+    return e;
+  }
   function siegeCrew(a, now, late) {
     let c = null; for (const q of state.cities) if (q.castle && Math.hypot(q.x + 0.5 - a.x, q.y + 0.5 - a.y) < q.castle.R + 9) { c = q; break; }
     const list = []; for (const t of ['cat', 'ram', 'bal']) for (let k = 0; k < Math.min(3, a.engines[t] || 0); k++) list.push(t); if (!list.length) return; if (c && list.length > 1) list.push('tower'); list.push('cat');
     let g = null, tx, ty; if (c) { let bd = 1e9; const P = TownCastle.geo(c).P; c.castle.segs.forEach((s, k) => { if (!s.on || s.hp <= 0) return; const d = Math.hypot(P[k][0] / A - a.vx, P[k][1] / A - a.vy); if (d < bd) { bd = d; g = P[k]; } }); }
     if (g) { tx = g[0] / A; ty = g[1] / A; } else { tx = a.vx + a.vfx * 5; ty = a.vy + a.vfy * 5; } const dx = tx - a.vx, dy = ty - a.vy, l = Math.hypot(dx, dy) || 1, ux = dx / l, uy = dy / l, hd = head16(ux, uy);
-    list.forEach((t, k) => { const lat = (k - (list.length - 1) / 2) * 0.95, near = c && (t === 'ram' || t === 'tower') ? Math.max(0.6, l - 0.62) : 0.9, x = a.vx - uy * lat * (near > 1 ? 0.6 : 1) + ux * near, y = a.vy + ux * lat * (near > 1 ? 0.6 : 1) + uy * near, u = (now / 3400 + h2(a.id, k)) % 1; if (!seen(x, y, 2)) return;
+    const L = !c && walkers.get(a).go ? column(a) : null;
+    list.forEach((t, k) => { const lat = (k - (list.length - 1) / 2) * 0.95, near = c && (t === 'ram' || t === 'tower') ? Math.max(0.6, l - 0.62) : 0.9, { x, y } = parked(a, k, a.vx - uy * lat * (near > 1 ? 0.6 : 1) + ux * near, a.vy + ux * lat * (near > 1 ? 0.6 : 1) + uy * near, L, now), u = (now / 3400 + h2(a.id, k)) % 1; if (!seen(x, y, 2)) return;
       stand(engine(t, hd, t === 'ram' ? (Math.sin(now / 260 + k) > 0 ? 1 : 0) : t === 'tower' ? 0 : u < 0.3 ? 1 : 0), x, y); for (let q = 0; q < 5; q++) stand(soldier(['axe', 'shield', 'sword'][q % 3], colOf(a.nation), Math.floor(now / 200 + q) & 1), x - ux * 0.4 + (h2(q, k) - 0.5) * 0.5, y - uy * 0.4 + (h2(q, k, 2) - 0.5) * 0.4, 0, ux < 0);
       late.push(() => { if (c && (t === 'cat' || t === 'bal')) { shoot(x, y, tx + (h2(k, 9) - 0.5) * 1.2, ty, t === 'cat' ? 40 : 12, u * 3, t === 'cat' ? 90 : 24, t === 'cat' ? 6 : 0); if (t === 'cat' && u > 0.333 && u < 0.52) put(boom(Math.floor((u - 0.333) * 70), k % 3), tx + (h2(k, 9) - 0.5) * 1.2, ty, 14); } });
     });
@@ -350,8 +387,7 @@ const TownLife = (() => {
   // ---- explosions and fire ----
   const BC = [0xfffbe6, 0xffe88a, 0xffb63e, 0xf07a24, 0xc0441c, 0x7a2c18, 0x5a524c, 0x77706a];
   function boom(f, seed) { f = Math.max(0, Math.min(12, f)); return pic('boom' + f + '_' + seed, 76, 90, 38, 64, (set) => { const t = f / 12; for (let k = 0; k < 13; k++) { const a = h2(k, seed, 1) * TAU, d = h2(k, seed, 2) * 22 * Math.sqrt(t + 0.05), r = (5 + h2(k, seed, 3) * 8) * (t < 0.35 ? 0.5 + t * 1.6 : 1.1 - (t - 0.35) * 0.9), X = 38 + Math.cos(a) * d, Y = 60 + Math.sin(a) * d * 0.6 - t * t * 30 * h2(k, seed, 4); for (let y = -r; y <= r; y++) for (let x = -r; x <= r; x++) { const q = Math.hypot(x, y) / r; if (q > 1 || (t > 0.5 && h2(x + 50 | 0, y + 50 | 0, k + f) < (t - 0.5) * 1.7)) continue; set(X + x, Y + y, BC[Math.min(7, Math.floor(t * 6.5 + q * 1.8 + h2(x >> 1, y >> 1, k) * 0.9))]); } } if (t < 0.75) for (let k = 0; k < 14; k++) { const a = h2(k, seed, 5) * TAU, d = t * (20 + h2(k, seed, 6) * 26); set(38 + Math.cos(a) * d, 58 + Math.sin(a) * d * 0.5 - Math.sin(Math.PI * Math.min(1, t * 1.4)) * 20, k & 1 ? 0x3a2c22 : 0xffc04a); } }, false); }
-  const flame = (f) => pic('flame' + f, 17, 24, 8, 22, (set) => { for (let x = 0; x < 15; x++) { const h = (1 - Math.abs(x - 7) / 8) * (13 + h2(x >> 1, f) * 9); for (let y = 0; y < h; y++) set(x + 1, 22 - y, y < h * 0.35 ? 0xffe27a : y < h * 0.65 ? 0xffa532 : 0xe0521c); } }, false);
-  function fires(now) { const N = world.size; for (const i of state.fires.keys()) { const x = i % N, y = (i / N) | 0; if (!seen(x, y, 2)) continue; for (let k = 0; k < 6; k++) put(flame(Math.floor(now / 110 + k * 1.7) % 5), x + 0.12 + h2(i, k, 1) * 0.8, y + 0.2 + k * 0.14, 0, k & 1); for (let k = 0; k < 3; k++) { const u = (now / 3000 + k / 3 + h2(i, 5)) % 1; ctx.globalAlpha = 0.7 * (1 - u); put(darkPuff[Math.min(3, 1 + Math.floor(u * 3))](), x + 0.5 + u * 0.5, y + 0.5, 14 + u * 60); ctx.globalAlpha = 1; } } }
+  function fires(now, far) { const N = world.size; for (const i of state.fires.keys()) { const x = i % N, y = (i / N) | 0; if (seen(x, y, 2)) HouseFire.wood(i, x, y, now, tools, far === true); } }
   function effects(now) {
     if (SETTINGS.effects) for (const e of state.effects) { if (!seen(e.x, e.y, 3)) continue; const t = (now - e.t0) / EFFECT_LIFE[e.kind], sd = Math.floor(e.seed * 1e6); if (t >= 1 || t < 0) continue; if (e.kind !== 'fallen') for (let k = 0; k < 4; k++) { const u = t * 1.5 - k * 0.14; if (u > 0 && u < 1) put(boom(Math.floor(u * 13), (sd + k) % 3), e.x + (h2(sd, k) - 0.5) * 0.9 * (k ? 1 : 0), e.y + (h2(sd, k, 2) - 0.5) * 0.7 * (k ? 1 : 0)); } }
   }
@@ -421,6 +457,24 @@ const TownLife = (() => {
       if (age > 5 && h2(sd, o, 69) < 0.2) bits.push([kind === 'stone' || kind === 'sand' ? stakes() : work('junk', 0, (h2(sd, o, 70) * 5) | 0, 0, b.snow, 0), X - v.dx * 0.32 + (v.dy ? 0.1 : 0), Y - v.dy * 0.32 + (v.dx ? 0.1 : 0)]); // stores kept behind it
     }
   }
+  // Pontoon bridges of the armies: planks laid over a row of boats that lie along the stream. They grow from the bank the army came from.
+  function pontoon(arms, done) {
+    const key = 'pont' + arms.map(a => a[0] + '_' + a[1] + '_' + Math.round(a[2] * A)).join('|') + '#' + done, R = 74;
+    return pic(key, R * 2, R * 2, R, R, (set) => {
+      const deck = [], boats = [[0, 0, arms[0][0] ? 1 : 0]];
+      arms.forEach(([dx, dy, u], q) => { const len = Math.round(u * A) + (u < 1 ? 5 : 0), a = q ? 0 : Math.round(len * (1 - Math.min(1, done / 4))), b = q ? Math.round(len * Math.max(0, done / 4 - 1)) : len; for (let k = 13; k < len - 6; k += 13) if (k >= a - 4 && k <= b + 4) boats.push([dx * k, dy * k, dx ? 1 : 0]); if (b > a) deck.push([dx, dy, a, b]); });
+      if (done < 4) boats.shift(); boats.sort((p, q) => p[1] - q[1]);
+      for (const [x, y, up] of boats) for (let v = -13; v <= 13; v++) { const half = 4 * Math.sqrt(Math.max(0, 1 - (v / 13.5) ** 2)); for (let u = -Math.round(half); u <= Math.round(half); u++) { const edge = Math.abs(u) >= Math.round(half) - 0.5 || Math.abs(v) > 11, c = edge ? 0x5b3f26 : (v & 7) === 0 ? 0x8a6a45 : 0x3d2b1c; if (up) set(R + x + u, R + y + v, c); else set(R + x + v, R + y + u, c); } }
+      for (const [dx, dy, a, b] of deck) for (let k = a; k <= b; k++) for (let v = -7; v <= 7; v++) { const n = Math.floor(k / 3), r = h2(n, dx + dy * 3, 14); if (Math.abs(v) === 7 && r < 0.4) continue; const c = Math.abs(v) === 5 ? 0x6b4e30 : k % 3 === 0 ? 0x86683f : [0xb8945e, 0xab8652, 0xc09c68, 0xa27d4b][(r * 4) | 0]; set(R + dx * k + (dy ? v : 0), R + dy * k + (dx ? v : 0), c); }
+    });
+  }
+  function pontoons(now) {
+    for (const [i, p] of state.pontoons || []) {
+      const x = i % world.size + 0.5, y = ((i / world.size) | 0) + 0.5; if (!seen(x, y, 1.5)) continue; const done = Math.min(8, Math.floor((state.year - p.start + 1) / Math.max(1, p.ready - p.start) * 8)), arms = armsOf(i, p);
+      put(pontoon(arms, done), x, y); if (state.year >= p.ready) continue; const col = colOf(p.nation), q = done < 4 ? 0 : 1, [dx, dy, u] = arms[Math.min(q, arms.length - 1)], e = q ? u * (done / 4 - 1) : u * (1 - done / 4); heard('build', x, y); // the men who lay the planks
+      for (let k = 0; k < 3; k++) stand(soldier('axe', col, Math.floor(now / 230 + k) & 1), x + dx * e + (dy ? (k - 1) * 0.1 : (q ? -1 : 1) * dx * k * 0.1), y + dy * e + (dx ? (k - 1) * 0.07 : (q ? -1 : 1) * dy * k * 0.1), 1, dx < 0);
+    }
+  }
   function camps(now) {
     const all = []; for (const v of (state.camps || new Map()).values()) if (state.nations[v.nation] === v.ref) all.push(v); for (const L of state.landings) all.push({ kind: 'camp', nation: L.nation, x: Math.floor(L.x), y: Math.floor(L.y), big: true, beach: true });
     const line2 = []; for (const v of all) if (v.kind === 'barricade' && seen(v.x + 0.5, v.y + 0.5, 2)) fieldwork(v, line2);
@@ -428,8 +482,8 @@ const TownLife = (() => {
     for (const v of all) {
       if (v.kind === 'barricade' || !seen(v.x + 0.5, v.y + 0.5, 2)) continue; const col = colOf(v.nation), X = v.x + 0.5, Y = v.y + 0.5, sd = v.x * 131 + v.y;
       const bits = [[tent(col, 2), X, Y - 0.35]]; for (let k = 0; k < (v.big ? 9 : 5); k++) { const a = k / (v.big ? 9 : 5) * TAU + 0.4; bits.push([tent(col, k & 1), X + Math.cos(a) * 0.95, Y + Math.sin(a) * 0.7]); } if (v.big) bits.push([hut(), X + 0.1, Y - 0.95]); if (v.beach) for (let k = 0; k < 5; k++) bits.push([stakes(), X - 1.2 + k * 0.6, Y + 1.05]);
-      for (let k = 0; k < 12; k++) { const m = roam(sd + k * 7, now, 1.3, 0.7); bits.push([soldier(['gun', 'pike', 'sword', 'bow'][k & 3], col, m.go ? Math.floor(now / 190) & 1 : 0), X + m.x, Y + 0.1 + m.y * 0.7]); } for (let k = 0; k < 3; k++) bits.push([beast('horse', 0), X + 0.6 + k * 0.12, Y + 0.45 + k * 0.1]); bits.push([flame(Math.floor(now / 110) % 5), X, Y + 0.2]);
-      bits.sort((p, q) => p[2] - q[2]); for (const [p, x, y] of bits) if (TownGround.wetness(x * A, y * A) < 0.5 && (p.w < 34 || !builtTiles().has((y | 0) * world.size + (x | 0)))) stand(p, x, y); const u = (now / 2600) % 1; smoke(X, Y + 0.2, 14, u);
+      for (let k = 0; k < 12; k++) { const m = roam(sd + k * 7, now, 1.3, 0.7); bits.push([soldier(['gun', 'pike', 'sword', 'bow'][k & 3], col, m.go ? Math.floor(now / 190) & 1 : 0), X + m.x, Y + 0.1 + m.y * 0.7]); } for (let k = 0; k < 3; k++) bits.push([beast('horse', 0), X + 0.6 + k * 0.12, Y + 0.45 + k * 0.1]); bits.push([HouseFire.flame(0, Math.floor(now / 62) + sd), X, Y + 0.2]);
+      bits.sort((p, q) => p[2] - q[2]); for (const [p, x, y] of bits) if (TownGround.wetness(x * A, y * A) < 0.5 && !TownGround.river(x * A, y * A, 2) && (p.w < 34 || !builtTiles().has((y | 0) * world.size + (x | 0)))) stand(p, x, y); const u = (now / 2600) % 1; smoke(X, Y + 0.2, 14, u);
     }
   }
   // ---- sea ----
@@ -768,9 +822,9 @@ const TownLife = (() => {
   function under(now) {
     stood = [];
     view(); plans.length = 0; const N = world.size; for (const c of TownPlan.towns()) if (state.owner[c.y * N + c.x] >= 0 && seen(c.x, c.y, c.village ? 5 : 18)) { const p = TownPlan.peek(c); if (p) plans.push(p); }
-    if (S >= TOWN_ZOOM) { safeDraw(sea, now); safeDraw(animals, now); } safeDraw(Traffic.step, now); safeDraw(() => TownFolk.draw(now, plans, tools)); late2 = []; safeDraw(drills, now); safeDraw(caravans, now); safeDraw(camps, now); safeDraw(fallen, now); late = []; safeDraw((t) => { late = armies(t); }, now);
+    if (S >= TOWN_ZOOM) { safeDraw(sea, now); safeDraw(animals, now); } safeDraw(Traffic.step, now); safeDraw(() => TownFolk.draw(now, plans, tools)); late2 = []; safeDraw(drills, now); safeDraw(caravans, now); safeDraw(pontoons, now); safeDraw(camps, now); safeDraw(fallen, now); late = []; safeDraw((t) => { late = armies(t); }, now); safeDraw((t) => HouseFire.under(t, plans, tools), now);
   }
-  function over(now) { view(); safeDraw(drawStood); stood = []; safeDraw(roofs, now); safeDraw(ships, now); safeDraw(garrisons, now); for (const f of late) f(); late = []; for (const f of late2) f(); late2 = []; ctx.globalAlpha = 1; safeDraw(fires, now); safeDraw(effects, now); if (S >= TOWN_ZOOM) safeDraw(birds, now); }
-  function far(now) { view(); plans.length = 0; for (const c of state.cities) if (state.owner[c.y * world.size + c.x] >= 0 && seen(c.x, c.y, 18) && TownMini.get(c)) { const p = TownPlan.peek(c); if (p) plans.push(p); } safeDraw(ships, now); ctx.globalAlpha = 1; ctx.imageSmoothingEnabled = true; } // LOD 3: ships only
+  function over(now) { view(); safeDraw(drawStood); stood = []; safeDraw(roofs, now); safeDraw((t) => HouseFire.over(t, tools), now); safeDraw(ships, now); safeDraw(garrisons, now); for (const f of late) f(); late = []; for (const f of late2) f(); late2 = []; ctx.globalAlpha = 1; safeDraw(fires, now); safeDraw(effects, now); if (S >= TOWN_ZOOM) safeDraw(birds, now); }
+  function far(now) { view(); plans.length = 0; for (const c of state.cities) if (state.owner[c.y * world.size + c.x] >= 0 && seen(c.x, c.y, 18) && TownMini.get(c)) { const p = TownPlan.peek(c); if (p) plans.push(p); } safeDraw(ships, now); safeDraw((t) => { HouseFire.under(t, plans, { ...tools, stand: put }); HouseFire.over(t, tools, true); fires(t, true); }, now); ctx.globalAlpha = 1; ctx.imageSmoothingEnabled = true; } // LOD 3: ships only
   return { under, over, far, get fleet() { return fleet; }, sails, pics, barrier };
 })();
