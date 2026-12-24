@@ -7,7 +7,7 @@ const WoodView = (() => {
   function take(x0, y0) { // copy one block
     const N = V.world.size, w = V.state.wood; for (let y = y0; y < Math.min(N, y0 + B); y++) for (let x = x0; x < Math.min(N, x0 + B); x++) {
       const i = y * N + x; V.land[i] = w.land[i]; const k1 = w.k1[i], k2 = w.k2[i], c1 = k1 ? (w.c1[i] + 15) >> 4 : 0, c2 = k2 ? (w.c2[i] + 15) >> 4 : 0;
-      V.k1[i] = k1; V.k2[i] = k2; V.c1[i] = c1; V.c2[i] = c2; const r1 = V.r1[i] = k1 ? Math.min(30, w.a1[i] / Forest.LIFE[k1 - 1] * 20) : 0, r2 = V.r2[i] = k2 ? Math.min(30, w.a2[i] / Forest.LIFE[k2 - 1] * 20) : 0;
+      V.k1[i] = k1; V.k2[i] = k2; V.c1[i] = c1; V.c2[i] = c2; const r1 = V.r1[i] = k1 ? Math.min(30, Math.sqrt(w.a1[i] / Forest.LIFE[k1 - 1]) * 20) : 0, r2 = V.r2[i] = k2 ? Math.min(30, Math.sqrt(w.a2[i] / Forest.LIFE[k2 - 1]) * 20) : 0;
       V.sig[i] = c1 + c2 ? Math.imul(k1 + k2 * 11 + (c1 + c2 * 17) * 121 + 1, 40503) ^ Math.imul((r1 | 0) + (r2 | 0) * 31 + 7, 65599) ^ w.land[i] : w.land[i] * 7 + (w.dry[i] >> 1);
     }
   }
@@ -30,9 +30,9 @@ const WoodView = (() => {
   function tree(cx, cy, u, v, p, q, k, a) {
     const N = world.size; let X = cx + (p < u ? 1 : 0), Y = cy + (q < v ? 1 : 0), i = Y * N + X, ok = X >= 0 && Y >= 0 && X < N && Y < N && V.c1[i] + V.c2[i] > 0;
     for (let n = 0; n < 4 && !ok; n++) { X = cx + (n & 1); Y = cy + (n >> 1); i = Y * N + X; ok = X >= 0 && Y >= 0 && X < N && Y < N && V.c1[i] + V.c2[i] > 0; } if (!ok) return null;
-    const first = k * (V.c1[i] + V.c2[i]) < V.c1[i], kind = (first ? V.k1 : V.k2)[i], life = Forest.KIND[kind - 1].life, rel = (first ? V.r1 : V.r2)[i] / 20 * (0.78 + a * 0.44); // every tree has its own age and its own strength
-    if (rel > 1.16) return k * 97 % 1 < 0.5 ? 'log' : 'stump'; if (rel > 1) return 'dead';
-    return Forest.NAMES[kind - 1] + (rel < 0.07 ? 0 : rel < 0.22 ? 1 : rel < (life > 0.7 ? 0.6 : 0.75) ? 2 : 3);
+    const first = k * (V.c1[i] + V.c2[i]) < V.c1[i], kind = (first ? V.k1 : V.k2)[i], rel = (((first ? V.r1 : V.r2)[i] + 0.5) / 20) ** 2 * (0.78 + a * 0.44); // every tree has its own age and its own strength
+    if (rel > 1.16) return k * 97 % 1 < 0.5 ? 'log' : 'stump'; if (rel > 1) return /pine|spruce/.test(Forest.NAMES[kind - 1]) ? 'snag' : 'dead';
+    return Forest.NAMES[kind - 1] + (rel < 0.03 ? 0 : rel < 0.09 ? 1 : rel < 0.22 ? 2 : rel < 0.5 ? 3 : rel < 0.8 ? 4 : 5);
   }
   return { look, landAt, cover, tree, sig: (i) => V.sig[i] };
 })();
