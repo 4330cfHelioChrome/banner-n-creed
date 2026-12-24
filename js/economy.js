@@ -269,7 +269,7 @@ function riverTrade(world, state) {
     const a = ids[(rnd() * ids.length) | 0], b = ids[(rnd() * ids.length) | 0];
     if (a === b) continue;
     const key = pairKey(a, b);
-    if (state.trades.has(key) || state.wars.has(key) || rnd() > 0.3) continue;
+    if (state.trades.has(key) || state.wars.has(key) || nations[a].rebel || nations[b].rebel || rnd() > 0.3) continue;
     state.trades.add(key);
     logEvent(state, `${nations[a].name} and ${nations[b].name} open river trade on the river they share`);
   }
