@@ -2173,7 +2173,6 @@ function updateShipVisual(sh, now) {
   // the trail: every tile the ship has been on (several years between two pictures: also the tiles of its route in between)
   if (m.leap && m.al <= 0.02) { m.leap = false; m.seen = -1e9; m.end = true; }
   const near = shipOnView(sh, 16), port = near && cam.scale >= 6 && portCharts.length > 0 && !sh.river, fresh = near && cam.scale >= 6 && now - m.seen > 1000;
-  if (m.hold > now) { m.seen = now; return; } // it is still sliding down the slipway (TownLife)
   let lx = tr[tr.length - 3], ly = tr[tr.length - 2];
   const add = (x, y) => { const d = Math.hypot(x - lx, y - ly); if (d > 0.01) { tr.push(x, y, tr[tr.length - 1] + d); lx = x; ly = y; } };
   const go = (x, y, stay) => { // in a port it goes round the piers and the mole; places close to them are passed over unless it stays there
@@ -2192,6 +2191,7 @@ function updateShipVisual(sh, now) {
     go(sh.x, sh.y); m.lx = sh.x; m.ly = sh.y;
     if (tr.length > 420) tr.splice(0, 150);
   }
+  if (m.hold > now) { m.seen = now; m.hide = 0.94; for (const e of sh.mates) { e.px = sh.home.x; e.py = sh.home.y; } return; } // it is still on the slipway or sliding down (TownLife); its escorts come out of the port
   const berth = port && !bt ? shipBerths.get(sh) : null; // lying at home: on to its berth, as part of the same course
   if (!berth) m.at = null; else if (m.at !== berth) { m.at = berth; m.wait = 0; go(berth.x, berth.y, true); add(berth.x, berth.y); m.turn = undefined; }
   if (m.wait && now - m.wait > 1200) rest(sh.x, sh.y);
@@ -2244,7 +2244,7 @@ function updateShipVisual(sh, now) {
   const ang = m.a, cur = sh.vdir; if (cur === undefined || Math.abs(angleOff(ang, cur * Math.PI / 4)) > Math.PI / 8 + 0.12) sh.vdir = dir8(sh.hx, sh.hy); // a little past the half-way angle, so it does not flip back and forth
   // escorts: st = 1 in line astern, 0 at their places round the leader
   const st = bt ? 0 : Math.min(1, m.gv / 1.6); m.st = fresh ? st : m.st + (st - m.st) * (1 - Math.exp(-dt * (st > m.st ? 1.3 : 0.5)));
-  m.hide = (m.hide || 0) + ((m.at ? 1 : 0) - (m.hide || 0)) * (fresh ? 1 : 1 - Math.exp(-dt * 1.5)); // the escorts are not shown while it lies at its berth
+  m.hide = (m.hide || 0) + ((m.at ? 1 : 0) - (m.hide || 0)) * (fresh ? 1 : 1 - Math.exp(-dt * (m.at ? 0.7 : 1.5))); // the escorts are not shown while it lies at its berth: they go in between the piers
   const tight = port && !bt ? clamp((150 - portRoom(x, y)) / 80, 0, 1) : 0, f = Math.max(tight, m.st * m.st * (3 - 2 * m.st)), form = fleetForm(state, sh);
   sh.mates.forEach((e, k) => {
     const r = shipMoves.get(e) || newShipMove(e, e.px, e.py, m.a), ph = id * 1.7 + k * 2.3, B = bt && tac === 'fire' && k === 0 && prog > 0.12 ? FIRE_SHIP : (bt && TACTIC_SLOTS[tac] || BATTLE_SLOTS)[k], q = m.bt;
@@ -2253,6 +2253,7 @@ function updateShipVisual(sh, now) {
       const pair = 1 + (k >> 1), d = (form === 'wedge' ? 0.2 + pair * 1.35 : form === 'abreast' ? 0.3 + pair * 0.35 : 2.3 + k * 2.15) + 0.25 * Math.sin(now / 7000 + ph), u = m.u - d; trailSmooth(tr, u, shipQ, port); trailSmooth(tr, u - 0.6, shipR, port);
       const dx = shipQ[0] - shipR[0], dy = shipQ[1] - shipR[1], l = Math.hypot(dx, dy) || 1, lat = (k & 1 ? 1 : -1) * Math.min(port ? portSlack(shipQ[0], shipQ[1]) : 9, (form === 'wedge' ? pair * 1.15 : form === 'abreast' ? pair * 1.6 : 0.5) * Math.min(1, l * 2)); tx += (shipQ[0] - dy / l * lat - tx) * f; ty += (shipQ[1] + dx / l * lat - ty) * f;
     }
+    if (m.at && sh.home) { tx = sh.home.x; ty = sh.home.y; }
     const rd = drift(r, tx, ty); [tx, ty] = afloat(sh.x, sh.y, tx + r.ox * rd, ty + r.oy * rd, 0.8);
     const dry = near && cam.scale >= 6 && TownGround.wetness((e.px + 0.5) * 64, (e.py + 0.6) * 64) < 0.5, lost = dry || Math.hypot(tx - e.px, ty - e.py) > 5; r.al = fresh || m.hide > 0.95 ? (dry ? 0 : 1) : clamp((r.al ?? 1) + (lost ? -dt : dt) * 1.4, 0, 1);
     if (fresh || m.hide > 0.95 || (lost && r.al <= 0.02)) { e.px = r.x = tx; e.py = r.y = ty; r.a = m.a; r.w = 0; r.v = m.v; r.idle = true; }
