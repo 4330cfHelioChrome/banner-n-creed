@@ -77,7 +77,7 @@ const TownMini = (() => {
     if (job && (job.state !== state || job.world !== world || !sees(job.c))) job = null;
     if (!job && best && now >= waitTill) job = { c: best, key: key(best), run: bake(best), cost: 0, state, world };
     let done = false; if (job) {
-      const limit = ms || share(paintTime() * 0.6); try { let r; do r = job.run.next(); while (!r.done && performance.now() - now < limit); if (r.done) { done = true; r.value.used = r.value.big = stamp; pics.set(job.key, r.value); } } catch (e) { done = true; pics.set(job.key, { bad: true, sig: NaN, at: now, used: stamp }); // (tried again after a while)
+      const limit = ms || share(paintTime() * (missing ? 0.9 : 0.6), missing > 0); try { let r; do r = job.run.next(); while (!r.done && performance.now() - now < limit); if (r.done) { done = true; r.value.used = r.value.big = stamp; pics.set(job.key, r.value); } } catch (e) { done = true; pics.set(job.key, { bad: true, sig: NaN, at: now, used: stamp }); // (tried again after a while)
         console.error('town picture', e); }
       job.cost += performance.now() - now; if (!ms) spent(now);
     }
@@ -110,5 +110,5 @@ const TownMini = (() => {
   const small = new Map();
   function tree(kind, seed, f) { const s = Flora.get(kind, seed); let m = s.mini || (s.mini = {}); if (m[f]) return m[f]; const w = s.w + 2, h = s.h + 2, c = new Uint32Array(w * h); for (let y = 0; y < s.h; y++) for (let x = 0; x < s.w; x++) c[(y + 1) * w + x + 1] = s.c[y * s.w + x]; outline(w, h, c, new Float32Array(w * h)); const q = shrink(c, w, h, f); return m[f] = { cv: toCanvas(q.W, q.H, q.out, true), ax: (s.ax + 1) / f, ay: (s.ay + 1) / f, w: q.W, h: q.H }; }
   function farmstead(t, f) { const k = t.sd + '_' + f + '_' + t.it.w + '_' + t.f.seed; let p = small.get(k); if (p) return p; if (small.size > 600) small.clear(); const w = 48, h = 56, [o, z] = room(w * h); target(w, h, 0, 0, o, z); TownPlan.drawItem(TownPlan.get(t.f.city), Object.assign({ x: 24, y: 40 }, t.it), { size: 1 }, null); outline(w, h, o, z); const q = shrink(o, w, h, f); small.set(k, p = { cv: toCanvas(q.W, q.H, q.out, true), ax: 24 / f, ay: 40 / f, w: q.W, h: q.H }); return p; }
-  return { update, draw, version, get, tree, farmstead, pics };
+  return { get missing() { return gaps; }, update, draw, version, get, tree, farmstead, pics };
 })();
