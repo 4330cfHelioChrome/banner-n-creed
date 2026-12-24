@@ -74,7 +74,7 @@ function landPath(world, state, a, b, bend = null) { // bend: makes some ground 
       if (nx < 0 || ny < 0 || nx >= size || ny >= size) continue;
       const j = ny * size + nx;
       if (done.has(j) || isWater(world, nx, ny)) continue;
-      if (j !== goal && state.wallBlock && state.wallBlock.has(j)) continue; // walls: roads only pass through gates
+      if (j !== goal && ((state.wallBlock && state.wallBlock.has(j)) || (state.wallSite && state.wallSite.has(j)))) continue; // walls: roads only pass through gates
       let c = ROAD_COST[world.tiles[ny][nx]] || 3;
       if (world.river[j]) c += 6;                 // crossing a river needs a bridge
       if (bend) c *= bend(j); else if (state.roadTiles.has(j)) c *= 0.4;       // existing roads are cheap to reuse, so roads form a network
