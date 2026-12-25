@@ -158,16 +158,16 @@ function updateLog() {
 }
 
 // ---- simulation loop ----
-// speed < 1: one year per (100 / speed) ms; speed >= 1: `speed` years per 100 ms, drawn once
+// One year per (100 / speed) ms. Every year is a task of its own at any speed: eight of them in one go kept the page from drawing for 100 ms and more
 let speed = 1;
 function restartTimer() {
   clearTimeout(timer);
-  const steps = speed > 1 ? speed : 1, gap = speed < 1 ? TICK_MS / speed : TICK_MS;
+  const gap = TICK_MS / speed;
   const run = () => { // the next year is planned after this one ends, so slow years never queue up and the page keeps time to draw and take input
     const t0 = performance.now();
-    tick(steps);
+    tick();
     const spent = performance.now() - t0;
-    timer = setTimeout(run, Math.max(gap - spent, spent * 0.7));
+    timer = setTimeout(run, Math.max(gap - spent, spent * (speed > 1 ? 0.2 : 0.7)));
   };
   timer = setTimeout(run, gap);
 }
@@ -184,7 +184,7 @@ function tick(steps = 1) {
       if (e.message !== lastTickError) { lastTickError = e.message; console.error('tick error in year ' + state.year, e); }
     }
   }
-  if (drawMs < 10 || performance.now() - lastDrawAt > drawMs * 2.5) requestDraw(); // a slow draw is not asked for again at once: the animation loop draws in between
+  if (lodOf(cam.scale) < 3 && performance.now() - lastDrawAt > Math.max(80, drawMs * 2.5)) requestDraw(); // (close by the animation loop draws all the time: a frame for every year on top of it was wasted)
   const now = performance.now(); // the side panels are rebuilt at most about 3 times a second, not on every tick
   if (now - lastUi > 300) { lastUi = now; updateLegend(); updateInfo(); updateLog(); }
 }
