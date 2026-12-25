@@ -521,8 +521,14 @@ const TownLife = (() => {
     for (let k = dead.length - 1; k >= 0; k--) if (now > dead[k].end) dead.splice(k, 1);
     for (const b of dead) { if (!seen(b.x, b.y, 0.5)) continue; const t = now - b.at; ctx.globalAlpha = clamp((b.end - now) / 1500); put(typeof b.kind === 'object' ? TownFolk.lying(b.kind.look, b.kind.sort) : b.kind === 'cannon' ? cannon(head16(b.left ? -1 : 1, 0)) : soldier(b.kind, b.col, t < 0 ? 0 : t < 160 ? 3 : 4), b.x, b.y, 0, !!b.left); } ctx.globalAlpha = 1;
   }
+  // Is the army, as it is drawn, in a town or in open flat country, where hardly anybody dies? Not under the walls of a castle it besieges
+  function gentle(a) {
+    const x = Math.floor(a.vx), y = Math.floor(a.vy), N = world.size; if (x < 0 || y < 0 || x >= N || y >= N) return false; const t = world.tiles[y][x]; if (t !== T.PLAIN && t !== T.BEACH && !builtTiles().has(y * N + x)) return false;
+    return !state.cities.some(c => c.castle && state.owner[c.y * N + c.x] !== a.nation && Math.hypot(c.x + 0.5 - a.vx, c.y + 0.5 - a.vy) < c.castle.R + 9);
+  }
   function losses(w, a, slots, total) { // the march costs men: for the share that is lost, men fall where they walk
     if (w.vtr > a.vtr && w.dt && !a.fight) w.dead = Math.min(30, (w.dead || 0) + total * (1 - a.vtr / w.vtr)); w.vtr = a.vtr;
+    if (w.dead >= 1 && gentle(a)) { w.dead = Math.min(w.dead, 3); w.tot = total; return; } // (the picture lags behind: who died in the snow is not to fall in the streets of a town)
     while (w.dead >= 1) { w.dead--; w.fell = (w.fell || 0) + 1; const q = w.tot > total ? --w.tot : (h2(a.id, w.fell, 51) * total) | 0, k = q * MF; if (w.m[k + 6] && seen(w.m[k], w.m[k + 1], 1)) lay(w.m[k], w.m[k + 1], slots[q] && slots[q][2] || 'pike', colOf(a.nation), w.t, LIE + h2(a.id, w.fell, 52) * 1500, w.m[k + 5] > 0); } w.tot = total;
   }
   const fieldBody = (F, q) => { const u = (h2(q, F.id, 11) - 0.5) * F.width, v = (h2(q, F.id, 12) - 0.5) * 1.5; return [F.mx + F.nx * u + F.fx * v, F.my + F.ny * u + F.fy * v, v < 0 ? F.ca : F.cb]; };
