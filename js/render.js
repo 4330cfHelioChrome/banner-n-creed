@@ -2638,7 +2638,7 @@ function walkableLine(a, x0, y0, x1, y1) { // like lineClear of corps.js, but in
 // The way an army has come (newest place last, a step about every WAY_STEP tiles): a marching column follows it like a snake, so nobody
 // cuts a corner through a house. For an army seen for the first time a likely way is found backwards from where it stands; one that
 // has just left its town has none yet, its men come out one after another.
-const WAY_STEP = 0.12, WAY_MAX = 90;
+const WAY_STEP = 0.12, WAY_MAX = 130;
 function firstWay(a) {
   const way = [[a.x, a.y]]; if (state.year - a.born < 3) return way;
   let ang = Math.atan2(a.fy, a.fx) + Math.PI, x = a.x, y = a.y;
