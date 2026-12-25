@@ -620,22 +620,57 @@ function roadLines() {
   const then = WoodView.then; if (then) return then.lines;
   if (lineState === state && lineYear === state.year && lineRoutes === state.routes) return lineList;
   lineState = state; lineYear = state.year; lineRoutes = state.routes; lineList = state.routes.slice(); for (const v of state.villages || []) if (v.track && v.track.laid > 1) lineList.push(v.track);
-  for (const r of state.routes) if (r.next) lineList.push(r.next); for (const o of state.traces || []) lineList.push(o); vergeOf.clear(); wayTiles = null; return lineList;
+  for (const r of state.routes) if (r.next) lineList.push(r.next); for (const o of state.traces || []) lineList.push(o); lineList.push(...gateWays(lineList.slice())); vergeOf.clear(); wayTiles = null; return lineList;
+}
+// The gates of all castles: tile -> [which way is outside]. `ver` changes with them: a road that passes a gate is drawn straight through it (routeCurve)
+const gateMap = { at: new Map(), ver: 0, state: null, year: -1, sum: 0 }, GATE_WAY = 0.62; // (tiles from the middle of a gate over its bridge)
+function gatesAt() {
+  const g = gateMap; if (g.state === state && g.year === state.year) return g.at; g.state = state; g.year = state.year;
+  const all = [...state.cities, ...(state.remains || [])].filter(c => c.castle); let h = 7; for (const c of all) for (const s of c.castle.segs) if (s.type === 'gate') h = Math.imul(h ^ s.i, 16777619) + 13 | 0;
+  if (h === g.sum && g.world === world) return g.at; g.sum = h; g.world = world; g.ver++; g.at = new Map();
+  for (const c of all) { const o = TownCastle.geo(c); c.castle.segs.forEach((s, k) => { if (s.type === 'gate') g.at.set(s.i, o.out[k]); }); } return g.at;
+}
+// A gate without a road gets a way of its own to the nearest road outside (or a short track): drawn like the track of a village (`line` = its points),
+// known only to the pictures. Within the walls, and in the town round an open castle, the plan of the town does the same (townplan.js)
+const gateWayOf = new WeakMap();
+function gateWays(lines) {
+  const N = world.size, out = [], used = new Set(), good = lines.filter(r => !r.old && roadDone(r)); gatesAt(); for (const r of good) for (const t of r.path) used.add(t);
+  for (const c of state.cities) {
+    if (!c.castle) continue; const cs = c.castle, geo = TownCastle.geo(c), region = new Set(cs.region); let mine = gateWayOf.get(cs.segs); if (!mine) gateWayOf.set(cs.segs, mine = new Map()); for (const s of cs.segs) region.add(s.i);
+    cs.segs.forEach((s, k) => {
+      if (s.type !== 'gate' || used.has(s.i) || !TownCastle.stage(c, s)) return; const n = geo.out[k], G = [s.x + 0.5, s.y + 0.5], E = [G[0] + n[0] * GATE_WAY, G[1] + n[1] * GATE_WAY]; if (cs.open && c.footprint.includes(Math.floor(G[1] + n[1]) * N + Math.floor(G[0] + n[0]))) return;
+      const way = (T, bend) => { // from the gate over its bridge and in a bow to T; null when something is in the way
+        const pts = [], path = [s.i], line = [G.slice()], C = [E[0] + n[0] * bend, E[1] + n[1] * bend], m = Math.ceil(Math.hypot(T[0] - E[0], T[1] - E[1]) * 8) + 8; for (let q = 0; q <= m; q++) { const u = q / m, v = 1 - u; pts.push([E[0] * v * v + 2 * C[0] * u * v + T[0] * u * u, E[1] * v * v + 2 * C[1] * u * v + T[1] * u * u]); }
+        let run = []; const end = () => { if (run.length) line.push(line.length === 1 ? run[0] : run[run.length >> 1]); run = []; }; let last = -1;
+        for (const p of pts) { const x = Math.floor(p[0]), y = Math.floor(p[1]), i = y * N + x; if (x < 1 || y < 1 || x >= N - 1 || y >= N - 1 || world.tiles[y][x] <= T0 || world.river[i] || (region.has(i) && i !== s.i && Math.hypot(p[0] - G[0], p[1] - G[1]) > 1.1)) return null; if (i !== last) { end(); path.push(i); last = i; } run.push(p); }
+        line.push(T); if (line.length > path.length) line.splice(line.length - 2, line.length - path.length); return { path, line, rural: true, gate: true };
+      }, T0 = T.SHALLOW;
+      const near = []; for (const r of good) for (let q = 0; q < r.path.length; q++) { const x = r.path[q] % N - G[0], y = ((r.path[q] / N) | 0) - G[1]; if (Math.abs(x) > 13 || Math.abs(y) > 13) continue; const d = Math.hypot(x + 0.5, y + 0.5); if ((x + 0.5) * n[0] + (y + 0.5) * n[1] > 0.4 && d < 13) near.push([d, r, q]); }
+      near.sort((a, b) => a[0] - b[0]); let w = null; for (const [d, r, q] of near.slice(0, 24)) if ((w = way(routeCurve(r)[q].slice(), d * 0.35))) break;
+      for (const far of [3, 2, 1]) if (!w) w = way([E[0] + n[0] * far - n[1] * far * 0.2, E[1] + n[1] * far + n[0] * far * 0.2], far * 0.5); if (!w) return;
+      const old = mine.get(s.i); if (old && old.line.length === w.line.length && old.line.every((p, q) => p[0] === w.line[q][0] && p[1] === w.line[q][1])) w = old; mine.set(s.i, w); out.push(w);
+    });
+  }
+  return out;
 }
 // Where the track of a village ends it meets the drawn line of the road it joins, and in its town the crossings of the streets
 function trackEnds(r, raw, pin) {
   const n = raw.length - 1, e = r.path[n], fp = r.city.footprint; let on = false;
   for (let k = 1; k <= n; k++) { const q = fp.indexOf(r.path[k]); if (q >= 0) { const p = TownPlan.corner(r.city, q); raw[k] = [p[0] / TOWN_ART, p[1] / TOWN_ART]; pin[k] = true; on = on || k === n; } }
-  for (const rural of [false, true]) for (const o of roadLines()) { if (on || o === r || o.old || !!o.rural !== rural) continue; const q = o.path.indexOf(e); if (q < 0 || (rural && q === o.path.length - 1)) continue; raw[n] = routeCurve(o)[q].slice(); on = true; }
+  for (const rural of [false, true]) for (const o of roadLines()) { if (on || o === r || o.old || o.gate || !!o.rural !== rural) continue; const q = o.path.indexOf(e); if (q < 0 || (rural && q === o.path.length - 1)) continue; raw[n] = routeCurve(o)[q].slice(); on = true; }
 }
 const routeCurves = new WeakMap();
 function routeCurve(r) {
-  const c = routeCurves.get(r);
+  if (r.line) return r.line; const gates = gatesAt(), c = routeCurves.get(r);
   if (c && c.busy) return c.pts; // (two tracks that end in each other)
-  if (c && c.p === r.path && c.w === world) return c.pts;
+  if (c && c.p === r.path && c.w === world) { if (c.ver === gateMap.ver) return c.pts; const k = r.path.filter(i => gates.has(i)).join(); c.ver = gateMap.ver; if (k === c.gates) return c.pts; }
   const size = world.size, p = r.path, n = p.length, raw = p.map(i => [(i % size) + 0.5, ((i / size) | 0) + 0.5]);
   const pin = p.map((i, k) => k === 0 || k === n - 1 || !!world.river[i] || !!world.river[p[k - 1]] || !!world.river[p[k + 1]]);
   if (r.rural && !r.old) routeCurves.set(r, { busy: true, pts: raw.slice() }), trackEnds(r, raw, pin);
+  for (let k = 0; k < n && n > 2; k++) { // straight through a gate and over its bridge (the tracks of the villages end in one)
+    const g = gates.get(p[k]); if (!g) continue; const at = raw[k] = [(p[k] % size) + 0.5, ((p[k] / size) | 0) + 0.5], side = (j) => (raw[j][0] - at[0]) * g[0] + (raw[j][1] - at[1]) * g[1], s = k === 0 ? (side(1) >= 0 ? 1 : -1) : k === n - 1 ? (side(k - 1) >= 0 ? -1 : 1) : side(k + 1) >= side(k - 1) ? 1 : -1; pin[k] = true;
+    for (const d of [1, -1]) if (k + d > 0 && k + d < n - 1 && !world.river[p[k + d]] && !gates.has(p[k + d])) { raw[k + d] = [at[0] + g[0] * s * d * GATE_WAY, at[1] + g[1] * s * d * GATE_WAY]; pin[k + d] = true; }
+  }
   let pts = raw;
   for (let it = 0; it < 3; it++) pts = pts.map((q, k) => pin[k] ? raw[k] : [(pts[k - 1][0] + 2 * q[0] + pts[k + 1][0]) / 4, (pts[k - 1][1] + 2 * q[1] + pts[k + 1][1]) / 4]);
   pts = pts.map((q, k) => {
@@ -643,7 +678,7 @@ function routeCurve(r) {
     const dx = pts[k + 1][0] - pts[k - 1][0], dy = pts[k + 1][1] - pts[k - 1][1], l = Math.hypot(dx, dy) || 1, wob = Math.sin(q[0] * 0.55 + q[1] * 0.4) * (dx + dy > 0 ? 0.12 : -0.12); // (from the place alone, so that a road keeps its line where only another part of it changes)
     return [q[0] - dy / l * wob, q[1] + dx / l * wob];
   });
-  routeCurves.set(r, { p, w: world, pts });
+  routeCurves.set(r, { p, w: world, pts, ver: gateMap.ver, gates: p.filter(i => gates.has(i)).join() });
   return pts;
 }
 // A point on a road curve at path position u (0 .. path length - 1), a Catmull-Rom spline through the curve points (tile units)
