@@ -11,9 +11,10 @@ function borderField(world, state) {
   const { owner, size } = state, N = size * size, d = new Uint8Array(N).fill(99), q = new Int32Array(N); let h = 0, t = 0;
   for (let i = 0; i < N; i++) {
     const o = owner[i], x = i % size; if (o < 0) continue;
-    for (const j of [x + 1 < size ? i + 1 : -1, x > 0 ? i - 1 : -1, i + size < N ? i + size : -1, i - size]) if (j >= 0 && owner[j] >= 0 && owner[j] !== o) { d[i] = 1; q[t++] = i; break; }
+    const at = (j) => owner[j] >= 0 && owner[j] !== o; if ((x + 1 < size && at(i + 1)) || (x > 0 && at(i - 1)) || (i + size < N && at(i + size)) || (i >= size && at(i - size))) { d[i] = 1; q[t++] = i; }
   }
-  while (h < t) { const i = q[h++], x = i % size, v = d[i] + 1; if (v > 60) break; for (const j of [x + 1 < size ? i + 1 : -1, x > 0 ? i - 1 : -1, i + size < N ? i + size : -1, i - size]) if (j >= 0 && d[j] === 99 && owner[j] === owner[i]) { d[j] = v; q[t++] = j; } }
+  const go = (j, v, o) => { if (d[j] === 99 && owner[j] === o) { d[j] = v; q[t++] = j; } };
+  while (h < t) { const i = q[h++], x = i % size, v = d[i] + 1, o = owner[i]; if (v > 60) break; if (x + 1 < size) go(i + 1, v, o); if (x > 0) go(i - 1, v, o); if (i + size < N) go(i + size, v, o); if (i >= size) go(i - size, v, o); }
   b.world = world; b.state = state; b.year = state.year; b.d = d; return d;
 }
 
