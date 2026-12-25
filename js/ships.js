@@ -461,7 +461,7 @@ function captureShip(state, s) {
 }
 // A ship with no harbor left on its sea drifts and is scuttled: one ship now and then, never a whole fleet at once
 const SCUTTLE_RATE = 0.2;
-function scuttle(state, s) { s.dead = true; state.wrecks.push({ ship: s, t0: playNow(), dir: (s.id || 0) % 2 ? 1 : -1 }); }
+function scuttle(state, s) { s.dead = true; } // (in the picture it is hauled up the nearest shore and taken apart there: `trackShips`, `haul`)
 
 // A ship's home port can fall to another nation. The ship then sails (along a real water route, at its normal
 // speed) to another port of its own nation on the same sea. Without one, a war ship goes over to the nation that took its
