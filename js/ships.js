@@ -6,7 +6,6 @@
 const TROOPS = { galleon: 300, longship: 200, sloop: 80 }; // soldiers a war ship can carry
 const BUILD_COST = 1500, MERCHANT_COST = 400, SETTLER_COST = 900, MAX_SHIPS = 320; // all ships of the world together
 
-// Shortest water route between two docks (list of tile indexes, start included)
 // True when the straight line between two ships runs over water only (a river ship may also use river tiles)
 function waterBetween(world, a, b) {
   const n = Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y));
@@ -17,29 +16,58 @@ function waterBetween(world, a, b) {
   return true;
 }
 
+// The shortest way in any direction, not only along rows and columns: a search over all eight neighbours with true lengths (tiles beside land
+// cost a little more, so ships keep off the shore), then every stretch that can be sailed straight is pulled straight, at whatever angle
+let seaCost = null, seaRun = 0;
+function seaField(world) { // what it costs to sail onto a tile: 0 = land, 1 = open water, more beside land (made once per world)
+  if (seaCost && seaCost.world === world.waterComp) return seaCost;
+  const N = world.size, cost = new Float32Array(N * N);
+  for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
+    if (!isWater(world, x, y)) continue; let land = 0;
+    for (const [dx, dy] of DIRS8) { const a = x + dx, b = y + dy; if (a >= 0 && b >= 0 && a < N && b < N && !isWater(world, a, b)) land++; }
+    cost[y * N + x] = land ? 1.35 : 1;
+  }
+  return seaCost = { world: world.waterComp, cost, g: new Float32Array(N * N), prev: new Int32Array(N * N), seen: new Int32Array(N * N), done: new Int32Array(N * N) };
+}
+function seaLine(cost, N, a, b, out) { // straight from tile a to tile b: what it costs (Infinity: land in the way, or a corner of it cut); its tiles go to `out`
+  const ax = a % N, ay = (a / N) | 0, dx = b % N - ax, dy = ((b / N) | 0) - ay, n = Math.max(Math.abs(dx), Math.abs(dy)); let sum = 0, px = ax, py = ay;
+  for (let k = 1; k <= n; k++) {
+    const x = Math.round(ax + dx * k / n), y = Math.round(ay + dy * k / n), c = cost[y * N + x], bent = x !== px && y !== py;
+    if (!c || (bent && (!cost[y * N + px] || !cost[py * N + x]))) return Infinity;
+    sum += c; if (out) out.push(y * N + x); px = x; py = y;
+  }
+  return n ? sum * Math.hypot(dx, dy) / n : 0;
+}
 function seaPath(world, from, to) {
-  const size = world.size, N = size * size, start = from.y * size + from.x, goal = to.y * size + to.x;
-  const prev = new Int32Array(N).fill(-1), queue = new Int32Array(N);
-  let qh = 0, qt = 0;
-  prev[start] = start; queue[qt++] = start;
-  if (start === goal) return [start];
-  while (qh < qt) {
-    const i = queue[qh++], x = i % size, y = (i / size) | 0;
-    for (const [dx, dy] of DIRS) {
-      const nx = x + dx, ny = y + dy;
-      if (nx < 0 || ny < 0 || nx >= size || ny >= size) continue;
-      const j = ny * size + nx;
-      if (prev[j] !== -1 || !isWater(world, nx, ny)) continue;
-      prev[j] = i;
-      if (j === goal) {
-        const path = [j];
-        for (let k = j; k !== start; k = prev[k]) path.push(prev[k]);
-        return path.reverse();
-      }
-      queue[qt++] = j;
+  const N = world.size, start = from.y * N + from.x, goal = to.y * N + to.x; if (start === goal) return [start];
+  if (!isWater(world, to.x, to.y)) return null; const { cost, g, prev, seen, done } = seaField(world), run = ++seaRun, heap = new MinHeap();
+  if (cost[start] && world.waterComp[start] !== world.waterComp[goal]) return null;
+  const left = (x, y) => { const a = Math.abs(x - to.x), b = Math.abs(y - to.y); return Math.max(a, b) + 0.41421 * Math.min(a, b); };
+  g[start] = 0; prev[start] = start; seen[start] = run; heap.push(left(from.x, from.y), start); let found = false;
+  while (heap.size) {
+    const i = heap.pop(); if (i === goal) { found = true; break; } if (done[i] === run) continue; done[i] = run; const x = i % N, y = (i / N) | 0;
+    for (const [dx, dy] of DIRS8) {
+      const nx = x + dx, ny = y + dy; if (nx < 0 || ny < 0 || nx >= N || ny >= N) continue; const j = ny * N + nx, c = cost[j]; if (!c || done[j] === run) continue;
+      if (dx && dy && (!cost[y * N + nx] || !cost[ny * N + x])) continue; // never between two corners of land
+      const v = g[i] + (dx && dy ? 1.41421 : 1) * c; if (seen[j] === run && v >= g[j] - 1e-5) continue; seen[j] = run; g[j] = v; prev[j] = i; heap.push(v + left(nx, ny), j);
     }
   }
-  return null;
+  if (!found) return null;
+  let way = [goal]; for (let k = goal; k !== start; k = prev[k]) way.push(prev[k]); way.reverse();
+  for (let pass = 0; pass < 2; pass++) { // from each point on straight to the farthest one that is no dearer to reach that way
+    const L = way, out = [L[0]], sum = [0]; for (let k = 1; k < L.length; k++) sum.push(sum[k - 1] + (pass ? seaLine(cost, N, L[k - 1], L[k]) : g[L[k]] - g[L[k - 1]]));
+    for (let i = 0; i < L.length - 1;) { let j = L.length - 1; while (j > i + 1 && seaLine(cost, N, L[i], L[j]) > sum[j] - sum[i] + 0.01) j -= Math.max(1, (j - i) >> 4); out.push(L[j]); i = j; }
+    way = out;
+  }
+  const path = [start]; for (let k = 1; k < way.length; k++) if (seaLine(cost, N, way[k - 1], way[k], path) === Infinity) path.push(way[k]); // (two neighbours, or a start on land)
+  return path;
+}
+// The next step toward a place, at its true angle: `bend` saves up the sideways part until it makes a whole tile
+function stepToward(world, s, gx, gy, occ) {
+  const N = world.size, dx = gx - s.x, dy = gy - s.y, a = Math.abs(dx), b = Math.abs(dy), most = Math.max(a, b); if (!most) return null;
+  const bend = (s.bend || 0) + Math.min(a, b) / most, both = bend >= 0.5, x = s.x + (a >= b || both ? Math.sign(dx) : 0), y = s.y + (b > a || both ? Math.sign(dy) : 0);
+  if (x < 0 || y < 0 || x >= N || y >= N || !isWater(world, x, y) || occ.has(y * N + x) || (x !== s.x && y !== s.y && (!isWater(world, x, s.y) || !isWater(world, s.x, y)))) return null;
+  s.bend = both ? bend - 1 : bend; return { x, y };
 }
 
 // Nations with ports on the same sea sometimes open sea trade routes
@@ -726,6 +754,7 @@ function stepShips(world, state) {
           else if (s.wait >= 60 && !s.mission && !s.invasion && !s.transfer) { s.path = null; s.wait = 0; }
           continue;
         }
+        if (j % size !== s.x && ((j / size) | 0) !== s.y) s.acc -= 0.41421; // (a slanting step is longer: the same speed in every direction)
         occ.delete(s.y * size + s.x); occ.set(j, s);
         s.i++; s.x = j % size; s.y = (j / size) | 0; s.wait = 0;
       }
@@ -784,8 +813,8 @@ function stepShips(world, state) {
     if (s.acc < 1) continue;
     s.acc -= 1;
     if (lead && !tgt && Math.hypot(lead.x - s.x, lead.y - s.y) <= 2) continue; // close enough beside the transport
-    let bx = s.x, by = s.y, bs = Infinity;
-    for (const [dx, dy] of DIRS8) {
+    let bx = s.x, by = s.y, bs = Infinity; const aim = tgt || lead || (!s.station && s.post), on = aim && stepToward(world, s, aim.x, aim.y, occ);
+    if (on) { bx = on.x; by = on.y; } else for (const [dx, dy] of DIRS8) {
       const nx = s.x + dx, ny = s.y + dy;
       if (nx < 0 || ny < 0 || nx >= size || ny >= size || !isWater(world, nx, ny) || occ.has(ny * size + nx)) continue;
       let score;
@@ -795,6 +824,7 @@ function stepShips(world, state) {
       else { const dh = Math.hypot(base.x - nx, base.y - ny); score = (dh > (s.station ? 4 : 25) ? dh * dh : 0) + rnd() * 30; }
       if (score < bs) { bs = score; bx = nx; by = ny; }
     }
+    if (bx !== s.x && by !== s.y) s.acc -= 0.41421;
     occ.delete(s.y * size + s.x); occ.set(by * size + bx, s);
     s.x = bx; s.y = by;
   }
