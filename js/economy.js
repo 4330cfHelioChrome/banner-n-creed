@@ -59,27 +59,29 @@ function exchangeGoods(a, b) {
 
 // ---------- roads between cities ----------
 const ROAD_COST = { [T.BEACH]: 1, [T.PLAIN]: 1, [T.FOREST]: 1.6, [T.DESERT]: 1.4, [T.MOUNTAIN]: 4, [T.SNOW]: 5 };
+const pathRoom = { N: 0, best: null, from: null, mark: null, run: 0 }; // (working space, used again by every search: `mark` = run * 2 for a tile seen, + 1 for one done)
 function landPath(world, state, a, b, bend = null) { // bend: makes some ground dearer, so that another way is found
-  const size = world.size, start = a.y * size + a.x, goal = b.y * size + b.x;
-  const heap = new MinHeap(), best = new Map([[start, 0]]), from = new Map(), done = new Set();
-  heap.push(0, start);
-  for (let n = 0; heap.size && n < 14000; n++) {
+  const size = world.size, N = size * size, start = a.y * size + a.x, goal = b.y * size + b.x, R = pathRoom, land = landMask(world), { wallBlock, wallSite, roadTiles } = state;
+  if (R.N !== N || R.run > 1e9) { R.N = N; R.best = new Float64Array(N); R.from = new Int32Array(N); R.mark = new Int32Array(N); R.run = 0; }
+  const { best, from, mark } = R, seen = ++R.run * 2, done = seen + 1, heap = new MinHeap(); let left = 14000;
+  best[start] = 0; from[start] = -1; mark[start] = seen; heap.push(0, start);
+  while (heap.size && left-- > 0) {
     const key = heap.k[0], i = heap.pop();
-    if (done.has(i)) continue;
-    done.add(i);
-    if (i === goal) { const path = [i]; for (let k = i; from.has(k); k = from.get(k)) path.push(from.get(k)); return path.reverse(); }
+    if (mark[i] === done) continue;
+    mark[i] = done;
+    if (i === goal) { const path = []; for (let k = i; k >= 0; k = from[k]) path.push(k); return path.reverse(); }
     const x = i % size, y = (i / size) | 0;
-    for (const [dx, dy] of DIRS) {
-      const nx = x + dx, ny = y + dy;
+    for (let d = 0; d < DIRS.length; d++) {
+      const nx = x + DIRS[d][0], ny = y + DIRS[d][1];
       if (nx < 0 || ny < 0 || nx >= size || ny >= size) continue;
       const j = ny * size + nx;
-      if (done.has(j) || isWater(world, nx, ny)) continue;
-      if (j !== goal && ((state.wallBlock && state.wallBlock.has(j)) || (state.wallSite && state.wallSite.has(j)))) continue; // walls: roads only pass through gates
+      if (mark[j] === done || !land[j]) continue;
+      if (j !== goal && ((wallBlock && wallBlock.has(j)) || (wallSite && wallSite.has(j)))) continue; // walls: roads only pass through gates
       let c = ROAD_COST[world.tiles[ny][nx]] || 3;
       if (world.river[j]) c += 6;                 // crossing a river needs a bridge
-      if (bend) c *= bend(j); else if (state.roadTiles.has(j)) c *= 0.4;       // existing roads are cheap to reuse, so roads form a network
+      if (bend) c *= bend(j); else if (roadTiles.has(j)) c *= 0.4;       // existing roads are cheap to reuse, so roads form a network
       const g = key + c;
-      if (!best.has(j) || g < best.get(j)) { best.set(j, g); from.set(j, i); heap.push(g, j); }
+      if (mark[j] !== seen || g < best[j]) { best[j] = g; from[j] = i; mark[j] = seen; heap.push(g, j); }
     }
   }
   return null;
