@@ -78,5 +78,8 @@ const Morph = (() => {
     if (who.size) { for (let i = 0; i < c.length; i++) if (c[i] !== n[i] && (who.has(w0[i] & 65535) || who.has(w1[i] & 65535))) { c[i] = n[i]; for (const [p, q] of things.also) p[i] = q[i]; } things.c2.putImageData(things.img, 0, 0); }
     let any = false; for (let q = 0; q < 26; q++) for (let u = 0; u < S; u++) { const i = at(u, q); if (floor.cur[i] !== floor.next[i] && h2(u, q, 217) > q / 26) { floor.cur[i] = floor.next[i]; any = true; } } if (any) floor.c2.putImageData(floor.img, 0, 0);
   }
-  return { STEPS, order, settle, begin, slot, owner, spread, things, floor, layer, view, step };
+  // What a picture shows (`open`) once the changes are over that a newer picture broke into (`olds`: { open, at }). In a growing town one change follows
+  // the other for ever: before this it was never brought up to date, and no builder was to be seen at the first houses
+  const seen = (p) => { while (p.olds && p.olds.length && slot(p.olds[0].at) >= STEPS) p.open = p.olds.shift().open; return p; };
+  return { seen, STEPS, order, settle, begin, slot, owner, spread, things, floor, layer, view, step };
 })();
