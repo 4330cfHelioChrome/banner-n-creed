@@ -638,11 +638,12 @@ const TownPlan = (() => {
     if (it.t === 'house') it = Homes.look(it, (st >> 4) & 7);
     if ((it.t === 'house' || it.t === 'lm') && s > 2) {
       const big = it.t === 'lm', w = big ? it.w * 0.9 : it.w, d = big ? it.d * 0.9 : it.d, h = big ? Math.min(20, it.h * 0.6) : 9, sd = big ? it.k * 7 + it.w : it.sd, base = big ? e.stoneC : e.baseC[(it.r[1] * e.baseC.length) | 0];
-      if (s === Homes.WORN || s === Homes.SCAFFOLD) { drawItem(p, it, city, nat, 1); if (s === Homes.WORN) Homes.age(f, it.w, it.d, it.h + 20, sd, g); else Homes.scaffold(f, w, d, big ? h : 8, g); }
+      if (s === Homes.WORN || s === Homes.SCAFFOLD) { drawItem(p, it, city, nat, 1); if (s === Homes.WORN) { if (!Homes.taken(f, it.w, it.d, it.h + 20, sd, s, g, base, Homes.fate(it.x, it.y))) Homes.age(f, it.w, it.d, it.h + 20, sd, g); } else Homes.scaffold(f, w, d, big ? h : 8, g); }
+      else if ((s === Homes.FALLEN || s === Homes.HEAP || s === Homes.WEEDS) && Homes.taken(f, w, d, h, sd, s, g, base, Homes.fate(it.x, it.y))) return;
       else (s === Homes.FALLEN ? Homes.fallen : s === Homes.HEAP ? Homes.heap : s === Homes.WEEDS ? (F, W1, D, S1) => Homes.weeds(F, W1, D, S1, 0.7, g) : s === Homes.SITE ? Homes.site : s === Homes.DOWN ? Homes.torn : (F, W1, D, S1) => Homes.beams(F, W1, D, h, S1, g, base))(f, w, d, sd, ...(s === Homes.SITE ? [g] : [base, g])); return;
     }
     if (s === Homes.SITE) { if (it.t === 'plot') Homes.patch(f, it, g); else youngProp(p, it, g, f); return; }
-    if (it.t === 'plot' && s > 2) { Homes.weeds(f, it.w, it.d, it.sd, 0.8 + g * 0.3, g); return; }
+    if (it.t === 'plot' && s > 2) { if (!Homes.garden(f, it, g, Homes.fate(it.x, it.y))) Homes.weeds(f, it.w, it.d, it.sd, 0.8 + g * 0.3, g); return; }
     if (it.t === 'house') {
       const fl = Math.max(1, Math.min(3, 1 + (city.size > 9 && it.dist < 4.6 ? 1 : 0) + (city.size > 34 && it.dist < 2.8 && it.r[2] > 0.45 ? 1 : 0) - (it.dist > 2.2 && it.r[3] < 0.4 ? 1 : 0)));
       if (burnt) ruin(f, it.w, it.d, it.sd); else house(f, it, e, fl);
