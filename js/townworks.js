@@ -69,13 +69,14 @@ const TownHarbor = (() => {
   }
   const near = (p, x, y) => p.harbor.slips.some(q => { const c = Math.cos(q.a), s = Math.sin(q.a), u = clamp((x - q.x) * c + (y - q.y) * s, 0, q.l); return Math.hypot(x - q.x - c * u, y - q.y - s * u) < 30; }) || p.harbor.quay.some(q => Math.hypot(x - (q.a[0] + q.b[0]) / 2, y - (q.a[1] + q.b[1]) / 2) < 34);
   // The roadstead: places on open water before the port, well apart, for the ships that find no berth
-  const ROAD = 124;
+  const ROAD = [190, 158, 124], OUTER = [160, 124, 88]; // px between two of them (ships, escorts): as wide as the water before the port allows
   function roads(p) {
     const C = chart(p); if (C.roads) return C.roads; const d = p.c.dock, L = [], out = C.roads = [], X = (d.x + 0.5) * A, Y = (d.y + 0.5) * A, a = Math.atan2(p.harbor.out[1], p.harbor.out[0]), end = world.size * A - 60;
     for (let i = 0; i < C.D.length; i++) if (C.sea[i] && C.D[i] >= 58) { const x = C.X0 + (i % C.w + 0.5) * CELL, y = C.Y0 + (((i / C.w) | 0) + 0.5) * CELL; if (x > 60 && y > 60 && x < end && y < end) L.push([Math.hypot(x - X, y - Y), x, y]); }
     L.sort((q, r) => q[0] - r[0]); const slipway = p.harbor.slips.map(s => [s.x + Math.cos(s.a) * 152, s.y + Math.sin(s.a) * 152]);
-    for (const [, x, y] of L) { if (out.length >= 12) break; if (out.some(o => Math.hypot(o.x - x, o.y - y) < ROAD) || slipway.some(o => Math.hypot(o[0] - x, o[1] - y) < 100) || p.harbor.slots.some(s => Math.hypot(s.x - x, s.y - y) < 40 + s.L)) continue; out.push({ x, y, a: a + (h2(x | 0, y | 0, 3) - 0.5) * 0.5 }); }
-    const more = C.outer = []; for (const [, x, y] of L) { if (more.length >= 48) break; if (more.some(o => Math.hypot(o.x - x, o.y - y) < 88) || out.some(o => Math.hypot(o.x - x, o.y - y) < 104) || slipway.some(o => Math.hypot(o[0] - x, o[1] - y) < 100) || p.harbor.slots.some(s => Math.hypot(s.x - x, s.y - y) < 40 + s.L)) continue; more.push({ x, y, a: a + (h2(x | 0, y | 0, 4) - 0.5) * 0.9 }); }
+    const free = (x, y) => !slipway.some(o => Math.hypot(o[0] - x, o[1] - y) < 100) && !p.harbor.slots.some(s => Math.hypot(s.x - x, s.y - y) < 40 + s.L), ok = L.filter(q => free(q[1], q[2])), more = C.outer = [];
+    for (const gap of ROAD) { if (out.length >= 8) break; out.length = 0; for (const [, x, y] of ok) { if (out.length >= 12) break; if (!out.some(o => Math.hypot(o.x - x, o.y - y) < gap)) out.push({ x, y, a: a + (h2(x | 0, y | 0, 3) - 0.5) * 0.5 }); } }
+    for (const gap of OUTER) { if (more.length >= 16) break; more.length = 0; for (const [, x, y] of ok) { if (more.length >= 48) break; if (!more.some(o => Math.hypot(o.x - x, o.y - y) < gap) && !out.some(o => Math.hypot(o.x - x, o.y - y) < Math.max(104, gap * 0.85))) more.push({ x, y, a: a + (h2(x | 0, y | 0, 4) - 0.5) * 0.9 }); } }
     return out;
   }
   const outer = (p) => { roads(p); return chart(p).outer; }; // farther out: for the escorts
