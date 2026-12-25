@@ -296,8 +296,9 @@ const TownPlan = (() => {
     const q = old(c); p.fresh = []; if (!q) return; const id = (i) => i.t + (i.kind || '') + '|' + Math.round(i.x) + '|' + Math.round(i.y), had = new Map(), year = state.year - (q.year || 0) < 60 ? state.year : q.year;
     const cells = new Map(), cell = (x, y) => Math.floor(x / 16) * 4096 + Math.floor(y / 16); // (the same kind of thing a few steps away is the old one)
     for (const o of [...lately, q]) for (const i of o.items) { had.set(id(i), i); const k = cell(i.x, i.y), l = cells.get(k); if (l) l.push(i); else cells.set(k, [i]); }
-    const near = (i) => { for (let a = -16; a <= 16; a += 16) for (let b = -16; b <= 16; b += 16) for (const o of cells.get(cell(i.x + a, i.y + b)) || []) if (o.t === i.t && o.kind === i.kind && Math.abs(o.x - i.x) + Math.abs(o.y - i.y) < 16) return o; };
-    for (const i of p.items) { const o = had.get(id(i)) || near(i); if (!o) i.since = year; else if (o.since !== undefined) i.since = o.since; if (i.since !== undefined && state.year - i.since < 260) p.fresh.push(i); }
+    const many = [], near = (i) => { for (let a = -16; a <= 16; a += 16) for (let b = -16; b <= 16; b += 16) for (const o of cells.get(cell(i.x + a, i.y + b)) || []) if (o.t === i.t && o.kind === i.kind && Math.abs(o.x - i.x) + Math.abs(o.y - i.y) < 16) return o; };
+    for (const i of p.items) { const o = had.get(id(i)) || near(i); if (!o) { i.since = year; if (i.k < c.size && (i.t === 'house' || i.t === 'lm')) many.push(i); } else if (o.since !== undefined) { i.since = o.since; i.spread = o.spread; } if (i.since !== undefined && state.year - i.since < 360) p.fresh.push(i); }
+    for (const i of many) i.spread = Math.max(40, Math.min(240, many.length * 5)); // (the more there is to be built, the longer it takes until all are begun: a town does not raise dozens of houses in one go)
   }
   // a number that changes with everything in this town that is being built apart from the growth of its tiles (for the far picture)
   function rising(c, p) {
@@ -444,6 +445,7 @@ const TownPlan = (() => {
     if (mid) { take(); closeLanes(mid[0], mid[1], MODELS.keep[0] - 6, MODELS.keep[1] - 6, true, true); }
     for (let gy = Math.max(0, ((plaza.y - plaza.ry - oy) / Q) | 0); gy < Math.min(gh, (plaza.y + plaza.ry - oy) / Q); gy++) for (let gx = Math.max(0, ((cx - plaza.rx - ox) / Q) | 0); gx < Math.min(gw, (cx + plaza.rx - ox) / Q); gx++) if (Math.abs((ox + gx * Q - cx) / plaza.rx) ** 3 + Math.abs((oy + gy * Q - plaza.y) / plaza.ry) ** 3 <= 1 && occ[gy * gw + gx] < SOLID) occ[gy * gw + gx] = ROAD;
     const centre = c.fort ? 'keep' : c.capital || c.castle ? 'palace' : 'townhall', cands = guard ? [...new Set(['palace', 'keep'])] : [centre]; let cm = MODELS[centre], seat = centre;
+    { const o = old(c), m = o && !c.fort && !guard && o.mid && o.items.find(i => i.t === 'lm' && i.x === o.mid[0] && i.y === o.mid[1]); if (m) { const M = MODELS[centre]; if (Math.hypot(m.x - cx, m.y - cy) < 300 && fits(m.x, m.y, 0, M[0] + 2, M[1] + 2, MAIN) && closeLanes(m.x, m.y, M[0] + 2, M[1] + 2, true)) { cm = M; mid = [m.x, m.y]; } } } // (the town hall stays where it is)
     for (const kind of cands) for (const [allow, from, to] of [[FREE, 0, 92], [STREET, 0, 92], [MAIN, 0, 92], [STREET, 92, 460]]) for (let q = from; q < to && !mid; q++) { // from the north side round the square, then further out
       cm = MODELS[seat = kind];
       const r = 1 + (q / 23 | 0) * 0.16, j = q % 23, an = -Math.PI / 2 + (j & 1 ? 1 : -1) * ((j + 1) >> 1) * 0.273, x = cx + Math.cos(an) * (34 + cm[0] / 2) * r, y = plaza.y + Math.sin(an) * (22 + cm[1] / 2) * r;
@@ -494,18 +496,22 @@ const TownPlan = (() => {
     // What stood there under the plan before (this town's, or that of a town that has grown into it) stays where it can: houses do not move because a road came or two towns became one
     const before = [old(c), ...lately].filter(p => p && p.items.length && p.box[0] < x1 * A && p.box[2] > x0 * A && p.box[1] < y1 * A && p.box[3] > y0 * A), same = before[0] && before[0].c === c && before[0].last === fp[n - 1] && before[0].n === n, spare = new Map();
     for (const p of before) for (const i of p.items) if (i.t === 'lm' && !i.sub) { if (!spare.has(i.kind)) spare.set(i.kind, []); spare.get(i.kind).push(i); }
-    for (let q = 0; q < want.length; q++) {
+    const keepHouses = function* (standing) { if (!c.fort) for (const p of before) { const own = p === before[0] && p.c === c; let q = 0; for (const i of p.items) if (i.t === 'house' && !i.sub && (own && i.k >= c.size) !== standing) { if ((++q & 63) === 0) yield; if (fits(i.x, i.y, i.a, i.w + 1, i.d + 1, FREE)) { take(); items.push(Object.assign({}, i, { k: same ? Math.max(i.k, top) : top })); } } } };
+    // First the public buildings that stay where they are, then the houses that stand, and only then what is new or has lost its place: a church that had to
+    // make way for a road once came down on houses that were just being built, and they began anew elsewhere
+    const lost = []; for (let q = 0; q < want.length; q++) {
       const [kind] = want[q], m = MODELS[kind], l = spare.get(kind); let done = false;
       while (l && l.length && !done) { const i = l.shift(), lanes = m[0] > 26; if (!astray(kind, i.x, i.y, false) && fits(i.x, i.y, 0, m[0] + 2, m[1] + 2, lanes ? STREET : FREE) && (!lanes || closeLanes(i.x, i.y, m[0] + 2, m[1] + 2))) { fits(i.x, i.y, 0, m[0] + 2, m[1] + 2, STREET); take(); put(kind, i.x, i.y, 0, same ? Math.max(i.k, top) : top); if (c.fort) items[items.length - 1].min = 0; done = true; } }
-      if (!done) place(want[q], q); yield;
+      if (!done) lost.push(q); yield;
     }
+    yield* keepHouses(true); for (const q of lost) { place(want[q], q); yield; }
     // houses along both sides of every street, the front door to the street
     const house = (x, y, a, w, d, k, q, dist) => { const sd = (Math.imul(k + 1, 7919) + q * 131 + seed) | 0, r = [h2(sd, 1), h2(sd, 2), h2(sd, 3), h2(sd, 4), h2(sd, 5)]; items.push({ t: 'house', x, y, a, w, d, k, sd, r, sh: (h2(sd, 6) * SHAPES) | 0, dist, big: Math.max(w, d), h: 24 }); };
     if (c.fort && mid) for (let q = 0, many = 0; q < 1200 && many < 18; q++) { // the quarters of the garrison and its families, with their backs to the wall
       const an = h2(q, 31, seed) * 6.283, r = 150 - (q % 90) * 1.1, x = cx + Math.cos(an) * r * 1.1, y = cy + Math.sin(an) * r, w = 12 + (h2(q, 32, seed) * 7 | 0), d = 12 + (h2(q, 33, seed) * 4 | 0), a = Math.round((Math.atan2(mid[1] - y, mid[0] - x) - Math.PI / 2) / (Math.PI / 2)) * Math.PI / 2;
       if (tileK(x, y) !== undefined && fits(x, y, a, w + 2, d + 4, FREE)) { take(); house(x, y, a, w, d, 0, 9500 + q, 4); many++; }
     }
-    if (!c.fort) for (const p of before) { let q = 0; for (const i of p.items) if (i.t === 'house' && !i.sub) { if ((++q & 63) === 0) yield; if (fits(i.x, i.y, i.a, i.w + 1, i.d + 1, FREE)) { take(); items.push(Object.assign({}, i, { k: same ? Math.max(i.k, top) : top })); } } }
+    yield* keepHouses(false);
     for (const s of streets) {
       if (s.closed || c.fort) continue; if ((s.e & 7) === 0) yield;
       const t = fp[s.k], dist = Math.hypot((t % N) - c.x, ((t / N) | 0) - c.y), core = dist < 3.2, gapM = core ? 1.2 : dist < 6 ? 4 : 11;
@@ -564,11 +570,13 @@ const TownPlan = (() => {
     const add = (it) => { items.push(it); return true; };
     // the places of work, the first in the middle of things
     const work = (c.village.town ? MINE_WORKS : WORKPLACES[c.village.kind].map((kind, q) => [kind, q ? 2 : 0])).concat(c.village.town ? [[env === 'desert' ? 'mosque' : 'church', 4]] : [['well', 1], [env === 'desert' ? 'mosque' : 'church', 4]]);
-    let door = null; work.forEach(([kind, from], q) => { const m = MODELS[kind]; let best = null, bv = 1e9; for (let t = 0; t < (c.village.town ? 420 : 130); t++) { const k = c.village.town ? (h2(t, q, seed + 2) * n) | 0 : Math.min(n - 1, from + (h2(t, q, seed + 2) * 2 | 0)), x = P[k][0] + (h2(t, q, seed + 3) - 0.5) * 100, y = P[k][1] + (h2(t, q, seed + 4) - 0.5) * 100, v = Math.hypot(x - P[k][0], y - P[k][1]) + k * 20; if (v < bv && at(x, y) >= 0 && fits(x, y, 0, m[0] + 4, m[1] + 5, FREE)) { bv = v; best = [x, y, Math.max(from, o.topOf())]; } } if (!best || (!c.village.town && best[2] > from + 2)) return; fits(best[0], best[1], 0, m[0] + 3, m[1] + 4, FREE); take(); put(kind, best[0], best[1], 0, best[2]); items[items.length - 1].min = 0; if (!q) door = [best[0], best[1] + m[1] / 2 + 6]; });
+    const was = old(c), kept = new Set(); // what stood there under the plan before stays where it can, as in a town
+    let door = null; work.forEach(([kind, from], q) => { const m = MODELS[kind]; let best = null, bv = 1e9; const o1 = was && was.items.find(i => i.t === 'lm' && i.kind === kind && !kept.has(i)); if (o1) { kept.add(o1); if (at(o1.x, o1.y) >= 0 && fits(o1.x, o1.y, 0, m[0] + 3, m[1] + 4, FREE)) best = [o1.x, o1.y, Math.max(from, o.topOf())]; } if (!best) for (let t = 0; t < (c.village.town ? 420 : 130); t++) { const k = c.village.town ? (h2(t, q, seed + 2) * n) | 0 : Math.min(n - 1, from + (h2(t, q, seed + 2) * 2 | 0)), x = P[k][0] + (h2(t, q, seed + 3) - 0.5) * 100, y = P[k][1] + (h2(t, q, seed + 4) - 0.5) * 100, v = Math.hypot(x - P[k][0], y - P[k][1]) + k * 20; if (v < bv && at(x, y) >= 0 && fits(x, y, 0, m[0] + 4, m[1] + 5, FREE)) { bv = v; best = [x, y, Math.max(from, o.topOf())]; } } if (!best || (!c.village.town && best[2] > from + 2)) return; fits(best[0], best[1], 0, m[0] + 3, m[1] + 4, FREE); take(); put(kind, best[0], best[1], 0, best[2]); items[items.length - 1].min = 0; if (!q) door = [best[0], best[1] + m[1] / 2 + 6]; });
     const home = (x, y, a, sd, dist) => {
       const w = 13 + (h2(sd, 1, seed) * 7 | 0), d = 12 + (h2(sd, 2, seed) * 5 | 0); if (at(x, y) < 0 || !fits(x, y, a, w + 5, d + 5, FREE)) return; take(); const k = Math.max(at(x, y), o.topOf()), r = [h2(sd, 1), h2(sd, 2), h2(sd, 3), 0.2, h2(sd, 5)]; add({ t: 'house', x, y, a, w, d, k, sd, r, sh: (h2(sd, 6) * SHAPES) | 0, dist: 9, big: Math.max(w, d), h: 24 });
       for (let t = 0, got = 0; t < 4 && got < 2; t++) { const g = a + [-Math.PI / 2, 0, Math.PI, Math.PI / 2][t], gw = 13 + (h2(sd, t, seed + 21) * 13 | 0), gd = 11 + (h2(sd, t, seed + 22) * 9 | 0), R = 5 + Math.max(w, d) / 2 + Math.max(gw, gd) / 2, X = x + Math.cos(g) * R, Y = y + Math.sin(g) * R; if (at(X, Y) >= 0 && h2(sd, t, seed + 23) < 0.7 && fits(X, Y, 0, gw + 2, gd + 2, FREE)) { take(); got++; add({ t: 'plot', x: X, y: Y, a: 0, w: gw, d: gd, k: Math.max(k, o.topOf()), sd: sd * 7 + t, big: gw, h: 2, v: (h2(sd, t, seed + 24) * 5) | 0 }); } }
     };
+    if (was) for (const t of ['house', 'plot']) for (const i of was.items) if (i.t === t && at(i.x, i.y) >= 0 && fits(i.x, i.y, i.a, i.w + 2, i.d + 2, FREE)) { take(); add(Object.assign({}, i, { k: Math.max(at(i.x, i.y), o.topOf()) })); }
     let id = 0; for (const w of ways) for (const sg of [1, -1]) for (let k = 0; k < w.pts.length - 1; k++) {
       const p = w.pts[k], q = w.pts[k + 1]; id++; if (h2(id, sg, seed + 31) > 0.62) continue; const a = Math.atan2(q[1] - p[1], q[0] - p[0]), off = w.w / 2 + 11 + h2(id, sg, seed + 32) * 8;
       home(p[0] - Math.sin(a) * off * sg, p[1] + Math.cos(a) * off * sg, Math.round((a + (sg > 0 ? Math.PI : 0) + (h2(id, 5, seed) - 0.5) * 0.4) / (Math.PI / 24)) * (Math.PI / 24), (id * 131 + seed * 7 + (sg > 0 ? 1 : 0)) | 0);
