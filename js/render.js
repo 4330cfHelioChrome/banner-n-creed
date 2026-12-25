@@ -1687,9 +1687,8 @@ function fishRoutes(c, dock, maxD) {
   }
   const far = q.filter(i => depth.get(i) >= Math.min(maxD, 4)), pool = far.length ? far : q, routes = [];
   for (let k = 0; k < 5; k++) {
-    const path = [];
-    for (let i = pool[hash(c.x * 31 + c.y * 17 + k * 101) % pool.length]; i !== -1; i = par.get(i)) path.push(i);
-    routes.push(path.reverse().map(i => [i % size, (i / size) | 0]));
+    const end = pool[hash(c.x * 31 + c.y * 17 + k * 101) % pool.length], path = seaPath(world, dock, { x: end % size, y: (end / size) | 0 }) || [start]; // (straight out, at any angle)
+    routes.push(path.map(i => [i % size, (i / size) | 0]));
   }
   c._fr = { dock, routes };
   return routes;
@@ -2401,7 +2400,7 @@ function updateShipVisual(sh, now) {
     m.pv = portVer; m.at = null;
   }
   const hx = m.lx ?? lx, hy = m.ly ?? ly; if (sh.x !== hx || sh.y !== hy) {
-    if (Math.hypot(sh.x - hx, sh.y - hy) > 1.5 && sh.path) { let i = -1, j = -1; for (let q = Math.max(0, sh.i - 12); q <= Math.min(sh.path.length - 1, sh.i + 1); q++) { const c = sh.path[q]; if (c.x === hx && c.y === hy) i = q; if (c.x === sh.x && c.y === sh.y) j = q; } if (i >= 0) for (let q = i + 1; q < j; q++) go(sh.path[q].x, sh.path[q].y); }
+    if (Math.hypot(sh.x - hx, sh.y - hy) > 1.5 && sh.path) { let i = -1, j = -1; for (let q = Math.max(0, sh.i - 12); q <= Math.min(sh.path.length - 1, sh.i + 1); q++) { const c = sh.path[q]; if (c === hy * world.size + hx) i = q; if (c === sh.y * world.size + sh.x) j = q; } if (i >= 0) for (let q = i + 1; q < j; q++) go(sh.path[q] % world.size, (sh.path[q] / world.size) | 0); }
     go(sh.x, sh.y); m.lx = sh.x; m.ly = sh.y;
     if (tr.length > 900) tr.splice(0, 300);
   }
