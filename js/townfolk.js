@@ -38,26 +38,63 @@ const TownFolk = (() => {
   const laid = new Map(); // somebody who lies on the ground
   function lying(look, sort) { const key = look + sort; let p = laid.get(key); if (p) return p; const f = figure(look, 0, 4, '', sort), cv = document.createElement('canvas'); cv.width = f.h; cv.height = f.w; const g = cv.getContext('2d'); g.translate(f.h, 0); g.rotate(Math.PI / 2); g.drawImage(f.cv, 0, 0); p = { cv, w: f.h, h: f.w, ax: 8, ay: 11, t: 0 }; if (laid.size > 400) laid.clear(); laid.set(key, p); return p; }
   // ---- war comes to a town or village: who is out runs home, some leave with what they can carry, some are killed ----
-  function alarm(T, c, siege, now) {
+  function alarm(T, c, siege, now, tools) {
     if (now > (T.watch || 0)) {
       T.watch = now + 400; const o = state.owner[c.y * world.size + c.x], R = c.village ? 3.2 : Math.sqrt(c.size / Math.PI) + 2.6; T.foes = [];
       for (const k of state.corps) if (!k.dead && k.nation !== o && state.wars.has(pairKey(k.nation, o))) { const x = k.vx ?? k.x, y = k.vy ?? k.y; if (Math.hypot(x - c.x - 0.5, y - c.y - 0.5) < R) T.foes.push([x, y]); }
-      const hurt = c.village ? c.village.burnt ?? -1 : c.ruins ? c.ruins.size : 0; if (T.hurt !== undefined && hurt > T.hurt) T.sack = now; T.hurt = hurt; if (T.foes.length || now - (T.sack ?? -1e9) < 14000) { if (now > (T.till || 0)) { T.alarm = now; if (!siege) flight(c, T, now); } T.till = now + 5000; }
+      const hurt = c.village ? c.village.burnt ?? -1 : c.ruins ? c.ruins.size : 0; if (T.hurt !== undefined && hurt > T.hurt) T.sack = now; T.hurt = hurt; if (T.foes.length || now - (T.sack ?? -1e9) < 14000) { if (now > (T.till || 0)) { T.alarm = now; if (!siege) flight(c, T, now, tools); } T.till = now + 5000; }
     }
     return now < (T.till || 0);
   }
-  const flights = []; // refugees on the country roads: { cv, n, back, t0, many, id }
-  function flight(c, T, now) {
-    if (now < (T.fled || 0) || flights.length > 11) return; const f = T.foes[0]; let r = null, bd = -1;
-    if (c.village) r = c.village.track && c.village.track.path && c.village.track; else for (const q of state.routes) { if ((q.a !== c && q.b !== c) || !roadDone(q)) continue; const e = q.a === c ? q.b : q.a, d = f ? Math.hypot(e.x - f[0], e.y - f[1]) : 1; if (d > bd) { bd = d; r = q; } }
-    if (!r || r.path.length < 4) return; const cv = routeCurve(r), n = cv.length - 1; T.fled = now + 45000; flights.push({ cv, n, back: Math.hypot(cv[0][0] - c.x, cv[0][1] - c.y) > Math.hypot(cv[n][0] - c.x, cv[n][1] - c.y), t0: now, many: c.village ? 7 + (dice() * 7 | 0) : 12 + (dice() * 14 | 0), id: (dice() * 1e6) | 0 });
+  // Refugees go to the nearest place that is safe, town or village alike, along the roads and tracks that are there, and round every house on the way.
+  const flights = []; // on the country roads: { cv: places a quarter of a tile apart, n: length in tiles, t0, many, id, fixed, off }
+  const STEP = 0.25, evenly = (L) => { const out = [L[0]]; let left = STEP; for (let i = 1; i < L.length; i++) { const [ax, ay] = L[i - 1], dx = L[i][0] - ax, dy = L[i][1] - ay, l = Math.hypot(dx, dy); let u = left; for (; u <= l; u += STEP) out.push([ax + dx / l * u, ay + dy / l * u]); left = u - l; } if (out.length < 2) out.push(L[L.length - 1]); return out; };
+  function refuge(c, T) { // the way to the nearest other town or village: { L: places, to } or null
+    const N = world.size, own = state.owner[c.y * N + c.x], place = new Map(), tilesOf = (q) => (q.village ? q.village.ground.slice(0, Math.max(1, c.village === q.village ? 99 : q.size)) : q.footprint.slice(0, Math.max(1, q.size)));
+    for (const q of TownPlan.towns()) { if (q === c) continue; const o = state.owner[q.y * N + q.x]; if (o < 0 || (o !== own && state.wars.has(pairKey(o, own))) || (q.village ? q.village.ruin > 0.3 : castleBesieged(state, q)) || state.corps.some(k => !k.dead && k.nation !== o && state.wars.has(pairKey(k.nation, o)) && Math.hypot(k.x - q.x, k.y - q.y) < 4)) continue; for (const t of tilesOf(q)) place.set(t, q); }
+    const at = new Map(); for (const r of roadLines()) { if (r.old) continue; for (let k = 0; k < r.path.length; k++) if (roadShown(r, k)) { let l = at.get(r.path[k]); if (!l) at.set(r.path[k], l = []); l.push(r, k); } }
+    const dist = new Map(), from = new Map(), todo = []; let far = 0; const reach = (t, d, f) => { if (d >= (dist.get(t) ?? 1e9)) return; dist.set(t, d); from.set(t, f); const b = Math.floor(d * 2); (todo[b] ||= []).push(t); far = Math.max(far, b); }; // (a shelf for every half tile of way)
+    for (const t of new Set(tilesOf(c).concat(c.y * N + c.x))) if (at.has(t)) reach(t, Math.hypot(t % N - c.x, ((t / N) | 0) - c.y), null);
+    for (let b = 0; b <= far && b < 400; b++) for (let q = 0; todo[b] && q < todo[b].length; q++) {
+      const t = todo[b][q], d = dist.get(t); if (Math.floor(d * 2) !== b) continue;
+      if (place.has(t)) { const L = []; let k = t, last = null; for (const seen = new Set(); k !== undefined && !seen.has(k);) { seen.add(k); const f = from.get(k), cv = f ? routeCurve(f.r) : last; if (f) { L.push(cv[f.k]); last = routeCurve(f.r)[f.p]; k = f.t; } else { if (last) L.push(last); break; } } return { L: L.length ? L.reverse() : [[t % N + 0.5, ((t / N) | 0) + 0.5]], to: place.get(t) }; }
+      const l = at.get(t); for (let i = 0; i < l.length; i += 2) for (const s of [1, -1]) { const r = l[i], k = l[i + 1] + s, j = r.path[k]; if (j === undefined || !roadShown(r, k)) continue; const x = j % N + 0.5, y = ((j / N) | 0) + 0.5; reach(j, d + Math.hypot(j % N - t % N, ((j / N) | 0) - ((t / N) | 0)) + (T.foes.some(f => Math.hypot(f[0] - x, f[1] - y) < 1.6) ? 14 : 0), { t, r, k, p: k - s }); } // (rather not through the enemy)
+    }
+    return null;
   }
-  function refugees(now, stand, seen, beast) {
-    for (let q = flights.length - 1; q >= 0; q--) {
-      const f = flights[q]; let on = false;
+  // Leads a way (places in tiles) round houses, gardens and walls: every stretch that crosses one is searched anew on a net of 5 art pixels
+  function roundHouses(L, { around, open }, from = 0) {
+    const free = (x, y) => open(x, y) && open(x + 0.04, y) && open(x - 0.04, y); let out = L.slice(0, from); const G = 5 / A; let near = null;
+    const look = (q) => { if (!near || Math.hypot(q[0] - near[0], q[1] - near[1]) > 5) around(...(near = q), 16); };
+    for (let i = from; i < L.length; i++) {
+      look(L[i]); if (free(L[i][0], L[i][1])) { out.push(L[i]); continue; }
+      let j = i; while (j < L.length && (look(L[j]), !free(L[j][0], L[j][1]))) j++; if (j >= L.length) break; // (it ends in a house: they are there)
+      if (!out.length) { i = j - 1; continue; } const a = out[out.length - 1], b = L[j], X0 = Math.min(a[0], b[0]) - 2.2, Y0 = Math.min(a[1], b[1]) - 2.2, w = Math.ceil((Math.abs(a[0] - b[0]) + 4.4) / G), h = Math.ceil((Math.abs(a[1] - b[1]) + 4.4) / G); if (w * h > 60000) { i = j - 1; continue; }
+      around((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, 16); near = null; const S = Math.round((a[1] - Y0) / G) * w + Math.round((a[0] - X0) / G), E = Math.round((b[1] - Y0) / G) * w + Math.round((b[0] - X0) / G), prev = new Int32Array(w * h).fill(-1), list = [S]; prev[S] = S;
+      for (let q = 0; q < list.length && prev[E] < 0; q++) { const t = list[q], x = t % w, y = (t / w) | 0; for (const [dx, dy] of DIRS8) { const X = x + dx, Y = y + dy, n = Y * w + X; if (X < 0 || Y < 0 || X >= w || Y >= h || prev[n] >= 0) continue; const wx = X0 + X * G, wy = Y0 + Y * G; if (n !== E && (!free(wx, wy) || TownGround.wetness(wx * A, wy * A) > 0.4 || (inStream(wx, wy) && !onBridge(wx, wy, 0.15)))) { prev[n] = 1e9; continue; } prev[n] = t; list.push(n); } }
+      if (prev[E] < 0 || prev[E] === 1e9) { i = j - 1; continue; } const way = []; for (let t = E; t !== S; t = prev[t]) way.push([X0 + (t % w) * G, Y0 + ((t / w) | 0) * G]); way.reverse();
+      const line = (p, q) => { const n = Math.ceil(Math.hypot(q[0] - p[0], q[1] - p[1]) / 0.04); for (let k = 1; k < n; k++) if (!free(p[0] + (q[0] - p[0]) * k / n, p[1] + (q[1] - p[1]) * k / n)) return false; return true; }; let p = a; for (let k = 0; k < way.length;) { let e = k; for (let f = Math.min(way.length - 1, k + 40); f > k; f--) if (line(p, way[f])) { e = f; break; } out.push(p = way[e]); k = e + 1; }
+      i = j;
+    }
+    return out;
+  }
+  function flight(c, T, now, tools) {
+    if (now < (T.fled || 0) || flights.length > 11) return; T.fled = now + 45000; const w = refuge(c, T); T.road = null; if (!w) return;
+    // out of the town by its streets, and on into the place where they are taken in
+    const lane = (q, at, most) => { const p = TownPlan.peek(q); if (!p) return []; const g = net(p), n = g.mid < 0 ? -1 : g.near(at[0] * A, at[1] * A, 130), l = n < 0 ? null : way(g, n, g.mid), out = []; let s = 0; if (l) for (let k = 0; k < l.length && s < most; k++) { if (k) s += Math.hypot(l[k][0] - l[k - 1][0], l[k][1] - l[k - 1][1]) / A; out.push([l[k][0] / A, l[k][1] / A]); } return out; };
+    const whole = [...lane(c, w.L[0], 3).reverse(), ...w.L, ...lane(w.to, w.L[w.L.length - 1], 2.5)].filter((q, k, l) => !k || Math.hypot(q[0] - l[k - 1][0], q[1] - l[k - 1][1]) > 0.02), cv = evenly(roundHouses(evenly(whole), tools)); if (cv.length < 3) return; T.road = cv.slice(0, 40); const plans = TownPlan.towns().filter(q => cv.some(p => Math.hypot(p[0] - q.x, p[1] - q.y) < 9));
+    flights.push({ cv, n: (cv.length - 1) * STEP, t0: now, many: c.village ? 7 + (dice() * 7 | 0) : 12 + (dice() * 14 | 0), id: (dice() * 1e6) | 0, from: c, to: w.to, unknown: plans.filter(q => !TownPlan.peek(q)), off: [] });
+  }
+  function refugees(now, tools) {
+    const { stand, seen, beast, around, open, spot } = tools; for (let q = flights.length - 1; q >= 0; q--) {
+      const f = flights[q]; let on = false, near = null; const lead = (now - f.t0) / 1000 * 0.48;
+      if (f.unknown.length && f.unknown.some(c => TownPlan.peek(c))) { f.unknown = f.unknown.filter(c => !TownPlan.peek(c)); const keep = Math.min(f.cv.length, Math.ceil(lead / STEP) + 4); f.cv = f.cv.slice(0, keep).concat(evenly(roundHouses(f.cv, tools, keep).slice(Math.max(0, keep - 1))).slice(1)); f.n = (f.cv.length - 1) * STEP; } // the plan of a town farther on is known now
       for (let k = 0; k < f.many; k++) {
-        const h = h2(f.id, k, 95), t = (now - f.t0) / 1000 - 1.5 - k * 0.55 - h * 0.6, d = t * (0.4 + h2(f.id, k, 96) * 0.07); if (d < f.n) on = true; if (d < 0 || d > f.n) continue; const u = f.back ? f.n - d : d, a = routePoint(f.cv, u); if (!seen(a[0], a[1], 0.4)) continue;
-        const b = routePoint(f.cv, clamp(u + (f.back ? -0.2 : 0.2), 0, f.n)), dx = b[0] - a[0], dy = b[1] - a[1], l = Math.hypot(dx, dy) || 1, off = 0.03 + h2(f.id, k, 97) * 0.07, x0 = a[0] - dy / l * off, y0 = a[1] + dx / l * off, av = Traffic.avoid(x0, y0, null, 0, [-dy / l, dx / l]), x = av ? x0 + av[0] : x0, y = av ? y0 + av[1] : y0, view = Math.abs(dy) > Math.abs(dx) ? (dy > 0 ? 1 : 2) : 0, step = Math.floor(d * A / 2.1 + k) & 3;
+        const h = h2(f.id, k, 95), t = (now - f.t0) / 1000 - 1.5 - k * 0.55 - h * 0.6, d = t * (0.4 + h2(f.id, k, 96) * 0.07); if (d < f.n) on = true; if (d < 0 || d > f.n) continue; const a = routePoint(f.cv, d / STEP); if (!seen(a[0], a[1], 0.4)) continue;
+        const b = routePoint(f.cv, clamp(d + 0.2, 0, f.n) / STEP), dx = b[0] - a[0], dy = b[1] - a[1], l = Math.hypot(dx, dy) || 1, off = 0.03 + h2(f.id, k, 97) * 0.07; if (!near || Math.hypot(a[0] - near[0], a[1] - near[1]) > 4) around(...(near = a), 14);
+        const o = f.off[k] || (f.off[k] = { r: 0, t: now }), e = Math.min(1, (now - o.t) / 300), side = (r) => [a[0] - dy / l * r, a[1] + dx / l * r]; o.t = now; let r = off; for (const v of [off, off / 2, 0]) { r = v; if (open(...side(v))) break; } o.r += (r - o.r) * e; let [x, y] = side(o.r); // beside the middle of the way, as far as there is room
+        const av = Traffic.avoid(x, y, null, 0, [-dy / l, dx / l]); if (av && open(x + av[0], y + av[1])) { x += av[0]; y += av[1]; } if (!open(x, y)) { const s = spot(); x = s[0]; y = s[1]; }
+        const view = Math.abs(dy) > Math.abs(dx) ? (dy > 0 ? 1 : 2) : 0, step = Math.floor(d * A / 2.1 + k) & 3; if (f.seen) f.seen(x, y, k);
         ctx.globalAlpha = clamp(Math.min(d, f.n - d) * 2, 0, 1); heard('stepsdirt', x, y); if (h > 0.9) { stand(beast(h > 0.95 ? 'cow' : 'goat', step & 1), x, y, 0, dx > 0); continue; }
         const sort = h < 0.42 ? 'woman' : h < 0.6 ? 'child' : 'man'; stand(figure((h2(f.id, k, 98) * 160) | 0, view, step, sort === 'child' ? '' : ['sack', 'pack', sort === 'woman' ? 'child' : 'sack', 'basket'][k & 3], sort), x, y, 0, view === 0 && dx < 0);
       }
@@ -204,16 +241,18 @@ const TownFolk = (() => {
   const seenTowns = new Map(), strays = [];
   function moveOut(T, now) {
     for (const a of T.folk) if (a.al > 0.1 && a.mode !== 'in' && a.mode !== 'gone' && strays.length < 150) {
-      const x = a.x / A, y = a.y / A; let to = null, bd = 60; for (const q of state.cities) { const d = Math.hypot(q.x - x, q.y - y); if (d > 2 && d < bd) { bd = d; to = q; } }
-      strays.push({ x, y, h: (to ? Math.atan2(to.y - y, to.x - x) : dice() * TAU) + (dice() - 0.5) * 0.7, v: a.pace / A, look: a.look % 160, sort: a.sort, t: now, till: now + 9000 + dice() * 9000, al: a.al, gone: a.gone, carry: a.sort === 'child' ? '' : pick(['sack', 'pack', 'staff', 'basket']) });
+      const x = a.x / A, y = a.y / A; let to = null, bd = 60; for (const q of TownPlan.towns()) { if (q === T.c) continue; const d = Math.hypot(q.x - x, q.y - y); if (d > 2 && d < bd) { bd = d; to = q; } }
+      strays.push({ x, y, to: to && [to.x + 0.5, to.y + 0.5], h: (to ? Math.atan2(to.y - y, to.x - x) : dice() * TAU) + (dice() - 0.5) * 0.7, v: a.pace / A, look: a.look % 160, sort: a.sort, t: now, till: now + 9000 + dice() * 9000, al: a.al, gone: a.gone, carry: a.sort === 'child' ? '' : pick(['sack', 'pack', 'staff', 'basket']) });
     }
     T.folk = [];
   }
-  function strayers(now, dt, stand, seen) {
+  function strayers(now, dt, { stand, seen, around, open }) {
+    let near = '';
     for (let q = strays.length - 1; q >= 0; q--) {
-      const s = strays[q]; if (now - s.t > 1500) { strays.splice(q, 1); continue; } s.t = now; let ok = false;
-      for (const b of [0, 0.5, -0.5, 1.1, -1.1, 1.8, -1.8]) { const X = s.x + Math.cos(s.h + b) * 0.2, Y = s.y + Math.sin(s.h + b) * 0.2; if (TownGround.wetness(X * A, Y * A) > 0.4 || inStream(X, Y)) continue; s.h += b * Math.min(1, dt * 4); ok = true; break; }
-      if (ok) { s.x += Math.cos(s.h) * s.v * dt; s.y += Math.sin(s.h) * s.v * dt; s.gone += s.v * A * dt; } else s.till = Math.min(s.till, now);
+      const s = strays[q]; if (now - s.t > 1500) { strays.splice(q, 1); continue; } s.t = now; let ok = false; const k = (s.x >> 3) + '|' + (s.y >> 3); if (k !== near) { near = k; around((s.x >> 3) * 8 + 4, (s.y >> 3) * 8 + 4, 13); } const free = open(s.x, s.y); // (who stands in a doorway may come out)
+      if (s.to) s.h += clamp(Math.atan2(Math.sin(Math.atan2(s.to[1] - s.y, s.to[0] - s.x) - s.h), Math.cos(Math.atan2(s.to[1] - s.y, s.to[0] - s.x) - s.h)), -0.5 * dt, 0.5 * dt);
+      let wait = false; for (const b of [0, 0.5, -0.5, 1.1, -1.1, 1.8, -1.8, 2.6, -2.6]) { const X = s.x + Math.cos(s.h + b) * 0.2, Y = s.y + Math.sin(s.h + b) * 0.2; if (TownGround.wetness(X * A, Y * A) > 0.4 || inStream(X, Y) || (free && !(open(X, Y) && open((s.x + X) / 2, (s.y + Y) / 2)))) continue; s.h += b * Math.min(1, dt * 4); ok = !b || !free || open(s.x + Math.cos(s.h) * 0.08, s.y + Math.sin(s.h) * 0.08); wait = !ok; break; }
+      if (ok) { s.x += Math.cos(s.h) * s.v * dt; s.y += Math.sin(s.h) * s.v * dt; s.gone += s.v * A * dt; } else if (!wait) s.till = Math.min(s.till, now);
       s.al = Math.min(1, s.al + dt * (now > s.till ? -0.6 : 1)); if (s.al <= 0) { strays.splice(q, 1); continue; } if (!seen(s.x, s.y, 0.3)) continue; const dx = Math.cos(s.h), dy = Math.sin(s.h), view = Math.abs(dy) > Math.abs(dx) ? (dy > 0 ? 1 : 2) : 0;
       ctx.globalAlpha = s.al; stand(figure(s.look, view, ok ? Math.floor(s.gone / 2.1) & 3 : 4, s.carry, s.sort), s.x, s.y, 0, view === 0 && dx < 0);
     } ctx.globalAlpha = 1;
@@ -223,12 +262,12 @@ const TownFolk = (() => {
   function draw(now, plans, tools) { // tools: stand, seen, beast from townlife.js
     const { stand, seen, beast } = tools; let dt = Math.min(0.35, Math.max(0, (now - lastNow) / 1000)); lastNow = now; budget = 6; current = plans; const small = cam.scale < TOWN_ZOOM, put = (q, x, y) => stand(q, x, y, 0, false);
     for (const p of plans) {
-      const c = p.c, siege = castleBesieged(state, c) || (c.village && c.village.ruin > 0.6); let T = towns.get(c); const g = net(p); if (!T || T.world !== world) towns.set(c, T = { world, folk: [], wagons: [], cart: 0, g, at: -1e9, come: 0 }); const fresh = now - T.at > 1500; /* it just came into view: its people are out and about already */ T.at = now; seenTowns.set(c, T); const peril = alarm(T, c, siege, now), shut = siege || peril; if (!shut) { masons(c, now, stand, seen); builders(c, g, now, stand, seen, small); } if (!g.homes.length || g.mid < 0) { moveOut(T, now); T.g = g; continue; } /* (nobody lives there yet, but the first houses are being built) */
+      const c = p.c, siege = castleBesieged(state, c) || (c.village && c.village.ruin > 0.6); let T = towns.get(c); const g = net(p); if (!T || T.world !== world) towns.set(c, T = { c, world, folk: [], wagons: [], cart: 0, g, at: -1e9, come: 0 }); const fresh = now - T.at > 1500; /* it just came into view: its people are out and about already */ T.at = now; seenTowns.set(c, T); const peril = alarm(T, c, siege, now, tools), shut = siege || peril; if (!shut) { masons(c, now, stand, seen); builders(c, g, now, stand, seen, small); } if (!g.homes.length || g.mid < 0) { moveOut(T, now); T.g = g; continue; } /* (nobody lives there yet, but the first houses are being built) */
       if (T.g !== g) { T.g = g; for (const a of T.folk) { if (!g.homes.includes(a.home)) a.home = g.homes.find(h => h.i.x === a.home.i.x && h.i.y === a.home.i.y) || pick(g.homes); a.plan = []; if (a.mode !== 'walk') a.at = null; else a.plan = [{ to: a.home, how: 'in', lo: 4000, hi: 20000 }]; if (a.mode === 'walk') { a.mode = 'stand'; a.until = 0; } } }
       const want = Math.min(small ? 90 : 150, c.village ? 2 + Math.round(c.size * 1.2) : 12 + Math.round(c.size * 3.2), g.homes.length * 3); /* (nobody lives in a house that is not finished) */ while (T.folk.length < want && (fresh || now > T.come)) { const a = person(p, g); a.until = now + dice() * (fresh ? 30000 : 9000); if (!fresh) T.come = now + 150 + dice() * 350; /* who moves in while we look on comes out at a door sooner or later */ if (fresh && dice() < 0.75) { a.al = 1; const n = (dice() * g.pts.length) | 0, q = g.pts[n]; if (g.part[n] && g.adj[n].length && !solid(p, q[0], q[1])) { a.x = q[0]; a.y = q[1]; a.mode = 'stand'; a.until = now + dice() * 1800; } } T.folk.push(a); } if (T.folk.length > want + (c.village ? 3 : 30)) { const k = T.folk.findIndex(a => a.mode === 'in' || a.mode === 'gone'); if (k >= 0) T.folk.splice(k, 1); } /* (whoever is indoors stays there) */
       if (now > (T.meet || 0)) { T.meet = now + 600; meet(T.folk, now); } safe(() => wagons(p, g, T, now, dt, siege));
       for (const a of T.folk) {
-        if (peril && a.fear !== T.alarm) { a.fear = T.alarm; const r = dice(); a.flee = !siege && g.exits.length > 0 && r < (a.mode === 'in' ? 0.1 : c.village ? 0.45 : 0.25) && a.mode !== 'gone'; if (a.flee) { const f = T.foes[0]; let n = pick(g.exits); if (f) for (const e of g.exits) if (Math.hypot(g.pts[e][0] / A - f[0], g.pts[e][1] / A - f[1]) > Math.hypot(g.pts[n][0] / A - f[0], g.pts[n][1] / A - f[1])) n = e; if (a.mode === 'in') a.until = now + dice() * 5000; else { a.mode = 'stand'; a.until = 0; } a.mate = null; a.plan = [{ to: [g.pts[n][0], g.pts[n][1], n], how: 'gone', lo: 30000, hi: 70000 }]; a.carry = a.sort === 'child' ? '' : pick(['sack', 'pack', 'basket', 'sack']); a.take = ''; } } else if (!peril) a.flee = false;
+        if (peril && a.fear !== T.alarm) { a.fear = T.alarm; const r = dice(); a.flee = !siege && g.exits.length > 0 && r < (a.mode === 'in' ? 0.1 : c.village ? 0.45 : 0.25) && a.mode !== 'gone'; if (a.flee) { const f = T.foes[0]; let n = pick(g.exits); if (T.road) { let bd = 1e9; for (const e of g.exits) for (const q of T.road) { const d = Math.hypot(g.pts[e][0] / A - q[0], g.pts[e][1] / A - q[1]); if (d < bd) { bd = d; n = e; } } } /* the way the others take */ else if (f) for (const e of g.exits) if (Math.hypot(g.pts[e][0] / A - f[0], g.pts[e][1] / A - f[1]) > Math.hypot(g.pts[n][0] / A - f[0], g.pts[n][1] / A - f[1])) n = e; if (a.mode === 'in') a.until = now + dice() * 5000; else { a.mode = 'stand'; a.until = 0; } a.mate = null; a.plan = [{ to: [g.pts[n][0], g.pts[n][1], n], how: 'gone', lo: 30000, hi: 70000 }]; a.carry = a.sort === 'child' ? '' : pick(['sack', 'pack', 'basket', 'sack']); a.take = ''; } } else if (!peril) a.flee = false;
         if (peril) { a.rush = now + 300; if (a.mode !== 'in' && a.mode !== 'gone' && a.al > 0.8) { const close = T.foes.some(f => Math.hypot(f[0] - a.x / A, f[1] - a.y / A) < 1.1); if (dice() < dt * (close ? 0.22 : now - (T.sack ?? -1e9) < 14000 ? (c.village ? 0.09 : 0.03) : 0)) { tools.lay(a.x / A, a.y / A, { look: a.look % 160, sort: a.sort }, 0, now, 4300 + dice() * 1500, a.face); heard('cry', a.x / A, a.y / A); a.mode = 'in'; a.at = a.home; a.x = a.home.x; a.y = a.home.y; a.plan = []; a.path = null; a.al = 0; a.flee = false; a.until = now + 40000 + dice() * 40000; continue; } } }
         if (shut && !a.flee && a.mode !== 'in' && a.mode !== 'gone') { if (a.mode !== 'walk' || a.plan[0]?.to !== a.home) { a.plan = [{ to: a.home, how: 'in', lo: 15000, hi: 40000 }]; if (budget > 0) go(a, p, g, now); } a.hold = 0; } if (!(shut && (a.mode === 'gone' || (a.mode === 'in' && !a.flee)))) step(a, p, g, now, dt);
         const hidden = a.mode === 'in' || a.mode === 'gone'; let av = hidden ? null : Traffic.avoid(a.x / A, a.y / A, a.keep || (a.keep = {})); if (av && solid(p, a.x + av[0] * A, a.y + av[1] * A)) { const o = -a.keep.side, w = a.keep.side; a.keep.side = o; const v = Traffic.avoid(a.x / A, a.y / A, a.keep); if (v && !solid(p, a.x + v[0] * A, a.y + v[1] * A)) { av[0] = v[0]; av[1] = v[1]; } else { a.keep.side = w; let q = 0.75; while (q > 0 && solid(p, a.x + av[0] * A * q, a.y + av[1] * A * q)) q -= 0.25; av[0] *= q; av[1] *= q; Traffic.giveWay(a.keep, now); a.rush = now + 500; } } else if (av && av[2]) { Traffic.giveWay(a.keep, now); a.rush = now + 500; } const ek = Math.min(1, dt * 7); a.ex = (a.ex || 0) + ((av ? av[0] : 0) - (a.ex || 0)) * ek; a.ey = (a.ey || 0) + ((av ? av[1] : 0) - (a.ey || 0)) * ek; const X = a.x / A + a.ex /* (no room on either side: the wagon stops, he presses himself to the wall and hurries past: nobody vanishes) */, Y = a.y / A + a.ey; a.al = Math.max(0, Math.min(1, a.al + (hidden ? -dt * 3 : dt * 3))); if (a.al <= 0 || !seen(X, Y, 0.3)) continue;
@@ -247,7 +286,7 @@ const TownFolk = (() => {
       const yard = g.homes.length; if (yard && (c.village || c.size > 3)) for (let k = 0; k < Math.min(c.village ? 7 : 18, yard >> 1); k++) { const o = g.homes[(h2(p.seed, k, 63) * yard) | 0], T2 = 7000 + h2(k, 1, 64) * 6000, u = now / T2 + h2(k, 2, 64) * 9, n = Math.floor(u), f = Math.min(1, (u - n) * 2.4), P = (q) => [o.x + (h2(k, q, 65) - 0.5) * 26, o.y + 3 + h2(k, q, 66) * 11], a = P(n), b = P(n + 1), x = a[0] + (b[0] - a[0]) * f, y = a[1] + (b[1] - a[1]) * f; if (solid(p, x, y) || !seen(x / A, y / A, 0.3)) continue; heard(k % 5 === 4 ? 'pig' : 'chicken', x / A, y / A); stand(beast(k % 5 === 4 ? 'pig' : 'hen', f < 1 ? Math.floor(now / 150) & 1 : 0), x / A, y / A, 0, b[0] > a[0]); }
     }
     for (const [c, T] of seenTowns) if (T.at !== now) { seenTowns.delete(c); if (now - T.at < 1500 && !plans.some(p => p.c === c) && !TownPlan.towns().includes(c)) moveOut(T, now); } // the place has been given up
-    strayers(now, dt, stand, seen); travellers(now, stand, seen, beast); refugees(now, stand, seen, beast);
+    strayers(now, dt, tools); travellers(now, stand, seen, beast); refugees(now, tools);
   }
   const safe = (fn) => safeDraw(fn);
   // On the country roads: people on foot with packs and staffs, pilgrims in a row, a rider, a shepherd with his flock. Each walks one way, from town to town
@@ -272,5 +311,5 @@ const TownFolk = (() => {
     }
     ctx.globalAlpha = 1;
   }
-  return { lying, draw, figure, net, way, towns, service, ringing };
+  return { lying, draw, flight, flights, figure, net, way, towns, service, ringing };
 })();
