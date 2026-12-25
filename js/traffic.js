@@ -44,21 +44,25 @@ const Traffic = (() => {
   }
   function add(src, o) { const m = Object.assign({ src, id: (dice() * 1000) | 0, k: 0, back: dice() < 0.5, field: false, al: 0, v: 0, gone: 0, until: 0, pace: 0.19, stuck: 0 }, o); if (!newWay(m)) return null; src.list.push(m); return m; }
   function found(key, x0, y0, x1, y1, make) { let s = sources.get(key); if (!s) { s = { list: [] }; sources.set(key, s); make(s); } s.live = looked; s.x0 = Math.min(x0, x1) - 6; s.x1 = Math.max(x0, x1) + 6; s.y0 = Math.min(y0, y1) - 6; s.y1 = Math.max(y0, y1) + 6; return s; }
+  const fords = (w) => { for (let u = 0; u <= w.length - 1; u += 0.15) { const q = routePoint(w, u); if (inStream(q[0], q[1])) return true; } return false; }; // does a lane of the fields run through a river, without a bridge?
   function look(near) { // which roads and villages have wagons (looked up twice a second)
     looked++;
     for (const r of state.routes) {
-      if (!r.caravan || !r.active || r.path.length < 5) { idle.add(r); continue; } if (!sources.has(r) && !near(Math.min(r.a.x, r.b.x) - 6, Math.min(r.a.y, r.b.y) - 6, Math.max(r.a.x, r.b.x) + 6, Math.max(r.a.y, r.b.y) + 6)) continue;
+      if (!r.caravan || !r.active || r.path.length < 5 || !roadOpen(r)) { idle.add(r); continue; } if (!sources.has(r) && !near(Math.min(r.a.x, r.b.x) - 6, Math.min(r.a.y, r.b.y) - 6, Math.max(r.a.x, r.b.x) + 6, Math.max(r.a.y, r.b.y) + 6)) continue;
       if (!sources.has(r) && idle.has(r) && !roadShown(r.path)) continue; const fromTown = idle.has(r); idle.delete(r); // a new road: they set out from its ends
       found(r, r.a.x, r.a.y, r.b.x, r.b.y, (s) => {
         const trains = Math.max(1, Math.min(3, Math.round(r.path.length / 22))); for (let q = 0; q < trains; q++) { const back = dice() < 0.5, many = 1 + (dice() * 2.6 | 0), id = (dice() * 1000) | 0; let s0 = -1; for (let k = 0; k < many; k++) { const m = add(s, { k, id: id + k, back, way: () => routeCurve(r), goods: (b) => caravanGoods(b ? r.b : r.a, b ? r.a : r.b) }); if (!m) return; if (s0 < 0) s0 = ((q + dice()) / trains) * m.w.L; m.route = r; m.s = Math.max(0.01, s0); if (fromTown) { m.s = 0.01; m.wait = performance.now() + q * 9000 + k * 1700; } s0 -= Wagons.length(m.cargo) + 0.14; } }
       });
     }
     for (const v of state.villages || []) {
-      if (v.ruin > 0.5 || !v.track || !v.path || !near(v.x - 9, v.y - 9, v.x + 9, v.y + 9) && !sources.has(v)) continue; const cargo = v.kind === 'mine' && v.res === 6 ? 'gold' : VILLAGE_CARGO[v.kind], done = v.track.laid >= v.track.path.length, S = found(v, v.x, v.y, v.city.x, v.city.y, () => {});
+      if (v.ruin > 0.5 || !v.track || !v.path || !near(v.x - 9, v.y - 9, v.x + 9, v.y + 9) && !sources.has(v)) continue; const cargo = v.kind === 'mine' && v.res === 6 ? 'gold' : VILLAGE_CARGO[v.kind], done = v.track.laid >= v.track.path.length && roadOpen(v.track) && !v.path.some(t => deckShut().has(t)), S = found(v, v.x, v.y, v.city.x, v.city.y, () => {});
       if (done && v.path.length > 3 && !S.list.some(m => !m.field)) { const m = add(S, { way: () => (v.path && v.track ? cartWay(v) : null), goods: (b) => (b ? 'empty' : cargo) }); if (m) m.s = dice() * m.w.L; }
-      Farm.cartWays(v).slice(0, 4).forEach((w, k) => { if (S.list.some(m => m.field === k + 1)) return; const m = add(S, { field: k + 1, back: false, way: () => Farm.cartWays(v)[k], goods: () => (cargo === 'grain' && k & 1 ? 'hay' : cargo), pace: 0.15 }); if (m) { m.s = dice() * m.w.stop; } });
+      Farm.cartWays(v).slice(0, 4).forEach((w, k) => { if (S.list.some(m => m.field === k + 1) || fords(w)) return; const m = add(S, { field: k + 1, back: false, way: () => Farm.cartWays(v)[k], goods: () => (cargo === 'grain' && k & 1 ? 'hay' : cargo), pace: 0.15 }); if (m) { m.s = dice() * m.w.stop; } });
     }
   }
+  // Is there a bridge before him that is not finished (his road got another way, or its bridge is made anew)? He waits on the bank
+  const tileAt = (p) => Math.floor(p[1]) * world.size + Math.floor(p[0]);
+  function unbuilt(m) { const shut = deckShut(); if (!shut.size || shut.has(tileAt([m.x, m.y]))) return false; for (const d of [0.15, 0.3, 0.45]) if (m.s + d < m.w.L && shut.has(tileAt(place(m.w, m.s + d)))) return true; return false; }
   function step(now) {
     if (now === last) return; const dt = Math.min(0.6, Math.max(0, (now - last) / 1000)) /* after a slow frame they come late, but do not leap */, W = canvas.width / 2 / cam.scale, H = canvas.height / 2 / cam.scale, x0 = cam.x - W, x1 = cam.x + W, y0 = cam.y - H, y1 = cam.y + H, hs = haste(), near = (a, b, c, d) => a < x1 && c > x0 && b < y1 && d > y0, close = cam.scale >= 16; last = now;
     if (forState !== state) { forState = state; sources = new Map(); looked = 0; fresh = []; } rigs = fresh; fresh = []; grid.clear(); for (const r of rigs) { const k = (r.fy | 0) * 512 + (r.fx | 0); const l = grid.get(k); if (l) l.push(r); else grid.set(k, [r]); }
@@ -69,7 +73,7 @@ const Traffic = (() => {
         if (m.wait > now) continue; if (!live && !m.until && m.x !== undefined && !m.field) hurry(m); else if (live) m.last = false;
         if (m.until) { if (now < m.until) continue; m.until = 0; if (!live) { m.dead = true; continue; } if (m.stopped) { m.cargo = m.goods(false); m.load = 1; m.stopped = false; m.v = 0; } else { if (!m.field) m.back = !m.back; if (!newWay(m)) { m.dead = true; continue; } } }
         if (!m.field) { let meets = false; if (m.x !== undefined && m.hx !== undefined) for (const r of rigs) { if (r.o === m) continue; const dx = r.fx - m.x, dy = r.fy - m.y; if (dx * dx + dy * dy < 1.4 + m.v * m.v * 4 && r.hx * m.hx + r.hy * m.hy < -0.2) { meets = true; break; } } m.w.off += ((meets ? PASS : KEEP) - m.w.off) * Math.min(1, dt * (1.6 + m.v * 2)); } const f = place(m.w, m.s + 0.02), g = place(m.w, m.s - 0.02), l = Math.hypot(f[0] - g[0], f[1] - g[1]) || 1; m.hx = (f[0] - g[0]) / l; m.hy = (f[1] - g[1]) / l; m.x = f[0]; m.y = f[1];
-        const stop = m.field && m.s < m.w.stop ? m.w.stop : m.w.L, wait = close && (m.yield > now || blocked(m, f[0], f[1], m.hx, m.hy, now)), want = wait ? 0 : Math.min(m.pace * hs * (m.last ? 1.7 : 1), m.pace * 0.3 + (stop - m.s) * 1.4); m.v += (want - m.v) * Math.min(1, dt * (want < m.v ? 6 : 2.5)); const d = m.v * dt; m.s = Math.min(stop, m.s + d); m.gone += Math.min(d, dt * LEGS / Math.max(1, playRate()));
+        const stop = m.field && m.s < m.w.stop ? m.w.stop : m.w.L, wait = close && (m.yield > now || blocked(m, f[0], f[1], m.hx, m.hy, now)) || unbuilt(m), want = wait ? 0 : Math.min(m.pace * hs * (m.last ? 1.7 : 1), m.pace * 0.3 + (stop - m.s) * 1.4); m.v += (want - m.v) * Math.min(1, dt * (want < m.v ? 6 : 2.5)); const d = m.v * dt; m.s = Math.min(stop, m.s + d); m.gone += Math.min(d, dt * LEGS / Math.max(1, playRate()));
         if (m.s >= stop - 0.02) { m.until = now + (stop < m.w.L ? 5000 + dice() * 3000 : 5000 + dice() * 9000) / Math.max(1, hs / 3); m.stopped = stop < m.w.L; if (m.stopped) { m.at = now; m.v = 0; } }
         const ends = Math.min(1, Math.max(0, Math.min(m.s, m.w.L - m.s) - 0.05) * 1.7); m.al = Math.min(ends, m.al + dt * Math.max(0.9, m.v * 1.5));
       }
