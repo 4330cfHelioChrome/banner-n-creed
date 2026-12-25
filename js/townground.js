@@ -99,7 +99,7 @@ const TownGround = (() => {
       if (c.castle) for (const s of c.castle.segs) if (s.x >= x0 - 1 && s.y >= y0 - 1 && s.x <= x0 + CH && s.y <= y0 + CH + 1) { const g = TownCastle.left(c, s); add(g.i * 16 + (g.on ? 1 + (g.hp <= 0 ? 0 : Math.ceil(g.hp / g.max * 4)) : 6 + TownCastle.stage(c, s))); }
     }
     const f = TownPlan.farmland(); for (let y = y0 - 2; y <= y0 + CH + 2; y++) for (let x = x0 - 2; x <= x0 + CH + 2; x++) { const g = f.get(y * N + x); if (g) { add(y * N + x); if (g.m) add(g.w * 32 + 77); } } add(Farm.sig(x0 - 1, y0 - 1, x0 + CH + 1, y0 + CH + 1));
-    for (const net of Farm.nets(x0 - 1, y0 - 1, x0 + CH + 1, y0 + CH + 1)) add(net.h);
+    for (const net of Farm.nets(x0 - 1, y0 - 1, x0 + CH + 1, y0 + CH + 1)) add(net.h); add(Farm.waterSig(x0, y0, x0 + CH, y0 + CH));
     return h;
   }
 
@@ -241,14 +241,32 @@ const TownGround = (() => {
       }
     };
     const blend = (a, c, k) => { const q = (z) => ((a >>> z) & 255) + (((c >>> z) & 255) - ((a >>> z) & 255)) * k; return (0xff000000 | q(16) << 16 | q(8) << 8 | q(0)) >>> 0; };
-    const ditch = (d) => { // a channel (or a pond) between grassy banks. It is dug from the water toward the fields; one that is given up silts up
-      const lay = (qx, qy, r0) => { const e = r0 + 3, X0 = Math.max(0, Math.floor(qx - e - ox)), X1 = Math.min(S - 1, Math.ceil(qx + e - ox)), Y0 = Math.max(0, Math.floor(qy - e - oy)), Y1 = Math.min(S - 1, Math.ceil(qy + e - oy)); for (let y = Y0; y <= Y1; y++) for (let x = X0; x <= X1; x++) { const p = y * S + x; if (!land[p] || land[p] === 2) continue; const X = x + ox, Y = y + oy, D = Math.hypot(X + 0.5 - qx, Y + 0.5 - qy) + (h2(X >> 1, Y >> 1, 81) - 0.5) * 1.2, v = D < r0 ? 3 : D < r0 + 1.3 ? 2 : D < r0 + 2.6 ? 1 : 0; if (v > (bed.get(p) || 0)) bed.set(p, v); } }, bed = new Map();
-      if (d.pond) { for (const [a, b, r] of d.pond) lay(a, b, r * (0.3 + 0.7 * d.part)); way.push(...d.pond); for (const [a, b, r] of d.pond) for (let q = 0; q < 8; q++) way.push([a + Math.cos(q * 0.785) * r * 0.8, b + Math.sin(q * 0.785) * r * 0.8]); }
-      const n = (d.pts.length - 1) * d.part; for (let k = 0; k < n; k++) { const a = d.pts[k], b = d.pts[k + 1], m = Math.max(1, Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / 2)); for (let j = 0; j < m; j++) lay(a[0] + (b[0] - a[0]) * j / m, a[1] + (b[1] - a[1]) * j / m, 2.6); way.push(a); }
-      for (const [p, v] of bed) { const X = p % S + ox, Y = ((p / S) | 0) + oy, r = h2(X, Y, 61); if (d.wear < 1 && h2(X >> 1, Y >> 1, 64) * 0.55 + h2(X >> 3, Y >> 3, 65) * 0.45 > d.wear) continue; if (v === 3) { G[p] = d.wear < 0.6 ? pack(0x6f7a4a, 0.9 + r * 0.15) : pack(0x4c8fb5, 0.95 + (r < 0.05 ? 0.35 : 0)); if (d.wear > 0.6) { land[p] = 2; brook[p] = 1; } } else G[p] = v === 2 ? pack(0x6d5a3a, 0.9 + r * 0.12) : pack(r < 0.5 ? 0x86a552 : 0x7a9a4a, 0.92 + r * 0.14); }
+    // The water of the fields: canals, channels and ponds are laid into one bed (`W` = distance to the water, `B` = to the edge of the bed, both < 0 inside),
+    // so where they meet no bank lies between them. The lower the water (`lv` 0-4), the narrower it is; an empty bed shows dry, cracked earth.
+    const waterways = (list) => {
+      const W = new Float32Array(S * S).fill(99), B = new Float32Array(S * S).fill(99), low = new Uint8Array(S * S), worn = new Float32Array(S * S), sea = new Float32Array(S * S), share = [0, 0.42, 0.68, 0.86, 1];
+      const lay = (o, ax, ay, bx, by, ra, rb, t) => { // a piece of a channel from a to b, or a round pond (a = b); t = how near the river it joins (0-1)
+        const e = Math.max(ra, rb) + 4, X0 = Math.max(0, Math.floor(Math.min(ax, bx) - e - ox)), X1 = Math.min(S - 1, Math.ceil(Math.max(ax, bx) + e - ox)), Y0 = Math.max(0, Math.floor(Math.min(ay, by) - e - oy)), Y1 = Math.min(S - 1, Math.ceil(Math.max(ay, by) + e - oy)), dx = bx - ax, dy = by - ay, l2 = dx * dx + dy * dy || 1, z = share[o.lv];
+        for (let y = Y0; y <= Y1; y++) for (let x = X0; x <= X1; x++) {
+          const X = x + ox + 0.5, Y = y + oy + 0.5, u = clamp(((X - ax) * dx + (Y - ay) * dy) / l2), d = Math.hypot(X - ax - dx * u, Y - ay - dy * u), r = ra + (rb - ra) * u, p = y * S + x; if (d > r + 4) continue;
+          if (d - r < B[p]) { B[p] = d - r; low[p] = Math.max(o.lv, B[p] < 0 ? 0 : low[p]); worn[p] = o.wear; } if (o.lv && o.wear > 0.6 && d - r * z < W[p]) W[p] = d - r * z; if (t > sea[p]) sea[p] = t;
+        }
+      };
+      for (const o of list) {
+        if (o.pond) { for (const [a, b, r] of o.pond) { lay(o, a, b, a, b, r, r, 0); way.push([a, b]); for (let q = 0; q < 8; q++) way.push([a + Math.cos(q * 0.785) * r * 0.8, b + Math.sin(q * 0.785) * r * 0.8]); } continue; }
+        let run = 0; const m = o.mouth ?? -1, n = o.pts.length, rad = [], near = []; for (let k = 0; k < n; k++) { if (m >= 0 && k > m) run += Math.hypot(o.pts[k][0] - o.pts[k - 1][0], o.pts[k][1] - o.pts[k - 1][1]); const t = m < 0 ? 0 : clamp(1 - run / 34); near.push(t); rad.push(2.6 * (0.35 + 0.65 * (o.pts[k][2] ?? 1)) + 3.4 * t * t); } // (it widens toward the river)
+        for (let k = 0; k < n - 1; k++) { lay(o, o.pts[k][0], o.pts[k][1], o.pts[k + 1][0], o.pts[k + 1][1], rad[k], rad[k + 1], near[k + 1]); way.push(o.pts[k]); } way.push(o.pts[n - 1]);
+      }
+      for (let p = 0; p < S * S; p++) {
+        if (B[p] > 3.4 || !land[p] || land[p] === 2) continue; const X = p % S + ox, Y = ((p / S) | 0) + oy, r = h2(X, Y, 61), n = (h2(X >> 1, Y >> 1, 81) - 0.5) * 1.1, b = B[p] + n, w = W[p] + n * 0.7; if (b > 2.6 || (worn[p] < 1 && h2(X >> 1, Y >> 1, 64) * 0.55 + h2(X >> 3, Y >> 3, 65) * 0.45 > worn[p])) continue;
+        if (w < 0) { G[p] = pack(mix(w < -6 ? 0x3f7fa8 : 0x4c8fb5, SEA[4], sea[p]), 0.95 + (r < 0.05 ? 0.3 : 0)); land[p] = 2; brook[p] = 1; continue; }
+        if (b < 0) { const c = Math.floor(X / 4 + h2(Y >> 2, 3, 82) * 2), crack = low[p] === 0 && ((X + Math.floor(h2(Y >> 2, 5, 82) * 5)) % 5 === 0 || (Y + Math.floor(h2(X >> 2, 7, 82) * 5)) % 5 === 0); G[p] = low[p] ? pack(w < 1.2 ? 0x5e4d34 : 0x7a6644, 0.94 + r * 0.12) : r < 0.05 ? pack(0x86a552, 0.95) : pack(0xa08a60, (crack ? 0.8 : 0.93 + h2(c, Y >> 2, 83) * 0.12) + (b > -0.9 ? -0.1 : 0)); if (land[p] === 1) land[p] = 3; continue; }
+        if (sea[p] > 0.75 && b < 1.3) G[p] = pack(0xa0845c, 0.95); else G[p] = b < 1.3 ? pack(low[p] ? 0x6d5a3a : 0x8f7a50, 0.9 + r * 0.12) : pack(r < 0.5 ? 0x86a552 : 0x7a9a4a, 0.92 + r * 0.14);
+      }
+      for (const o of list) for (const [px, py, dx, dy] of o.planks || []) for (let u = -3.5; u < 3.5; u += 0.5) for (let v = -5; v <= 5; v += 0.5) { const x = Math.floor(px + dx * u - dy * v - ox), y = Math.floor(py + dy * u + dx * v - oy); if (x < 0 || y < 0 || x >= S || y >= S || !land[y * S + x]) continue; G[y * S + x] = pack(Math.floor(u + 8) & 1 ? 0x9b7443 : 0xb08a55, Math.abs(v) > 4.4 ? 0.8 : 1); land[y * S + x] = 3; }
     };
     const way = []; // points of the field tracks, so that nothing grows on them (beside the roads `verge` decides)
-    if (anyFarm) for (const net of Farm.nets(ctw - 1, cth - 1, ctw + CH + 1, cth + CH + 1)) for (const d of net.ditches) if (d.x1 > ox - 8 && d.x0 < ox + S + 8 && d.y1 > oy - 8 && d.y0 < oy + S + 8) ditch(d); // the channels that bring the water to the paddies
+    if (anyFarm || anyLand) { const list = []; for (const net of Farm.nets(ctw - 1, cth - 1, ctw + CH + 1, cth + CH + 1)) for (const d of net.ditches) if (d.x1 > ox && d.x0 < ox + S && d.y1 > oy && d.y0 < oy + S) list.push(d); if (list.length) waterways(list); } // the water of the paddies
     if (anyFarm) for (const net of Farm.nets(ctw - 1, cth - 1, ctw + CH + 1, cth + CH + 1)) for (const l of net.links) { seg(l, 5, 0xb09a68, false); for (const q of l) way.push(q); } // tracks from the fields
     for (const r of roadLines().slice().sort((a, b) => fadeOf(a) - fadeOf(b))) {
       if (!r.path.some(t => { const x = t % N, y = (t / N) | 0; return x >= ctw - 1 && y >= cth - 1 && x <= ctw + CH && y <= cth + CH; })) continue;
