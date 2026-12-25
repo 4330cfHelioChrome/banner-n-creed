@@ -2309,7 +2309,7 @@ const SHIP_WAY = 3.2, SHIP_TURN = 1.15, shipMoves = new WeakMap();         // st
 const shipBerths = new WeakMap();                                          // ship -> its berth in the port it lies in { x, y, a } (set by TownLife)
 const shipSpeed = (o) => (shipMoves.get(o) || { v: 0 }).v;                 // tiles per second a ship or an escort is making on screen
 const placeOnView = (x, y, m) => Math.abs(x - cam.x) * cam.scale < canvas.width / 2 + m * cam.scale && Math.abs(y - cam.y) * cam.scale < canvas.height / 2 + m * cam.scale;
-const shipOnView = (sh, m) => placeOnView(sh.x, sh.y, m) || (sh.vx !== undefined && placeOnView(sh.vx, sh.vy, Math.min(m, 5))); // (the drawn ship lags behind: as long as it is to be seen it sails on)
+const shipOnView = (sh, m) => placeOnView(sh.x, sh.y, m) || (sh.vx !== undefined && placeOnView(sh.vx, sh.vy, Math.min(m, 5))) || !!(sh.mates && sh.mates.some(e => placeOnView(e.px, e.py, 4))); // (the drawn ship lags behind: as long as it or one of its escorts is to be seen it sails on)
 const mateBerths = new WeakMap();                                          // escort -> where it rides at anchor while its leader lies in port (set by TownLife)
 // The way over water between two places, pulled straight wherever it can be: [[x, y], ...] or null. At most one search every now and then
 let courseAt = 0;
@@ -2374,7 +2374,9 @@ function stepFights(now) {
   }
 }
 const fightPicture = (sh) => seaFights.get(fighting.get(sh));
+let shipFrame = 0, shipFrameBefore = 0; // the play clock of this frame and of the one before it
 function updateShipVisual(sh, now) {
+  if (now !== shipFrame) { shipFrameBefore = shipFrame; shipFrame = now; }
   const dt = Math.min(0.35, Math.max(0, (now - (sh.vt || now)) / 1000)); sh.vt = now;
   const trade = sh.kind === 'trade', id = sh.id || 0, bt = fightOf(sh, now);
   if (!sh.mates) {
@@ -2384,7 +2386,7 @@ function updateShipVisual(sh, now) {
   }
   const m = shipMoves.get(sh) || newShipMove(sh, sh.x, sh.y, sh.hx === undefined ? (id % 2 ? Math.PI : 0) : Math.atan2(sh.hy, sh.hx)), tr = m.tr;
   // the trail: every tile the ship has been on (several years between two pictures: also the tiles of its route in between)
-  const near = shipOnView(sh, 16), port = near && cam.scale >= 6 && portCharts.length > 0 && !sh.river, fresh = near && cam.scale >= 6 && now - m.seen > 1000;
+  const near = shipOnView(sh, 16), port = near && cam.scale >= 6 && portCharts.length > 0 && !sh.river, fresh = near && cam.scale >= 6 && now - m.seen > 1000 && !(m.seen === shipFrameBefore && now - m.seen < 5000); // (one slow frame is no reason to put a ship somewhere else)
   let lx = tr[tr.length - 3], ly = tr[tr.length - 2];
   const add = (x, y) => { const d = Math.hypot(x - lx, y - ly); if (d > 0.01) { tr.push(x, y, tr[tr.length - 1] + d); lx = x; ly = y; } };
   const go = (x, y, stay) => { // in a port it goes round the piers and the mole; places close to them are passed over unless it stays there
