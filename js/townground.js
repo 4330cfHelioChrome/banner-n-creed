@@ -94,7 +94,7 @@ const TownGround = (() => {
       add(WoodView.sig(i)); const hm = Homes.tile(i); if (hm) add(i * 3 + hm.town * 272 + hm.wild * 16); const rm = roadMark(i); if (rm) add(i * 3 ^ rm);
     }
     for (const p of plansIn(x0 * A, y0 * A, (x0 + CH) * A, (y0 + CH) * A)) {
-      const c = p.c; add(planPart(p, cx, cy)); add((c.size > 34) * 2 + TownPlan.grade(p) * 4); { let gs = 0; for (const s of p.streets) { const [sx, sy] = s.pts[4]; if (sx > (x0 - 1.5) * A && sy > (y0 - 1.5) * A && sx < (x0 + CH + 1.5) * A && sy < (y0 + CH + 1.5) * A) gs += TownPlan.grade(p, s.k, s.main) * (s.e % 97 + 1); } add(gs); } // (what its streets are made of)
+      const c = p.c; add(planPart(p, cx, cy)); add((c.size > 34) * 2 + TownPlan.grade(p) * 4 + (c.castle ? TownPlan.grade(p, 8) * 16 : 0)); { let gs = 0; for (const s of p.streets) { const [sx, sy] = s.pts[4]; if (sx > (x0 - 1.5) * A && sy > (y0 - 1.5) * A && sx < (x0 + CH + 1.5) * A && sy < (y0 + CH + 1.5) * A) gs += TownPlan.grade(p, s.k, s.main) * (s.e % 97 + 1); } add(gs); } // (what its streets are made of)
       const o = state.nations[state.owner[c.y * N + c.x]]; add(o ? o.id + (parseInt(o.color.slice(1), 16) || o.color.charCodeAt(2)) * 32 : 0);
       if (c.castle) for (const g of c.castle.segs) if (g.x >= x0 - 1 && g.y >= y0 - 1 && g.x <= x0 + CH && g.y <= y0 + CH + 1) add(g.i * 16 + (g.on ? 1 + (g.hp <= 0 ? 0 : Math.ceil(g.hp / g.max * 4)) : 6 + TownCastle.stage(c, g)));
     }
@@ -246,7 +246,7 @@ const TownGround = (() => {
     // streets, squares and shadows of the towns
     for (const p of plans) {
       yield;      const c = p.c, list = []; for (const s of p.streets) { const v = Homes.street(c, s.k, s.pts[4][0], s.pts[4][1], laneLaid(c, s.e * 3) > 0.05); if (v) list.push([s, v]); }
-      for (const l of p.lanes) { const v = TownPlan.laneShown(c, l); if (v) seg(l.pts, l.w, 0x9a8156, false, v); }
+      for (const l of p.lanes) { const v = TownPlan.laneShown(c, l); const gr = l.gate ? TownPlan.grade(p, 8) : 0; if (v) seg(l.pts, l.w, l.gate ? TownPlan.surface(p, gr) : 0x9a8156, gr, v); }
       for (const main of [false, true]) for (let g = 0; g < 4; g++) for (const [s, v] of list) if (s.main === main && TownPlan.grade(p, s.k, main) === g) seg(s.pts, s.w, TownPlan.surface(p, g, main), g, v);
       const z = p.plaza, zg = TownPlan.grade(p), zc = TownPlan.surface(p, zg), zk = z ? Homes.street(c, 0, z.x, z.y) : 0; if (!zk) continue;
       for (let y = Math.max(0, Math.floor(z.y - z.ry - oy)); y <= Math.min(S - 1, z.y + z.ry - oy); y++) for (let x = Math.max(0, Math.floor(z.x - z.rx - ox)); x <= Math.min(S - 1, z.x + z.rx - ox); x++) {
@@ -271,7 +271,7 @@ const TownGround = (() => {
         Pix3D.own(Morph.owner(it.x, it.y, s1 === Homes.BURNT)); TownPlan.drawItem(p, it, c, na, st);
       }
       if (p.harbor) Pix3D.own(Morph.owner(c.x + 0.3, c.y + 0.3)), TownHarbor.draw(p, ox, oy, S);
-      if (c.castle) TownCastle.draw(p, ox, oy, S, castBox, na);
+      if (c.castle) { TownCastle.draw(p, ox, oy, S, castBox, na); TownCastle.note(c, open); }
     }
     for (const t of anyFarm ? Farm.objects(ox - 40, oy - 40, ox + S + 40, oy + S + 60) : []) { // farmsteads, orchards, avenues, hay
       Pix3D.own(Morph.owner(t.x, t.y)); if (t.it) { const c = t.f.city, p = TownPlan.get(c), it = Object.assign({ x: t.x, y: t.y }, t.it); castBox(t.x, t.y, it.a, it.w, it.d, [1, Homes.WORN, Homes.SCAFFOLD].includes(t.st & 15) ? 14 : 4, ox, oy); TownPlan.drawItem(p, it, { size: 1 }, null, t.st); }
