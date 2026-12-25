@@ -105,8 +105,8 @@ function stepTreks(world, state) {
     const last = t.path.length - 1, goal = t.path[last], home = state.cities.includes(t.from), id = owner[home ? t.from.y * size + t.from.x : goal]; t.nation = id;
     if (id < 0) return lost(t); if (!t.back && (owner[goal] !== id || state.cities.some(c => Math.hypot(c.x - t.x, c.y - t.y) < (gap[t.kind] || (c.fort ? 7 : 10))))) giveUp(t);
     const k = Math.max(0, Math.min(last, Math.round(t.i))), next = k + (t.back ? -1 : 1);
-    if (next >= 0 && next <= last && !crossOk(world, state, t.path[k], t.path[next])) { // a river: they lay a bridge of rafts as an army does
-      awaitBridge(world, state, { x: t.path[k] % size + 0.5, y: ((t.path[k] / size) | 0) + 0.5, nation: id }, t.back ? t.path.slice().reverse() : t.path, t.back ? last - next : next); t.i = k; return true;
+    if (next >= 0 && next <= last && !crossOk(world, state, t.path[k], t.path[next])) { // a river: they build a bridge, and wait on the bank until it is finished
+      awaitBridge(world, state, { x: t.path[k] % size + 0.5, y: ((t.path[k] / size) | 0) + 0.5, nation: id, settlers: !!t.road }, t.back ? t.path.slice().reverse() : t.path, t.back ? last - next : next); t.i = k; return true;
     }
     t.i += t.back ? -TREK_SPEED : TREK_SPEED; if (t.road && !t.back) t.road.laid = Math.max(t.road.laid, Math.floor(t.i) - 3); if (t.back ? t.i > 0 : t.i < last) return true;
     if (t.back) { if (home) t.from.pop += t.people; return lost(t); }
