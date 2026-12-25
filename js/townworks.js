@@ -80,7 +80,7 @@ const TownHarbor = (() => {
   }
   const outer = (p) => { roads(p); return chart(p).outer; }; // farther out: for the escorts
   const DECK = MAT.planks(0xa9855a), FACE = (u, v) => (Math.floor(u) % 9 < 2 ? 0x4b3522 : 0x2f2a28);
-  const portSize = (c) => (c.gone === undefined ? c.size : Math.max(0, Math.floor(c.size * (1 - (state.year - c.gone - 40) / 110)))); // the piers of a port that was given up go one after another
+  const portSize = (c) => (c.gone === undefined ? c.size : Math.max(0, Math.min(c.size, Math.floor(c.size * (1 - (Homes.yearOf(c) - c.gone - 40) / 110))))); // the piers of a port that was given up go one after another
   function draw(p, ox, oy, S) {
     const h = p.harbor, n = portSize(p.c); if (h.box[0] > ox + S || h.box[2] < ox || h.box[1] > oy + S || h.box[3] < oy) return;
     const strip = (x, y, a, l, w, z, top, face) => { const f = frame(x, y, a); box(f, 0, -w / 2, l, w / 2, 0, z, face, (u, v) => top(v, u)); return f; };
@@ -164,14 +164,15 @@ const TownCastle = (() => {
   // How far a piece of the wall is (render-only, by the clock of the town: homes.js): 0 nothing yet, 1 the trench and the first stones, 2-4 it rises
   // course by course between scaffolds, 5 it has its full height, 6 the battlements are on and the scaffold still stands, 7 finished
   const ranks = new WeakMap();
-  function stage(c, s) {
+  const left = (c, s) => (c.gone === undefined || s.left === undefined ? s : { ...s, ...wallLeft(s, Math.max(0, Homes.yearOf(c) - c.gone)) }); // a piece of wall as the picture has it: of a castle that was given up by the clock of the picture, not as it is by now
+  function stage(c, s) { s = left(c, s);
     if (s.on) return 7; if (c.gone !== undefined) return 0; const cs = c.castle; let r = ranks.get(cs.segs); if (!r) ranks.set(cs.segs, r = new Map(cs.order.map((g, q) => [g, q])));
     const v = pieceWork(cs, r.get(s), Homes.yearOf(c)); return v <= 0 ? 0 : 1 + Math.min(5, Math.floor(v * 6));
   }
   const by = (x, y) => TownGround.river(x, y, 15); // too near a river for a ditch (walls of old saves may stand there)
   function moat(p, disc0) {
     const cs = p.c.castle, g = geo(p.c), disc = (x, y, r, k) => { if (!by(x, y)) disc0(x, y, r, k); };
-    cs.segs.forEach((s, k) => { if (s.type === 'gate' || !s.on) return; for (const j of g.nb[k]) { if (cs.segs[j].type === 'gate') continue; for (let u = 0; u < 0.52; u += 0.04) disc(g.P[k][0] + (g.P[j][0] - g.P[k][0]) * u + (g.out[k][0] * (1 - u) + g.out[j][0] * u) * 21, g.P[k][1] + (g.P[j][1] - g.P[k][1]) * u + (g.out[k][1] * (1 - u) + g.out[j][1] * u) * 21, 6, k); } });
+    cs.segs.forEach((s, k) => { if (s.type === 'gate' || !left(p.c, s).on) return; for (const j of g.nb[k]) { if (cs.segs[j].type === 'gate') continue; for (let u = 0; u < 0.52; u += 0.04) disc(g.P[k][0] + (g.P[j][0] - g.P[k][0]) * u + (g.out[k][0] * (1 - u) + g.out[j][0] * u) * 21, g.P[k][1] + (g.P[j][1] - g.P[k][1]) * u + (g.out[k][1] * (1 - u) + g.out[j][1] * u) * 21, 6, k); } });
   }
   const H = 27, TH = 44;
   function slit(base) { const w = MAT.wall({ k: 'stone', base, trim: base, w: 64, noWin: 1, seed: 7 }); return (u, v) => { const a = ((u % 16) + 16) % 16; return v > 12 && v < 17 && a > 7 && a < 8.6 ? 0x231f1b : v < 3 ? mul(w(u, v), 0.82) : w(u, v); }; }
@@ -231,15 +232,15 @@ const TownCastle = (() => {
   }
   function draw(p, ox, oy, S, castBox, nat) {
     empty = p.c.gone !== undefined; const c = p.c, cs = c.castle, g = geo(c), col = nat.col, base = mix(p.e.stoneC, 0xa49d8e, 0.4), wall = slit(base), walk = MAT.slabs(mul(base, 0.92), 4), roofC = [0x46586e, 0x8d3f33, 0x55606c][Math.abs(c.x + c.y) % 3];
-    cs.segs.forEach((s, k) => {
-      Pix3D.own(Morph.owner(s.x + 0.5, s.y + 0.5, s.hp < s.max * 0.98)); const [x, y] = g.P[k]; if (x < ox - 70 || y < oy - 50 || x > ox + S + 70 || y > oy + S + 100) return;
+    const all = cs.segs.map(s => left(c, s)); all.forEach((s, k) => {
+      Pix3D.own(Morph.owner(s.x + 0.5, s.y + 0.5, !empty && s.hp < s.max * 0.98)); const [x, y] = g.P[k]; if (x < ox - 70 || y < oy - 50 || x > ox + S + 70 || y > oy + S + 100) return;
       if (!s.on) { const st = stage(c, s); if (st) rise(st, s, k, g, c, x, y, base, wall, walk, castBox, ox, oy); return; }
       const hp = s.hp / s.max, n = g.out[k]; if (hp <= 0) { rubble(x, y, s, g.nb[k].map(j => [(g.P[j][0] - x) / 2, (g.P[j][1] - y) / 2]), n, base); return; }
       for (const j of g.nb[k]) { // half the wall toward each neighbour, in short lengths so damage can bite pieces out
         const q = g.P[j], dx = q[0] - x, dy = q[1] - y, len = Math.hypot(dx, dy) / 2, m = Math.max(1, Math.round(len / 6)), st = len / m, f = frame(x, y, Math.atan2(dy, dx)), sy = n[0] * -f.s + n[1] * f.c > 0 ? 1 : -1;
         castBox(x + dx / 4, y + dy / 4, f.a, len, 13, H, ox, oy);
         for (let u = 0; u < m; u++) {
-          const r = h2(s.i, u + j * 9, 3), open = cs.segs[j].on && cs.segs[j].hp <= 0 ? m - 1 - u : 9 /* steps to a breach: the wall breaks off raggedly toward it */, hit = open < 3 || (hp < 0.8 && r < (1 - hp) * 0.9), hh = open < 3 ? H * (0.4 + open * 0.2 + h2(s.i, u, 5) * 0.14) : hit ? H * (0.45 + h2(s.i, u, 5) * 0.4) : H, wet = TownGround.river(x + dx * (u + 0.5) / m / 2, y + dy * (u + 0.5) / m / 2, 2), sw = (a, b) => (wet && b < 13 ? (b > 11.4 ? 0xd6cbb0 : Math.floor(a) % 3 === 0 || Math.floor(b) % 4 === 0 ? 0x6a6f76 : 0x1c3242) : wall(a + u * st + s.x * 64, b)); /* the river goes in through an arch with a grating */
+          const r = h2(s.i, u + j * 9, 3), open = all[j].on && all[j].hp <= 0 ? m - 1 - u : 9 /* steps to a breach: the wall breaks off raggedly toward it */, hit = open < 3 || (hp < 0.8 && r < (1 - hp) * 0.9), hh = open < 3 ? H * (0.4 + open * 0.2 + h2(s.i, u, 5) * 0.14) : hit ? H * (0.45 + h2(s.i, u, 5) * 0.4) : H, wet = TownGround.river(x + dx * (u + 0.5) / m / 2, y + dy * (u + 0.5) / m / 2, 2), sw = (a, b) => (wet && b < 13 ? (b > 11.4 ? 0xd6cbb0 : Math.floor(a) % 3 === 0 || Math.floor(b) % 4 === 0 ? 0x6a6f76 : 0x1c3242) : wall(a + u * st + s.x * 64, b)); /* the river goes in through an arch with a grating */
           box(f, u * st, -6.5, (u + 1) * st + 0.3, 6.5, 0, hh, sw, walk); if (hit) continue;
           box(f, u * st, sy * 6.5 - 1.2, (u + 1) * st + 0.3, sy * 6.5 + 1.2, hh - 2, hh + 2, wall, mul(base, 1.08)); // parapet, merlons outside, a low rail inside
           box(f, u * st + 0.8, sy * 6.5 - 1.2, u * st + st * 0.62, sy * 6.5 + 1.2, hh + 2, hh + 6, wall, mul(base, 1.15)); box(f, u * st, -sy * 6.3 - 0.6, (u + 1) * st + 0.3, -sy * 6.3 + 0.6, hh, hh + 2, wall, base);
@@ -269,5 +270,5 @@ const TownCastle = (() => {
   // Notes in a picture how far each piece of the wall is in it (`open`, as for the houses): the garrison waits until its wall is finished there too
   const spot = (c, k) => { const p = geo(c).P[k]; return { x: p[0], y: p[1] }; };
   function note(c, open) { c.castle.segs.forEach((s, k) => { const q = spot(c, k); open.set(q.x + '|' + q.y, stage(c, s)); }); }
-  return { draw, moat, geo, close, stage, spot, note, H, TH };
+  return { draw, moat, geo, close, stage, left, spot, note, H, TH };
 })();
