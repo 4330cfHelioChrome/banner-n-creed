@@ -83,6 +83,8 @@ function createNations(world) {
       if (t === T.PLAIN || t === T.FOREST) spots.push({ x, y });
     }
 
+  if (world.drawn && spots.length < 400) for (const kinds of [[T.DESERT, T.SNOW, T.BEACH], [T.MOUNTAIN]]) if (spots.length < 400) for (let i = 0; i < size * size; i++) { const x = i % size, y = (i / size) | 0; if (kinds.includes(world.tiles[y][x])) spots.push({ x, y }); } // a drawn land may be all desert or ice
+
   // Nations: capitals far apart, relax the distance if the map is crowded
   const usedNames = new Set();
   const nations = [];
