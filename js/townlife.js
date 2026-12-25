@@ -203,7 +203,7 @@ const TownLife = (() => {
       if (m.stopped) { const w = Math.floor(now / 300) & 1; for (const s of [0.13, -0.13]) stand(worker(w ^ (s > 0 ? 1 : 0)), r.x + r.side[0] * s, r.y + r.side[1] * s, 0, s < 0); } else if (!RIDDEN.has(m.cargo)) driver(r, m.id % 160, m.gone, go);
     }
     ctx.globalAlpha = 1;
-    for (const r of roadLines()) { if (roadDone(r)) continue; const n = r.path.length, l = Math.floor(r.laid), cv = routeCurve(r); for (const u of r.rural ? [l - 1] : [Math.ceil(l / 2) - 0.3, n - 1 - Math.floor(l / 2) + 0.3]) { if (u < 0 || u > n - 1) continue; const q = routePoint(cv, u); if (seen(q[0], q[1])) heard(world.tiles[q[1] | 0]?.[q[0] | 0] === T.FOREST ? 'chop' : 'pick', q[0], q[1]); if (seen(q[0], q[1])) for (let k = 0; k < 4; k++) stand(worker(Math.floor(now / 300 + k * 0.4) & 1), q[0] + (h2(k, 1) - 0.5) * 0.4, q[1] + (h2(k, 2) - 0.5) * 0.3, 0, k & 1); } }
+    for (const r of roadLines()) { if (roadDone(r)) continue; const cv = routeCurve(r); for (const [u] of roadEnds(r)) { const q = routePoint(cv, u); if (seen(q[0], q[1])) heard(world.tiles[q[1] | 0]?.[q[0] | 0] === T.FOREST ? 'chop' : 'pick', q[0], q[1]); if (seen(q[0], q[1])) for (let k = 0; k < 4; k++) stand(worker(Math.floor(now / 300 + k * 0.4) & 1), q[0] + (h2(k, 1) - 0.5) * 0.4, q[1] + (h2(k, 2) - 0.5) * 0.3, 0, k & 1); } }
   }
 
   // ---- soldiers. pose: 0/1 marching, 2/3 fighting, 4 fallen ----
