@@ -113,7 +113,7 @@ function stepRural(world, state) {
     counts.set(v.city, (counts.get(v.city) || 0) + 1);
     if (!stale && (state.year + v.id) % 5 === 0) { const own = v.track.path.length - 1; const e = v.track.path[own], cs = v.city.castle; if (own > 1 && main.has(v.track.path[own - 1])) stale = true; if (own === v.path.length - 1 && !built.has(e) && !(cs && cs.segs.some(s => s.i === e))) stale = true; /* (the town has drawn back from its end) */ for (let k = 0; k < v.path.length && !stale; k++) { const t = v.path[k]; if ((state.wallBlock.has(t) && k < v.path.length - 1) || (k > own && k < v.path.length - 1 && !state.roadTiles.has(t)) || (k > 0 && k < v.path.length - 1 && built.get(t) === v.city)) stale = true; } }
     if (stale && !villageWay(world, state, v)) { v.dead = true; continue; }
-    if (v.track.laid < v.track.path.length) v.track.laid = Math.min(v.track.path.length, v.track.laid + 1);
+    if (v.track.laid < v.track.path.length) layOn(world, state, v.track, 1);
     // people and harvest
     const cap = (v.town ? MINE_TOWN : VILLAGE_TRADES[v.kind].cap) * (0.55 + 0.45 * v.rich); v.ruin = Math.max(0, v.ruin - 0.02);
     v.pop += v.pop * 0.035 * (1 - v.pop / cap) * (1 - 0.7 * v.ruin) + (rnd() - 0.5) * 2; v.pop = Math.max(20, v.pop);
