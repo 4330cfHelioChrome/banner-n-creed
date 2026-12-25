@@ -1406,7 +1406,7 @@ function draw() {
       if (art) safeDraw(drawRoadWorks, lod, now);
       safeDraw(drawFires, lod, now); safeDraw(drawCamps, lod, now); safeDraw(drawCaravans, lod, now);
       if (!art) { safeDraw(drawShips, lod, now); safeDraw(drawWrecks, lod, now); }
-      safeDraw(drawArmies, lod, now); safeDraw(drawFades, lod, now); safeDraw(drawLandings, lod, now); if (SETTINGS.effects) safeDraw(drawEffects, lod, now);
+      safeDraw(drawArmies, lod, now); safeDraw(drawFades, lod, now); if (lod === 3 && state.leavings && state.leavings.length) safeDraw(drawLeavings, cam.scale); safeDraw(drawLandings, lod, now); if (SETTINGS.effects) safeDraw(drawEffects, lod, now);
     } finally {
       if (artOn) endArt();
       ctx.globalAlpha = 1;
@@ -2183,8 +2183,16 @@ function drawEngines(a, cx0, cy0, fx, fy, s, now, fine) {
   const nx = -dy, ny = dx, sign = dx >= 0 ? 1 : -1, list = [];
   for (const t of ['ram', 'cat', 'bal']) for (let k = 0; k < Math.min(2, e[t] || 0); k++) list.push(t);
   list.forEach((t, k) => {
-    const lat = (k - (list.length - 1) / 2) * 0.55, x = cx0 + (nx * lat + dx * 0.95) * s, y = cy0 + (ny * lat + dy * 0.95) * s, u = s * 0.45;
-    const ph = ((now / 2600) + (a.id * 7 + k * 3) % 10 / 10) % 1;
+    const lat = (k - (list.length - 1) / 2) * 0.55, x = cx0 + (nx * lat + dx * 0.95) * s, y = cy0 + (ny * lat + dy * 0.95) * s;
+    farEngine(t, x, y, s, sign, ((now / 2600) + (a.id * 7 + k * 3) % 10 / 10) % 1, fine, tx, ty);
+  });
+}
+function drawLeavings(s) { // engines that an army has left behind (corps.js `leaveEngines`)
+  for (const l of state.leavings || []) { const x = (l.x - cam.x) * s + canvas.width / 2 + (hash(l.id * 31 + l.year) % 7) * s * 0.08, y = (l.y - cam.y) * s + canvas.height / 2 + (hash(l.id + l.kind.charCodeAt(0)) % 5) * s * 0.1; if (x < -s || y < -s || x > canvas.width + s || y > canvas.height + s) continue; ctx.globalAlpha = clamp((LEAVING_YEARS - state.year + l.year) / 40); farEngine(l.kind, x, y, s, l.fx < 0 ? -1 : 1, 0.6, false, null, null); }
+  ctx.globalAlpha = 1;
+}
+function farEngine(t, x, y, s, sign, ph, fine, tx, ty) {
+  const u = s * 0.45;
     ctx.fillStyle = '#2a2a2a'; disc(x - u * 0.4, y + u * 0.05, u * 0.16); disc(x + u * 0.4, y + u * 0.05, u * 0.16); // wheels
     if (t === 'ram') {
       ctx.fillStyle = '#7a5230'; ctx.fillRect(x - u * 0.55, y - u * 0.4, u * 1.1, u * 0.45);
@@ -2202,7 +2210,6 @@ function drawEngines(a, cx0, cy0, fx, fy, s, now, fine) {
       ctx.strokeStyle = '#3b2a1a'; ctx.lineWidth = Math.max(1.5 * PX, u * 0.1); ctx.beginPath(); ctx.arc(x + sign * u * 0.25, y - u * 0.35, u * 0.4, sign > 0 ? -1.4 : Math.PI - 1.4 + 0, sign > 0 ? 1.4 : Math.PI + 1.4); ctx.stroke();
       if (fine && tx !== null && ph > 0.5 && ph < 0.8) { const q = (ph - 0.5) / 0.3; ctx.fillStyle = '#3b2a1a'; ctx.fillRect(x + (tx - x) * q, y + (ty - y) * q - Math.sin(Math.PI * q) * s * 0.5, Math.max(3, u * 0.35), Math.max(PX, u * 0.05)); } // a bolt
     }
-  });
 }
 
 // ---------- ships ----------
@@ -2546,14 +2553,15 @@ function hullOnWater(sh, x, y, sc) {
 // fades away. Ships sunk in battle are left to drawWrecks. Nothing here is stored in `state` (WeakMap and a module list), so saves are not touched.
 const SHIP_FADE = 1500, shipFirst = new WeakMap(), shipGhosts = [];
 let shipPrev = null, shipPrevState = null, shipPrevYear = -1;
+let shipPrevList = null, shipPrevCount = 0;
 function trackShips(now) {
   if (shipPrevState !== state) { // a new or loaded world: the ships that are there now were always there
     shipPrevState = state; shipPrevYear = state.year; shipGhosts.length = 0; shipPrev = new Set(state.ships);
     for (const sh of state.ships) shipFirst.set(sh, -Infinity);
     return;
   }
-  if (state.year === shipPrevYear) return; // ships only come and go in a tick
-  shipPrevYear = state.year;
+  if (state.year === shipPrevYear && shipPrevList === state.ships && shipPrevCount === state.ships.length) return; // ships only come and go in a tick
+  shipPrevYear = state.year; shipPrevList = state.ships; shipPrevCount = state.ships.length;
   const broken = new Map((state.yards || []).filter(y => y.breaking).map(y => [y.id, y])), cur = new Set(state.ships), sunk = new Set(state.wrecks.map(w => w.ship));
   for (const sh of shipPrev) if (!cur.has(sh) && !sunk.has(sh) && sh.vx !== undefined) {
     const col = (state.nations[sh.nation] || {}).color || '#888888', own = shipMoves.get(sh); shipGhosts.push({ sh, yard: broken.get(sh.id), t0: now, col });
@@ -2927,14 +2935,26 @@ function gateWay(c, x, y) {
 }
 // The same for the distant views: the whole way from where the army was to a house inside, with its length up to each point
 const homeLines = new WeakMap();
-function homeLine(f) {
-  let L = homeLines.get(f); if (L !== undefined) return L; L = null; const way = f.city && !f.fell ? gateWay(f.city, f.x, f.y) : null;
-  if (way) {
-    const pts = [[f.x, f.y], ...way], [x, y] = pts[pts.length - 1], c = f.city, N = world.size, inside = castleInside(c); let b = null, bd = 1e9; // (a house a few steps on)
-    c.footprint.forEach((t, k) => { if (k >= c.size || !inside.has(t)) return; const d = Math.abs(Math.hypot(t % N + 0.5 - x, Math.floor(t / N) + 0.5 - y) - 1.5); if (d < bd && !wallBetween(state, x, y, t % N + 0.5, Math.floor(t / N) + 0.5)) { bd = d; b = [t % N + 0.5, Math.floor(t / N) + 0.5]; } });
-    if (b) pts.push(b); let len = 0; for (let k = 0; k < pts.length; k++) { if (k) len += Math.hypot(pts[k][0] - pts[k - 1][0], pts[k][1] - pts[k - 1][1]); pts[k][2] = len; }
-    if (len > 0.01) { L = pts; f.dur = Math.max(f.dur, len * 600); }
+// Men who lay down their arms far from home (`f.off`) go to the nearest town or village that can be reached dry-shod: the way there, and the place in `f.city`
+const offWays = new WeakMap();
+function wayOff(f) {
+  let w = offWays.get(f); if (w !== undefined) return w; w = null; const N = world.size, A0 = { x: Math.floor(f.x), y: Math.floor(f.y) }, shut = deckShut(), dry = (t) => (world.river[t] && (shut.has(t) || !(state.bridgeTiles.get && state.bridgeTiles.get(t))) ? 1e6 : 1);
+  if (!isWater(world, A0.x, A0.y)) for (const c of TownPlan.towns().filter(c => Math.hypot(c.x - f.x, c.y - f.y) < 70).sort((a, b) => Math.hypot(a.x - f.x, a.y - f.y) - Math.hypot(b.x - f.x, b.y - f.y)).slice(0, 4)) {
+    const at = new Set(c.footprint.slice(0, Math.max(1, c.size))), L = landPath(world, state, A0, { x: c.x, y: c.y }, dry); if (!L || L.length > 110 || L.some(t => dry(t) > 1)) continue;
+    let n = L.findIndex(t => at.has(t)); if (n < 0) n = L.length - 1; w = []; for (let k = 1; k <= n; k++) { const a = L[k], b = L[Math.min(n, k + 1)]; w.push([(a % N + b % N) / 2 + 0.5, (Math.floor(a / N) + Math.floor(b / N)) / 2 + 0.5]); } f.city = c; break; // (the middles between two tiles: the corners are cut)
   }
+  offWays.set(f, w); return w;
+}
+function homeLine(f) { // the way of men who leave an army, for the distant views: they are gone only when they are there
+  let L = homeLines.get(f); if (L !== undefined) return L; L = null; if (f.fell) { homeLines.set(f, L); return L; } const off = f.off ? wayOff(f) : null, pts = [[f.x, f.y]].concat(off || (f.corps && f.city ? armyAhead(f.corps).map(p => [p[0], p[1]]) : [])), last = pts[pts.length - 1], way = f.city && f.city.castle ? gateWay(f.city, last[0], last[1]) : null;
+  if (way) pts.push(...way); else if (!off) pts.push([f.tx, f.ty]);
+  if (f.city) {
+    const [x, y] = pts[pts.length - 1], c = f.city, N = world.size, inside = way ? castleInside(c) : null; let b = null, bd = 1e9; // (a house a few steps on)
+    c.footprint.forEach((t, k) => { if (k >= c.size || (inside && !inside.has(t)) || world.river[t]) return; const d = Math.abs(Math.hypot(t % N + 0.5 - x, Math.floor(t / N) + 0.5 - y) - 1.5); if (d < bd && !wallBetween(state, x, y, t % N + 0.5, Math.floor(t / N) + 0.5)) { bd = d; b = [t % N + 0.5, Math.floor(t / N) + 0.5]; } });
+    if (b) pts.push(b);
+  }
+  let len = 0; for (let k = 0; k < pts.length; k++) { if (k) len += Math.hypot(pts[k][0] - pts[k - 1][0], pts[k][1] - pts[k - 1][1]); pts[k][2] = len; }
+  if (len > 0.01) { L = pts; f.dur = Math.max(f.dur, len * 600); }
   homeLines.set(f, L); return L;
 }
 function alongLine(L, u) { const l = L[L.length - 1][2] * u; let k = 1; while (k < L.length - 1 && L[k][2] < l) k++; const a = L[k - 1], b = L[k], q = b[2] > a[2] ? (l - a[2]) / (b[2] - a[2]) : 1; return [a[0] + (b[0] - a[0]) * q, a[1] + (b[1] - a[1]) * q, b[0] - a[0], b[1] - a[1]]; }
