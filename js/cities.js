@@ -527,6 +527,7 @@ function updateCities(world, state) {
         if (!castleHolds(c, c.size)) { want = c.size; c.castle.full = true; } else c.castle.full = false;
       }
       if (want > c.size && built.has(c.footprint[c.size]) && built.get(c.footprint[c.size]) !== c) want = c.size; // another city stands there (cities of two nations or with a castle do not merge)
+      if (want > c.size && c.parents[c.size] !== c.footprint[0] && world.river[c.parents[c.size]] && bridgeShut(state, c.parents[c.size])) want = c.size; // the houses beyond the river wait for the bridge
       if (want > c.size) built.set(c.footprint[c.size], c);
       c.size += Math.sign(want - c.size); // grows or shrinks one tile at a time
       // An inland city that has grown to the coast builds a harbor
