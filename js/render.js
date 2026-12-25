@@ -243,43 +243,45 @@ function fineTiles(x0, y0, x1, y1) {
     }
   }
 }
-// The course of every river, in tile units: chains of tile centres from each source down to the sea, a lake or the river
-// it joins, pulled smooth (two passes of a 1-2-1 average, ends kept) with a little meander, and a width per point from
-// how much water passes there. Cached per world (render-only).
+// The course of every river, in tile units: a chain of tile centres from the source down to the sea, a lake or the river it joins, pulled smooth with a
+// little meander, and a width per point. Every river has a breadth of its own (`own`) and grows with the water it carries, most of all below a river that
+// joins it. A side river ends in the middle of the drawn main river, some way downstream, so that it runs into it in a bend; two rivers of different
+// valleys whose tiles touch get a short channel between them. Cached per world (render-only: the simulation knows river tiles only).
+const RIVER_MIN = 0.2, RIVER_MAX = 1.12; // (wider than that and the roads and houses on the next tile would stand in the water)
 let riverCache = null, riverCacheWorld = null, riverTan = null;
 function riverCourses() {
   if (riverCacheWorld === world) return riverCache;
-  const N = world.size, down = world.riverDown, flow = world.riverFlow, rv = world.river, list = world.riverList, up = new Int32Array(N * N).fill(-1);
+  const N = world.size, down = world.riverDown, flow = world.riverFlow, rv = world.river, list = world.riverList, up = new Int32Array(N * N).fill(-1), at = (j) => [(j % N) + 0.5, ((j / N) | 0) + 0.5];
   let fmin = Infinity;
-  for (const i of list) {
-    fmin = Math.min(fmin, flow[i]);
-    const d = down[i];
-    if (d >= 0 && rv[d] && (up[d] < 0 || flow[i] > flow[up[d]])) up[d] = i; // the main branch upstream
-  }
-  const width = (i) => Math.min(0.78, 0.3 + 0.11 * Math.log2(Math.max(1, flow[i] / fmin)));
-  const done = new Uint8Array(N * N), out = [], tan = new Float32Array(N * N * 2);
-  for (const i0 of list) {
-    if (done[i0] || (up[i0] >= 0)) continue; // start at sources and at the heads of side branches
-    const chain = [];
-    let i = i0;
-    while (i >= 0 && rv[i] && !done[i]) { chain.push(i); done[i] = 1; i = down[i]; }
-    if (i >= 0) chain.push(i); // where it ends: the sea, a lake or the river it joins
-    if (chain.length < 2) continue;
-    const raw = chain.map(j => [(j % N) + 0.5, ((j / N) | 0) + 0.5]);
-    let pts = raw;
-    for (let it = 0; it < 2; it++) pts = pts.map((q, k) => k === 0 || k === pts.length - 1 ? q : [(pts[k - 1][0] + 2 * q[0] + pts[k + 1][0]) / 4, (pts[k - 1][1] + 2 * q[1] + pts[k + 1][1]) / 4]);
-    const h0 = hash(i0) & 255;
+  for (const i of list) { fmin = Math.min(fmin, flow[i]); const d = down[i]; if (d >= 0 && rv[d] && (up[d] < 0 || flow[i] > flow[up[d]])) up[d] = i; } // the main branch upstream
+  const out = [], tan = new Float32Array(N * N * 2), of = new Map(), heads = []; // of: river tile -> [course, index of its point]
+  for (const i0 of list) if (up[i0] < 0) { let i = i0; const chain = [i0]; while (rv[i] && down[i] >= 0) { const d = down[i]; chain.push(d); if (!rv[d] || up[d] !== i) break; i = d; } if (chain.length > 1) heads.push(chain); }
+  const ends = (c) => c[c.length - 1], lay = (chain) => {
+    const n = chain.length, end = ends(chain), into = rv[end] ? of.get(end) : null, h0 = hash(chain[0]) & 255; let pts = chain.map(at);
+    if (into) { // the place where it comes in: on the drawn main river, a little below the tile it drains to
+      const [m, k] = into, l = m.pts.length - 1; pts[n - 1] = routePoint(m.pts, Math.min(l, k + Math.min(0.75, (l - k) / 2)));
+    }
+    for (let it = 0; it < 2; it++) pts = pts.map((q, k) => k === 0 || k === n - 1 ? q : [(pts[k - 1][0] + 2 * q[0] + pts[k + 1][0]) / 4, (pts[k - 1][1] + 2 * q[1] + pts[k + 1][1]) / 4]);
     pts = pts.map((q, k) => {
-      if (k === 0 || k >= pts.length - 2) return q;
+      if (k === 0 || k >= n - 2) return q;
       const dx = pts[k + 1][0] - pts[k - 1][0], dy = pts[k + 1][1] - pts[k - 1][1], l = Math.hypot(dx, dy) || 1, wob = Math.sin(k * 0.7 + h0 / 40) * 0.1;
       return [q[0] - dy / l * wob, q[1] + dx / l * wob];
     });
-    const wd = chain.map((j, k) => width(rv[j] ? j : chain[Math.max(0, k - 1)]));
-    for (let k = 0; k < chain.length - 1; k++) { // the way the river runs at each of its tiles (bridges lie across it)
-      const a = pts[Math.max(0, k - 1)], b = pts[k + 1];
-      tan[chain[k] * 2] = b[0] - a[0]; tan[chain[k] * 2 + 1] = b[1] - a[1];
+    const own = 0.5 + (hash(chain[0] ^ 0x51ed27) >>> 8 & 255) / 255 * 1.1, most = into ? into[0].wd[into[1]] * 0.82 : RIVER_MAX;
+    let wd = chain.map((j, k) => Math.max(RIVER_MIN, Math.min(most, (0.25 + 0.17 * Math.log2(Math.max(1, flow[rv[j] && !(into && k === n - 1) ? j : chain[k - 1]] / fmin))) * own * (k < 3 ? 0.6 + k * 0.13 : 1)))); // (thin at its spring)
+    for (let it = 0; it < 2; it++) wd = wd.map((w, k) => k === 0 || k === n - 1 ? w : (wd[k - 1] + 2 * w + wd[k + 1]) / 4);
+    for (let k = Math.max(0, n - 3); k < n; k++) wd[k] = Math.min(into ? into[0].wd[into[1]] : RIVER_MAX, wd[k] * (1 + (k - n + 4) * (n > 4 ? 0.1 : 0))); // its mouth is wider
+    const c = { pts, wd, tiles: chain }; for (let k = 0; k < n - 1; k++) { // the way the river runs at each of its tiles (bridges lie across it)
+      const a = pts[Math.max(0, k - 1)], b = pts[k + 1]; tan[chain[k] * 2] = b[0] - a[0]; tan[chain[k] * 2 + 1] = b[1] - a[1]; of.set(chain[k], [c, k]);
     }
-    out.push({ pts, wd, tiles: chain });
+    out.push(c);
+  };
+  for (let todo = heads; todo.length;) { const wait = todo.filter(c => rv[ends(c)] && !of.has(ends(c))); for (const c of todo) if (!rv[ends(c)] || of.has(ends(c))) lay(c); if (wait.length === todo.length) break; todo = wait.filter(c => !of.has(c[0])); } // main rivers first
+  const way = (c, k) => { const l = []; let i = c.tiles[k]; while (i >= 0 && l.length < 8) { l.push(i); if (!rv[i]) break; i = down[i]; } return l; }, linked = new Set();
+  for (const i of list) for (const j of [i + 1, i + N]) { // two rivers side by side, which do not meet of themselves within a few tiles
+    if (!rv[j] || (j === i + 1 && j % N === 0)) continue; let a = of.get(i), b = of.get(j); if (!a || !b || a[0] === b[0]) continue; const w1 = way(...a); if (way(...b).some(t => rv[t] && w1.includes(t))) continue;
+    const id = out.indexOf(a[0]) * 1000 + out.indexOf(b[0]); if (linked.has(id)) continue; linked.add(id); if (world.height[i] < world.height[j]) [a, b] = [b, a];
+    const p = a[0].pts[a[1]], q = routePoint(b[0].pts, Math.min(b[0].pts.length - 1, b[1] + 0.6)), w = Math.max(RIVER_MIN, Math.min(a[0].wd[a[1]], b[0].wd[b[1]]) * 0.8); out.push({ pts: [p, [(p[0] + q[0]) / 2, (p[1] + q[1]) / 2], q], wd: [w, w * 0.9, w], tiles: [a[0].tiles[a[1]], b[0].tiles[b[1]]] });
   }
   riverCache = out; riverCacheWorld = world; riverTan = tan;
   return out;
@@ -695,7 +697,7 @@ function routePoint(pts, u) {
 function drawRoutes(lod, now) {
   const lines = (lod === 2 ? roadLines().filter(r => !r.rural) : roadLines().slice()).sort((a, b) => fadeOf(a) - fadeOf(b)); // the faint ones first
   if (lod < 2 || !lines.length) return;
-  const W = canvas.width, H = canvas.height, s = cam.scale, size = world.size;
+  const W = canvas.width, H = canvas.height, s = cam.scale;
   const X0 = cam.x - W / 2 / s - 2, X1 = cam.x + W / 2 / s + 2, Y0 = cam.y - H / 2 / s - 2, Y1 = cam.y + H / 2 / s + 2;
   if (lod === 4) for (const [wd, colr] of [[4, 'rgba(120,98,60,0.3)'], [3, '#8f7a52'], [2, '#b79f6e']]) {
     ctx.fillStyle = colr;
@@ -769,23 +771,45 @@ function roadShown(r, k) {
   if (r.old) { roadDecks(r); const m = bridgeDecks.get(r); return k >= m.from && k <= m.to; }
   return roadDone(r) || (roadTileLaid(r, k) && !roadDecks(r).some(d => k > d.a - 0.5 && k < d.b + 0.5 && !deckLaid(r, d)));
 }
-// A new bridge is built over DECK_YEARS years, though the road over it is laid at once: first the piles and a narrow footway (so that nobody ever wades), then the beams,
-// then the planks from both banks. deckAt: river tile in the middle of a bridge -> the year it was laid (missing: it has always been there); render-only
-const DECK_YEARS = 64, deckAt = new Map(); let deckSeen = new Set(), deckState = null, deckYear = 0;
+// A new bridge is built before one's eyes, though the road over it is laid at once: a few boards from both banks first (so that nobody ever wades), then piles, beams and
+// planks. It is drawn live, by the play clock (DECK_MS), and not in the painted pictures: those change only every few seconds, each spot at its own moment (morph.js), and
+// showed one or two stages of it at most, in patches. They leave a bridge out until it is finished (`deckPart` < 1); it is drawn over them till they have it, too
+// (DECK_HOLD). deckAt: river tile in the middle of a bridge -> when it was begun (missing: it has always been there); render-only
+const DECK_MS = 14000, DECK_HOLD = 45000, deckAt = new Map(); let deckSeen = new Set(), deckState = null, deckYear = 0;
 const deckTile = (r, d) => r.path[Math.max(0, Math.min(r.path.length - 1, Math.round((d.a + d.b) / 2)))];
 function noteDecks(lines) { // once a year: which bridges are new?
-  const all = deckState !== state || state.year - deckYear > 60 || state.year < deckYear, now = new Set(); if (all) deckAt.clear();
-  for (const r of lines) for (const d of roadDecks(r)) { if (!r.old && !roadDone(r) && !deckLaid(r, d)) continue; const t = deckTile(r, d); now.add(t); if (!all && !r.old && !deckSeen.has(t)) deckAt.set(t, state.year); }
-  for (const [t, y] of deckAt) if (!now.has(t) || state.year - y > 200) deckAt.delete(t); deckSeen = now; deckState = state; deckYear = state.year;
+  const all = deckState !== state || state.year - deckYear > 60 || state.year < deckYear, now = new Set(), t0 = playNow(); if (all) deckAt.clear();
+  for (const r of lines) for (const d of roadDecks(r)) { if (!r.old && !roadDone(r) && !deckLaid(r, d)) continue; const t = deckTile(r, d); now.add(t); if (!all && !r.old && !deckSeen.has(t)) deckAt.set(t, t0); }
+  for (const [t, y] of deckAt) if (!now.has(t) || t0 - y > DECK_MS + DECK_HOLD) deckAt.delete(t); deckSeen = now; deckState = state; deckYear = state.year;
 }
-const deckStep = (y) => Math.max(0, Math.min(4, Math.floor((WoodView.year - y) / DECK_YEARS * 4))); // 0-3: being built, 4: finished
-const deckStage = (r, d) => { const y = deckAt.size ? deckAt.get(deckTile(r, d)) : undefined; return y === undefined ? 4 : deckStep(y); };
-const deckNear = (r, k) => { if (!deckAt.size || r.old) return 0; for (const d of roadDecks(r)) if (k > d.a - 1.5 && k < d.b + 1.5) return 4 - deckStage(r, d); return 0; };
-// the same for the streets of a town, by the year their tile was settled (homes.js)
-const streetDeck = (c, s) => { const m = c.gone === undefined && c.homes && c.homes.get(c.footprint[s.k]); return !m || m[1] !== HOME_UP || m[2] < 0.6 ? 4 : Math.max(0, Math.min(4, Math.floor((Homes.yearOf(c) - m[0]) / DECK_YEARS * 4))); };
-function newDecks(x0, y0, x1, y1) { // the bridges of the roads that are being built in this part of the map (tiles)
-  const out = []; if (deckAt.size) for (const r of roadLines()) if (!r.old) for (const d of roadDecks(r)) { const st = deckStage(r, d), [x, y] = d.pts[0]; if (st < 4 && x > x0 - 2 && x < x1 + 2 && y > y0 - 2 && y < y1 + 2 && (roadDone(r) || deckLaid(r, d))) out.push({ pts: d.pts, st }); } return out;
+const deckPart = (r, d) => { const y = deckAt.size ? deckAt.get(deckTile(r, d)) : undefined; return y === undefined ? 1 : Math.min(1, (playNow() - y) / DECK_MS); };
+const deckNear = (r, k) => { if (!deckAt.size || r.old) return 0; for (const d of roadDecks(r)) if (k > d.a - 1.5 && k < d.b + 1.5) return deckPart(r, d) < 1 ? 1 : 0; return 0; };
+// The same for the streets of a town. Work begins when the street shows in the picture (`risingDecks`), which may be some decades after its tile was settled (homes.js)
+const streetAt = new WeakMap(), begun = (c, s) => streetAt.get(c)?.get(c.footprint[s.k]), streetNew = (c, s) => { const m = c.gone === undefined && c.homes && c.homes.get(c.footprint[s.k]); return m && m[1] === HOME_UP && m[2] >= 0.6 ? m : null; };
+const streetDeck = (c, s) => { const y = begun(c, s); if (y !== undefined) return Math.min(1, (playNow() - y) / DECK_MS); const m = streetNew(c, s); return !m || Homes.yearOf(c) - m[0] > 120 ? 1 : 0; };
+const streetWays = new WeakMap(); // plan -> its bridges [{ s, pts }] (tiles)
+function streetDecks(p) {
+  let l = streetWays.get(p); if (l) return l; streetWays.set(p, l = []);
+  for (const s of p.streets) { if (!s.wet) continue; const pts = []; for (let k = 0; k < 8; k++) for (let j = 0; j < 1; j += 0.1) { const x = s.pts[k][0] + (s.pts[k + 1][0] - s.pts[k][0]) * j, y = s.pts[k][1] + (s.pts[k + 1][1] - s.pts[k][1]) * j; if (TownGround.river(x, y, 2)) pts.push([x / TOWN_ART, y / TOWN_ART]); } if (pts.length > 1) l.push({ s, pts }); }
+  return l;
 }
+function newDecks(x0, y0, x1, y1, plans = []) { // the bridges that are being built in this part of the map (tiles): the painted pictures leave them out
+  const out = [], near = (q) => q[0] > x0 - 2 && q[0] < x1 + 2 && q[1] > y0 - 2 && q[1] < y1 + 2;
+  if (deckAt.size) for (const r of roadLines()) if (!r.old) for (const d of roadDecks(r)) if (near(d.pts[0]) && deckPart(r, d) < 1 && (roadDone(r) || deckLaid(r, d))) out.push(d.pts);
+  for (const p of plans) for (const d of streetDecks(p)) if (near(d.pts[0]) && streetDeck(p.c, d.s) < 1) out.push(d.pts); return out;
+}
+function risingDecks(plans) { // what is drawn live now: [{ key, pts, w: width (art pixels), v: 0-1 how far }]
+  const out = [], now = playNow(), X = canvas.width / 2 / cam.scale + 3, Y = canvas.height / 2 / cam.scale + 3, near = (q) => Math.abs(q[0] - cam.x) < X && Math.abs(q[1] - cam.y) < Y;
+  if (deckAt.size) for (const r of roadLines()) if (!r.old) for (const d of roadDecks(r)) if (near(d.pts[0]) && deckAt.has(deckTile(r, d)) && (roadDone(r) || deckLaid(r, d))) out.push({ key: d, pts: d.pts, w: r.rural ? 8.5 : 11, v: deckPart(r, d) });
+  for (const p of plans) for (const d of streetDecks(p)) {
+    if (!near(d.pts[0])) continue; let y = begun(p.c, d.s);
+    if (y === undefined) { if (streetDeck(p.c, d.s) === 1 || !Homes.street(p.c, d.s.k, d.s.pts[4][0], d.s.pts[4][1], laneLaid(p.c, d.s.e * 3) > 0.05)) continue; let l = streetAt.get(p.c); if (!l) streetAt.set(p.c, l = new Map()); l.set(p.c.footprint[d.s.k], y = now); }
+    if (now - y < DECK_MS + DECK_HOLD) out.push({ key: d, pts: d.pts, w: d.s.w, v: Math.min(1, (now - y) / DECK_MS) });
+  }
+  return out;
+}
+// How far each part of the work is when v of all is done: [boards, piles, beams, planks], each from both banks to the middle
+const deckWork = (v) => [v / 0.08, (v - 0.06) / 0.3, (v - 0.24) / 0.3, (v - 0.46) / 0.52].map(q => clamp(q, 0, 1));
 // How far the drawn water reaches from the middle of a river tile along each arm of a pontoon bridge: [[dx, dy, tiles]], render-only
 const pontoonArms = new WeakMap();
 function armsOf(i, p) {
@@ -806,16 +830,21 @@ function drawRoadBridges(lod) {
   for (const r of roadLines()) for (const d of fadeOf(r) < DECK_KEEP ? [] : roadDecks(r)) {
     if (!r.old && !roadDone(r) && !deckLaid(r, d)) continue; // not built yet
     const X = (d.pts[0][0] - cam.x) * s + W / 2, Y = (d.pts[0][1] - cam.y) * s + H / 2; if (X < -s * 3 || Y < -s * 3 || X > W + s * 3 || Y > H + s * 3) continue;
-    const st = r.old ? 4 : deckStage(r, d), way = (a, b) => { ctx.beginPath(); for (let k = a; k <= b; k++) { const q = d.pts[k], x = (q[0] - cam.x) * s + W / 2, y = (q[1] - cam.y) * s + H / 2; if (k > a) ctx.lineTo(x, y); else ctx.moveTo(x, y); } }, n = d.pts.length - 1;
-    if (st < 3) { // piles and a footway, then the planks from both banks
-      way(0, n); if (s >= 12) { ctx.strokeStyle = '#5a4028'; ctx.lineWidth = wide; ctx.setLineDash([Math.max(1, s / 30), s / 7]); ctx.stroke(); ctx.setLineDash([]); } ctx.strokeStyle = '#a48a5e'; ctx.lineWidth = Math.max(1, wide * 0.36); ctx.stroke();
-      if (st === 2) for (const [a, b] of [[0, Math.floor(n * 0.3)], [Math.ceil(n * 0.7), n]]) if (b > a) { way(a, b); ctx.lineWidth = wide; ctx.stroke(); } continue;
-    }
+    if (!r.old && deckPart(r, d) < 1) continue; // (drawn live: risingDecks)
+    const way = (a, b) => { ctx.beginPath(); for (let k = a; k <= b; k++) { const q = d.pts[k], x = (q[0] - cam.x) * s + W / 2, y = (q[1] - cam.y) * s + H / 2; if (k > a) ctx.lineTo(x, y); else ctx.moveTo(x, y); } }, n = d.pts.length - 1;
     way(0, n);
     ctx.strokeStyle = '#6f5a3c'; ctx.lineWidth = wide + Math.max(1, s * 0.045); ctx.stroke(); ctx.strokeStyle = '#a48a5e'; ctx.lineWidth = wide; ctx.stroke();
     if (s >= 20) { ctx.strokeStyle = 'rgba(90,70,44,0.45)'; ctx.setLineDash([Math.max(1, s / 26), s / 13]); ctx.stroke(); ctx.setLineDash([]); } // the planks
   }
   if (lod === 3) drawFarPontoons(s, W, H); // (closer up they are drawn in townlife.js)
+  ctx.restore();
+}
+function drawFarDecks(plans) { // LOD 3: the bridges that are being built, as lines
+  const W = canvas.width, H = canvas.height, s = cam.scale, wide = Math.min(8, Math.max(1.5, s * 0.17)); ctx.save(); ctx.lineCap = 'butt';
+  for (const { pts, v } of risingDecks(plans)) {
+    const n = pts.length - 1, part = (q, col, w) => { if (q <= 0) return; ctx.strokeStyle = col; ctx.lineWidth = w; for (const e of q >= 1 ? [0] : [0, 1]) { ctx.beginPath(); for (let k = 0; k <= 8; k++) { const u = k / 8 * (q >= 1 ? n : q * n / 2), f = e ? n - u : u, a = Math.min(n - 1, f | 0), t = f - a; ctx.lineTo((pts[a][0] + (pts[a + 1][0] - pts[a][0]) * t - cam.x) * s + W / 2, (pts[a][1] + (pts[a + 1][1] - pts[a][1]) * t - cam.y) * s + H / 2); } ctx.stroke(); } };
+    const [boards, piles, beams, planks] = deckWork(v); if (piles < 1 || planks < 1) { ctx.setLineDash([Math.max(1, s / 24), s / 6]); part(piles, '#4a3524', wide + 1.5); ctx.setLineDash([]); } part(beams, '#6f5a3c', wide * 0.8); part(boards, '#a48a5e', Math.max(1, wide * 0.36)); part(planks, '#6f5a3c', wide + Math.max(1, s * 0.045)); part(planks, '#a48a5e', wide);
+  }
   ctx.restore();
 }
 // The tracks from the lanes of the fields to the village or the road (Farm.net)
@@ -926,27 +955,17 @@ function drawFires(lod, now) {
   }
 }
 
-// Rivers. Far view: one pixel per river tile. Mid view: the smooth river courses (riverCourses) as lines, wider downstream.
+// Rivers. Far and mid view: the smooth river courses (riverCourses) as lines, each as wide as it is.
 // Near and close-up: the rivers are part of the fine ground picture; the current over them is drawn by RiverFlow (flow.js).
 function drawRivers(lod, now) {
-  const W = canvas.width, H = canvas.height, s = cam.scale, size = world.size;
-  if (lod === 1) {
-    ctx.fillStyle = COLORS[T.SHALLOW];
-    const w = Math.max(1, s);
-    for (const i of world.riverList) {
-      const px = (i % size - cam.x) * s + W / 2, py = (((i / size) | 0) - cam.y) * s + H / 2;
-      if (px < -w || py < -w || px > W || py > H) continue;
-      ctx.fillRect(px, py, w + 0.5, w + 0.5);
-    }
-    return;
-  }
+  const W = canvas.width, H = canvas.height, s = cam.scale;
   const X0 = cam.x - W / 2 / s - 2, X1 = cam.x + W / 2 / s + 2, Y0 = cam.y - H / 2 / s - 2, Y1 = cam.y + H / 2 / s + 2;
   const vis = (q) => q[0] > X0 && q[0] < X1 && q[1] > Y0 && q[1] < Y1;
-  if (lod === 2) {
-    ctx.strokeStyle = '#3e7eae'; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+  if (lod <= 2) {
+    ctx.strokeStyle = lod === 1 ? COLORS[T.SHALLOW] : '#3e7eae'; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
     for (const c of riverCourses()) for (let k = 0; k < c.pts.length - 1; k++) {
       if (!vis(c.pts[k]) && !vis(c.pts[k + 1])) continue;
-      ctx.lineWidth = Math.max(1, c.wd[k] * s);
+      ctx.lineWidth = Math.max(lod === 1 ? 0.75 : 1, c.wd[k] * s * (lod === 1 ? 1.3 : 1));
       ctx.beginPath();
       for (let j = 0; j <= 3; j++) { const pt = routePoint(c.pts, k + j / 3), x = (pt[0] - cam.x) * s + W / 2, y = (pt[1] - cam.y) * s + H / 2; if (j) ctx.lineTo(x, y); else ctx.moveTo(x, y); }
       ctx.stroke();
