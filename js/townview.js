@@ -9,7 +9,7 @@ const TownView = (() => {
     const s = cam.scale;
     ctx.imageSmoothingEnabled = false;
     ensureTerrainCache();
-    if (fineGround.world !== world) drawGroundCache(-1); { const t0 = performance.now(); ready = TownGround.update(share(paintTime())); spent(t0); } if (!ready) unfinished('ground', ms => cam.scale >= TOWN_ZOOM && !TownGround.update(ms)); else if (stillFor > 3) { idleWork('ahead', ms => cam.scale >= TOWN_ZOOM && TownGround.ahead(ms)); if (!paused) idleWork('towns', ms => cam.scale >= TOWN_ZOOM && TownMini.follow(ms)); } // (the far picture of the town keeps up, for whoever zooms out again)
+    if (fineGround.world !== world) drawGroundCache(-1); { const t0 = performance.now(); ready = TownGround.update(share(paintTime())); spent(t0); } if (!ready) unfinished('ground', ms => cam.scale >= TOWN_ZOOM && !TownGround.update(ms)); else if (stillFor > 3) { idleWork('ahead', ms => cam.scale >= TOWN_ZOOM && (TownGround.ahead(ms) || woodsAhead(ms))); if (!paused) idleWork('towns', ms => cam.scale >= TOWN_ZOOM && TownMini.follow(ms)); } // (the far picture of the town keeps up, for whoever zooms out again)
     if (!TownGround.whole) safeDraw(TownMini.update, false); // no picture of a town at all yet: a small one is ready long before its ground
     if (!TownGround.whole) { // the level before shows wherever a chunk is not ready yet: only there while the camera moves, painted once while it rests
       if (stillFor < 1) { ctx.save(); ctx.clip(TownGround.gaps()); before(s, now); ctx.restore(); } else drawStill('before', fineGround.ver + '|' + forestVer + '|' + TownMini.version(), () => before(s, now), 900);
