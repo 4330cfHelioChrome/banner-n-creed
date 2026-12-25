@@ -619,7 +619,7 @@ let lineList = [], lineState = null, lineYear = -1, lineRoutes = null;
 function roadLines() {
   const then = WoodView.then; if (then) return then.lines;
   if (lineState === state && lineYear === state.year && lineRoutes === state.routes) return lineList;
-  lineState = state; lineYear = state.year; lineRoutes = state.routes; lineList = state.routes.slice(); for (const v of state.villages || []) if (v.track && v.track.laid > 1) lineList.push(v.track);
+  lineState = state; lineYear = state.year; lineRoutes = state.routes; lineList = state.routes.slice(); for (const v of state.villages || []) if (v.track && v.track.laid > 1) lineList.push(v.track); for (const t of state.treks || []) if (t.road && t.road.laid > 1) lineList.push(t.road);
   for (const r of state.routes) if (r.next) lineList.push(r.next); for (const o of state.traces || []) lineList.push(o); lineList.push(...gateWays(lineList.slice())); vergeOf.clear(); wayTiles = null; return lineList;
 }
 // The gates of all castles: tile -> [which way is outside]. `ver` changes with them: a road that passes a gate is drawn straight through it (routeCurve)
@@ -630,7 +630,7 @@ function gatesAt() {
   if (h === g.sum && g.world === world) return g.at; g.sum = h; g.world = world; g.ver++; g.at = new Map();
   for (const c of all) { const o = TownCastle.geo(c); c.castle.segs.forEach((s, k) => { if (s.type === 'gate') g.at.set(s.i, o.out[k]); }); } return g.at;
 }
-// A gate without a road gets a way of its own to the nearest road outside (or a short track): drawn like the track of a village (`line` = its points),
+// A gate without a road gets a way of its own to the nearest road outside, if there is one near by: drawn like the track of a village (`line` = its points),
 // known only to the pictures. Within the walls, and in the town round an open castle, the plan of the town does the same (townplan.js)
 const gateWayOf = new WeakMap();
 function gateWays(lines) {
@@ -647,7 +647,7 @@ function gateWays(lines) {
       }, T0 = T.SHALLOW;
       const near = []; for (const r of good) for (let q = 0; q < r.path.length; q++) { const x = r.path[q] % N - G[0], y = ((r.path[q] / N) | 0) - G[1]; if (Math.abs(x) > 13 || Math.abs(y) > 13) continue; const d = Math.hypot(x + 0.5, y + 0.5); if ((x + 0.5) * n[0] + (y + 0.5) * n[1] > 0.4 && d < 13) near.push([d, r, q]); }
       near.sort((a, b) => a[0] - b[0]); let w = null; for (const [d, r, q] of near.slice(0, 24)) if ((w = way(routeCurve(r)[q].slice(), d * 0.35))) break;
-      for (const far of [3, 2, 1]) if (!w) w = way([E[0] + n[0] * far - n[1] * far * 0.2, E[1] + n[1] * far + n[0] * far * 0.2], far * 0.5); if (!w) return;
+      if (!w) return; // (no road near by: no way that leads nowhere)
       const old = mine.get(s.i); if (old && old.line.length === w.line.length && old.line.every((p, q) => p[0] === w.line[q][0] && p[1] === w.line[q][1])) w = old; mine.set(s.i, w); out.push(w);
     });
   }
@@ -829,8 +829,8 @@ function roadSpans(r) {
 }
 function laidSpans(r) {
   const n = r.path.length;
-  if (r.rural) return r.laid > 1 ? [[0, Math.floor(r.laid) - 1]] : [];
-  const l = Math.floor(r.laid), A = Math.ceil(l / 2), B = Math.floor(l / 2), out = [];
+  const l = Math.floor(r.laid), way = roadWay(r); if (way) return l > 1 ? [way > 0 ? [0, l - 1] : [n - l, n - 1]] : [];
+  const A = Math.ceil(l / 2), B = Math.floor(l / 2), out = [];
   if (A > 0) out.push([0, Math.min(n - 1, A - 0.5)]);
   if (B > 0) out.push([Math.max(0, n - B - 0.5), n - 1]);
   return out;
@@ -840,9 +840,8 @@ function drawRoadWorks(lod, now) {
   const W = canvas.width, H = canvas.height, s = cam.scale;
   for (const r of roadLines()) {
     if (r.rural || roadDone(r)) continue;
-    const n = r.path.length, l = Math.floor(r.laid), pts = routeCurve(r);
-    for (const [u, dir] of [[Math.ceil(l / 2) - 0.3, 1], [n - 1 - Math.floor(l / 2) + 0.3, -1]]) {
-      if (u < 0 || u > n - 1) continue;
+    const n = r.path.length, pts = routeCurve(r);
+    for (const [u, dir] of roadEnds(r)) {
       const pt = routePoint(pts, u), x = (pt[0] - cam.x) * s + W / 2, y = (pt[1] - cam.y) * s + H / 2;
       if (x < -s || y < -s || x > W + s || y > H + s) continue;
       const nx = routePoint(pts, Math.max(0, Math.min(n - 1, u + dir * 0.5))), face = nx[0] >= pt[0] ? 1 : -1, sw = Math.sin(now / 260 + u) > 0;
