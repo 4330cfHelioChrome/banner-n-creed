@@ -59,9 +59,11 @@ const Pix3D = (() => {
   function flat(x, y, col) { const X = Math.floor(x - OX), Y = Math.floor(y - OY); if (X < 0 || Y < 0 || X >= W || Y >= H) return; const i = Y * W + X; if (Z[i] > 0.05) return; C[i] = (pack(col, 1) & 0xffffff | 0xfe000000) >>> 0; Z[i] = 0.05; if (I) I[i] = who; }
   // Smooth noise 0-1 with lumps of about c pixels
   function soft(x, y, c, s) { x /= c; y /= c; const X = Math.floor(x), Y = Math.floor(y); let u = x - X, v = y - Y; u = u * u * (3 - 2 * u); v = v * v * (3 - 2 * v); return (h2(X, Y, s) * (1 - u) + h2(X + 1, Y, s) * u) * (1 - v) + (h2(X, Y + 1, s) * (1 - u) + h2(X + 1, Y + 1, s) * u) * v; }
+  function ground(x, y, z) { const X = Math.round(x - OX - 0.5), Y = Math.round(y - z - OY - 0.5); if (X < 0 || Y < 0 || X >= W || Y >= H) return; const i = Y * W + X; if (Math.abs(Z[i] - z - 0.5) < 0.01 && C[i]) C[i] = (C[i] & 0xffffff | 0xfe000000) >>> 0; }
   // A heap: high(x, y) = its height over the ground at a place, col(x, y, light) -> colour; x0..y1 = where to look
-  function mound(x0, y0, x1, y1, high, col) {
-    for (let y = Math.floor(y0); y <= y1; y++) for (let x = Math.floor(x0); x <= x1; x++) { const h = high(x, y); if (h < 0.4) continue; const light = Math.max(-0.24, Math.min(0.16, (high(x + 1.5, y + 1.5) - high(x - 1.5, y - 1.5)) * 0.07)), c = col(x, y, light, h); for (let z = Math.max(0, h - 3); z < h; z++) dot(x, y, z, c); dot(x, y, h, c); }
+  // (bare: it is part of the ground, like a drift of sand or snow, and gets no dark edge)
+  function mound(x0, y0, x1, y1, high, col, bare = false) {
+    for (let y = Math.floor(y0); y <= y1; y++) for (let x = Math.floor(x0); x <= x1; x++) { const h = high(x, y); if (h < 0.4) continue; const light = Math.max(-0.24, Math.min(0.16, (high(x + 1.5, y + 1.5) - high(x - 1.5, y - 1.5)) * 0.07)), c = col(x, y, light, h); for (let z = Math.max(0, h - 3); z < h; z++) { dot(x, y, z, c); if (bare) ground(x, y, z); } dot(x, y, h, c); if (bare) ground(x, y, h); }
   }
   function line(a, b, col, r = 1) { // a beam, rope or pole between two points
     const n = Math.max(1, Math.ceil(Math.max(Math.abs(b[0] - a[0]), Math.abs(b[1] - b[2] - a[1] + a[2]))));
