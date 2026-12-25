@@ -293,10 +293,18 @@ const TownLife = (() => {
     const f = Math.max(o.w0 + (o.w1 - o.w0) * g, 2 * w.sp / (0.6 + g * 0.8)), /* (a spring lags 2 x speed / f behind: at most about a tile, however fast the army marches) */ dt = w.dt, x0 = m[k], y0 = m[k + 1]; if (!dt) return k; let round = false;
     const behind = Math.hypot(tx - x0, ty - y0), late = (w.late ||= new Float32Array(MEN)); late[i] = behind > 3.5 ? late[i] + dt : behind < 2 ? 0 : late[i]; if (late[i] > 3) { late[i] = 0; m[k + 6] = 0; (w.since0 ||= new Float64Array(MEN))[i] = now; w.back = true; return k; } // (caught for good: he turns up with the others again)
     if ((floods.length && dryPart(x0, y0, tx, ty) < 1) || (w.solid && behind > 1.2 && !solidAt(x0, y0) && !clear(x0, y0, tx, ty))) { // a river, or houses and walls and a good bit of way, lie between him and his place: he goes the way the army went, over the bridge and through the gate
-      const L = w.trail || (w.trail = openTrail(w, column(a))); let n = -1, bd = 9; for (let q = 0; q < L.length; q++) { const d = (L[q][0] - x0) ** 2 + (L[q][1] - y0) ** 2; if (d < bd) { bd = d; n = q; } }
-      if (n < 0 || (n === 0 && bd > 0.04)) { if (Math.hypot(tx - x0, ty - y0) > 7) m[k + 6] = 0; return k; }
+      const L = w.trail || (w.trail = openTrail(w, column(a))); let n = -1, bd = 400; for (let q = 0; q < L.length; q++) { const d = (L[q][0] - x0) ** 2 + (L[q][1] - y0) ** 2; if (d < bd) { bd = d; n = q; } }
+      const E = (w.by ||= new Map()).get(i) || {}; w.by.set(i, E); if (E.st === undefined || behind < 1.5 || Math.hypot(x0 - E.sx, y0 - E.sy) > 0.25) { E.sx = x0; E.sy = y0; E.st = now; } // where and when he last got on
+      if (n < 0 || now - E.st > 2500) { E.st = undefined; if (behind > 1.5) { m[k + 6] = 0; (w.since0 ||= new Float64Array(MEN))[i] = now; w.back = true; } return k; } // (no way on: he turns up with the others again)
       const v = (1.7 + g * 0.8 + Math.max(0, behind - 0.8) * 3.5) * dt, on = bd < 0.12, p = L[on ? Math.max(0, n - 2 - Math.floor(v * 10)) : n], side = (h - 0.5) * 0.2; let X = p[0] - p[3] * side, Y = p[1] + p[2] * side; // (the farther behind the faster: an army never leaves its men behind)
-      if (w.solid && !clear(x0, y0, X, Y)) { const E = (w.by ||= new Map()).get(i) || {}; w.by.set(i, E); const q = clear(x0, y0, p[0], p[1]) ? p : on && clear(x0, y0, L[Math.max(0, n - 2)][0], L[Math.max(0, n - 2)][1]) ? L[Math.max(0, n - 2)] : corner(E, x0, y0, p[0], p[1], now); if (q) { X = q[0]; Y = q[1]; } }
+      if (blocked.length && !clear(x0, y0, X, Y)) {
+        // The nearest point of that way may be the middle of a bridge, while he stands on the bank beside it: he goes to the nearest point he can walk to straight, back to the head of the bridge if need be
+        if (E.aim && now < E.till2 && Math.hypot(E.aim[0] - x0, E.aim[1] - y0) > 0.1 && clear(x0, y0, E.aim[0], E.aim[1])) { X = E.aim[0]; Y = E.aim[1]; }
+        else {
+          let q = null; if (on) { for (let j = Math.max(0, n - 2); j < n && !q; j++) if (clear(x0, y0, L[j][0], L[j][1])) q = L[j]; } /* (never the point he stands on) */ else for (let j = 0; j <= 40 && !q; j += 2) for (const e of [n - j, n + j]) if (!q && e >= 0 && e < L.length && Math.hypot(L[e][0] - x0, L[e][1] - y0) < 3 && clear(x0, y0, L[e][0], L[e][1])) q = L[e];
+          E.aim = q; E.till2 = now + 300 + h * 200; const to = L[on ? Math.max(0, n - 1) : n]; if (!q) q = corner(E, x0, y0, to[0], to[1], now); if (q) { X = q[0]; Y = q[1]; } else if (solidAt(x0, y0) && !open(x0, y0)) { X = spot[0]; Y = spot[1]; }
+        }
+      }
       const l = Math.hypot(X - x0, Y - y0) || 1, c = Math.min(1, v / l); X = x0 + (X - x0) * c; Y = y0 + (Y - y0) * c;
       if (slideBy(x0, y0, X, Y)) { X = slid[0]; Y = slid[1]; }
       m[k] = X; m[k + 1] = Y; m[k + 2] = (X - x0) / dt; m[k + 3] = (Y - y0) / dt; m[k + 4] = (m[k + 4] + Math.min(Math.hypot(X - x0, Y - y0) / 0.05, dt * (6 + h * 3))) % 1024; if (Math.abs(X - x0) > 0.1 * dt) m[k + 5] = X < x0 ? 1 : 0; return k;
@@ -497,7 +505,7 @@ const TownLife = (() => {
     if (!w.solid) return L; const out = [], F = (w.fixes ||= new Map()); if (F.size > 60) F.clear();
     for (let k = 0; k < L.length; k++) {
       const p = L[k], q = out[out.length - 1]; if (solidAt(p[0], p[1])) continue; if (!q || clear(q[0], q[1], p[0], p[1])) { out.push(p); continue; }
-      const key = Math.round(q[0] * 5) + ',' + Math.round(q[1] * 5) + ',' + Math.round(p[0] * 5) + ',' + Math.round(p[1] * 5); let r = F.get(key); if (r === undefined && seeks > 0) { const t0 = performance.now(); r = seek(q[0], q[1], p[0], p[1], 20000, 9); seeks -= performance.now() - t0; F.set(key, r); }
+      const key = Math.round(q[0] * 5) + ',' + Math.round(q[1] * 5) + ',' + Math.round(p[0] * 5) + ',' + Math.round(p[1] * 5); let r = F.get(key); if (r === undefined && seeks > 0) { const t0 = performance.now(); r = seek(q[0], q[1], p[0], p[1], 40000, 9); seeks -= performance.now() - t0; F.set(key, r); }
       let x = q[0], y = q[1]; for (const e of r || []) { const d = Math.hypot(e[0] - x, e[1] - y), m = Math.ceil(d * 10); for (let j = 1; j <= m; j++) out.push([x + (e[0] - x) * j / m, y + (e[1] - y) * j / m, (x - e[0]) / (d || 1), (y - e[1]) / (d || 1), 0.3]); x = e[0]; y = e[1]; } out.push(p); // (from the head of the column backwards)
     }
     return out;
