@@ -150,12 +150,17 @@ function logHtml(line) {
 }
 
 let lastLine = null;
+const logCache = new Map(); let logLang = ''; // lines already translated: going through all patterns for every line of the box took longer than anything else in the page
+function logLine(line) {
+  if (logLang !== SETTINGS.lang || logCache.size > 1200) { logCache.clear(); logLang = SETTINGS.lang; }
+  let h = logCache.get(line); if (h === undefined) logCache.set(line, h = logHtml(line)); return h;
+}
 function updateLog() {
   const last = state.log[state.log.length - 1];
   if (last === lastLine) return;
   lastLine = last;
   const el = document.getElementById('log');
-  el.innerHTML = state.log.slice(-SETTINGS.logLines).map(logHtml).join('');
+  el.innerHTML = state.log.slice(-SETTINGS.logLines).map(logLine).join('');
   el.scrollTop = el.scrollHeight;
 }
 
@@ -491,7 +496,7 @@ window.addEventListener('load', () => { resize(); draw(); });
 let lastAnim = 0;
 function animLoop(now) {
   requestAnimationFrame(animLoop);
-  const gapMs = Math.max([90, 90, 70, 50, 40, 33][lodOf(cam.scale)], drawMs * 2); // a slow draw spaces the animation out (at most about half of the time is spent drawing)
+  const gapMs = Math.max([90, 90, 70, 50, 40, 33][lodOf(cam.scale)], drawMs * 1.7) - 5; // a slow draw spaces the animation out (at most about 60% of the time is spent drawing; 5 ms less, as the screen shows a frame only every 17 ms: one that was due a moment later waited for a whole one more)
   if (!state || now - lastAnim < gapMs || now - lastDrawAt < gapMs * 0.6 || document.hidden) return;
   refreshTip(); // an open tooltip follows the numbers as they change (the drawn army count eases between years)
   const lod = lodOf(cam.scale), t = playNow();
