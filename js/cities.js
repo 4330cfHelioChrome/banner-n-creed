@@ -305,7 +305,7 @@ function addCity(world, state, x, y, level) {
     x, y, level, born: state.year, footprint: fp.tiles, parents: fp.parents, name: cityName(state),
     dock: findDock(world, x, y), suit: citySuit(world, x, y), size: level >= 3 ? 10 : 1, // (a new town begins as a hamlet)
     pop: level >= 3 ? 3800 : 260, army: 0, gold: 200, income: 0, capital: false,
-    stock: new Array(8).fill(0), prod: new Array(8).fill(0), ruins: new Map(), damage: 0,
+    stock: new Array(8).fill(0), prod: new Array(8).fill(0), ruins: new Map(), damage: 0, camp: level >= 3 ? undefined : state.year, // camp: since when its first people have lived in tents (for the pictures)
   };
   city.army = city.pop * 0.02;
   city.resCount = countResources(world, x, y);
