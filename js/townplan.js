@@ -667,7 +667,17 @@ const TownPlan = (() => {
     for (const l of bySeed.values()) for (const [i, f] of l) if (sound(i) && !out.has(i)) leave(i, f); // nobody works them any more
     farms = out; farmYear = state.year; farmState = state; farmAt = performance.now(); agedYear = -1; agedAt = 0; ageFarms();
   }
-  // A young town has trodden earth where later its main streets and its square are paved
-  const paved = (p) => !!(p.c.village || p.c.size > 9 || p.c.castle || p.c.capital || p.c.fort), paving = (p) => (paved(p) ? p.pave : mul(p.dirt, 1.04));
-  return { tall, get, peek, need, paved, paving, towns, hamlet, corner, laneShown, drawItem, taken, farmland, get farmAge() { return farmAge; }, seedOf: (c) => farmSeeds.get(c), level, shown, burnt, suburb, all, stage, MODELS, STYLES };
+  // What a street is made of: 0 trodden earth, 1 gravel, 2 rough cobbles, 3 dressed stone. Every town begins with earth; as it grows its streets get
+  // better one after another, the oldest (k: how late a street was built, 0 = the square) in the middle first. Back lanes get gravel at the most
+  // (a town that shrinks keeps its stones until they wear away: what counts is how far it once reached, as long as traces of it are left)
+  const reach = new WeakMap();
+  function grown(c) {
+    const o = reach.get(c); if (o && o.y === state.year && o.s === c.size && o.h === c.homes) return o.n;
+    let n = c.size; if (c.homes && c.homes.size) for (let k = Math.min(c.footprint.length, 200) - 1; k >= n; k--) { const m = c.homes.get(c.footprint[k]); if (m && m[1] === HOME_LEFT) { n = k + 1; break; } }
+    reach.set(c, { y: state.year, s: c.size, h: c.homes, n }); return n;
+  }
+  function grade(p, k = 0, main = true) { const n = grown(p.c); return !main ? (n >= 40 + k * 0.7 ? 1 : 0) : n >= 50 + k * 0.7 ? 3 : n >= 31 + k * 0.55 ? 2 : n >= 17 + k * 0.4 ? 1 : 0; }
+  const between = (a, b, q) => [16, 8, 0].reduce((v, z) => v | Math.round(((a >> z) & 255) + (((b >> z) & 255) - ((a >> z) & 255)) * q) << z, 0);
+  const surface = (p, g, main = true) => (g === 0 ? mul(p.dirt, main ? 1.04 : 1.06) : between(p.dirt, p.pave, g === 1 ? 0.4 : g === 2 ? 0.8 : 1));
+  return { tall, get, peek, need, grade, surface, towns, hamlet, corner, laneShown, drawItem, taken, farmland, get farmAge() { return farmAge; }, seedOf: (c) => farmSeeds.get(c), level, shown, burnt, suburb, all, stage, MODELS, STYLES };
 })();
