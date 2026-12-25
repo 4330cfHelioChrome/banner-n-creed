@@ -402,7 +402,40 @@ function runLater(ms) { // true while something is left to do
   } return laterJobs.size > 0;
 }
 const runShare = () => { const t0 = performance.now(), more = runLater(share(paintTime() * 0.5)); spent(t0); return more; };
-const TREE_CHUNK = 16, treeChunks = { world: null, map: new Map(), round: null };
+const TREE_CHUNK = 16, treeChunks = { world: null, map: new Map(), round: null, shown: 2, bare: 0 };
+// After a zoom the woods of the new level have to be painted first. Until all of them on the screen are there, the level before (`shown`, 5 = the town view) stays, stretched
+// to the new zoom, and then all change at once. [picture, its level] for a chunk: of the level shown, else of any other one; null = none was ever painted
+function woodAt(cx, cy, lod) {
+  const at = (l) => { const ch = treeChunks.map.get(l * 1000000 + cy * 1000 + cx); return ch ? [ch, l] : null; };
+  return at(Math.min(4, treeChunks.shown)) || at(lod) || at(4) || at(3) || at(2);
+}
+// Where no level has a picture of the woods yet, the map as it looks from far away (woods as colour) stays: laid over the ground, under everything else
+function drawFarWoods(x0, x1, y0, y1, s, lod) {
+  const fg = fineGround, N = world.size, k = 2, CH = TREE_CHUNK, cut = (v) => Math.round(v); if (!treeChunks.bare || fg.world !== world || !fg.lo) return;
+  if (fg.loVer !== fg.ver || fg.loOf !== world) { // (without the colours of the nations, which are laid over it like over the rest)
+    fg.loVer = fg.ver; fg.loOf = world; if (!fg.loCv) fg.loCv = document.createElement('canvas'); if (fg.loCv.width !== N * k) fg.loCv.width = fg.loCv.height = N * k;
+    const c = fg.loCv.getContext('2d'), im = c.createImageData(N * k, N * k); new Int32Array(im.data.buffer).set(fg.lo); c.putImageData(im, 0, 0);
+  }
+  const cv = fg.loCv;
+  ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'low';
+  for (let cy = Math.floor(y0 / CH); cy <= Math.floor(Math.min(N - 1, y1) / CH); cy++) for (let cx = Math.floor(x0 / CH); cx <= Math.floor(Math.min(N - 1, x1) / CH); cx++) {
+    if (woodAt(cx, cy, lod)) continue; const X = cx * CH, Y = cy * CH, w = Math.min(CH, N - X), h = Math.min(CH, N - Y), a = cut((X - cam.x) * s + canvas.width / 2), b = cut((Y - cam.y) * s + canvas.height / 2);
+    ctx.drawImage(cv, X * k, Y * k, w * k, h * k, a, b, cut((X + w - cam.x) * s + canvas.width / 2) - a, cut((Y + h - cam.y) * s + canvas.height / 2) - b);
+  }
+  ctx.imageSmoothingEnabled = false;
+}
+// Whoever zoomed in before the small woods of the whole map were ready: they are finished while the camera rests. True while some are missing
+function smallWoods(ms) {
+  const tc = treeChunks, w = world, N = w.size; if (tc.all === w || lodOf(cam.scale) > 4) return false; if (tc.round || tc.world !== w || stillFor < 4) return false; // (there is one job at a time: the woods on the screen come first)
+  if (!drawForest(0, N - 1, 0, N - 1, 3, 2, housedTiles(), Math.max(1.1, ms), true)) { tc.all = w; WoodView.free('woods'); return false; } return true;
+}
+// In the town view, while nothing else is to be done: the woods round the screen for whoever zooms out again. True while some are missing
+function woodsAhead(ms) {
+  const N = world.size, w = canvas.width / 2 / 18, h = canvas.height / 2 / 18, x0 = Math.max(0, Math.floor(cam.x - w)), x1 = Math.min(N - 1, Math.ceil(cam.x + w)), y0 = Math.max(0, Math.floor(cam.y - h)), y1 = Math.min(N - 1, Math.ceil(cam.y + h)), CH = TREE_CHUNK; let missing = false;
+  for (let cy = Math.floor(y0 / CH); cy <= Math.floor(y1 / CH) && !missing; cy++) for (let cx = Math.floor(x0 / CH); cx <= Math.floor(x1 / CH); cx++) if (!treeChunks.map.has(4000000 + cy * 1000 + cx)) { missing = true; break; }
+  if (!missing || treeChunks.world !== world) { WoodView.free('woods'); return false; }
+  drawForest(x0, x1, y0, y1, 18, 4, housedTiles(), Math.max(1.1, ms), true); return true;
+}
 function forestChunkSig(cx, cy, built) {
   const size = world.size, farms = TownPlan.farmland(); let h = 7;
   for (let y = cy * TREE_CHUNK - 2; y <= (cy + 1) * TREE_CHUNK + 1; y++) for (let x = cx * TREE_CHUNK - 2; x <= (cx + 1) * TREE_CHUNK + 1; x++) {
@@ -419,10 +452,10 @@ function forestShow(ch, dim) { if (!ch.cv) { ch.cv = document.createElement('can
 // tiles of a town are drawn once more on top (else their tops look cut off). `tint`: with the colour of the nation over them, as on the rest of the wood.
 let frontCv = null;
 function drawForestFront(s, tint) {
-  const tc = treeChunks, CH = TREE_CHUNK, lod = woodLod(s), R = woodRes(lod), dim = (CH + 2) * R, f = TOWN_ART / R, N = world.size, W = canvas.width, H = canvas.height, built = housedTiles(), L = [];
+  const CH = TREE_CHUNK, lod = woodLod(s), N = world.size, W = canvas.width, H = canvas.height, built = housedTiles(), L = [];
   const X0 = cam.x - W / 2 / s, X1 = cam.x + W / 2 / s, Y0 = cam.y - H / 2 / s, Y1 = cam.y + H / 2 / s;
   for (let cy = Math.max(0, Math.floor((Y0 - 1) / CH)); cy <= Math.floor((Y1 + 1) / CH); cy++) for (let cx = Math.max(0, Math.floor((X0 - 1) / CH)); cx <= Math.floor((X1 + 1) / CH); cx++) {
-    const ch = tc.map.get(lod * 1000000 + cy * 1000 + cx); if (!ch || !ch.n) continue;
+    const at = woodAt(cx, cy, lod), ch = at && at[0]; if (!ch || !ch.n) continue; const R = woodRes(at[1]), dim = (CH + 2) * R, f = TOWN_ART / R;
     if (ch.px && (ch.moved || ch.built !== built)) {
       ch.moved = false; ch.built = built; let c = null; ch.fronts = [];
       for (let y = -1; y <= CH; y++) for (let x = -1; x <= CH; x++) {
@@ -433,11 +466,11 @@ function drawForestFront(s, tint) {
         { c.putImageData(im, px, py); ch.fronts.push([x, y]); }
       }
     }
-    if (ch.fronts) for (const [x, y] of ch.fronts) { const X = (cx * CH + x - cam.x) * s + W / 2, Y = (cy * CH + y - cam.y) * s + H / 2; if (X > -s && Y > -s && X < W && Y < H) L.push([ch.front, (x + 1) * R, (y + 1) * R, X, Y, cx * CH + x, cy * CH + y]); } // only these tiles are drawn: whole chunks cost 14 ms a frame
+    if (ch.fronts) for (const [x, y] of ch.fronts) { const X = (cx * CH + x - cam.x) * s + W / 2, Y = (cy * CH + y - cam.y) * s + H / 2; if (X > -s && Y > -s && X < W && Y < H) L.push([ch.front, (x + 1) * R, (y + 1) * R, X, Y, cx * CH + x, cy * CH + y, R]); } // only these tiles are drawn: whole chunks cost 14 ms a frame
   }
   if (!L.length) return; const to = ctx, cut = (v) => Math.round(v); let c = to; // (whole screen pixels: no seams between neighbouring tiles)
   if (tint) { if (!frontCv) frontCv = document.createElement('canvas'); if (frontCv.width !== W || frontCv.height !== H) { frontCv.width = W; frontCv.height = H; } c = frontCv.getContext('2d'); c.globalCompositeOperation = 'source-over'; c.globalAlpha = 1; c.clearRect(0, 0, W, H); }
-  c.imageSmoothingEnabled = s !== R; c.imageSmoothingQuality = 'medium'; for (const [cv, u, v, x, y] of L) { const a = cut(x), b = cut(y); c.drawImage(cv, u, v, R, R, a, b, cut(x + s) - a, cut(y + s) - b); } c.imageSmoothingEnabled = false;
+  c.imageSmoothingQuality = 'medium'; for (const [cv, u, v, x, y, , , R] of L) { c.imageSmoothingEnabled = s !== R && s < R * 1.6; const a = cut(x), b = cut(y); c.drawImage(cv, u, v, R, R, a, b, cut(x + s) - a, cut(y + s) - b); } c.imageSmoothingEnabled = false;
   if (tint) { c.globalCompositeOperation = 'source-atop'; c.globalAlpha = Math.min(1, tintAt(s) * SETTINGS.tint); const T1 = terrainCache.tint.cv, k = T1.width / N; for (const [, , , x, y, tx, ty] of L) { const a = cut(x), b = cut(y); c.drawImage(T1, tx * k, ty * k, k, k, a, b, cut(x + s) - a, cut(y + s) - b); } c.globalAlpha = 1; c.globalCompositeOperation = 'source-over'; for (const [, , , x, y] of L) { const a = cut(x), b = cut(y), w = cut(x + s) - a, h = cut(y + s) - b; to.drawImage(frontCv, a, b, w, h, a, b, w, h); } }
 }
 function forestTurns(here, t0, dim) { // every tree on its way from the old picture into the new one
@@ -450,7 +483,7 @@ function forestTurns(here, t0, dim) { // every tree on its way from the old pict
   }
   if (any) forestVer++; if (going) showSoon();
 }
-function drawForest(x0, x1, y0, y1, s, lod, built, prepare) { // prepare: only bring the pictures up to date
+function drawForest(x0, x1, y0, y1, s, lod, built, prepare, ahead) { // prepare: only bring the pictures up to date
   const tc = treeChunks, size = world.size, CH = TREE_CHUNK, R = woodRes(lod), dim = (CH + 2) * R, W = canvas.width, H = canvas.height, t0 = performance.now(), limit = prepare > 1 ? prepare : share(paintTime() * 0.7); // prepare: true, or how many ms
   TownGround.ready(); Farm.fresh(); if (tc.world !== world) { tc.map.clear(); tc.world = world; }
   const last = Math.ceil(size / CH) - 1, here = []; let late = false, seen = 0;
@@ -459,7 +492,7 @@ function drawForest(x0, x1, y0, y1, s, lod, built, prepare) { // prepare: only b
   // Pictures that are out of date are painted behind the scenes; when all are there (`tc.round`) the trees turn into the new ones, each at its own moment (`forestTurns`, morph.js)
   if (prepare) {
     if (prepare === true) forestTurns(here, t0, dim); const missing = here.some(h => !h[3]); if (tc.round && tc.round.lod !== lod) tc.round = null;
-    if (!missing && !tc.round && t0 > (tc.nextAt || 0) && here.some(h => h[3].ver !== WoodView.ver)) tc.round = { lod, id: tc.rounds = (tc.rounds || 0) + 1 };
+    if (!ahead && !missing && !tc.round && t0 > (tc.nextAt || 0) && here.some(h => h[3].ver !== WoodView.ver)) tc.round = { lod, id: tc.rounds = (tc.rounds || 0) + 1 };
     if (missing || tc.round) WoodView.hold('woods'); else WoodView.free('woods');
     for (const [cx, cy, key, ch] of here) {
       if (ch && (missing || !tc.round || ch.round === tc.round.id)) continue; if (performance.now() - t0 > limit * 0.8) { late = true; break; }
@@ -471,12 +504,25 @@ function drawForest(x0, x1, y0, y1, s, lod, built, prepare) { // prepare: only b
       if (ch) { ch.next = pic; ch.round = tc.round.id; } else { tc.map.set(key, pic); forestVer++; showSoon(); }
     }
     if (!late && !missing && tc.round) { let any = false; const at = Morph.begin(here.length * Math.max(33, drawMs * 2.5)); /* all begin to change together */ for (const [, , , ch] of here) if (ch && ch.next) { ch.next.at = at; ch.turn = ch.next; ch.left = ch.play && ch.play.layer; ch.play = null; ch.sig = ch.next.sig; ch.next = null; any = true; } tc.round = null; tc.nextAt = t0 + (lod === 2 ? 9000 + here.length * 60 : 2500); WoodView.free('woods'); if (any) showSoon(); }
-  } else for (const [cx, cy, key, ch] of here) {
-    seen++; if (!ch) continue; tc.map.delete(key); tc.map.set(key, ch); // most recently used last
-    if (ch.n) ctx.drawImage(ch.cv, (cx * CH - 1 - cam.x) * s + W / 2, (cy * CH - 1 - cam.y) * s + H / 2, dim * s / R, dim * s / R);
+    if (!ahead) tc.missing = missing; if (!ahead) tc.bare = tc.map.size ? here.reduce((n, h) => n + (woodAt(h[0], h[1], lod) ? 0 : 1), 0) : here.length;
+  } else {
+    if (tc.shown !== lod && here.every(h => h[3])) tc.shown = lod;
+    for (const [cx, cy] of here) {
+      const at = woodAt(cx, cy, lod), X = (cx * CH - cam.x) * s + W / 2, Y = (cy * CH - cam.y) * s + H / 2; seen++;
+      if (at) { const key = at[1] * 1000000 + cy * 1000 + cx; tc.map.delete(key); tc.map.set(key, at[0]); } // most recently used last
+      const Q = at ? woodRes(at[1]) : 0, near = lod === 4 && lodOf(s) === 4 && treeChunks.shown === 5 && (!at || at[1] !== 4); ctx.imageSmoothingEnabled = s !== Q && (at && at[1] === lod || s < Q * 1.6); // (stretched far they stay pixels)
+      let town = null; if (near) for (let v = 0; v < 4; v++) for (let u = 0; u < 4; u++) { const p = TownGround.painted(cx * 4 + u, cy * 4 + v); if (p) (town || (town = new Map())).set(v * 4 + u, p); } // zooming out of the town view: its own trees stay
+      if (!town) { if (at && at[0].n) ctx.drawImage(at[0].cv, X - s, Y - s, (CH + 2) * s, (CH + 2) * s); continue; }
+      for (let v = 0; v < 4; v++) for (let u = 0; u < 4; u++) {
+        const p = town.get(v * 4 + u), a = Math.round(X + u * 4 * s), b = Math.round(Y + v * 4 * s), w = Math.round(X + (u + 1) * 4 * s) - a, h = Math.round(Y + (v + 1) * 4 * s) - b;
+        if (p) { if (p.o) { const sm = ctx.imageSmoothingEnabled; ctx.imageSmoothingEnabled = true; ctx.drawImage(p.o, a, b, w, h); ctx.imageSmoothingEnabled = sm; } } else if (at && at[0].n) ctx.drawImage(at[0].cv, (u * 4 + 1) * Q, (v * 4 + 1) * Q, 4 * Q, 4 * Q, a, b, w, h);
+      }
+    }
   }
-  if (prepare === true) spent(t0); if (prepare) { if (late) { const w = world, z = cam.scale; (prepare === true ? unfinished : idleWork)('woods', ms => (world === w && cam.scale === z ? drawForest(x0, x1, y0, y1, s, lod, housedTiles(), Math.max(1.1, ms)) : false)); } return late; }
-  let big = 0; for (const k of tc.map.keys()) if (k >= 3000000) big++; for (const k of tc.map.keys()) { if (big <= Math.max(60, seen)) break; if (k >= 3000000) { tc.map.delete(k); big--; } } // (the ones just drawn are the last)
+  if (prepare === true) spent(t0); if (prepare) { if (late && !ahead) { const w = world, z = cam.scale; (prepare === true ? unfinished : idleWork)('woods', ms => (world === w && cam.scale === z ? drawForest(x0, x1, y0, y1, s, lod, housedTiles(), Math.max(1.1, ms)) : false)); } return late; }
+  const wanted = new Set(here.map(h => h[2])); for (const [l, most] of [[3, 150], [4, 60]]) { // the ones just drawn are the last; those on the screen that wait for their neighbours to be ready stay too
+    const at = (k) => Math.floor(k / 1000000) === l; let n = 0; for (const k of tc.map.keys()) if (at(k)) n++; for (const k of tc.map.keys()) { if (n <= Math.max(most, seen)) break; if (at(k) && !wanted.has(k)) { tc.map.delete(k); n--; } }
+  }
   ctx.imageSmoothingEnabled = false;
 }
 // Paint what grows in chunk (cx, cy) into px (colours, whose, how high: morph.js) at R pixels per tile (one tile of margin); returns how many. In the 16-pixel
@@ -1193,18 +1239,20 @@ function draw() {
   }
   if (lod >= 2 && laterJobs.size && (lod < 5 || TownGround.whole) && runShare()) unfinished('later', ms => (cam.scale < TOWN_ZOOM || TownGround.whole) && runLater(ms)); // (the town view has its ground made first)
   if (lod === 5) { // the town view has its own renderer
-    safeDraw(TownView.draw, now); ctx.globalAlpha = 1; ctx.imageSmoothingEnabled = true;
+    safeDraw(TownView.draw, now); treeChunks.shown = 5; ctx.globalAlpha = 1; ctx.imageSmoothingEnabled = true;
     flushText(); if (SETTINGS.cityNames) safeDraw(drawCityNames, lod); if (SETTINGS.nationLabels) safeDraw(drawLabels);
     return;
   }
   const fine = lod >= 3 || (s >= 3 && fineGround.world === world);
   if (!fine && fineGround.far === world && treeChunks.all !== world) safeDraw(() => { if (!drawForest(0, size - 1, 0, size - 1, s, 2, housedTiles(), true)) treeChunks.all = world; }); // the small woods are made ready while one still looks from far away
+  if (!fine) treeChunks.shown = 2; // (whoever zooms in from here sees the small woods first)
+  if (lod === 1 && stillFor > 3 && fineGround.far === world) idleWork('towns', ms => lodOf(cam.scale) === 1 && TownMini.follow(ms)); // (and the small pictures of the towns)
   if (!fine) drawTerrainCache(); // far view: the whole map is one cached picture, redrawn only when a year passes
   else {
     ensureTerrainCache();
-    drawGroundCache(-1); const wl = woodLod(s); safeDraw(drawForest, x0, x1, y0, y1, s, wl, housedTiles(), true); // bring the pictures up to date
+    drawGroundCache(-1); const wl = woodLod(s); safeDraw(drawForest, x0, x1, y0, y1, s, wl, housedTiles(), true); if (treeChunks.all !== world && !treeChunks.missing && wl > 2) idleWork('small woods', smallWoods); // bring the pictures up to date
     // ground and fields come from the cache; the nation tint goes over them and the trees alike
-    drawStill('ground', fineGround.ver + '|' + (lod < 4 ? forestVer : ''), () => { drawGroundCache(0); if (lod < 4) safeDraw(drawForest, x0, x1, y0, y1, s, wl); }, 150);
+    drawStill('ground', fineGround.ver + '|' + (lod < 4 ? forestVer : treeChunks.bare), () => { drawGroundCache(0); safeDraw(drawFarWoods, x0, x1, y0, y1, s, wl); if (lod < 4) safeDraw(drawForest, x0, x1, y0, y1, s, wl); }, 150);
     const N = world.size; ctx.imageSmoothingEnabled = false; ctx.globalAlpha = Math.min(1, tintAt(s) * SETTINGS.tint); ctx.drawImage(terrainCache.tint.cv, W / 2 - cam.x * s, H / 2 - cam.y * s, N * s, N * s); ctx.globalAlpha = 1; drawBorderPieces(s, bt);
   }
   ctx.imageSmoothingEnabled = true;
