@@ -70,7 +70,7 @@ const TownMini = (() => {
     const full = (p) => ({ g: lay(p.px.g, p.W, p.H, p.x0, p.y0, Uint32Array, W, H), o: { c: lay(p.px.o.c, p.W, p.H, p.x0, p.y0, Uint32Array, W, H), who: lay(p.px.o.who, p.W, p.H, p.x0, p.y0, Uint32Array, W, H), z: lay(p.px.o.z, p.W, p.H, p.x0, p.y0, Uint8Array, W, H) } });
     const half = (p) => { const l = (a, To) => lay(a, p.px.mW, p.px.mH, p.x0, p.y0, To, W2, H2), m = p.px.m; return { c: l(m.c, Uint32Array), who: l(m.who, Uint32Array), z: l(m.z, Uint8Array) }; };
     was.wait = true; /* stands still meanwhile */ const at = Morph.begin(), L = was.turn && was.x0 === x0 && was.y0 === y0 && was.W === W && was.H === H ? was.turn.layers : [], a = full(was); yield; const ma = half(was); yield; const b = full(P); yield; const mb = half(P); yield; const top = Morph.things(a.o, b.o, W * H, at, L[0]); yield; const low = Morph.floor(a.g, b.g, a.o, b.o, W, H, x0, y0, f, at, L[1]); yield; const all = Morph.floor(ma.c, mb.c, ma, mb, W2, H2, x0, y0, f * 2, at, L[2]); yield;
-    const cg = toCanvas(W, H, a.g); yield; const co = toCanvas(W, H, a.o.c); yield; const Q = { ...P, wears: was.wears, open: was.open, x: x0 / A, y: y0 / A, w: W * f / A, h: H * f / A, x0, y0, W, H, z: a.o.z, g: cg, o: co, m: toCanvas(W2, H2, ma.c), px: { g: a.g, o: a.o, m: ma, mW: W2, mH: H2 } }; if (top.n + low.n + all.n === 0) return P;
+    const cg = toCanvas(W, H, a.g); yield; const co = toCanvas(W, H, a.o.c); yield; const Q = { ...P, wears: was.wears, open: was.open, olds: (was.olds || []).concat(was.turn ? [{ open: was.turn.next.open, at: was.turn.at }] : []), x: x0 / A, y: y0 / A, w: W * f / A, h: H * f / A, x0, y0, W, H, z: a.o.z, g: cg, o: co, m: toCanvas(W2, H2, ma.c), px: { g: a.g, o: a.o, m: ma, mW: W2, mH: H2 } }; if (top.n + low.n + all.n === 0) return P;
     Q.turn = { at, next: P, layers: [Morph.layer(Q.o, a.o.c, b.o.c, W, H, top, [[a.o.z, b.o.z], [a.o.who, b.o.who]]), Morph.layer(Q.g, a.g, b.g, W, H, low), Morph.layer(Q.m, ma.c, mb.c, W2, H2, all, [[ma.z, mb.z], [ma.who, mb.who]])] }; return Q;
   }
   function* work(c, k) { const P = yield* bake(c), was = pics.get(k); return was && was.px && was.g && was.used === stamp ? yield* turnInto(was, P) : P; }
@@ -114,7 +114,8 @@ const TownMini = (() => {
   }
   const follow = (ms) => { update(false, ms); return !!job; };
   const get = (c) => { const p = pics.get(key(c)); return p && !p.bad ? p : null; };
-  const shows = (c, i, lo, hi) => { const p = get(c), k = i.x + '|' + i.y, ok = (m) => m && m.get(k) >= lo && m.get(k) <= hi; return !!p && ok(p.open) && (!p.turn || ok(p.turn.next.open)); }; // is this building in the picture, at a stage from lo to hi (and not about to change)?
+  const shows = (c, i, lo, hi) => { const p = get(c), k = i.x + '|' + i.y, ok = (m) => m && m.get(k) >= lo && m.get(k) <= hi; return !!p && ok(Morph.seen(p).open) && (!p.olds || p.olds.every(o => ok(o.open))) && (!p.turn || ok(p.turn.next.open)); }; // is this building in the picture, at a stage from lo to hi (and not about to change)?
+  const works = (c, i) => { const p = get(c), k = i.x + '|' + i.y, ok = (m) => m && m.get(k) >= Homes.SITE && m.get(k) <= Homes.DOWN; return !!p && (ok(Morph.seen(p).open) || !!p.turn && ok(p.turn.next.open)); }; // is it being built in the picture, or about to be?
   function draw(layer) { // 'g', 'o' or 'm' (everything)
     const s = cam.scale, N = world.size, bx = canvas.width / 2 - cam.x * s, by = canvas.height / 2 - cam.y * s, list = TownPlan.all().filter(c => (c.gone !== undefined || state.owner[c.y * N + c.x] >= 0) && sees(c, c.village ? 4 : 11)).sort((a, b) => a.y - b.y);
     ctx.imageSmoothingEnabled = s !== R; ctx.imageSmoothingQuality = 'medium';
@@ -144,5 +145,5 @@ const TownMini = (() => {
     if (k === 1) return p; if (p.more) return p.more; const w = Math.round(p.w * k), h = Math.round(p.h * k), cv = document.createElement('canvas'); cv.width = w; cv.height = h; const c = cv.getContext('2d', { willReadFrequently: true }); c.drawImage(p.cv, 0, 0, w, h);
     return p.more = { w, h, ax: p.ax * k, ay: p.ay * k, c: new Uint32Array(c.getImageData(0, 0, w, h).data.buffer) };
   }
-  return { get missing() { return gaps; }, update, follow, draw, version, get, shows, tree, farmstead, bigger, pics };
+  return { get missing() { return gaps; }, update, follow, draw, version, get, shows, works, tree, farmstead, bigger, pics };
 })();
