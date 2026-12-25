@@ -40,8 +40,8 @@ const TownGround = (() => {
   function dryness(x, y) { fields(); const hot = smooth(clim.hot, x, y); return hot > 11 ? 0 : clamp(0.5 + (smooth(clim.mild, x, y) - hot + (gridNoise(gen.b, x, y) - 0.5) * 2) / 5) * clamp((11 - hot) / 4); }
   // Snow is not all wood: wide open snowfields lie between the woods of the cold lands (0 = bare snow, 1 = wood), with loose edges
   const cold = (x, y) => gridNoise(gen.snow, x, y) + (gridNoise(gen.drift, x, y) - 0.5) * 0.35 + (gridNoise(gen.a, x, y) - 0.5) * 0.12;
-  function taiga(x, y) { fields(); return clamp((cold(x, y) - gen.cold[0]) / gen.cold[1]); }
-  function snowline() { const L = [], N = world.size; for (let y = 0; y < N; y++) for (let x = (y & 1); x < N; x += 2) if (world.tiles[y][x] === T.SNOW) L.push(cold(x + 0.5, y + 0.5)); L.sort((a, b) => a - b); if (!L.length) return [0.5, 0.15]; const at = (q) => L[Math.floor(q * (L.length - 1))]; return [at(0.45), Math.max(0.02, at(0.7) - at(0.45))]; } // on every map about half of the snow is open, a third is wood
+  function taiga(x, y) { fields(); const v = clamp((cold(x, y) - gen.cold[0]) / gen.cold[1]); if (!world.firs) return v; const b = clamp(smooth(world.firs, x, y) * 1.3, -1, 1); return b < 0 ? v * (1 + b) : v + (1 - v) * b; } // (a drawn map says where the snow is bare and where it is wooded)
+  function snowline() { const L = [], N = world.size; for (let y = 0; y < N; y++) for (let x = (y & 1); x < N; x += 2) if (world.tiles[y][x] === T.SNOW && !(world.firs && Math.abs(world.firs[y * N + x]) > 0.5)) L.push(cold(x + 0.5, y + 0.5)); L.sort((a, b) => a - b); if (!L.length) return [0.5, 0.15]; const at = (q) => L[Math.floor(q * (L.length - 1))]; return [at(0.45), Math.max(0.02, at(0.7) - at(0.45))]; } // on every map about half of the snow is open, a third is wood
   const woodland = (x, y, snow) => soilAt(x, y) * (snow ? 0.48 * taiga(x, y) : (1 - dryness(x, y)) ** 1.5 * (0.25 + 0.75 * Math.max(clamp((smooth(clim.low, x, y) - 0.4) / 2.2), 1 - clamp(smooth(clim.wood, x, y) / 2.5))));
   // How strongly a mountain's slopes are lit: at its edge like the land beside it, full after 3 tiles, so no dark rim runs along the foot
   const flank = (x, y) => { fields(); return 0.4 + 0.6 * clamp((smooth(clim.low, x, y) - 0.5) / 2.8); };
@@ -541,7 +541,7 @@ const TownGround = (() => {
       const again = checkedYear !== state.year || seenVer !== WoodView.ver, all = again && t0 - checkedAt > 500; if (all) { checkedYear = state.year; seenVer = WoodView.ver; checkedAt = t0; }
       let old = false; for (const [x, y, , ch] of here) if (ch) { if (all || ch.look) { ch.look = false; ch.old = outdated(x, y) !== ch.sig; } if (ch.old) old = true; }
       if (all && !old && !missing) { WoodView.forget(); Homes.settled(); } // (all pictures show the present)
-      if (old && !missing && t0 - batchAt > 1800) { batch = { round: 0 }; for (const p of plansIn(v.x0 * S, v.y0 * S, (v.x1 + 1) * S, (v.y1 + 1) * S)) Homes.wind(p.c); }
+      if (old && !missing && t0 - batchAt > 1800) { batch = { round: 0 }; for (const p of plansIn(v.x0 * S, v.y0 * S, (v.x1 + 1) * S, (v.y1 + 1) * S)) { if (p.c.castle) TownCastle.visit(p.c); Homes.wind(p.c); } }
     }
     for (const [x, y, key, ch] of here) if ((!ch || ch.stale || (batch && ch.old && !ch.next)) && !(failed.get(key) > t0)) todo.push([ch && !ch.stale ? 1 : 0, Math.hypot((x + 0.5) * CH - cam.x, (y + 0.5) * CH - cam.y), x, y, key]);
     todo.sort((a, b) => a[0] - b[0] || a[1] - b[1]); if (todo.length || batch) WoodView.hold('ground'); else WoodView.free('ground');
