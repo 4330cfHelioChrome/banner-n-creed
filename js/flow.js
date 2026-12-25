@@ -13,7 +13,7 @@ const RiverFlow = (() => {
       const n = (c.pts.length - 1) * Q + 1, p = new Float32Array(n * 5), end = c.tiles[c.tiles.length - 1];
       for (let i = 0; i < n; i++) { const k = Math.min(c.pts.length - 2, Math.floor(i / Q)), f = i / Q - k, q = routePoint(c.pts, k + f); p[i * 5] = q[0]; p[i * 5 + 1] = q[1]; p[i * 5 + 4] = (c.wd[k] + (c.wd[k + 1] - c.wd[k]) * f) / 2; }
       for (let i = 0; i < n; i++) { const a = Math.max(0, i - 2) * 5, b = Math.min(n - 1, i + 2) * 5, dx = p[b] - p[a], dy = p[b + 1] - p[a + 1], l = Math.hypot(dx, dy) || 1; p[i * 5 + 2] = -dy / l; p[i * 5 + 3] = dx / l; }
-      return { id, p, len: (n - 1) / Q - (world.river[end] ? 0 : 0.5), wide: Math.max(...c.wd), seen: new Uint8Array(c.pts.length) };
+      return { id, p, len: (n - 1) / Q - (world.river[end] ? 0 : 0.1), wide: Math.max(...c.wd), seen: new Uint8Array(c.pts.length) };
     });
   }
   function draw(lod, now) {
@@ -32,7 +32,7 @@ const RiverFlow = (() => {
           const g = Pix3D.h2(c.id * 64 + l, i, 303), foam = g > 0.86, size = foam ? step * (1 + (lod === 5 ? 1 : 0)) : long * (0.5 + h), bag = out[foam ? 3 : g < 0.44 ? 0 : g < 0.7 ? 1 : 2], sway = side * 0.8 + (lanes > 1 ? 0.8 / lanes * Math.sin(head * 2.1 + g * 9) : 0);
           for (let u = 0; u < size && u <= head; u += step) {
             const f = (head - u) * Q, a = Math.min(p.length / 5 - 1, Math.floor(f)), b = Math.min(p.length / 5 - 1, a + 1), e = f - a, m = (p[a * 5 + 4] * (1 - e) + p[b * 5 + 4] * e) * sway, x = p[a * 5] * (1 - e) + p[b * 5] * e + p[a * 5 + 2] * m, y = p[a * 5 + 1] * (1 - e) + p[b * 5 + 1] * e + p[a * 5 + 3] * m;
-            const w = flag[Math.floor(y * FINE_K) * F + Math.floor(x * FINE_K)]; if (!(w > FG_BANK && w <= FG_DEEP) || (lod === 5 && !TownGround.watery(x, y))) continue; // not over a bank, the sea or a bridge
+            const w = flag[Math.floor(y * FINE_K) * F + Math.floor(x * FINE_K)]; if (!(w > FG_BANK && w <= FG_DEEP || (fineGround.salt[Math.floor(y * FINE_K) * F + Math.floor(x * FINE_K)] & 127) > 30 + g * 50) || (lod === 5 && !TownGround.watery(x, y))) continue; // not over a bank, the sea or a bridge
             bag.push(Math.floor(x * A), Math.floor(y * A), foam ? 2 : Math.abs(p[a * 5 + 3]) >= Math.abs(p[a * 5 + 2]) ? 1 : 0); // (1 = runs east-west, 0 = north-south)
           }
         }
