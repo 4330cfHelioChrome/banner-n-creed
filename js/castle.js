@@ -277,7 +277,7 @@ function stepSiege(world, state, c, foes) {
   for (const k of foes) {
     k.troops = Math.max(1, k.troops - arrows * k.troops / A);
     const e = k.engines;
-    if (e) for (const t of ['ram', 'cat', 'bal']) if (e[t] && rnd() < 0.05 * (0.3 + h.towers) * (c.army / (A + c.army))) e[t]--;
+    if (e) for (const t of ['ram', 'cat', 'bal']) if (e[t] && rnd() < 0.05 * (0.3 + h.towers) * (c.army / (A + c.army))) { e[t]--; leaveEngine(state, k, t, true); }
   }
   if (age > 3) { c.pop *= 0.985; c.army *= 0.99; } // hunger
   if (cs.open) { // the town outside the walls lies open to the enemy: it burns
