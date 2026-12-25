@@ -6,6 +6,7 @@
 const CASTLE_COST = 3000;        // base price (scaled by the price level)
 const CASTLE_MIN_POP = 70000, CASTLE_MIN_SIZE = 24;
 const OPEN_MIN_POP = 26000, OPEN_MIN_SIZE = 13; // for a castle that holds only the middle of a town
+const OPEN_MAX_LOSS = 0.4; // ...and its wall may take the place of so many of the built tiles at the most: in a small town nearly every house would have to go for it, and dozens would be built anew at once
 const SEG_HP = { wall: 100, tower: 180, gate: 70 };
 const REPAIR_RATE = 0.015, REBUILD_WAIT = 15, REBUILD_START = 0.1; // repair per year (share of max hp), years before a razed part is rebuilt, hp it comes back with
 const REPAIR_COST = 0.3, REBUILD_COST = 0.8; // gold per hit point (scaled by the price level)
@@ -322,6 +323,10 @@ function stepCastles(world, state) {
       const heart = clamp(Math.round(c.size * 0.24), 7, 13); let plan = planCastle(world, state, c, 0, open ? heart : 0);
       if (!plan && !open) plan = planCastle(world, state, c, 0, heart); // (a river in the way: only the heart of the town is walled in)
       if (!plan) { c.noCastle = state.year; continue; }
+      if (plan.open) { // (it asks again when it has grown, or when the houses in the way are no longer new: nobody pulls down what is just being built)
+        const on = new Set(plan.segs.map(s => s.i)); let gone = 0, fresh = 0; for (let k = 0; k < c.size; k++) if (on.has(c.footprint[k])) { gone++; const m = c.homes && c.homes.get(c.footprint[k]); if (m && m[1] === HOME_UP && state.year - m[0] < 120) fresh++; }
+        if (gone > c.size * OPEN_MAX_LOSS || fresh > gone * 0.2) { c.noCastle = state.year - 15; continue; }
+      }
       c.gold -= cost * 0.6; n.gold -= cost * 0.4;
       c.castle = plan;
       have.set(id, (have.get(id) || 0) + 1);
