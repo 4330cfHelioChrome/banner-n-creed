@@ -480,11 +480,11 @@ const TownGround = (() => {
   const work = (x, y, key, t0, ms) => { // true when the chunk is finished, false when the time is up
     if (!job) job = { x, y, key, state, world, sig: 0, pic: spare.pop() || { g: null, o: null } }, job.run = chunkJob(x, y, job), job.past = WoodView.split && !(chunks.get(key) && !chunks.get(key).stale);
     try { let r; const go = () => { do r = job.run.next(); while (!r.done && performance.now() - t0 < ms); }; if (job.past) WoodView.past(go); else go(); if (!r.done) return false; } catch (e) { console.error('ground', e); failed.set(key, performance.now() + 1500); job = null; return false; }
-    const pic = job.pic, was = chunks.get(key); pic.sig = job.sig; const past = job.past; job = null; if (was && was.stale) { if (was.turn) keep(was.turn); if (was.next) keep(was.next); was.turn = was.next = was.play = null; was.stale = false; show(was, pic); fresh(was, x, y, past); ver++; if (cam.scale >= TOWN_ZOOM) showSoon(); return true; } if (was) { was.next = pic; return true; } const ch = { used: stamp, next: null, turn: null, play: null }; show(ch, pic); chunks.set(key, ch); fresh(ch, x, y, past); ver++; if (cam.scale >= TOWN_ZOOM) showSoon(); return true;
+    const pic = job.pic, was = chunks.get(key); pic.sig = job.sig; const past = job.past; job = null; if (was && was.stale) { if (was.turn) keep(was.turn); if (was.next) keep(was.next); was.turn = was.next = was.play = null; was.stale = false; show(was, pic); fresh(was, x, y, past); was.v = ++ver; if (cam.scale >= TOWN_ZOOM) showSoon(); return true; } if (was) { was.next = pic; return true; } const ch = { used: stamp, next: null, turn: null, play: null }; show(ch, pic); chunks.set(key, ch); fresh(ch, x, y, past); ch.v = ++ver; if (cam.scale >= TOWN_ZOOM) showSoon(); return true;
   };
   const SIDES = [[-1, 0], [1, 0], [0, -1], [0, 1]], beside = (x, y, k) => { const q = chunks.get((y + SIDES[k][1]) * 1024 + x + SIDES[k][0]); return q && q.used >= stamp - 1 && !q.stale ? q : null; };
   function fresh(ch, x, y, past) { // it has just come up: painted as of the moment before, it changes with the others; else those beside it that are still changing follow it at the edge
-    ch.old = past && !!batch; ch.look = past; if (!past) for (let k = 0; k < 4; k++) { const q = beside(x, y, k); if (q && q.turn && q.play) Morph.settle(q.play.layers[0], q.play.layers[1], S, k ^ 1); }
+    ch.old = past && !!batch; ch.look = past; if (!past) for (let k = 0; k < 4; k++) { const q = beside(x, y, k); if (q && q.turn && q.play) { Morph.settle(q.play.layers[0], q.play.layers[1], S, k ^ 1); q.v = ver + 1; } }
   }
   const canvas1 = () => { const cv = document.createElement('canvas'); cv.width = cv.height = S; return cv; };
   function show(ch, pic) { // a whole picture at once
@@ -510,16 +510,16 @@ const TownGround = (() => {
   // Shown does not mean replaced: from then on every tree and house changes at its own moment (`turn`, morph.js), while the next ones are painted
   const spare = [], SOON = 17; let ups = 0, batch = null, batchAt = 0, seenVer = -1, turnAt = 0;
   function turnOn(t0) { // goes with every frame
-    const step = t0 - turnAt > (drawMs > 20 ? 220 : 90); let any = false, going = false; if (step) turnAt = t0;
+    const step = t0 - turnAt > (drawMs > 20 ? 220 : 90); let going = false; const touch = (ch) => { ch.v = ++ver; }; if (step) turnAt = t0;
     for (const [key, ch] of chunks) {
-      if (!ch.turn) continue; if (ch.used !== stamp || !ch.px) { any = true; end(ch, true); continue; } going = true; const n = ch.turn; // (nobody sees it)
+      if (!ch.turn) continue; if (ch.used !== stamp || !ch.px) { end(ch, true); touch(ch); continue; } going = true; const n = ch.turn; // (nobody sees it)
       if (!ch.play) { // what changes, and when: worked out for a few chunks per frame
         if (performance.now() - t0 > 12) continue; const x = (key & 1023) * S, y = (key >> 10) * S, p = ch.px, at = n.at, top = Morph.things(p.o, n.o, S * S, at, ch.left && ch.left[0]), low = Morph.floor(p.g, n.g, p.o, n.o, S, S, x, y, 1, at, ch.left && ch.left[1], n.soon); ch.left = null;
         ch.play = { at, layers: [Morph.layer(ch.o, p.o.c, n.o.c, S, S, top, [[p.o.who, n.o.who], [p.o.z, n.o.z]]), Morph.layer(ch.g, p.g, n.g, S, S, low)] };
-        for (let k = 0; k < 4; k++) { const q = beside(key & 1023, key >> 10, k); if (q && !q.turn && !q.old) { Morph.settle(ch.play.layers[0], ch.play.layers[1], S, k); any = true; } }
-      } else if (step) { const slot = Morph.slot(ch.play.at); for (const l of ch.play.layers) if (Morph.step(l, slot)) any = true; if (slot >= SOON) ch.roads = n.roads.slice(); if (slot >= 34) ch.worn = n.worn; if (slot >= Morph.STEPS) end(ch, false); }
+        for (let k = 0; k < 4; k++) { const q = beside(key & 1023, key >> 10, k); if (q && !q.turn && !q.old) { Morph.settle(ch.play.layers[0], ch.play.layers[1], S, k); touch(ch); } }
+      } else if (step) { const slot = Morph.slot(ch.play.at); for (const l of ch.play.layers) if (Morph.step(l, slot)) touch(ch); if (slot >= SOON) ch.roads = n.roads.slice(); if (slot >= 34) ch.worn = n.worn; if (slot >= Morph.STEPS) { end(ch, false); touch(ch); } }
     }
-    if (any) ver++; if (going) showSoon();
+    if (going) showSoon();
   }
   // Does the picture show a road on this tile (or is there none of it on the screen)?
   function roadSeen(x, y) { const ch = chunks.get(((y / CH) | 0) * 1024 + ((x / CH) | 0)); return !ch || ch.used !== stamp || !ch.roads || ch.roads[(y % CH) * CH + x % CH] === 1; }
@@ -573,10 +573,10 @@ const TownGround = (() => {
     const cx = Math.floor(x / CH), cy = Math.floor(y / CH), key = cy * 1024 + cx; if (key !== wetKey || wetVer !== stamp) { wetKey = key; wetVer = stamp; wetCh = chunks.get(key); if (wetCh && (wetCh.stale || !wetCh.px)) wetCh = null; }
     if (!wetCh) return false; const c = wetCh.px.g[Math.floor((y - cy * CH) * A) * S + Math.floor((x - cx * CH) * A)]; return ((c >> 16) & 255) > (c & 255) + 40;
   }
-  function draw(layer, now) { // 'g' ground, 'o' objects, 'surf'
-    const v = visible(), s = cam.scale, bx = canvas.width / 2 - cam.x * s, by = canvas.height / 2 - cam.y * s, z = CH * s, fr = Math.floor(now / 420) % 4;
+  function draw(layer, now, since = -1) { // 'g' ground, 'o' objects, 'surf'; since: only the chunks that changed after that `version`, in place of what is there
+    const v = visible(), s = cam.scale, bx = canvas.width / 2 - cam.x * s + 1e-4, by = canvas.height / 2 - cam.y * s + 1e-4 /* (a place just between two pixels falls to the same one while the map is dragged) */, z = CH * s, fr = Math.floor(now / 420) % 4;
     ctx.imageSmoothingEnabled = s < 50; ctx.imageSmoothingQuality = 'medium'; // shrunk pictures are smoothed, or thin lines break up
-    for (let y = v.y0; y <= v.y1; y++) for (let x = v.x0; x <= v.x1; x++) { const ch = chunks.get(y * 1024 + x); if (!ch || !ch.g || ch.stale) continue; const pic = layer === 'surf' ? ch.surf && ch.surf[3 - fr] : ch[layer]; if (!pic) continue; const X = Math.round(bx + x * z), Y = Math.round(by + y * z); ctx.drawImage(pic, X, Y, Math.round(bx + (x + 1) * z) - X, Math.round(by + (y + 1) * z) - Y); }
+    for (let y = v.y0; y <= v.y1; y++) for (let x = v.x0; x <= v.x1; x++) { const ch = chunks.get(y * 1024 + x); if (!ch || !ch.g || ch.stale || (since >= 0 && !(ch.v > since))) continue; const pic = layer === 'surf' ? ch.surf && ch.surf[3 - fr] : ch[layer]; if (!pic) continue; const X = Math.round(bx + x * z), Y = Math.round(by + y * z), w = Math.round(bx + (x + 1) * z) - X, h = Math.round(by + (y + 1) * z) - Y; if (since >= 0) ctx.clearRect(X, Y, w, h); ctx.drawImage(pic, X, Y, w, h); }
   }
   return { h2, painted: (x, y) => { const ch = chunks.get(y * 1024 + x); return ch && ch.g && !ch.stale ? ch : null; }, update, ahead, draw, gaps, recheck, top, heights, canopy, taiga, watery, version: () => ver, get whole() { return whole; }, wet, wetness, river, roadSeen, wears, shows, works, hides, ready, visible, chunks, hexOf, CH, plant, trodden, grassy, STEP, snowNear, hotNear, footOf, FOOT, flank };
 })();
