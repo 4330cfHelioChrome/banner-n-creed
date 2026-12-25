@@ -500,7 +500,7 @@ const TownGround = (() => {
   function ahead(ms) {
     if (cam.scale >= TOWN_ZOOM && (batch || !whole)) return false; // what is on the screen comes first: there is one job at a time, and the two would throw away each other's half-painted chunk for ever
     ready(); if (chunks.state !== state) { chunks.clear(); chunks.state = state; batch = null; } stamp++; const t0 = performance.now(), near = cam.scale < TOWN_ZOOM, v = visible(near ? 56 : cam.scale, near ? 0 : 1), todo = [];
-    for (let y = v.y0; y <= v.y1; y++) for (let x = v.x0; x <= v.x1; x++) { const key = y * 1024 + x, ch = chunks.get(key); if (ch) { ch.used = stamp; if (near && !ch.stale && t0 - (ch.asked || 0) > 1500) { ch.asked = t0; ch.stale = signature(x, y) !== ch.sig; } } if ((!ch || ch.stale) && !(failed.get(key) > t0)) todo.push([Math.hypot((x + 0.5) * CH - cam.x, (y + 0.5) * CH - cam.y), x, y, key]); }
+    for (let y = v.y0; y <= v.y1; y++) for (let x = v.x0; x <= v.x1; x++) { const key = y * 1024 + x, ch = chunks.get(key); if (ch) { ch.used = stamp; if (near && !ch.stale && t0 - (ch.asked || 0) > 12000) { ch.asked = t0; ch.stale = signature(x, y) !== ch.sig; } } if ((!ch || ch.stale) && !(failed.get(key) > t0)) todo.push([Math.hypot((x + 0.5) * CH - cam.x, (y + 0.5) * CH - cam.y), x, y, key]); }
     todo.sort((a, b) => (job && b[3] === job.key) - (job && a[3] === job.key) || a[0] - b[0]); if (!todo.length) return false; if (job && job.key !== todo[0][3]) job = null;
     for (const [, x, y, key] of todo) if (!work(x, y, key, t0, ms)) break; if (job) job.ahead = true; trim(v); return true;
   }
@@ -530,7 +530,7 @@ const TownGround = (() => {
   const works = (i) => { const ch = chunks.get(((i.y / S) | 0) * 1024 + ((i.x / S) | 0)), k = i.x + '|' + i.y, ok = (m) => m && m.get(k) >= Homes.SITE && m.get(k) <= Homes.DOWN; return !!ch && !ch.stale && (ok(Morph.seen(ch).open) || !!ch.turn && ok(ch.turn.open)); }; // is it being built in the picture, or about to be?
   const hides = (i) => { const ch = chunks.get(((i.y / S) | 0) * 1024 + ((i.x / S) | 0)); return !!ch && !!ch.open && ch.used >= stamp - 1 && !shows(i, Homes.WHOLE, Homes.WHOLE); }; // on the screen, but not finished yet in the picture
   function end(ch, whole) { const n = ch.turn, p = ch.px; ch.turn = ch.play = null; ch.roads = n.roads.slice(); ch.worn = n.worn; ch.open = n.open; ch.olds = null; if (whole) { show(ch, n); if (p) keep(p); } else keep(n); }
-  function update(ms) {
+  function update(ms, inFrame = false) { // inFrame: called while drawing, not between two frames
     ready(); if (chunks.state !== state) { chunks.clear(); chunks.state = state; batch = null; }
     const v = visible(), t0 = performance.now(), todo = [], here = []; let missing = false; stamp++; ups++;
     for (let y = v.y0; y <= v.y1; y++) for (let x = v.x0; x <= v.x1; x++) { const key = y * 1024 + x, ch = chunks.get(key); here.push([x, y, key, ch]); if (ch) {
@@ -549,7 +549,7 @@ const TownGround = (() => {
     let done = 0; const seenOn = (q, m) => q.x >= v.x0 - m && q.x <= v.x1 + m && q.y >= v.y0 - m && q.y <= v.y1 + m;
     if (job && (job.state !== state || job.world !== world || !seenOn(job, 1))) job = null;
     if (job) { const k = todo.findIndex(t => t[4] === job.key); if (k > 0) todo.unshift(todo.splice(k, 1)[0]); else if (k < 0 && (todo.length || !job.ahead)) job = null; }
-    for (const [, , x, y, key] of todo) { if (done && performance.now() - t0 > ms * 0.7) break; if (!work(x, y, key, t0, ms)) break; done++; }
+    if (missing || mayPaint() || !inFrame) for (const [, , x, y, key] of todo) { if (done && performance.now() - t0 > ms * 0.7) break; if (!work(x, y, key, t0, ms)) break; done++; }
     if (batch && done >= todo.length) finish(here, t0);
     trim(v);
     for (const ch of chunks.values()) if (ch.used !== stamp) { ch.look = true; if (ch.next) { keep(ch.next); ch.next = null; } if (!ch.turn && stamp - ch.used > 900) ch.px = null; /* its pixels are only needed on screen; without them it changes at once */ } // check again when it comes back on screen
