@@ -17,21 +17,27 @@ function borderField(world, state) {
   b.world = world; b.state = state; b.year = state.year; b.d = d; return d;
 }
 
-// ---- new towns ----
+// ---- new places ----
+// Every place in the world comes from the first town of its nation: when a town has grown big (`canSend`), some of its people pack up and go. They
+// walk to a good place (state.treks), pitch a camp there and build houses. What becomes of it is decided there (`destiny`): a new town, or only a
+// village in the country. When the new town has grown big itself, people set out from it in turn. Nothing is founded without people who go there.
 // How many towns a nation of this size founds by itself (it can get more by conquest and mergers)
 const cityLimit = (n) => Math.min(9, 1 + Math.floor(n.tiles / 850));
 const realCities = (state, id) => (state.byNation.get(id) || []).filter(c => !c.fort && !c.barracks);
-// The best of several candidate sites: good land, on a river or a road, well away from the border and from other towns, not too far from the
-// middle of the realm. Ports are looked for half of the time.
+const SEND_POP = 2600, SEND_SIZE = 6, SEND_EVERY = 4; // people and built tiles a town needs before anybody leaves it; years between two trains
+const canSend = (state, c) => !c.fort && !c.barracks && !c.decline && c.pop >= SEND_POP && c.size >= SEND_SIZE && state.year - (c.sent ?? -99) >= SEND_EVERY && !castleBesieged(state, c);
+const townGap = (world, x, y) => (riverNear(world, x, y, 3) > 0 ? 17 : 24); // tiles between two towns
+// Trains for a new home far from the old one. The best of several candidate sites: good land, on a river or a road, well away from the border and
+// from other towns, not too far from the middle of the realm. Ports are looked for half of the time.
 function growCities(world, state) {
   const { nations, owner, cities, size } = state, rnd = Math.random, field = borderField(world, state);
   const treks = state.treks || (state.treks = []);
   indexCities(state);
   for (const n of nations) {
     if (n.tiles === 0) continue;
-    const mine = realCities(state, n.id);
-    if (mine.length + treks.filter(t => t.nation === n.id).length >= cityLimit(n) || treks.filter(t => t.nation === n.id && !t.back).length > 4) continue;
-    const wantPort = rnd() < 0.45, small = n.tiles < 260 || !mine.length, r0 = Math.sqrt(n.tiles);
+    const mine = realCities(state, n.id), out = treks.filter(t => t.nation === n.id && !t.kind); // (kind: villages, mines and castles have their own trains)
+    if (!mine.some(c => canSend(state, c)) || mine.length + out.length >= cityLimit(n) || out.length > 4) continue;
+    const wantPort = rnd() < 0.45, small = n.tiles < 260, r0 = Math.sqrt(n.tiles);
     let best = null, bestScore = -Infinity, found = 0;
     for (let t = 0; t < 320 && found < 30; t++) {
       const i = Math.floor(rnd() * size * size);
@@ -41,46 +47,71 @@ function growCities(world, state) {
       const rv = riverNear(world, x, y, 3);
       let near = Infinity;
       for (const c of cities) near = Math.min(near, Math.hypot(c.x - x, c.y - y) + (c.fort ? 9 : 0));
-      for (const t of treks) near = Math.min(near, Math.hypot(t.x - x, t.y - y));
-      if (near < (rv > 0 ? 17 : 24)) continue;
+      for (const t of treks) near = Math.min(near, Math.hypot(t.x - x, t.y - y) + (t.kind ? 18 : 0));
+      if (near < townGap(world, x, y) || (state.villages || []).some(v => Math.hypot(v.x - x, v.y - y) < 4)) continue;
       if (wantPort && !findDock(world, x, y)) continue;
       found++;
       const score = Math.min(near, 45) * 0.7 + Math.min(rv, 8) * 3 + Math.min(field[i], 16) * 1.6 - (n.cx === undefined ? 0 : Math.hypot(x - n.cx, y - n.cy) / r0 * 12) + Math.min(citySuit(world, x, y), 12) * 1.2 + (state.roadTiles.has(i) ? 6 : 0) + rnd() * 6;
       if (score > bestScore) { bestScore = score; best = { x, y }; }
     }
-    if (best && !sendSettlers(world, state, n, mine, best)) addCity(world, state, best.x, best.y, 1); // (no town of theirs has a way there: people of the country round about gather)
+    if (!best) continue;
+    for (const c of mine.filter(c => canSend(state, c)).sort((a, b) => Math.hypot(a.x - best.x, a.y - best.y) - Math.hypot(b.x - best.x, b.y - best.y)).slice(0, 2))
+      if (sendSettlers(world, state, c, best, Math.min(350, Math.round(c.pop * 0.06)))) { logEvent(state, `Settlers leave ${c.name} (${n.name}) in search of a new home`); break; }
   }
 }
 // ---- settlers ----
-// A new town does not spring up out of nothing: people leave a town of the nation with carts and cattle, walk there over land (state.treks: { from, nation,
-// x, y, path, i = tiles gone, people, back, road }) and begin with a camp and a few huts. When the land has been lost meanwhile, or somebody else has built there, they go home.
-// Behind them their way becomes a road (`road`, laid close behind them): once the town stands it links it to the one they came from.
+// A train of settlers with carts and cattle on its way over land (state.treks: { from, nation, x, y, path, i = tiles gone, people, back, road, kind }).
+// `kind`: missing = a new home far away, 'country' = a village near the town, 'mine' = miners (`trade`), 'fort' = builders of a small castle (`cost`).
+// When the land has been lost meanwhile, or somebody else has built there, they go home.
+// Behind them their way becomes a road (`road`, laid close behind them): it links the new place to the town they came from.
 const TREK_SPEED = 0.25, TREK_MAX = 110;
-function sendSettlers(world, state, n, mine, at) {
-  const home = mine.filter(c => !c.decline && c.pop > 1500 && !castleBesieged(state, c)).sort((a, b) => Math.hypot(a.x - at.x, a.y - at.y) - Math.hypot(b.x - at.x, b.y - at.y));
-  for (const c of home.slice(0, 2)) {
-    const path = landPath(world, state, c, at); if (!path || path.length > TREK_MAX || path.length < 3) continue;
-    const people = Math.min(350, Math.round(c.pop * 0.06)); c.pop -= people; state.treks.push({ from: c, nation: n.id, x: at.x, y: at.y, path, i: 0, people, back: false, road: { path, laid: 0, way: 1, wear: 0.6, trod: true } });
-    logEvent(state, `Settlers leave ${c.name} (${n.name}) to found a new town`); return true;
+function sendSettlers(world, state, c, at, people, more = {}, max = TREK_MAX) {
+  const path = landPath(world, state, c, at); if (!path || path.length > max || path.length < 3) return null;
+  const id = state.owner[c.y * state.size + c.x], t = { from: c, nation: id, x: at.x, y: at.y, path, i: 0, people, back: false, road: { path, laid: 0, way: 1, wear: 0.6, trod: true }, ...more };
+  c.pop -= people; c.sent = state.year; (state.treks || (state.treks = [])).push(t); return t;
+}
+// Does the camp grow into a town? There must be room for one (far from other towns and the border, and the nation can hold it); then good soil, a
+// river, a harbour and many hands speak for it. Else it stays a village.
+function destiny(world, state, t, id) {
+  const n = state.nations[id], N = state.size, towns = realCities(state, id).length;
+  if (t.kind === 'mine' || towns > cityLimit(n) || borderField(world, state)[t.y * N + t.x] < 3 || state.cities.some(c => Math.hypot(c.x - t.x, c.y - t.y) < (c.fort ? 9 : townGap(world, t.x, t.y)))) return 0;
+  return clamp(0.12 + citySuit(world, t.x, t.y) / 100 * 0.35 + (riverNear(world, t.x, t.y, 3) > 0 ? 0.13 : 0) + (findDock(world, t.x, t.y) ? 0.13 : 0) + Math.min(1, t.people / 350) * 0.2 + (towns < 3 ? 0.25 : 0), 0, 0.95);
+}
+// They have arrived. Returns the new place, or null when they cannot stay.
+function settleDown(world, state, t, id, home) {
+  const n = state.nations[id], from = t.from.name;
+  if (t.kind === 'fort') {
+    const c = addFort(world, state, n, t.x, t.y); if (!c) return null;
+    const inside = new Set(c.castle.region.concat(c.castle.segs.map(s => s.i))); if (t.road) leaveTrace(state, t.road, inside); logEvent(state, `${n.name} raises the castle ${c.name} to guard its land`); return c;
   }
-  return false;
+  const p = destiny(world, state, t, id), town = () => {
+    const c = addCity(world, state, t.x, t.y, 1); c.pop = Math.max(120, t.people); c.army = c.pop * 0.02; logEvent(state, `${n.name}'s settlers from ${from} found the town ${c.name}`);
+    if (!home) { if (t.road) leaveTrace(state, t.road); return c; } c.origin = t.from; let r = t.road || { path: t.path, laid: 0, way: 1 };
+    if (r.path.some(q => state.wallBlock.has(q))) { const path = landPath(world, state, t.from, c); leaveTrace(state, r); if (!path) return c; r = { path, laid: 0, way: 1 }; } // (a wall has been built across it meanwhile)
+    r.trod = false; r.a = t.from; r.b = c; state.routes.push(r); return c;
+  };
+  if (Math.random() < p) return town();
+  let near = home ? t.from : null, nd = 40; if (!near) for (const c of realCities(state, id)) { const d = Math.hypot(c.x - t.x, c.y - t.y); if (d < nd) { nd = d; near = c; } }
+  const v = near && makeVillage(world, state, t.x, t.y, near, null, t.trade, t.kind === 'mine' ? 9 : 6, t); if (!v) return p > 0 ? town() : null; // (nothing to live from for a village, or too far from any market)
+  if (t.kind === 'mine') { v.town = true; v.name = cityName(state); v.vein = state.year + 220 + Math.floor(Math.random() * 260); logEvent(state, `${n.name} founds the mining town ${v.name} near ${v.city.name}`); }
+  else if (!t.kind) logEvent(state, `${n.name}'s settlers from ${from} found a small village`);
+  return v;
 }
 function stepTreks(world, state) {
   const { owner, size, nations } = state; if (!state.treks || !state.treks.length) return;
-  const lost = (t) => { if (t.road) leaveTrace(state, t.road); return false; };
+  const lost = (t) => { if (t.road) leaveTrace(state, t.road); return false; }, gap = { country: 4, mine: 7, fort: 11 }, giveUp = (t) => { t.back = true; if (t.cost) { nations[t.nation].gold += t.cost; t.cost = 0; } }; // (the money for a castle that is not built goes back)
+  indexCities(state);
   state.treks = state.treks.filter(t => {
     const last = t.path.length - 1, goal = t.path[last], home = state.cities.includes(t.from), id = owner[home ? t.from.y * size + t.from.x : goal]; t.nation = id;
-    if (id < 0) return lost(t); if (!t.back && (owner[goal] !== id || state.cities.some(c => Math.hypot(c.x - t.x, c.y - t.y) < (c.fort ? 7 : 10)))) t.back = true;
+    if (id < 0) return lost(t); if (!t.back && (owner[goal] !== id || state.cities.some(c => Math.hypot(c.x - t.x, c.y - t.y) < (gap[t.kind] || (c.fort ? 7 : 10))))) giveUp(t);
     const k = Math.max(0, Math.min(last, Math.round(t.i))), next = k + (t.back ? -1 : 1);
     if (next >= 0 && next <= last && !crossOk(world, state, t.path[k], t.path[next])) { // a river: they lay a bridge of rafts as an army does
       awaitBridge(world, state, { x: t.path[k] % size + 0.5, y: ((t.path[k] / size) | 0) + 0.5, nation: id }, t.back ? t.path.slice().reverse() : t.path, t.back ? last - next : next); t.i = k; return true;
     }
     t.i += t.back ? -TREK_SPEED : TREK_SPEED; if (t.road && !t.back) t.road.laid = Math.max(t.road.laid, Math.floor(t.i) - 3); if (t.back ? t.i > 0 : t.i < last) return true;
     if (t.back) { if (home) t.from.pop += t.people; return lost(t); }
-    const c = addCity(world, state, t.x, t.y, 1); c.pop += t.people; logEvent(state, `${nations[id].name}'s settlers from ${t.from.name} found the village ${c.name}`); t.city = c;
-    if (!home) return lost(t); c.origin = t.from; let r = t.road || { path: t.path, laid: 0, way: 1 };
-    if (r.path.some(q => state.wallBlock.has(q))) { const path = landPath(world, state, t.from, c); lost(t); if (!path) return false; r = { path, laid: 0, way: 1 }; } // (a wall has been built across it meanwhile)
-    r.trod = false; r.a = t.from; r.b = c; state.routes.push(r); return false;
+    const place = settleDown(world, state, t, id, home); if (!place) { giveUp(t); return true; }
+    t.city = place; return false;
   });
 }
 
@@ -157,7 +188,7 @@ function fortName(state) {
   for (let t = 0; t < 80; t++) { const s = CITY_A[(Math.random() * CITY_A.length) | 0] + FORT_B[(Math.random() * FORT_B.length) | 0]; if (!state.cityNames.has(s)) { state.cityNames.add(s); return s; } }
   return cityName(state);
 }
-function addFort(world, state, n, x, y) {
+function addFort(world, state, n, x, y, trial = false) { // trial: only see whether a castle fits there
   const fp = buildFootprint(world, x, y, FORT_TILES + 1);
   if (fp.tiles.length < FORT_TILES || fp.tiles.some(t => world.river[t])) return null;
   const c = {
@@ -166,7 +197,7 @@ function addFort(world, state, n, x, y) {
   };
   buildStreets(world, c); c.kinds = c.footprint.map((t, k) => (k ? 'barracks' : 'keep'));
   const plan = planCastle(world, state, c); if (!plan) return null;
-  c.castle = plan; c.name = fortName(state); state.cities.push(c); dropRoadsThroughWall(state, c); indexCities(state); return c;
+  if (trial) return c; c.castle = plan; c.name = fortName(state); state.cities.push(c); dropRoadsThroughWall(state, c); indexCities(state); return c;
 }
 const fortGarrison = (state, c, n) => clamp(70 + n.army * 0.01, 80, 380) * (atWar(state, n.id) ? 1.4 : 1);
 function stepForts(world, state) {
@@ -175,9 +206,9 @@ function stepForts(world, state) {
     if (!n.tiles) continue;
     const all = state.byNation.get(n.id) || [], forts = all.filter(c => c.fort), towns = realCities(state, n.id); if (!towns.length) continue;
     const cost = spend(state, FORT_COST, n.id), war = atWar(state, n.id);
-    if (forts.length < fortLimit(n) && n.gold > cost * 3 && rnd() < (war ? 0.3 : 0.16) && !n.rebel) {
-      const s = fortSite(world, state, n), c = s && addFort(world, state, n, s.x, s.y);
-      if (c) { n.gold -= cost; forts.push(c); logEvent(state, `${n.name} raises the castle ${c.name} to guard its land`); }
+    if (forts.length < fortLimit(n) && (state.treks || []).filter(t => t.kind === 'fort' && t.nation === n.id).length < Math.min(2, fortLimit(n) - forts.length) && n.gold > cost * 3 && rnd() < (war ? 0.3 : 0.16) && !n.rebel) {
+      const s = fortSite(world, state, n), from = s && addFort(world, state, n, s.x, s.y, true) && towns.filter(c => canSend(state, c)).sort((a, b) => Math.hypot(a.x - s.x, a.y - s.y) - Math.hypot(b.x - s.x, b.y - s.y))[0];
+      if (from && sendSettlers(world, state, from, s, 80, { kind: 'fort', cost })) n.gold -= cost; // builders go there; the castle is begun when they have come
     }
     for (const c of forts) {
       if (castleBesieged(state, c)) continue;
