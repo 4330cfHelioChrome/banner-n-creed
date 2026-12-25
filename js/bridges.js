@@ -106,7 +106,7 @@ const Bridges = (() => {
     let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9; for (const [x, y] of me.p) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); } const M = Math.ceil(hw) + 8; x0 = Math.floor(x0) - M; y0 = Math.floor(y0) - M; const W = Math.ceil(x1) + M - x0, HH = Math.ceil(y1) + M + 4 - y0, c = new Uint32Array(W * HH), L = new Float32Array(W * HH).fill(-1), tq = r.was ? clamp((playNow() - r.t0) / CHANGE_MS) : 1;
     const union = (X, Y) => { let d = dist(me, X, Y); const l = F.l, s = F.s, mine = d; let less = 1e9; for (const o of others) { const e = dist(o, X, Y); less = Math.min(less, e); if (e > 1e8) continue; if (d > 1e8) { d = e; continue; } const h = Math.max(JOIN - Math.abs(d - e), 0) / JOIN; d = Math.min(d, e) - h * h * JOIN * 0.25; } F.l = l; F.s = s; F.d = d; F.own = mine < 1e8 && mine <= less; return F; };
     for (let y = 0; y < HH; y++) for (let x = 0; x < W; x++) {
-      const X = x + x0, Y = y + y0, f = union(X + 0.5, Y + 0.5); if (!f.own || f.d > 1.4) continue; const { d, l, s } = f, e = Math.floor(l), i = y * W + x; let p = 0;
+      const X = x + x0, Y = y + y0; if (dist(me, X + 0.5, Y + 0.5) > 1.4 + JOIN * 0.25) continue; /* (too far off, whatever the others do) */ const f = union(X + 0.5, Y + 0.5); if (!f.own || f.d > 1.4) continue; const { d, l, s } = f, e = Math.floor(l), i = y * W + x; let p = 0;
       if (there(l, planks)) { p = top(Math.min(l, len - l) <= tq * (len / 2 + 1) || !r.was ? r.make : r.was, X, Y, l, s, d); L[i] = l; }
       else if (Math.abs(s) < 2.3 && d < 0 && there(l, boards)) p = pack(0xa98452, e % 9 === 0 ? 0.7 : 0.95 + h2((e / 9) | 0, 1, 33) * 0.12); // a footway of a few boards
       else if (d < 0 && there(l, beams) && (Math.abs(d + 1.6) < 1 || e % 12 === 6)) p = pack(e % 12 === 6 ? 0x6b4b2c : 0xb08a55);
@@ -133,7 +133,7 @@ const Bridges = (() => {
     ctx.imageSmoothingEnabled = Q < 0.9;
     for (const r of list) {
       if (r.stub) continue; const q = Math.floor(clamp(r.v) * STEPS), key = q + r.make + (r.was ? r.was + Math.floor((now - r.t0) / CHANGE_MS * 40) : '') + '|' + r.w + r.by.map(o => (o.v >= 1 && !o.fall && !o.stub ? o.id : '')).join();
-      if ((!r.pic || r.key !== key) && (performance.now() - t0 < 9 || !r.pic && performance.now() - t0 < 30)) { r.pic = paint(r, q); r.key = key; }
+      if ((!r.pic || r.key !== key) && (performance.now() - t0 < 3 || !r.pic && performance.now() - t0 < 30)) { r.pic = paint(r, q); r.key = key; }
       if (r.pic) ctx.drawImage(r.pic.cv, Math.round(CX + r.pic.x * s), Math.round(CY + r.pic.y * s), Math.ceil(r.pic.cv.width * Q), Math.ceil(r.pic.cv.height * Q));
       if ((r.v >= 1 && !r.was) || r.v <= 0) continue; const w = deckWork(r.v), u = r.was ? (now - r.t0) / CHANGE_MS : w[3] > 0 ? w[3] : w[2] > 0 ? w[2] : w[1], n = r.pts.length - 1, mid = middle(r); heard(w[2] > 0 && w[2] < 1 ? 'saw' : 'build', mid[0], mid[1]); // the carpenters work toward the other bank; when it is rebuilt or taken apart, from both banks
       const one = r.side !== undefined; for (const e of one ? [r.side] : [0, 1]) for (const k of one ? [0, 1, 2] : [0, 1]) { const f = clamp(one ? u - 0.05 - k * 0.12 : u * 0.5 - 0.04 - k * 0.1, 0, one ? 0.95 : 0.48) * n, at = e ? n - f : f, a = r.pts[Math.min(n, at | 0)], b = r.pts[Math.min(n, (at | 0) + 1)], t = at - (at | 0); stand(worker(Math.floor(now / 290 + k + e * 0.5) & 1), a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t + 0.02, 1, e === 1); }
