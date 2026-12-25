@@ -134,10 +134,10 @@ function buildFineStatic() {
   if (!fg.cv || fg.cv.width !== W) {
     fg.cv = document.createElement('canvas'); fg.cv.width = fg.cv.height = W;
     fg.ctx = fg.cv.getContext('2d'); fg.img = fg.ctx.createImageData(W, W); fg.px = new Uint32Array(fg.img.data.buffer);
-    fg.code = new Uint8Array(P); fg.shade = new Int8Array(P); fg.flag = new Uint8Array(P); fg.grp = new Uint8Array(P);
+    fg.code = new Uint8Array(P); fg.shade = new Int8Array(P); fg.flag = new Uint8Array(P); fg.grp = new Uint8Array(P); fg.salt = new Uint8Array(P);
   }
   const flag = fg.flag, grp = fg.grp, tiles = world.tiles;
-  flag.fill(0);
+  flag.fill(0); fg.salt.fill(0);
   // the smooth fields (warp, mottling, slope) are sampled every G pixels and blended in between: same look, much less work
   const G = 2, GW = W / G + 1, fw = new Float32Array(GW * GW * 5); landReady();
   const nA = noiseGrid(N, 1.7, sd), nB = noiseGrid(N, 4.6, sd + 7), nC = noiseGrid(N, 1.7, sd + 3), nD = noiseGrid(N, 4.6, sd + 11), nE = noiseGrid(N, 3.1, sd + 19);
@@ -184,6 +184,9 @@ function buildFineStatic() {
       }
     }
   }
+  // where rivers meet the sea there is no edge: salt = how much of the other water a pixel takes on (1-127; + 128: the deep middle)
+  const near = new Map(); eachMouth((x, y, r, salt) => { const R = r * K, e = R * 1.7; for (let Y = Math.max(0, Math.floor(y * K - e)); Y <= Math.min(W - 1, y * K + e); Y++) for (let X = Math.max(0, Math.floor(x * K - e)); X <= Math.min(W - 1, x * K + e); X++) { const p = Y * W + X, d = Math.hypot(X + 0.5 - x * K, Y + 0.5 - y * K) / R; if (d < 1.7 && d < (near.get(p) ?? 9)) { near.set(p, d); const v = grp[p] === 0 ? (1 - salt) * clamp((1.7 - d) / 0.7) : d < 1.3 ? salt : 0; fg.salt[p] = Math.round(v * 127) | (d < 0.42 ? 128 : 0); } } });
+  for (const p of near.keys()) if (grp[p] === 0 && (fg.salt[p] & 127) > 14 && near.get(p) < 1.25) flag[p] = 0; // no surf across the mouth
   fg.world = world; fg.cols = null;
 }
 // Which tile each pixel of tiles x0..x1, y0..y1 belongs to, and its shade (also when the land there has changed)
@@ -248,6 +251,11 @@ function fineTiles(x0, y0, x1, y1) {
 // joins it. A side river ends in the middle of the drawn main river, some way downstream, so that it runs into it in a bend; two rivers of different
 // valleys whose tiles touch get a short channel between them. Cached per world (render-only: the simulation knows river tiles only).
 const RIVER_MIN = 0.2, RIVER_MAX = 1.12; // (wider than that and the roads and houses on the next tile would stand in the water)
+const MOUTH_MAX = 1.6, SALT_UP = 2.4; // widest mouth, and how far up the river its water is brackish (tiles)
+// How salty the water is u tiles outside (negative: up the river from) the last point of course c: 0 = river, 1 = sea
+const saltAt = (c, u) => { const v = clamp((u + SALT_UP) / (SALT_UP + c.far)); return v * v * (3 - 2 * v); };
+// The water of the mouths and the last stretch before them: fn(x, y, half width (tiles), salt), close enough for discs
+function eachMouth(fn) { for (const c of riverCourses()) { if (!c.tail) continue; const n = c.pts.length - 1; for (let u = Math.min(n, SALT_UP); u > 0; u -= 0.05) { const k = Math.min(n - 1, Math.floor(n - u)), f = n - u - k, q = routePoint(c.pts, n - u); fn(q[0], q[1], (c.wd[k] + (c.wd[k + 1] - c.wd[k]) * f) / 2, saltAt(c, -u), c); } for (const [x, y, r, u] of c.tail) fn(x, y, r, saltAt(c, u), c); } }
 let riverCache = null, riverCacheWorld = null, riverTan = null;
 function riverCourses() {
   if (riverCacheWorld === world) return riverCache;
@@ -271,7 +279,11 @@ function riverCourses() {
     let wd = chain.map((j, k) => Math.max(RIVER_MIN, Math.min(most, (0.25 + 0.17 * Math.log2(Math.max(1, flow[rv[j] && !(into && k === n - 1) ? j : chain[k - 1]] / fmin))) * own * (k < 3 ? 0.6 + k * 0.13 : 1)))); // (thin at its spring)
     for (let it = 0; it < 2; it++) wd = wd.map((w, k) => k === 0 || k === n - 1 ? w : (wd[k - 1] + 2 * w + wd[k + 1]) / 4);
     for (let k = Math.max(0, n - 3); k < n; k++) wd[k] = Math.min(into ? into[0].wd[into[1]] : RIVER_MAX, wd[k] * (1 + (k - n + 4) * (n > 4 ? 0.1 : 0))); // its mouth is wider
-    const c = { pts, wd, tiles: chain }; for (let k = 0; k < n - 1; k++) { // the way the river runs at each of its tiles (bridges lie across it)
+    const c = { pts, wd, tiles: chain, tail: null }; if (!rv[end] && n > 2) { // it opens like a funnel into the sea, and its water runs on there for a while (`tail`)
+      for (let k = Math.max(1, n - 4); k < n; k++) wd[k] = Math.min(MOUTH_MAX, wd[k] * [1.08, 1.22, 1.5, 2][k - n + 4]);
+      const e = pts[n - 1], b = pts[n - 2], l = Math.hypot(e[0] - b[0], e[1] - b[1]) || 1, r = wd[n - 1] / 2, far = 0.9 + r * 2.4; c.tail = []; for (let u = 0; u <= far; u += 0.05) c.tail.push([e[0] + (e[0] - b[0]) / l * u, e[1] + (e[1] - b[1]) / l * u, r * (1 + u * 0.4), u]); c.far = far; c.pond = world.waterSize[world.waterComp[end]] < 30; /* (a pool is no sea: no brackish water) */
+    }
+    for (let k = 0; k < n - 1; k++) { // the way the river runs at each of its tiles (bridges lie across it)
       const a = pts[Math.max(0, k - 1)], b = pts[k + 1]; tan[chain[k] * 2] = b[0] - a[0]; tan[chain[k] * 2 + 1] = b[1] - a[1]; of.set(chain[k], [c, k]);
     }
     out.push(c);
@@ -295,7 +307,11 @@ function onRiver(x, y) {
 }
 // The colour of one pixel of the fine ground from its tile's colour (packed) and its shade and flag
 function finePixel(p, c) {
-  const f = fineGround.flag[p];
+  const f = fineGround.flag[p], salt = fineGround.salt[p];
+  if (salt & 127 && (f >= FG_EDGE && f <= FG_DEEP || fineGround.grp[p] === 0)) { // river and sea run into each other
+    const v = (salt & 127) / 127, sea = fineGround.grp[p] === 0, own = f === FG_DEEP ? 0xff9a6c33 : f === FG_EDGE ? 0xffc29b62 : f === FG_WATER ? 0xffae7e3e : c, to = sea ? (salt & 128 ? 0xff9a6c33 : 0xffae7e3e) : 0xffa57c3a, silt = v * (1 - v) * 0.7, W = world.size * FINE_K, u = clamp(v + ((BAYER4[((p / W) & 3) * 4 + (p & 3)] + 0.5) / 16 - 0.5) * 0.16);
+    const z = (k, m) => { const a = (own >>> k) & 255, b = (to >>> k) & 255, q = a + (b - a) * u; return (q + (m - q) * silt) | 0; }; return packRgb(z(0, 0x74), z(8, 0x9c), z(16, 0x8c));
+  }
   if (f === FG_WATER) return 0xffae7e3e; // #3e7eae
   if (f === FG_DEEP) return 0xff9a6c33; // #336c9a
   if (f === FG_EDGE) return 0xffc29b62; // #629bc2
@@ -594,7 +610,7 @@ function waysOf(lines) {
   for (const r of lines) for (let k = 0; k < r.path.length; k++) { if (!roadShown(r, k)) continue; let l = out.get(r.path[k]); if (!l) out.set(r.path[k], l = []); l.push(r, k); }
   return out;
 }
-function roadMark(i) { const l = waysAt().get(i); if (!l) return 0; let h = 3; for (let q = 0; q < l.length; q += 2) h = Math.imul(h ^ (l[q].path[l[q + 1] + 1] || 5), 16777619) + fadeOf(l[q]) * 10 + (l[q].old ? 20 : 0) + deckNear(l[q], l[q + 1]) * 40 | 0; return h; }
+function roadMark(i) { const l = waysAt().get(i); if (!l) return 0; let h = 3; for (let q = 0; q < l.length; q += 2) h = Math.imul(h ^ (l[q].path[l[q + 1] + 1] || 5), 16777619) + fadeOf(l[q]) * 10 + (l[q].old ? 20 : 0) | 0; return h; }
 // The nearest road to a place (tiles) within about a tile: true when there is one, RV.d = distance to its middle (tiles), RV.w = how trodden, RV.half = half its width (art pixels)
 const RV = { d: 0, w: 0, half: 0 };
 function roadside(x, y) {
@@ -756,9 +772,9 @@ const bridgeDecks = new WeakMap(); // route -> [{ t: path index, pts }], render-
 function roadDecks(r) {
   let m = bridgeDecks.get(r); if (m && m.w === world && m.p === r.path) return m.list;
   const cv = routeCurve(r), n = r.path.length - 1, list = []; let cur = null;
-  if (r.path.some(t => world.river[t])) for (let u = 0; u <= n; u += 0.06) {
-    const k = Math.round(u), near = world.river[r.path[k]] || world.river[r.path[Math.max(0, k - 1)]] || world.river[r.path[Math.min(n, k + 1)]], q = near ? routePoint(cv, u) : null;
-    if (q && TownGround.river(q[0] * TOWN_ART, q[1] * TOWN_ART, 3)) { if (!cur) list.push(cur = { t: k, a: u, b: u, pts: [] }); cur.b = u; cur.pts.push(q); } else cur = null;
+  for (let u = 0; u <= n; u += 0.06) {
+    const k = Math.round(u), near = world.river[r.path[k]] || world.river[r.path[Math.max(0, k - 1)]] || world.river[r.path[Math.min(n, k + 1)]], q = routePoint(cv, u); // (beside the river it only gets planks where the drawn water really reaches the road)
+    if (TownGround.river(q[0] * TOWN_ART, q[1] * TOWN_ART, near ? 3 : 0)) { if (!cur) list.push(cur = { t: k, a: u, b: u, pts: [] }); cur.b = u; cur.pts.push(q); } else cur = null;
   }
   for (const d of list) if (d.pts.length === 1) d.pts.push([d.pts[0][0] + 0.05, d.pts[0][1]]);
   const whole = r.old ? list.filter(d => d.a > 0.5 && d.b < n - 0.5) : list; let from = 0, to = n; if (r.old) { while (from < n && world.river[r.path[from]]) from++; while (to > 0 && world.river[r.path[to]]) to--; } // (what is left of an old road may begin or end in the river: no half bridge there)
@@ -773,8 +789,7 @@ function roadShown(r, k) {
 }
 // A new bridge is built before one's eyes, though the road over it is laid at once: a few boards from both banks first (so that nobody ever wades), then piles, beams and
 // planks. It is drawn live, by the play clock (DECK_MS), and not in the painted pictures: those change only every few seconds, each spot at its own moment (morph.js), and
-// showed one or two stages of it at most, in patches. They leave a bridge out until it is finished (`deckPart` < 1); it is drawn over them till they have it, too
-// (DECK_HOLD). deckAt: river tile in the middle of a bridge -> when it was begun (missing: it has always been there); render-only
+// showed one or two stages of it at most, in patches. They leave the water open; bridges.js draws all bridges over them. deckAt: river tile in the middle of a bridge -> when it was begun (missing: it has always been there); render-only
 const DECK_MS = 14000, DECK_HOLD = 45000, deckAt = new Map(); let deckSeen = new Set(), deckState = null, deckYear = 0;
 const deckTile = (r, d) => r.path[Math.max(0, Math.min(r.path.length - 1, Math.round((d.a + d.b) / 2)))];
 function noteDecks(lines) { // once a year: which bridges are new?
@@ -783,26 +798,22 @@ function noteDecks(lines) { // once a year: which bridges are new?
   for (const [t, y] of deckAt) if (!now.has(t) || t0 - y > DECK_MS + DECK_HOLD) deckAt.delete(t); deckSeen = now; deckState = state; deckYear = state.year;
 }
 const deckPart = (r, d) => { const y = deckAt.size ? deckAt.get(deckTile(r, d)) : undefined; return y === undefined ? 1 : Math.min(1, (playNow() - y) / DECK_MS); };
-const deckNear = (r, k) => { if (!deckAt.size || r.old) return 0; for (const d of roadDecks(r)) if (k > d.a - 1.5 && k < d.b + 1.5) return deckPart(r, d) < 1 ? 1 : 0; return 0; };
 // The same for the streets of a town. Work begins when the street shows in the picture (`risingDecks`), which may be some decades after its tile was settled (homes.js)
 const streetAt = new WeakMap(), begun = (c, s) => streetAt.get(c)?.get(c.footprint[s.k]), streetNew = (c, s) => { const m = c.gone === undefined && c.homes && c.homes.get(c.footprint[s.k]); return m && m[1] === HOME_UP && m[2] >= 0.6 ? m : null; };
 const streetDeck = (c, s) => { const y = begun(c, s); if (y !== undefined) return Math.min(1, (playNow() - y) / DECK_MS); const m = streetNew(c, s); return !m || Homes.yearOf(c) - m[0] > 120 ? 1 : 0; };
 const streetWays = new WeakMap(); // plan -> its bridges [{ s, pts }] (tiles)
-function streetDecks(p) {
+function streetDecks(p) { // (looks at the river itself: a plan may be asked before the town view has seen it)
   let l = streetWays.get(p); if (l) return l; streetWays.set(p, l = []);
-  for (const s of p.streets) { if (!s.wet) continue; const pts = []; for (let k = 0; k < 8; k++) for (let j = 0; j < 1; j += 0.1) { const x = s.pts[k][0] + (s.pts[k + 1][0] - s.pts[k][0]) * j, y = s.pts[k][1] + (s.pts[k + 1][1] - s.pts[k][1]) * j; if (TownGround.river(x, y, 2)) pts.push([x / TOWN_ART, y / TOWN_ART]); } if (pts.length > 1) l.push({ s, pts }); }
-  return l;
-}
-function newDecks(x0, y0, x1, y1, plans = []) { // the bridges that are being built in this part of the map (tiles): the painted pictures leave them out
-  const out = [], near = (q) => q[0] > x0 - 2 && q[0] < x1 + 2 && q[1] > y0 - 2 && q[1] < y1 + 2;
-  if (deckAt.size) for (const r of roadLines()) if (!r.old) for (const d of roadDecks(r)) if (near(d.pts[0]) && deckPart(r, d) < 1 && (roadDone(r) || deckLaid(r, d))) out.push(d.pts);
-  for (const p of plans) for (const d of streetDecks(p)) if (near(d.pts[0]) && streetDeck(p.c, d.s) < 1) out.push(d.pts); return out;
+  for (const [list, lane] of [[p.streets, false], [p.lanes, true]]) for (const s of list) {
+    let run = null; for (let u = 0; u <= 8.001; u += 0.1) { const k = Math.min(7, Math.floor(u + 1e-6)), j = u - k, x = s.pts[k][0] + (s.pts[k + 1][0] - s.pts[k][0]) * j, y = s.pts[k][1] + (s.pts[k + 1][1] - s.pts[k][1]) * j; if (!TownGround.river(x, y, 2)) { run = null; continue; } if (!run) l.push(run = { s, lane, pts: [] }); run.pts.push([x / TOWN_ART, y / TOWN_ART]); }
+  }
+  return l = l.filter(d => d.pts.length > 1), streetWays.set(p, l), l;
 }
 function risingDecks(plans) { // what is drawn live now: [{ key, pts, w: width (art pixels), v: 0-1 how far }]
   const out = [], now = playNow(), X = canvas.width / 2 / cam.scale + 3, Y = canvas.height / 2 / cam.scale + 3, near = (q) => Math.abs(q[0] - cam.x) < X && Math.abs(q[1] - cam.y) < Y;
   if (deckAt.size) for (const r of roadLines()) if (!r.old) for (const d of roadDecks(r)) if (near(d.pts[0]) && deckAt.has(deckTile(r, d)) && (roadDone(r) || deckLaid(r, d))) out.push({ key: d, pts: d.pts, w: r.rural ? 8.5 : 11, v: deckPart(r, d) });
   for (const p of plans) for (const d of streetDecks(p)) {
-    if (!near(d.pts[0])) continue; let y = begun(p.c, d.s);
+    if (d.lane || !near(d.pts[0])) continue; let y = begun(p.c, d.s);
     if (y === undefined) { if (streetDeck(p.c, d.s) === 1 || !Homes.street(p.c, d.s.k, d.s.pts[4][0], d.s.pts[4][1], laneLaid(p.c, d.s.e * 3) > 0.05)) continue; let l = streetAt.get(p.c); if (!l) streetAt.set(p.c, l = new Map()); l.set(p.c.footprint[d.s.k], y = now); }
     if (now - y < DECK_MS + DECK_HOLD) out.push({ key: d, pts: d.pts, w: d.s.w, v: Math.min(1, (now - y) / DECK_MS) });
   }
@@ -824,19 +835,19 @@ function drawFarPontoons(s, W, H) {
     armsOf(i, p).forEach(([dx, dy, u], k) => { const a = k ? 0 : (1 - Math.min(1, done * 2)) * u, b = k ? Math.max(0, done * 2 - 1) * u : u; if (b <= a) return; ctx.beginPath(); ctx.moveTo(x + dx * a * s, y + dy * a * s); ctx.lineTo(x + dx * b * s, y + dy * b * s); ctx.strokeStyle = '#4a3824'; ctx.lineWidth = w + Math.max(1, s * 0.08); ctx.stroke(); ctx.strokeStyle = '#b08d5a'; ctx.lineWidth = w; ctx.stroke(); });
   }
 }
+const cssOf = (v) => '#' + v.toString(16).padStart(6, '0');
 function drawRoadBridges(lod) {
-  if (lod < 3) return;
-  const W = canvas.width, H = canvas.height, s = cam.scale, wide = lod === 3 ? Math.min(8, Math.max(1.5, s * 0.17)) : s * 3 / ART; ctx.save(); ctx.lineCap = 'butt';
+  if (lod !== 3) return; // (closer up: bridges.js)
+  const W = canvas.width, H = canvas.height, s = cam.scale, wide = Math.min(8, Math.max(1.5, s * 0.17)); ctx.save(); ctx.lineCap = 'butt';
   for (const r of roadLines()) for (const d of fadeOf(r) < DECK_KEEP ? [] : roadDecks(r)) {
     if (!r.old && !roadDone(r) && !deckLaid(r, d)) continue; // not built yet
     const X = (d.pts[0][0] - cam.x) * s + W / 2, Y = (d.pts[0][1] - cam.y) * s + H / 2; if (X < -s * 3 || Y < -s * 3 || X > W + s * 3 || Y > H + s * 3) continue;
     if (!r.old && deckPart(r, d) < 1) continue; // (drawn live: risingDecks)
     const way = (a, b) => { ctx.beginPath(); for (let k = a; k <= b; k++) { const q = d.pts[k], x = (q[0] - cam.x) * s + W / 2, y = (q[1] - cam.y) * s + H / 2; if (k > a) ctx.lineTo(x, y); else ctx.moveTo(x, y); } }, n = d.pts.length - 1;
-    way(0, n);
-    ctx.strokeStyle = '#6f5a3c'; ctx.lineWidth = wide + Math.max(1, s * 0.045); ctx.stroke(); ctx.strokeStyle = '#a48a5e'; ctx.lineWidth = wide; ctx.stroke();
-    if (s >= 20) { ctx.strokeStyle = 'rgba(90,70,44,0.45)'; ctx.setLineDash([Math.max(1, s / 26), s / 13]); ctx.stroke(); ctx.setLineDash([]); } // the planks
+    way(0, n); const [edge, deck] = Bridges.tone(Bridges.roadMake(r, d)).map(cssOf);
+    ctx.strokeStyle = edge; ctx.lineWidth = wide + Math.max(1, s * 0.045); ctx.stroke(); ctx.strokeStyle = deck; ctx.lineWidth = wide; ctx.stroke();
   }
-  if (lod === 3) drawFarPontoons(s, W, H); // (closer up they are drawn in townlife.js)
+  drawFarPontoons(s, W, H); // (closer up they are drawn in townlife.js)
   ctx.restore();
 }
 function drawFarDecks(plans) { // LOD 3: the bridges that are being built, as lines
@@ -1336,7 +1347,7 @@ function draw() {
   ctx.imageSmoothingEnabled = true;
   if (fine) safeDraw(RiverFlow.draw, lod, now); else drawRivers(lod, now); drawRoutes(lod, now);
   if (lod === 4) { // close-up: the town view's own people, armies and ships, small, with the shrunk towns and trees
-    safeDraw(TownMini.update, true); safeDraw(drawStill, 'yards', TownMini.version(), () => TownMini.draw('g')); safeDraw(drawRoadBridges, lod);
+    safeDraw(TownMini.update, true); safeDraw(drawStill, 'yards', TownMini.version(), () => TownMini.draw('g'));
     safeDraw(TownLife.under, now);
     safeDraw(drawStill, 'tall', forestVer + '|' + SETTINGS.treeZoom + '|' + TownMini.version(), () => { safeDraw(drawForest, x0, x1, y0, y1, s, woodLod(s)); safeDraw(TownMini.draw, 'o'); safeDraw(drawForestFront, s, false); }, 100); safeDraw(TownLife.over, now); ctx.globalAlpha = 1; ctx.imageSmoothingEnabled = true;
   } else {
