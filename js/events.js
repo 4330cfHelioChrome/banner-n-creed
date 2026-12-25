@@ -54,10 +54,10 @@ function commonEnemy(state, a, b) {
 function scanBorders(state) {
   const { size, owner } = state;
   const edges = new Map(), any = [];
+  const lists = []; // by the two ids: the text key is only made once per pair, not for every tile
   const add = (a, b, i, j) => {
-    const k = pairKey(a, b);
-    if (!edges.has(k)) edges.set(k, []);
-    edges.get(k).push(a < b ? [i, j] : [j, i]); // [tile of lower id, tile of higher id]
+    const n = a < b ? a * 128 + b : b * 128 + a; let l = lists[n]; if (!l) edges.set(pairKey(a, b), l = lists[n] = []);
+    l.push(a < b ? [i, j] : [j, i]); // [tile of lower id, tile of higher id]
   };
   for (let y = 0; y < size; y++)
     for (let x = 0; x < size; x++) {
