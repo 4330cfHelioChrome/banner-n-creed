@@ -26,7 +26,7 @@ const TownGround = (() => {
     return false;
   }
   function ready() { ensureTerrainCache(); landReady(); if (fineGround.world !== world) ensureFineGround(); fields(); }
-  function fields() { if (gen.world !== world) { gen.world = world; const N = world.size, sd = world.seed | 0; gen.a = noiseGrid(N, 2.3, sd + 41); gen.b = noiseGrid(N, 8, sd + 43); gen.c = noiseGrid(N, 0.9, sd + 47); gen.d = noiseGrid(N, 19, sd + 53); gen.stand = noiseGrid(N * 2, 0.2, sd + 59); gen.grove = noiseGrid(N * 2, 0.5, sd + 61); gen.snow = noiseGrid(N, 17, sd + 67); gen.drift = noiseGrid(N, 7, sd + 71); gen.cold = snowline(); climate(); chunks.clear(); } else if (gen.seen !== WoodView.ver) { gen.seen = WoodView.ver; if (world.eco && world.eco.types - gen.types > 40 && performance.now() - gen.climAt > 45000) { climate(); gen.clim = (gen.clim | 0) + 1; } } } // (only when the shared clock moves on, never while a picture is being painted)
+  function fields() { if (gen.world !== world) { gen.world = world; const N = world.size, sd = world.seed | 0; gen.a = noiseGrid(N, 2.3, sd + 41); gen.b = noiseGrid(N, 8, sd + 43); gen.c = noiseGrid(N, 0.9, sd + 47); gen.d = noiseGrid(N, 19, sd + 53); gen.stand = noiseGrid(N * 2, 0.2, sd + 59); gen.grove = noiseGrid(N * 2, 0.5, sd + 61); gen.snow = noiseGrid(N, 0.07, sd + 67); gen.drift = noiseGrid(N, 0.24, sd + 71); /* (cells per tile: fields some 14 and 4 tiles wide) */ gen.cold = snowline(); climate(); chunks.clear(); } else if (gen.seen !== WoodView.ver) { gen.seen = WoodView.ver; if (world.eco && world.eco.types - gen.types > 40 && performance.now() - gen.climAt > 45000) { climate(); gen.clim = (gen.clim | 0) + 1; } } } // (only when the shared clock moves on, never while a picture is being painted)
   const gen = { world: null }, chunks = new Map();
   // How much soil a mountain has at a place (tiles), 0-1: deep at the foot, thinning out in clumps up to the tree line. Trees grow only
   // where there is SOIL or more (`woodland`), and hardly any do by a desert (`dryness`); next to open meadow the wood begins loosely.
@@ -94,7 +94,8 @@ const TownGround = (() => {
       add(WoodView.sig(i)); const hm = Homes.tile(i); if (hm) add(i * 3 + hm.town * 272 + hm.wild * 16); const rm = roadMark(i); if (rm) add(i * 3 ^ rm);
     }
     for (const p of plansIn(x0 * A, y0 * A, (x0 + CH) * A, (y0 + CH) * A)) {
-      const c = p.c; add(planPart(p, cx, cy)); add((c.size > 9) + (c.size > 34) * 2); const o = state.nations[state.owner[c.y * N + c.x]]; add(o ? o.id + (parseInt(o.color.slice(1), 16) || o.color.charCodeAt(2)) * 32 : 0);
+      const c = p.c; add(planPart(p, cx, cy)); add((c.size > 34) * 2 + TownPlan.grade(p) * 4); { let gs = 0; for (const s of p.streets) { const [sx, sy] = s.pts[4]; if (sx > (x0 - 1.5) * A && sy > (y0 - 1.5) * A && sx < (x0 + CH + 1.5) * A && sy < (y0 + CH + 1.5) * A) gs += TownPlan.grade(p, s.k, s.main) * (s.e % 97 + 1); } add(gs); } // (what its streets are made of)
+      const o = state.nations[state.owner[c.y * N + c.x]]; add(o ? o.id + (parseInt(o.color.slice(1), 16) || o.color.charCodeAt(2)) * 32 : 0);
       if (c.castle) for (const g of c.castle.segs) if (g.x >= x0 - 1 && g.y >= y0 - 1 && g.x <= x0 + CH && g.y <= y0 + CH + 1) add(g.i * 16 + (g.on ? 1 + (g.hp <= 0 ? 0 : Math.ceil(g.hp / g.max * 4)) : 6 + TownCastle.stage(c, g)));
     }
     const f = TownPlan.farmland(); for (let y = y0 - 2; y <= y0 + CH + 2; y++) for (let x = x0 - 2; x <= x0 + CH + 2; x++) { const g = f.get(y * N + x); if (g) { add(y * N + x); if (g.m) add(g.w * 32 + 77); } } add(Farm.sig(x0 - 1, y0 - 1, x0 + CH + 1, y0 + CH + 1));
@@ -206,19 +207,21 @@ const TownGround = (() => {
     const dab = (wx, wy, col, b) => { const x = Math.floor(wx) - ox, y = Math.floor(wy) - oy; if (x >= 0 && y >= 0 && x < S && y < S && land[y * S + x]) G[y * S + x] = pack(col, b); };
     // country roads (`soon`: their pixels do not wait for a moment of their own when the picture changes, or wagons would drive over grass)
     let soon = null; if (ch.soon) ch.soon.fill(0); else ch.soon = new Uint8Array(S * S); { const l = ch.roads || (ch.roads = new Uint8Array(CH * CH)); for (let y = 0; y < CH; y++) for (let x = 0; x < CH; x++) l[y * CH + x] = cth + y < N && ctw + x < N && roadMark((cth + y) * N + ctw + x) ? 1 : 0; }
-    const seg = (pts, w, col, stone, wear = 1, old = false) => { // a strip of road along a curve (art pixels): edge, surface, ruts or cobbles
+    const seg = (pts, w, col, stone, wear = 1, old = false) => { // a strip of road along a curve (art pixels): edge, surface, ruts or stones (stone = TownPlan.grade). Only earth has a darker edge: stones end where they end
       for (let pass = 0; pass < 2; pass++) for (let k = 0; k < pts.length - 1; k++) {
         const [ax, ay] = pts[k], [bx, by] = pts[k + 1], hw = w / 2 + (pass ? 0 : 1.4), x0 = Math.max(0, Math.floor(Math.min(ax, bx) - hw - ox)), x1 = Math.min(S - 1, Math.ceil(Math.max(ax, bx) + hw - ox)), y0 = Math.max(0, Math.floor(Math.min(ay, by) - hw - oy)), y1 = Math.min(S - 1, Math.ceil(Math.max(ay, by) + hw - oy));
         const dx = bx - ax, dy = by - ay, l2 = dx * dx + dy * dy || 1, l = Math.sqrt(l2);
         for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
           const p = y * S + x; if (!land[p]) continue; if (soon) soon[p] = 1; const qx = x + ox + 0.5 - ax, qy = y + oy + 0.5 - ay, u = clamp((qx * dx + qy * dy) / l2), d = Math.hypot(qx - dx * u, qy - dy * u), sdv = (qx * dy - qy * dx) / l;
-          const X = x + ox, Y = y + oy, r = h2(X, Y, 61);
-          if (d > hw + (stone ? 0 : (h2(X >> 1, Y >> 1, 62) - 0.6) * 2.4)) continue;
+          const X = x + ox, Y = y + oy, r = h2(X, Y, 61); if (stone && !pass && land[p] !== 2) continue;
+          if (d > hw + (stone ? (land[p] === 2 ? 0 : h2((X + (Math.floor(Y / 3) & 1) * 2) >> 2, Math.floor(Y / 3), 66) * 2.6 - 1.6) : (h2(X >> 1, Y >> 1, 62) - 0.6) * 2.4)) continue;
           const deck = land[p] === 2; if (deck && wear < DECK_KEEP) continue; if (old && !deck && land[p] !== 1) continue; let b = 1; // (planks: all of them or none) // an old road: grass comes up between the ruts first, then in patches, and what is left turns pale
           if (wear < 1 && !deck) { if (h2(X >> 1, Y >> 1, 64) * 0.55 + h2(X >> 3, Y >> 3, 65) * 0.45 > wear * 1.15 + (Math.abs(Math.abs(sdv) - w * 0.27) < 1.3 ? 0.22 : -0.05) || (!pass && wear < 0.75)) continue; b = 0.35 + wear * 0.6; }
           if (!pass) { G[p] = land[p] === 2 ? pack(0x4a3524, 1) : pack(col, 0.7); continue; }
           if (land[p] === 2) { G[p] = pack(0x8d6a44, (Math.floor((qx * dx + qy * dy) / l) % 3 === 0 ? 0.75 : 1)); continue; }
-          if (stone) { const row = Math.floor(Y / 3), cxx = Math.floor((X + (row & 1) * 2) / 4), g = h2(cxx, row, 63); G[p] = pack(col, Y % 3 === 0 || (X + (row & 1) * 2) % 4 === 0 ? 0.8 : 0.94 + g * 0.16); }
+          if (stone === 1) { G[p] = pack(col, (r < 0.12 ? 1.13 : r > 0.9 ? 0.84 : 0.97 + h2(X >> 1, Y >> 1, 63) * 0.06) * (Math.abs(Math.abs(sdv) - w * 0.24) < 0.8 ? 0.94 : 1)); }
+          else if (stone === 2) { const row = Math.floor(Y / 3), sh = Math.floor(h2(row, 5, 67) * 5), cxx = Math.floor((X + sh) / 5), g = h2(cxx, row, 63), gap = Y % 3 === 0 || (X + sh) % 5 === 0; G[p] = pack(col, g < 0.12 ? 0.86 : gap ? 0.84 : 0.9 + g * 0.2); }
+          else if (stone) { const row = Math.floor(Y / 3), cxx = Math.floor((X + (row & 1) * 2) / 4), g = h2(cxx, row, 63); G[p] = pack(col, Y % 3 === 0 || (X + (row & 1) * 2) % 4 === 0 ? 0.8 : 0.94 + g * 0.16); }
           else { const v = pack(col, Math.abs(Math.abs(sdv) - w * 0.24) < 0.8 ? 0.84 : r < 0.08 ? 0.88 : r > 0.95 ? 1.1 : 1); G[p] = b < 1 ? blend(G[p], v, b) : v; }
         }
       }
@@ -244,12 +247,11 @@ const TownGround = (() => {
     for (const p of plans) {
       yield;      const c = p.c, list = []; for (const s of p.streets) { const v = Homes.street(c, s.k, s.pts[4][0], s.pts[4][1], laneLaid(c, s.e * 3) > 0.05); if (v) list.push([s, v]); }
       for (const l of p.lanes) { const v = TownPlan.laneShown(c, l); if (v) seg(l.pts, l.w, 0x9a8156, false, v); }
-      for (const [s, v] of list) if (!s.main) seg(s.pts, s.w, mul(p.dirt, 1.06), false, v);
-      for (const [s, v] of list) if (s.main) seg(s.pts, s.w, TownPlan.paving(p), TownPlan.paved(p), v);
-      const z = p.plaza, zk = z ? Homes.street(c, 0, z.x, z.y) : 0; if (!zk) continue;
+      for (const main of [false, true]) for (let g = 0; g < 4; g++) for (const [s, v] of list) if (s.main === main && TownPlan.grade(p, s.k, main) === g) seg(s.pts, s.w, TownPlan.surface(p, g, main), g, v);
+      const z = p.plaza, zg = TownPlan.grade(p), zc = TownPlan.surface(p, zg), zk = z ? Homes.street(c, 0, z.x, z.y) : 0; if (!zk) continue;
       for (let y = Math.max(0, Math.floor(z.y - z.ry - oy)); y <= Math.min(S - 1, z.y + z.ry - oy); y++) for (let x = Math.max(0, Math.floor(z.x - z.rx - ox)); x <= Math.min(S - 1, z.x + z.rx - ox); x++) {
         const X = x + ox, Y = y + oy, a = (X - z.x) / z.rx, b = (Y - z.y) / z.ry, d = Math.abs(a) ** 3 + Math.abs(b) ** 3; if (d > 1 || !land[y * S + x] || land[y * S + x] === 2 || (zk < 1 && h2(X >> 1, Y >> 1, 64) * 0.6 + h2(X >> 3, Y >> 3, 65) * 0.4 > zk)) continue;
-        const ring = Math.hypot(X - z.x, (Y - z.y) * 1.2), tile = (((X >> 2) + (Y >> 2)) & 1); G[y * S + x] = !TownPlan.paved(p) ? pack(p.dirt, (d > 0.86 ? 0.93 : 1.03) + h2(X >> 1, Y >> 1) * 0.07) : pack(p.pave, d > 0.86 ? 0.78 : Math.abs(ring - 20) < 1.5 ? 1.16 : (X & 3) === 0 || (Y & 3) === 0 ? 0.95 : tile ? 1.08 : 1.02 + h2(X >> 2, Y >> 2) * 0.05);
+        const ring = Math.hypot(X - z.x, (Y - z.y) * 1.2), tile = (((X >> 2) + (Y >> 2)) & 1); if (d > 0.86 && h2(X >> 2, Y >> 2, 66) < (d - 0.86) * 6) continue; G[y * S + x] = zg < 2 ? pack(zc, (zg && h2(X, Y, 61) < 0.12 ? 1.12 : zg && h2(X, Y, 61) > 0.9 ? 0.86 : 0.98) + h2(X >> 1, Y >> 1) * 0.07) : zg === 2 ? pack(zc, Y % 3 === 0 || (X + Math.floor(h2(Math.floor(Y / 3), 5, 67) * 5)) % 5 === 0 ? 0.86 : 0.92 + h2(X >> 2, Math.floor(Y / 3), 63) * 0.18) : pack(zc, Math.abs(ring - 20) < 1.5 ? 1.16 : (X & 3) === 0 || (Y & 3) === 0 ? 0.95 : tile ? 1.08 : 1.02 + h2(X >> 2, Y >> 2) * 0.05);
       }
     }
     for (const p of plans) if (p.c.castle) TownCastle.moat(p, (wx, wy, r, seed) => { // a wet ditch in front of the walls
