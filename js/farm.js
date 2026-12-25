@@ -32,8 +32,12 @@ const Farm = (() => {
   const bendU = (y, p) => Math.sin(y * 0.011 + p) * 13, bendV = (x, p) => Math.sin(x * 0.0125 + p * 2) * 12 + Math.sin(x * 0.031 + p) * 3;
   function toMap(seed, u, v) { const a = axis(seed); let x = u * a.c - v * a.s, y = u * a.s + v * a.c; for (let k = 0; k < 5; k++) { const U = u - bendU(y, a.p), V = v - bendV(x, a.p); x = U * a.c - V * a.s; y = U * a.s + V * a.c; } return [x, y]; }
 
+  let lastB = null, lastT = null, lastR = 0, lastS = 0, shiftT = null; // the last block and row asked for: the next pixel lies nearly always in the same ones
   function block(f, c, r) {
-    const tw = town(f), key = (c + 9000) * 20000 + r + 9000; let b = tw.blocks.get(key); if (b) return b;
+    const tw = town(f); if (lastT === tw && lastB.c === c && lastB.r === r) return lastB; lastT = tw; return lastB = blockOf(f, tw, c, r);
+  }
+  function blockOf(f, tw, c, r) {
+    const key = (c + 9000) * 20000 + r + 9000; let b = tw.blocks.get(key); if (b) return b;
     const n = smooth(c / 1.8, r / 1.8, f.seed + 5), h = h2(c, r, f.seed + 6), sd = (Math.imul(c, 7919) ^ Math.imul(r, 104729) ^ f.seed) | 0;
     let kind = f.ind === 'Rice' ? (h < 0.82 ? PADDY : h < 0.92 ? GARDEN : STRIP) : f.ind === 'Orchard' ? (h < 0.72 ? ORCHARD : h < 0.86 ? GARDEN : PASTURE) : f.ind === 'Corn' ? (h < 0.72 ? STRIP : h < 0.84 ? GARDEN : PASTURE) : f.wet && n < (f.ind === 'Grain' ? 0.6 : 0.3) ? PADDY : f.ind === 'Cattle' && h < 0.6 ? PASTURE : f.ind === 'Spice' && h < 0.55 ? SPICE : h < 0.56 ? STRIP : h < 0.72 ? GARDEN : h < 0.85 ? PASTURE : ORCHARD;
     b = { kind, sd, c, r, stage: 0, U: null, V: null, ep: tw.ep, raw: new Uint8Array(96), ok: new Uint8Array(96), mid: new Int32Array(96) }; // (cells: row j x 12 + column i)
@@ -94,7 +98,7 @@ const Farm = (() => {
     b.mid[e] = Math.floor(m[1] / A) * N + Math.floor(m[0] / A); let k = !!t && t.seed === f.seed; for (let q = 0; q < 9 && k; q++) { const p = toMap(f.seed, u0 + 2 + (u1 - u0 - 4) * (q % 3) / 2, v0 + 2 + (v1 - v0 - 4) * ((q / 3) | 0) / 2); if (!open(p[0], p[1], f.seed)) k = false; }
     b.raw[e] = k ? 1 : 2; return k;
   }
-  const shift = (f, r) => { const m = town(f).shifts; let v = m.get(r); if (v === undefined) m.set(r, v = h2(r, f.seed, 3) * BW); return v; }, find = (l, v) => { let k = 0; while (k < l.length - 2 && v >= l[k + 1]) k++; return k; };
+  const shift = (f, r) => { const tw = town(f); if (shiftT === tw && lastR === r) return lastS; const m = tw.shifts; let v = m.get(r); if (v === undefined) m.set(r, v = h2(r, f.seed, 3) * BW); shiftT = tw; lastR = r; return lastS = v; }, find = (l, v) => { let k = 0; while (k < l.length - 2 && v >= l[k + 1]) k++; return k; };
 
   // Fields that are being cleared or have been given up cover only part of their tiles, in ragged patches: is this spot still (or already) field?
   // (every field goes by the tile its middle lies on: the tiles under it are not all at the same point, and it would be cut along their edges)
