@@ -8,17 +8,20 @@ const Morph = (() => {
   const { h2, soft } = Pix3D, SPAN = 5600, SLOTS = 64, FULL = 64; // SLOTS: steps of the whole change (one byte per pixel); FULL: height over which something rises
   const span = () => Math.max(2600, SPAN / Math.sqrt(Math.max(1, typeof speed === 'number' ? speed : 1)));
   const hot = new Set(); // owners that change at once: what fire or guns have broken does not wait
-  function owner(x, y, now = false) { const id = 1 + ((h2(Math.round(x * 4), Math.round(y * 4), 211) * 65534) | 0); if (now) hot.add(id); else if (hot.size) hot.delete(id); return id; }
+  // What is being built changes as soon as a newer picture is there, and slowly enough to be seen, not once in a round of SPAN: that is half a hundred years, and most of the
+  // work was over before its next moment came. rising: until when (ms) an owner counts as being built, noted whenever it is painted unfinished
+  const rising = new Float64Array(65536), KEEP = 14000; let nowAt = 0; const builds = (id) => rising[id] > nowAt;
+  function owner(x, y, now = false, unfinished = false) { const id = 1 + ((h2(Math.round(x * 4), Math.round(y * 4), 211) * 65534) | 0); if (now) hot.add(id); else if (hot.size) hot.delete(id); if (unfinished) rising[id] = performance.now() + KEEP; return id; }
   const first = new Uint8Array(65536), pace = new Uint8Array(65536); for (let i = 1; i < 65536; i++) { first[i] = 2 + h2(i, 3, 212) * 46; pace[i] = 3 + h2(i, 4, 213) * 11; }
-  const STEPS = SLOTS + 14, late = (id, up) => (up * pace[id]) | 0; // up: 0-1, how late within its own change. (One that begins at the end of the round goes on beyond it)
+  const STEPS = SLOTS + 14, late = (id, up) => (up * (builds(id) ? 12 + (pace[id] & 7) : pace[id])) | 0; // up: 0-1, how late within its own change. (One that begins at the end of the round goes on beyond it)
   // (lead: ms until it shall begin. Pictures side by side need the same one, or whoever stands on the edge changes in one of them a round later)
   // The clock of the rounds: `begin()` is taken when a change is worked out, `slot(b)` = how many steps have gone by since then (all is done at STEPS)
   const begin = (lead = 0) => { const ms = span(); return { ms, at: Math.floor(performance.now() / ms * SLOTS) + Math.min(40, Math.ceil(lead / ms * SLOTS)) }; }, slot = (b) => Math.floor(performance.now() / b.ms * SLOTS) - b.at;
   let at0 = 0, run = 0; const after = (s) => 1 + ((s - at0) % SLOTS + SLOTS) % SLOTS, goes = new Uint32Array(65536), waits = new Uint32Array(65536);
   // An owner whose moment is just now is asked: is the rest of an earlier change still to come (then it goes on), or does something new begin? Something
   // new waits for the next round. Else the battlements would come now and the wall under them a round later
-  function ask(id, up, pending) { const e = ((at0 - first[id]) % SLOTS + SLOTS) % SLOTS; if (!e || e > pace[id]) return; if (late(id, up) < e) waits[id] = run; else if (pending) goes[id] = run; }
-  function turn(id, up) { if (hot.has(id)) return 1; const e = ((at0 - first[id]) % SLOTS + SLOTS) % SLOTS, l = late(id, up); return goes[id] === run && waits[id] !== run && l >= e ? 1 + l - e : after(first[id]) + l; }
+  function ask(id, up, pending) { if (builds(id)) return; const e = ((at0 - first[id]) % SLOTS + SLOTS) % SLOTS; if (!e || e > pace[id]) return; if (late(id, up) < e) waits[id] = run; else if (pending) goes[id] = run; }
+  function turn(id, up) { if (hot.has(id)) return 1; if (builds(id)) return 1 + (first[id] % 7) + late(id, up); const e = ((at0 - first[id]) % SLOTS + SLOTS) % SLOTS, l = late(id, up); return goes[id] === run && waits[id] !== run && l >= e ? 1 + l - e : after(first[id]) + l; }
   // A house rises from the ground up, but a tree is whole at every size: built up like a wall it would stand there with its top cut off. So the pixels of
   // a plant carry an order of their own (1-255, in the bits above the owner): how far out they lie from its foot, against the edge of its shape in that
   // direction. It grows out from the foot on all sides, and shrinks back the same way
@@ -45,7 +48,7 @@ const Morph = (() => {
     if (!left || left.cur.length !== n) return; const { at, idx } = left.plan; for (let k = at[left.k]; k < idx.length; k++) { const i = idx[k]; if (c0[i] !== c1[i] && (a.who[i] || b.who[i])) moment(a, b, i, c0[i], c1[i], true, true); }
   }
   // a, b = pictures {c: colours, who, z: height over the ground} before and after; left = the layer of an earlier change that this one breaks off, if there is one
-  function things(a, b, n, t, left) { at0 = t.at; run++;
+  function things(a, b, n, t, left) { at0 = t.at; run++; nowAt = performance.now();
     if (T.length < n) T = new Uint8Array(n); const c0 = a.c, c1 = b.c;
     for (let i = 0; i < n; i++) if (c0[i] !== c1[i]) moment(a, b, i, c0[i], c1[i], false, true); rest(a, b, c0, c1, n, left);
     for (let i = 0; i < n; i++) {
@@ -54,7 +57,7 @@ const Morph = (() => {
     return sorted(n);
   }
   // (a, b with heights: a picture with ground and things in one)
-  function floor(c0, c1, a, b, w, h, X, Y, q, t, left, soon) { at0 = t.at; run++; // the ground: shadows go with what casts them (it stands to their left), the rest creeps over it in patches. q: art pixels per pixel
+  function floor(c0, c1, a, b, w, h, X, Y, q, t, left, soon) { at0 = t.at; run++; nowAt = performance.now(); // the ground: shadows go with what casts them (it stands to their left), the rest creeps over it in patches. q: art pixels per pixel
     const n = w * h; if (T.length < n) T = new Uint8Array(n);
     if (a.z) { for (let i = 0; i < n; i++) if (c0[i] !== c1[i] && (a.who[i] || b.who[i])) moment(a, b, i, c0[i], c1[i], false, true); rest(a, b, c0, c1, n, left); }
     for (let y = 0, i = 0; y < h; y++) for (let x = 0; x < w; x++, i++) {
