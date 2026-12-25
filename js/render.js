@@ -1982,27 +1982,24 @@ function drawScaffold(px, py, s) {
 }
 
 // Camps and barricades on the front (state.camps, see corps.js). Camp: tents in the colors of the nation, a barracks hut for a big
-// army, a campfire and a flag. Barricade: a barrier of sharpened stakes on the edge of the tile that faces the enemy. They grow over two years.
+// army, a campfire and a flag. Before them runs a line of field works (kind 'line'), piece beside piece.
 function drawCamps(lod, now) {
   const camps = state.camps;
   if (lod < 3 || !camps || !camps.size) return;
   const W = canvas.width, H = canvas.height, s = cam.scale, fine = lod === 4;
+  for (const v of camps.values()) if (v.kind === 'line') for (const p of TownLife.lineOf(v, now)) {
+    const x = (p.x - cam.x) * s + W / 2, y = (p.y - cam.y) * s + H / 2; if (x < -s || y < -s || x > W + s || y > H + s) continue; const u = Math.cos(p.a) * s * 0.15, w = Math.sin(p.a) * s * 0.15;
+    ctx.globalAlpha = p.al; ctx.strokeStyle = { stone: '#8d877a', sand: '#c2a872', gabion: '#94713f', bank: '#75583a', abatis: '#5c5a32' }[p.kind] || '#6b4a2b'; ctx.lineWidth = Math.max(PX, s * 0.08); ctx.beginPath(); ctx.moveTo(x - u, y - w); ctx.lineTo(x + u, y + w); ctx.stroke();
+    if (p.kind === 'stakes' || p.kind === 'palisade' || p.kind === 'cheval') { ctx.lineWidth = Math.max(PX, s * 0.04); ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x - w * 0.8, y + u * 0.8 - s * 0.1); ctx.stroke(); }
+    ctx.globalAlpha = 1;
+  }
   for (const v of camps.values()) {
     const px = (v.x - cam.x) * s + W / 2, py = (v.y - cam.y) * s + H / 2;
     if (px < -s * 2 || py < -s * 2 || px > W + s * 2 || py > H + s * 2) continue;
     const nat = state.nations[v.nation];
     if (nat !== v.ref) continue;
     const t = clamp((state.year - v.born + 1) / 2, 0.35, 1), h = hash(v.x * 131 + v.y * 7);
-    if (v.kind === 'barricade') {
-      const east = v.dx > 0, south = v.dy > 0, vert = v.dx !== 0;
-      ctx.strokeStyle = { stone: '#8d877a', sand: '#c2a872', gabion: '#94713f', bank: '#75583a', abatis: '#5c5a32' }[TownLife.barrier(v).main] || '#6b4a2b'; ctx.lineWidth = Math.max(PX, s * (0.05 + (h & 3) * 0.015));
-      ctx.beginPath();
-      if (vert) { const x = px + s * (east ? 0.86 : 0.14); ctx.moveTo(x, py + s * 0.05); ctx.lineTo(x, py + s * (0.05 + 0.9 * t)); for (let k = 0; k < 3; k++) { const y = py + s * (0.2 + k * 0.3); if (0.2 + k * 0.3 < t) { ctx.moveTo(x - s * 0.1, y - s * 0.1); ctx.lineTo(x + s * 0.1, y + s * 0.1); ctx.moveTo(x + s * 0.1, y - s * 0.1); ctx.lineTo(x - s * 0.1, y + s * 0.1); } } }
-      else { const y = py + s * (south ? 0.88 : 0.12); ctx.moveTo(px + s * 0.05, y); ctx.lineTo(px + s * (0.05 + 0.9 * t), y); for (let k = 0; k < 3; k++) { const x = px + s * (0.2 + k * 0.3); if (0.2 + k * 0.3 < t) { ctx.moveTo(x - s * 0.1, y - s * 0.1); ctx.lineTo(x + s * 0.1, y + s * 0.1); ctx.moveTo(x + s * 0.1, y - s * 0.1); ctx.lineTo(x - s * 0.1, y + s * 0.1); } } }
-      ctx.stroke();
-      if (fine) { ctx.fillStyle = '#a07a45'; const bx = vert ? px + s * (east ? 0.7 : 0.18) : px + s * (0.3 + (h & 3) * 0.12), by = vert ? py + s * (0.3 + (h & 3) * 0.12) : py + s * (south ? 0.72 : 0.16); ctx.fillRect(bx, by, s * 0.12, s * 0.12); ctx.fillRect(bx + s * 0.1, by + s * 0.04, s * 0.1, s * 0.1); } // crates / sandbags
-      continue;
-    }
+    if (v.kind === 'line') continue; // (above)
     const col = nat.color;
     const tent = (cx, by, w, k) => { // a tent
       if (fine && artOn) { drawSprite(spriteCanvas('tent', col), cx - 4.5 * PX, by - 6 * PX, PX); return; } // pixel tent
@@ -2620,24 +2617,31 @@ function firstWay(a) {
   return way;
 }
 function armyWay(a) { const m = armyMoves.get(a); return m ? m.way : null; }
+// An army that has just been raised sets out from the training ground of its town (TownLife.setOut), along the streets and out to where the
+// corps began: `lead` = how many places of that way are still before it, `from` = where its men come from.
+const LEAD_PACE = 4.5; // tiles a second in the streets; outside it makes up for the time
+function armyLead(a) { const m = armyMoves.get(a); return m && m.from ? m.from : null; }
 function moveArmies(now) {
   for (const a of state.corps) {
     let m = armyMoves.get(a);
     if (!m || now - m.t > 1500) { // new, or out of sight for a while
       const f = Math.atan2(a.fy, a.fx) || 0; m = { t: now, pts: [], v: 0, a: f, w: 0, gx: a.x, gy: a.y, sx: 0, sy: 0, k: 0, trail: [], hid: 0, at: now, gap: 100, walks: false, way: firstWay(a) }; armyMoves.set(a, m);
-      a.vx = a.x; a.vy = a.y; a.vtr = a.troops; a.vfx = Math.cos(f); a.vfy = Math.sin(f); continue;
+      a.vx = a.x; a.vy = a.y; a.vtr = a.troops; a.vfx = Math.cos(f); a.vfy = Math.sin(f);
+      const L = state.year - a.born < 3 && !a.sortie && a.mode !== 'home' ? TownLife.setOut(a) : null;
+      if (L) { const q = L.pts[0], e = L.pts[1] || [a.x, a.y]; m.from = L; m.pts = L.pts.slice(1).concat([[a.x, a.y]]); m.lead = m.pts.length - 1; a.vx = m.gx = q[0]; a.vy = m.gy = q[1]; m.a = Math.atan2(e[1] - q[1], e[0] - q[0]); a.vfx = Math.cos(m.a); a.vfy = Math.sin(m.a); m.way = [[q[0], q[1]]]; }
+      continue;
     }
     const dt = Math.min(0.6, (now - m.t) / 1000), pts = m.pts, n = pts.length; m.t = now; if (!dt) continue;
     if (n ? pts[n - 1][0] !== a.x || pts[n - 1][1] !== a.y : m.gx !== a.x || m.gy !== a.y) {
       m.gap += (clamp(now - m.at, 16, 500) - m.gap) * 0.25; m.at = now; pts.push([a.x, a.y]);
-      if (walkableLine(a, m.gx, m.gy, a.x, a.y)) pts.splice(0, pts.length - 1);
-      else while (pts.length > 2 && walkableLine(a, pts[pts.length - 3][0], pts[pts.length - 3][1], a.x, a.y)) pts.splice(pts.length - 2, 1);
+      if (!m.lead && walkableLine(a, m.gx, m.gy, a.x, a.y)) pts.splice(0, pts.length - 1);
+      else while (pts.length > (m.lead || 0) + 2 && walkableLine(a, pts[pts.length - 3][0], pts[pts.length - 3][1], a.x, a.y)) pts.splice(pts.length - 2, 1);
     }
     let left = 0, px = m.gx, py = m.gy; for (const q of pts) { left += Math.hypot(q[0] - px, q[1] - py); px = q[0]; py = q[1]; }
     const lag = 0.45 + m.gap / 1000; m.v += (left / lag - m.v) * (1 - Math.exp(-dt * 4 / lag));
-    if (pts.length > 1) { const c = 2 + Math.hypot(pts[0][0] - m.gx, pts[0][1] - m.gy) * 3; if (m.v > c) m.v += (c - m.v) * (1 - Math.exp(-dt / 0.1)); } // (corners left in the way go round water or a wall: slow down before them)
+    if (m.lead) m.v = Math.min(m.v, a.fight ? 9 : LEAD_PACE); else if (pts.length > 1) { const c = 2 + Math.hypot(pts[0][0] - m.gx, pts[0][1] - m.gy) * 3; if (m.v > c) m.v += (c - m.v) * (1 - Math.exp(-dt / 0.1)); } // (corners left in the way go round water or a wall: slow down before them)
     let go = Math.min(left, m.v * dt * (1 - 0.6 * m.k));
-    while (pts.length && go > 0) { const q = pts[0], d = Math.hypot(q[0] - m.gx, q[1] - m.gy); if (d <= go + 1e-6) { m.gx = q[0]; m.gy = q[1]; go -= d; pts.shift(); } else { m.gx += (q[0] - m.gx) / d * go; m.gy += (q[1] - m.gy) / d * go; go = 0; } }
+    while (pts.length && go > 0) { const q = pts[0], d = Math.hypot(q[0] - m.gx, q[1] - m.gy); if (d <= go + 1e-6) { m.gx = q[0]; m.gy = q[1]; go -= d; pts.shift(); if (m.lead) m.lead--; } else { m.gx += (q[0] - m.gx) / d * go; m.gy += (q[1] - m.gy) / d * go; go = 0; } }
     // the army on its spring (critically damped, exact for any frame time) is drawn to the guide, or round a corner to the farthest place of the guide's way that it can walk to straight
     const tr = m.trail; let gx = m.gx, gy = m.gy, free = false; const clear = walkableLine(a, a.vx, a.vy, gx, gy);
     if (clear) tr.length = 0;
@@ -2765,6 +2769,7 @@ function drawArmies(lod, now) {
     const pix = fine && artOn, gapL = pix ? pixGap(nx, ny) : rankGap(s), gapD = pix ? pixGap(fx, fy) : rankGap(s); // pixel soldiers stand apart, one pixel figure each
     let count = front ? clamp(Math.round((6 + front * 5 + Math.sqrt(a.vtr) * 0.2) * shrink), 3, fine ? 44 : 30) : clamp(Math.round(3 + Math.sqrt(a.vtr) * (fine ? 0.5 : 0.3)), 3, fine ? 28 : 16);
     if (!pix) count = Math.min(count, front ? Math.max(5, (Math.floor(fw / gapL) + 1) * 3) : 15); else count = Math.min(count, front ? Math.max(3, (Math.floor(fw / gapL) + 1) * 2) : 16);
+    if (armyLead(a)) { const m = armyMoves.get(a); if (m.way.length < 26 && !m.all) count = Math.max(1, Math.round(count * m.way.length / 26)); else m.all = true; } // (its men come out of the town one after another)
     const cols = front ? Math.ceil(count / (pix ? (count > 14 ? (count > 26 ? 3 : 2) : 1) : Math.min(3, Math.ceil(count / (Math.floor(fw / gapL) + 1))))) : Math.ceil(Math.sqrt(count * 1.6));
     const wet = riverNear(world, Math.floor(a.vx), Math.floor(a.vy), 3), h0 = hash(a.id * 977 + a.nation), form = corpsForm(state, a), prog = fighting ? clamp((state.year - a.fight.start) / a.fight.dur, 0, 1) : 0;
     for (let k2 = 0; k2 < count; k2++) {
