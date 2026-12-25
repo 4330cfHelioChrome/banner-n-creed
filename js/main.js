@@ -44,12 +44,14 @@ function requestDraw() {
 }
 // Draw cost is measured (smoothed) so the animation and the yearly redraw back off on a slow machine instead of piling up
 let drawMs = 8, lastDrawAt = 0, slowRun = 0;
+let drawLoad = 0, loadAt = 0; // 0-2: how much too slow drawing is on this machine. Fewer soldiers stand for an army then (townlife.js). It rises within seconds and falls only after a long quiet time, so that the ranks do not form anew again and again
 function timedDraw() {
   const t0 = performance.now();
   draw();
   BoxSelect.place();
   const t1 = performance.now();
   drawMs += (Math.min(200, t1 - t0) - drawMs) * 0.25; lastDrawAt = t1;
+  if (drawMs > 26 && drawLoad < 2 && t1 - loadAt > 5000) { drawLoad++; loadAt = t1; } else if (drawMs < 10 && drawLoad && t1 - loadAt > 60000) { drawLoad--; loadAt = t1; }
   if (lodOf(cam.scale) === 3) { // if frames stay slow, leave out the finishing of the pixel-art layer; bring it back once they are clearly fast
     slowRun = t1 - t0 > 30 ? slowRun + 1 : t1 - t0 < 11 ? Math.max(-80, slowRun - 1) : Math.max(0, slowRun - 1);
     if (!artLow && slowRun >= 6) { artLow = true; slowRun = 0; } else if (artLow && slowRun <= -60) { artLow = false; slowRun = 0; }
@@ -167,7 +169,7 @@ function restartTimer() {
     const t0 = performance.now();
     tick();
     const spent = performance.now() - t0;
-    timer = setTimeout(run, Math.max(gap - spent, spent * (speed > 1 ? 0.2 : 0.7)));
+    timer = setTimeout(run, Math.max(gap - spent, spent * (speed > 1 ? 0.5 : 1.2)));
   };
   timer = setTimeout(run, gap);
 }
@@ -489,7 +491,7 @@ window.addEventListener('load', () => { resize(); draw(); });
 let lastAnim = 0;
 function animLoop(now) {
   requestAnimationFrame(animLoop);
-  const gapMs = Math.max([90, 90, 70, 50, 40, 33][lodOf(cam.scale)], drawMs * (lodOf(cam.scale) === 5 ? 2 : 3)); // a slow draw spaces the animation out (at most about a third of the time is spent drawing)
+  const gapMs = Math.max([90, 90, 70, 50, 40, 33][lodOf(cam.scale)], drawMs * 2); // a slow draw spaces the animation out (at most about half of the time is spent drawing)
   if (!state || now - lastAnim < gapMs || now - lastDrawAt < gapMs * 0.6 || document.hidden) return;
   refreshTip(); // an open tooltip follows the numbers as they change (the drawn army count eases between years)
   const lod = lodOf(cam.scale), t = playNow();
