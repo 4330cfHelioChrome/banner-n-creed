@@ -449,7 +449,7 @@ const TownGround = (() => {
   }
   const canvas1 = () => { const cv = document.createElement('canvas'); cv.width = cv.height = S; return cv; };
   function show(ch, pic) { // a whole picture at once
-    ch.px = { g: pic.g, o: pic.o }; ch.z = pic.o.z; ch.surf = pic.surf; ch.wet = pic.wet; ch.sig = pic.sig; ch.roads = pic.roads.slice(); ch.worn = pic.worn; ch.open = pic.open; if (!ch.g) { ch.g = canvas1(); ch.o = canvas1(); }
+    ch.px = { g: pic.g, o: pic.o }; ch.z = pic.o.z; ch.surf = pic.surf; ch.wet = pic.wet; ch.sig = pic.sig; ch.roads = pic.roads.slice(); ch.worn = pic.worn; ch.open = pic.open; ch.olds = null; if (!ch.g) { ch.g = canvas1(); ch.o = canvas1(); }
     ch.g.getContext('2d').putImageData(Morph.view(pic.g, S, S), 0, 0); ch.o.getContext('2d').putImageData(Morph.view(pic.o.c, S, S), 0, 0);
   }
   function trim(v) { // forget those not seen for longest
@@ -486,10 +486,11 @@ const TownGround = (() => {
   function roadSeen(x, y) { const ch = chunks.get(((y / CH) | 0) * 1024 + ((x / CH) | 0)); return !ch || ch.used !== stamp || !ch.roads || ch.roads[(y % CH) * CH + x % CH] === 1; }
   const wears = (c, x, y) => chunks.get(((y / CH) | 0) * 1024 + ((x / CH) | 0))?.worn?.get(c); // the colour a castle has in the picture (its archers wear the same)
   function shows(i, lo, hi) { // is this building in the picture, at a stage from lo to hi (and not about to change)? The soldiers on a training ground wait for it
-    const ch = chunks.get(((i.y / S) | 0) * 1024 + ((i.x / S) | 0)), k = i.x + '|' + i.y, ok = (m) => m && m.get(k) >= lo && m.get(k) <= hi; return !!ch && !ch.stale && ok(ch.open) && (!ch.turn || ok(ch.turn.open));
+    const ch = chunks.get(((i.y / S) | 0) * 1024 + ((i.x / S) | 0)), k = i.x + '|' + i.y, ok = (m) => m && m.get(k) >= lo && m.get(k) <= hi; return !!ch && !ch.stale && ok(Morph.seen(ch).open) && (!ch.olds || ch.olds.every(o => ok(o.open))) && (!ch.turn || ok(ch.turn.open));
   }
+  const works = (i) => { const ch = chunks.get(((i.y / S) | 0) * 1024 + ((i.x / S) | 0)), k = i.x + '|' + i.y, ok = (m) => m && m.get(k) >= Homes.SITE && m.get(k) <= Homes.DOWN; return !!ch && !ch.stale && (ok(Morph.seen(ch).open) || !!ch.turn && ok(ch.turn.open)); }; // is it being built in the picture, or about to be?
   const hides = (i) => { const ch = chunks.get(((i.y / S) | 0) * 1024 + ((i.x / S) | 0)); return !!ch && !!ch.open && ch.used >= stamp - 1 && !shows(i, Homes.WHOLE, Homes.WHOLE); }; // on the screen, but not finished yet in the picture
-  function end(ch, whole) { const n = ch.turn, p = ch.px; ch.turn = ch.play = null; ch.roads = n.roads.slice(); ch.worn = n.worn; ch.open = n.open; if (whole) { show(ch, n); if (p) keep(p); } else keep(n); }
+  function end(ch, whole) { const n = ch.turn, p = ch.px; ch.turn = ch.play = null; ch.roads = n.roads.slice(); ch.worn = n.worn; ch.open = n.open; ch.olds = null; if (whole) { show(ch, n); if (p) keep(p); } else keep(n); }
   function update(ms) {
     ready(); if (chunks.state !== state) { chunks.clear(); chunks.state = state; batch = null; }
     const v = visible(), t0 = performance.now(), todo = [], here = []; let missing = false; stamp++; ups++;
@@ -521,7 +522,7 @@ const TownGround = (() => {
     let more = false; if (batch.round++ < 2) for (const [x, y, , ch] of here) if (ch) { const sg = signature(x, y); if (sg === (ch.next || ch).sig) continue; if (ch.next) { keep(ch.next); ch.next = null; } ch.old = true; if (sg !== ch.sig) more = true; else ch.old = false; }
     for (const [, , , ch] of here) if (ch && ch.old && !ch.next) more = true; // (one that came into view meanwhile)
     if (more) return; let any = false; const at = Morph.begin(here.length * Math.max(33, drawMs * 2.5)); // all begin to change together
-    for (const [, , , ch] of here) if (ch) { const n = ch.next; ch.next = null; if (!n) continue; any = true; if (ch.turn) keep(ch.turn); n.at = at; ch.turn = n; ch.left = ch.play && ch.play.layers; ch.play = null; ch.surf = n.surf; ch.wet = n.wet; ch.sig = n.sig; ch.old = false; }
+    for (const [, , , ch] of here) if (ch) { const n = ch.next; ch.next = null; if (!n) continue; any = true; n.at = at; const past = ch.turn; if (ch.turn && ch.play) (ch.olds ||= []).push({ open: ch.turn.open, at: ch.play.at }); ch.turn = n; ch.left = ch.play && ch.play.layers; ch.play = null; ch.surf = n.surf; ch.wet = n.wet; ch.sig = n.sig; ch.old = false; if (past) keep(past); }
     batch = null; batchAt = t0; WoodView.free('ground'); WoodView.forget(); Homes.settled(); if (any) showSoon();
   }
   const recheck = () => { for (const ch of chunks.values()) ch.look = true; }; // something in the background has been finished
@@ -538,5 +539,5 @@ const TownGround = (() => {
     ctx.imageSmoothingEnabled = s < 50; ctx.imageSmoothingQuality = 'medium'; // shrunk pictures are smoothed, or thin lines break up
     for (let y = v.y0; y <= v.y1; y++) for (let x = v.x0; x <= v.x1; x++) { const ch = chunks.get(y * 1024 + x); if (!ch || !ch.g || ch.stale) continue; const pic = layer === 'surf' ? ch.surf && ch.surf[3 - fr] : ch[layer]; if (!pic) continue; const X = Math.round(bx + x * z), Y = Math.round(by + y * z); ctx.drawImage(pic, X, Y, Math.round(bx + (x + 1) * z) - X, Math.round(by + (y + 1) * z) - Y); }
   }
-  return { h2, painted: (x, y) => { const ch = chunks.get(y * 1024 + x); return ch && ch.g && !ch.stale ? ch : null; }, update, ahead, draw, gaps, recheck, top, heights, canopy, taiga, watery, version: () => ver, get whole() { return whole; }, wet, wetness, river, roadSeen, wears, shows, hides, ready, visible, chunks, hexOf, CH, plant, trodden, grassy, STEP, snowNear, hotNear, footOf, FOOT, flank };
+  return { h2, painted: (x, y) => { const ch = chunks.get(y * 1024 + x); return ch && ch.g && !ch.stale ? ch : null; }, update, ahead, draw, gaps, recheck, top, heights, canopy, taiga, watery, version: () => ver, get whole() { return whole; }, wet, wetness, river, roadSeen, wears, shows, works, hides, ready, visible, chunks, hexOf, CH, plant, trodden, grassy, STEP, snowNear, hotNear, footOf, FOOT, flank };
 })();
