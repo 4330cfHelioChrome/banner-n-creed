@@ -90,17 +90,24 @@ function industryOf(count, port, lake) {
 
 // City footprint: spreads like water over the cheapest land (flat ground, along rivers and coasts),
 // avoiding mountains and forests, with noise for irregular edges. Returned in growth order.
+// The shape comes from `reach`: how far out a tile lies, seen from the middle, by a slanted oval with a few arms and bays of its own.
+// It is not summed up step by step: over a grid that favours the diagonals, and every town became a square.
 const FOOT_COST = { [T.BEACH]: 1, [T.PLAIN]: 1, [T.FOREST]: 1.8, [T.DESERT]: 1.6, [T.MOUNTAIN]: 4.5, [T.SNOW]: 5 };
 function buildFootprint(world, x, y, maxTiles) {
   const size = world.size, noise = makeNoise(world.seed + 7000 + y * 311 + x);
   // each city is stretched along its own random direction, so no two shapes are alike
-  const ang = Math.abs(Math.sin(x * 12.9898 + y * 78.233) * 43758.5453) % 1 * Math.PI, ex = 1 + 0.5 * Math.cos(ang), ey = 1 + 0.5 * Math.sin(ang);
-  const heap = new MinHeap(), best = new Map(), done = new Set(), out = [], from = new Map();
+  const die = (k) => Math.abs(Math.sin(x * 12.9898 + y * 78.233 + k * 37.719) * 43758.5453) % 1, ang = die(0) * Math.PI, ca = Math.cos(ang), sa = Math.sin(ang), long = 1.1 + die(1) * 0.35;
+  const arms = [2, 3, 5].map((n, k) => [n, die(k + 2) * Math.PI * 2, [0.1, 0.17, 0.11][k] * (0.6 + die(k + 5) * 0.8)]);
+  const reach = (nx, ny) => {
+    const dx = nx - x, dy = ny - y, u = (dx * ca + dy * sa) / long, v = (dy * ca - dx * sa) * long, a = Math.atan2(v, u); let r = 1; for (const [n, f, h] of arms) r += h * Math.cos(n * a + f);
+    return Math.hypot(u, v) / r + (fbm(noise, nx * 0.3, ny * 0.3, 2) - 0.5) * 2.6;
+  };
+  const heap = new MinHeap(), cost = new Map([[y * size + x, 0]]), best = new Map(), done = new Set(), out = [], from = new Map();
   const start = y * size + x;
   let bridges = 0; // a city gets at most two bridges
   heap.push(0, start); best.set(start, 0);
   while (heap.size && out.length < maxTiles) {
-    const key = heap.k[0], i = heap.pop();
+    const i = heap.pop();
     if (done.has(i)) continue;
     if (world.river[i] && i !== start) { if (bridges >= 2) continue; bridges++; }
     done.add(i); out.push(i);
@@ -111,13 +118,12 @@ function buildFootprint(world, x, y, maxTiles) {
       const j = ny * size + nx;
       if (done.has(j) || isWater(world, nx, ny)) continue;
       if (world.river[j] && (world.river[i] || dx && dy)) continue; // a bridge crosses a river straight, one tile at a time
-      let c = (FOOT_COST[world.tiles[ny][nx]] || 4) * Math.hypot(dx * ex, dy * ey);
-      if (riverNear(world, nx, ny, 1) > 0) c *= 0.6;
-      if (touchesWater(world, nx, ny)) c *= 0.75;
-      c += fbm(noise, nx * 0.2, ny * 0.2, 2) * 1.6;
+      let c = ((FOOT_COST[world.tiles[ny][nx]] || 4) - 1) * Math.hypot(dx, dy); // what hard ground costs more than flat ground, all along the way
+      if (riverNear(world, nx, ny, 1) > 0) c -= 0.35;
+      if (touchesWater(world, nx, ny)) c -= 0.2;
       if (world.river[j]) c += 3.5; // building a bridge is expensive, so only large cities cross a river
-      const g = key + c;
-      if (!best.has(j) || g < best.get(j)) { best.set(j, g); from.set(j, i); heap.push(g, j); }
+      const e = Math.max(-2, cost.get(i) + c), g = reach(nx, ny) + e;
+      if (!best.has(j) || g < best.get(j)) { best.set(j, g); cost.set(j, e); from.set(j, i); heap.push(g, j); }
     }
   }
   return { tiles: out, parents: out.map(t => (from.has(t) ? from.get(t) : -1)) }; // parents = the road each tile hangs on
