@@ -109,7 +109,7 @@ function createNations(world) {
   }
 
   const state = { nations, owner, size, year: 0, usedNames, alliances: new Map(), wars: new Set(), trades: new Set(), log: [], cities: [], ships: [], effects: [], armies: [], corps: [], fights: [], fades: [], wallBlock: new Set(), castleZone: new Map(), freeIds: [], loss: new Map(), fires: new Map(), battles: [], wrecks: [], routes: [], roadTiles: new Map(), caravans: [], villages: [], warStart: new Map(), landings: [], byNation: new Map(), vassals: new Map(), seaWars: new Map(), holdUntil: new Map() };
-  for (const n of nations) addCity(world, state, n.capital.x, n.capital.y, 3);
+  for (const n of nations) addCity(world, state, n.capital.x, n.capital.y, 1); // the first town of every nation begins as a camp; all other places come from it (realm.js)
   indexCities(state);
   updateStats(world, state, false);
   assignCapitals(state);
