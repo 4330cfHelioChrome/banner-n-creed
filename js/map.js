@@ -60,6 +60,7 @@ function generateMap(size, seed, sketch = null) { // sketch: a map drawn by the 
   const height = new Float32Array(size * size);
   const dens = new Uint8Array(size * size); // forest density 0-255
   const moist = new Float32Array(size * size), temp = new Float32Array(size * size); // (forest.js: woods and deserts move with the climate)
+  const firs = sketch && new Float32Array(size * size); // how wooded the snow was drawn (-1 to 1, only a picture: TownGround.taiga)
   const bend = sketch && sketchFields(sketch, size, heightNoise);
   const k = 128 / size; // keeps continent shapes the same at any map size
 
@@ -79,7 +80,7 @@ function generateMap(size, seed, sketch = null) { // sketch: a map drawn by the 
       const lat = 1 - Math.abs(dy);
       const t0 = lat * 0.75 + fbm(tempNoise, x * 0.05 * k, y * 0.05 * k, 3) * 0.3;
       let t = clamp(t0 - Math.max(0, h - 0.6) * 0.8);
-      if (bend) [h, m, t] = bend(x, y, h0, m, t0);
+      if (bend) [h, m, t, firs[y * size + x]] = bend(x, y, h0, m, t0);
 
       height[y * size + x] = h; moist[y * size + x] = m; temp[y * size + x] = t;
       let terrain;
@@ -105,7 +106,7 @@ function generateMap(size, seed, sketch = null) { // sketch: a map drawn by the 
   const water = labelWater(tiles, size);
   const rcomp = labelRivers(river, size);
   if (sketch) seed = (seed ^ sketchHash(sketch)) >>> 0; // (names, flags and everything remembered by the seed belong to this very map)
-  return { size, seed, drawn: !!sketch, tiles, height, river, riverList, res, dens, moist, temp, waterComp: water.comp, waterSize: water.sizes, riverComp: rcomp.comp, riverSize: rcomp.sizes, riverDown, riverFlow };
+  return { size, seed, drawn: !!sketch, firs, tiles, height, river, riverList, res, dens, moist, temp, waterComp: water.comp, waterSize: water.sizes, riverComp: rcomp.comp, riverSize: rcomp.sizes, riverDown, riverFlow };
 }
 
 // Resources (local specialties)
