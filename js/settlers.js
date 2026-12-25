@@ -57,9 +57,9 @@ const Settlers = (() => {
   }
   function camp(p, now, tools) {
     const c = p.c; if (!camping(c) || !tools.seen(c.x + 0.5, c.y + 0.5, 2) || castleBesieged(state, c)) return; const { stand, beast, tent, smoke } = tools, y0 = year() - since(c), [X, Y] = site(p), rural = !!c.village, sd = p.seed, figure = TownFolk.figure;
-    const dry = (x, y) => TownGround.wetness(x * A, y * A) < 0.4 && !TownGround.river(x * A, y * A, 4), show = (k, n) => clamp((y0 + first(c) - 4 - k / n * UP * 0.6) / 5) * clamp((DOWN - 70 + k / n * 66 - y0) / 6);
+    const dry = (x, y) => TownGround.wetness(x * A, y * A) < 0.4 && !TownGround.river(x * A, y * A, 4), show = (k, n) => clamp((y0 + first(c) - 4 - k / n * UP * 0.6) / 14) * clamp((DOWN - 70 + k / n * 66 - y0) / 14);
     const tents = [[-0.3, -0.2, 0], [0.3, -0.22, 1], [-0.36, 0.17, 1], [0.35, 0.2, 0], [0.02, -0.34, 2]].slice(0, rural ? 3 : 5);
-    tents.forEach(([dx, dy, v], k) => { const al = show(k, 5); if (al <= 0 || !dry(X + dx, Y + dy)) return; ctx.globalAlpha = al; stand(tent(CANVAS[(k + sd) % 3 | 0], v), X + dx, Y + dy); });
+    tents.forEach(([dx, dy, v], k) => { const al = show(k, 5); if (al <= 0 || !dry(X + dx, Y + dy)) return; ctx.globalAlpha = Math.min(1, al * 6); stand(tent(CANVAS[(k + sd) % 3 | 0], v, al < 0.33 ? 0 : al < 0.62 ? 1 : al < 0.9 ? 2 : 3), X + dx, Y + dy); }); // (put up piece by piece, and taken down the same way)
     [['cover', -0.62, 0.02], ['timber', 0.62, 0.02]].slice(0, rural ? 1 : 2).forEach(([cargo, dx, dy], k) => { const al = show(k, 2), x = X + dx, y = Y + dy; if (al <= 0 || !dry(x, y)) return; ctx.globalAlpha = al; Wagons.drive((q, a, b) => stand(q, a, b, 0, false), (d) => [x - d * Math.sign(dx) * 0.4, y - d * 0.9], cargo, 1, 0, sd % 97 + k, false); });
     const al = show(0.5, 1); if (al <= 0) { ctx.globalAlpha = 1; return; } ctx.globalAlpha = al; if (dry(X, Y + 0.05)) { stand(HouseFire.flame(0, Math.floor(now / 62) + sd), X, Y + 0.05); smoke(X, Y + 0.05, 12, (now / 2600) % 1); }
     // people: some sit talking by the fire, the others fetch and carry between the carts and the edge of the camp
