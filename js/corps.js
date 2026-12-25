@@ -99,9 +99,20 @@ function homeField(world, state, id, only, noBarracks) { // only: a field that l
 // Rivers: the way home never steps into a river tile without a bridge. When the downhill step would, the corps takes an A* route
 // (c.hroute, kept apart from the march route) to the nearest city over bridges, or over one that it lays itself.
 const intoTown = (c, city) => { const dx = city.x + 0.5 - c.x, dy = city.y + 0.5 - c.y, d = Math.hypot(dx, dy) || 1, q = Math.min(1, 1.3 / d); return [c.x + dx * q, c.y + dy * q]; }; // where soldiers who come home are last seen: among the first houses
+// Nobody is in a hurry on the way home: an army takes the roads where they lead there without a long detour, and winds a little across open country
+function homeByRoad(world, state, c, fld) {
+  const { size } = state; let x = Math.floor(c.x), y = Math.floor(c.y), d = fld.dist[y * size + x]; c.homeWay = state.year; const far = d; if (d < 5) return;
+  for (let ok = true; ok && d > 0;) { ok = false; for (const [dx, dy] of DIRS8) { const nx = x + dx, ny = y + dy; if (nx < 0 || ny < 0 || nx >= size || ny >= size) continue; const e = fld.dist[ny * size + nx]; if (e >= 0 && e < d) { d = e; x = nx; y = ny; ok = true; break; } } }
+  const city = d === 0 && fld.cityAt.get(y * size + x); if (!city) return;
+  const r = findCorpsRoute(world, state, c, city.y * size + city.x, fld, true); if (!r || r.length < 3) return;
+  let len = 0; for (let k = 2; k < r.length; k += 2) len += Math.max(Math.abs(r[k] % size - r[k - 2] % size), Math.abs(((r[k] / size) | 0) - ((r[k - 2] / size) | 0))); // (steps to the side count half: they are cut)
+  if (len > far * 1.6 + 4) return; c.hroute = r; c.hi = 0; c.stroll = r;
+}
 function walkHome(world, state, c, fld, budget) {
   const { size } = state;
   c.route = null; // (a march route is of no use on the way home)
+  if (c.hroute && c.hroute.length) { const t = c.hroute[Math.min(c.hi || 0, c.hroute.length - 1)]; if (Math.hypot(t % size + 0.5 - c.x, ((t / size) | 0) + 0.5 - c.y) > 4) c.hroute = null; } // (one from an earlier walk)
+  if (!c.hroute && !(state.year - c.homeWay < 20)) homeByRoad(world, state, c, fld);
   for (let guard = 0; guard < 12 && budget > 0.05; guard++) {
     const x = Math.floor(c.x), y = Math.floor(c.y), i = y * size + x, here = fld.dist[i];
     if (here < 0 && !c.hroute) return null;
@@ -407,7 +418,7 @@ function corpsRoute(world, state, c, goal, fld) {
   const old = c.through; c.through = state.year + 40; const q = findCorpsRoute(world, state, c, goal, fld); if (!q) c.through = old; return q; // no way round the towns: through the streets
 }
 const RW = {}; // (working space of the search)
-function findCorpsRoute(world, state, c, goal, fld) {
+function findCorpsRoute(world, state, c, goal, fld, roads = false) { // roads: they are liked much better than open country
   const size = world.size, N = size * size, start = Math.floor(c.y) * size + Math.floor(c.x), gx = goal % size, gy = (goal / size) | 0, at = townMask(state).at, town = at.get(goal);
   if (start === goal || (town ? corpsWalled(state, c, gx, gy) : corpsBlocked(state, c, gx, gy))) return null;
   if (!RW.g || RW.g.length !== N) { RW.g = new Float64Array(N); RW.from = new Int32Array(N); RW.seen = new Uint32Array(N); RW.done = new Uint32Array(N); RW.run = 0; }
@@ -425,8 +436,9 @@ function findCorpsRoute(world, state, c, goal, fld) {
       const j = ny * size + nx;
       if (done[j] === run || isWater(world, nx, ny) || (fld && fld.dist[j] < 0) || corpsBlocked(state, c, nx, ny)) continue;
       let cost = g[i] + 1 / groundAt(world, nx + 0.5, ny + 0.5).speed;
+      if (roads) cost = g[i] + (cost - g[i]) * (state.roadTiles.has(j) ? 0.5 : 1 + 0.35 * Math.sin(nx * 0.55 + gx) * Math.cos(ny * 0.47 + gy));
       if ((world.river[i] || world.river[j]) && !crossOk(world, state, i, j)) cost += PONTOON_COST;
-      if (seen[j] !== run || cost < g[j]) { seen[j] = run; g[j] = cost; from[j] = i; heap.push(cost + Math.hypot(nx - gx, ny - gy), j); }
+      if (seen[j] !== run || cost < g[j]) { seen[j] = run; g[j] = cost; from[j] = i; heap.push(cost + Math.hypot(nx - gx, ny - gy) * (roads ? 0.5 : 1), j); }
     }
   }
   return null;
@@ -442,7 +454,7 @@ function routeHead(world, state, c, r, i0) {
   let i = i0;
   while (i < r.length - 1 && Math.hypot(wx(i) - c.x, wy(i) - c.y) < 0.9 && (Math.hypot(wx(i) - c.x, wy(i) - c.y) < 0.1 || lineClear(world, state, c, c.x, c.y, wx(i + 1), wy(i + 1)))) i++;
   let pick = -1;
-  for (let k = i; k < Math.min(r.length, i + 12); k++) if (lineClear(world, state, c, c.x, c.y, wx(k), wy(k))) pick = k;
+  for (let k = i; k < Math.min(r.length, i + (c.stroll === r ? 3 : 12)); k++) if (lineClear(world, state, c, c.x, c.y, wx(k), wy(k))) pick = k;
   if (pick < 0) { // the corner of a wall or a river is in the way: step to the middle of its own tile first, from there the next tile is open
     const mx = Math.floor(c.x) + 0.5, my = Math.floor(c.y) + 0.5;
     const nx = wx(i) - c.x, ny = wy(i) - c.y, l = Math.hypot(nx, ny) || 1, aside = Math.abs((mx - c.x) * ny - (my - c.y) * nx) / l;
