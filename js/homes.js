@@ -39,7 +39,7 @@ const Homes = (() => {
   // 0 (whole) - 1 (nothing left) for a tile of a town or village, null when nothing is known of it
   function wear(o, t, year, gone) {
     const m = o.homes && o.homes.get(t); if (!m) return null; let w = homeWear(m, year);
-    if (gone) { const y = over.get(t) ?? (o.under && o.under.get(t)); if (y !== undefined) w = Math.max(w, clamp((year - y) / 16)); }
+    if (gone) { const y = over.get(t) ?? (o.under && o.under.get(t)); if (y !== undefined) w = Math.max(w, clamp((year - y - h2(t, 9, 78) * 30) / 60)); } // (another town stands here now: the old houses give way one after the other)
     return w;
   }
   const src = (c) => c.village || c;
@@ -178,6 +178,50 @@ const Homes = (() => {
     const x = w / 2, y = d / 2; site(f, w, d, sd); const low = 1.2 - g * 0.3; box(f, -x, -y, x * 0.4, -y + 1.6, 0, 9 * low, mul(base, 0.95), mul(base, 1.1)); box(f, -x, -y, -x + 1.6, y * 0.1, 0, 7 * low, mul(base, 0.88), mul(base, 1.05));
     for (const [u, v, h] of [[x, -y, 11], [-x, y, 8], [x, y, 5], [0, -y, 12]]) if (g < 3) line(pt(f, u, v, 0), pt(f, u, v, h * low), T3); if (g < 2) line(pt(f, 0, -y, 11 * low), pt(f, x, -y, 10 * low), T2); planks(f, -x * 0.4, y + 4, 2 + g, sd);
   }
+  // ---- how the country takes a house back: by the ground it stands on ----
+  // Sand drifts up against the walls until the house lies under a dune, snow buries it, on a mountain it comes down as scree, the wood grows up through its
+  // roof; on open country (and in towns there) grass closes in over it as above. All go by the same stages, so the timing is the same everywhere
+  const fate = (x, y) => { const N = world.size, i = Math.floor(y / A) * N + Math.floor(x / A), t = x < 0 || y < 0 || x >= N * A || y >= N * A ? T.PLAIN : WoodView.landAt(i); return t === T.DESERT ? 'sand' : t === T.BEACH ? 'dune' : t === T.SNOW ? 'snow' : t === T.MOUNTAIN ? 'rock' : t === T.FOREST ? 'wood' : 'plain'; };
+  const GRAINS = { sand: [0xe6c57e, 0xdcb86e, 0xcfa95f], dune: [0xeadba8, 0xe0cf98, 0xd2c088], snow: [0xf2f6f9, 0xe4ecf2, 0xd3dfe8] };
+  // A drift over the ground of a house: up = its height in px, all = how much of the inside it fills (0: only what the wind heaps up along the walls), out = how far it reaches
+  function drift(f, w, d, sd, kind, up, all, out = 9) {
+    const c = GRAINS[kind], hw = w / 2, hd = d / 2, R = Math.hypot(hw, hd) + out + 3, side = h2(sd, 1, 91) - 0.5;
+    const high = (x, y) => {
+      const X = x - f.x, Y = y - f.y, u = X * f.c + Y * f.s, v = -X * f.s + Y * f.c, fray = 0.72 + 0.5 * soft(x, y, 10, sd), lean = (1 - X / (hw + out) * 0.45 + side * Y / (hd + out) * 0.5) * (0.55 + 0.7 * soft(x, y, 9, sd + 2)); // (the wind blows from the west: higher there)
+      if (all >= 1) { const q = Math.hypot(u / (hw + out * 0.7), v / (hd + out * 0.7)) / fray; return q >= 1 ? 0 : up * lean * (1 - q * q) ** 1.5; } // a dune of its own
+      const du = Math.max(0, Math.abs(u) - hw), dv = Math.max(0, Math.abs(v) - hd), o = Math.hypot(du, dv) / (out * fray); if (o >= 1) return 0; if (!du && !dv) return all > 0 ? up * lean * all : 0; const e = 1 - o; return up * lean * e * e * (3 - 2 * e) * clamp(1.5 - 1.1 * Math.min(1, Math.hypot(u / (hw + 1), v / (hd + 1)) - 0.6)); // (it thins out round the corners)
+    };
+    mound(f.x - R, f.y - R, f.x + R, f.y + R, high, (x, y, li) => { const r = kind === 'snow' ? 0 : Math.sin((x * 0.5 + y * 1.1 + soft(x, y, 12, sd) * 9)) * 0.035, q = soft(x, y, 6, sd + 4); return mul(c[q < 0.4 ? 0 : q < 0.75 ? 1 : 2], 1 + li + r); }, true);
+  }
+  function dust(f, w, d, h, sd, kind, g) { // what the wind leaves on a house that nobody sweeps
+    const c = GRAINS[kind][0], R = (c >> 16) & 255, G = (c >> 8) & 255, B = c & 255; Pix3D.weather(f, w, d, h, (v, x, z, y) => { const n = soft(x, y - z * 0.6, 5, sd) * 0.7 + h2(x, y - z, sd) * 0.3, low = Math.max(0, 1 - z / 16) * 0.18; if (z > 8 && h2((x + sd) / 5 | 0, (y - z) / 4 | 0, sd + 2) < g * 0.05) return 0xff2a3440; return mix2(v, n < 0.24 + g * 0.13 + low ? (kind === 'snow' ? 0.88 : 0.7) : 0.1 + g * 0.04, R, G, B); });
+  }
+  function tips(f, w, d, sd, n, up, base) { // what still looks out: posts, a rafter, a corner of the wall
+    for (let q = 0; q < n; q++) { const u = (h2(sd, q, 92) - 0.5) * w * 0.8, v = (h2(sd, q, 93) - 0.6) * d * 0.7, l = up + 2 + h2(sd, q, 94) * 5; if (q % 3 === 2) box(f, u - 3, v - 1.2, u + 3, v + 1.2, 0, l - 1, mul(base, 0.85), mul(base, 1.05)); else line(pt(f, u, v, 0), pt(f, u + (h2(sd, q, 95) - 0.5) * 7, v, l), q & 1 ? 0x5c4a38 : 0x75604a, 1.4); }
+  }
+  function scree(f, w, d, sd, n, base) { for (let q = 0; q < n; q++) { const u = (h2(sd, q, 96) - 0.5) * w * 1.15, v = (h2(sd, q, 97) - 0.4) * d * 1.1, z = 0.8 + h2(sd, q, 98) * 2.2; box(f, u - z, v - z * 0.7, u + z, v + z * 0.7, 0, z * 1.1, mul(base, 0.7), mul(base, h2(sd, q, 99) < 0.3 ? 0.88 : 1.02)); } }
+  const grove = (f, w, d, sd, n, big) => { for (let q = 0; q < n; q++) { const r = h2(sd, q, 87), x = f.x + (h2(sd, q, 88) - 0.5) * w * 0.9, y = f.y + (h2(sd, q, 89) - 0.45) * d * 0.9; Flora.put(r < 0.35 ? 'bush' : r < 0.55 ? 'tuft' : (r < 0.8 ? 'birch' : 'oak') + Math.max(0, Math.min(3, big - (q & 1))), sd + q * 11, x, y); } };
+  // What a house, a big building or a garden looks like on its way out. s = WORN (the house is painted already), FALLEN, HEAP or WEEDS, g = its degree. False: the common way
+  function taken(f, w, d, h, sd, s, g, base, kind) {
+    if (kind === 'plain') return false;
+    if (kind === 'wood') {
+      if (s === WORN) { age(f, w, d, h, sd, g + 1.4); if (g > 1) grove(f, w * 1.2, d * 1.2, sd, g - 1, 0); } else if (s === FALLEN) { fallen(f, w, d, sd, base, g); grove(f, w * 0.7, d * 0.6, sd, 1 + (g >> 1), 1 + (g >> 1)); } else if (s === HEAP) { heap(f, w, d, sd, mul(base, 0.85), Math.min(3, g + 1)); grove(f, w, d, sd, 2 + (g >> 1), 2); } else { weeds(f, w, d, sd, 0.7, Math.min(3, g + 1)); grove(f, w, d, sd, 3 + (g >> 1), 1 + g); } return true;
+    }
+    if (kind === 'rock') {
+      if (s === WORN) { age(f, w, d, h, sd, g * 0.5); scree(f, w * 1.1, d * 1.2, sd, g * 3, base); } else if (s === FALLEN) { fallen(f, w, d, sd, base, 0); scree(f, w, d, sd, 8 + g * 5, 0x9c978d); } else if (s === HEAP) { scree(f, w, d, sd, 30 - g * 4, 0x9a958b); tips(f, w, d, sd, 3 - g, 3, base); } else scree(f, w, d, sd + 3, [14, 9, 5, 2][g], 0x928d84); return true;
+    }
+    const up = kind === 'snow' ? 1.15 : 1; // sand, dune, snow
+    if (s === WORN) { dust(f, w, d, h, sd, kind, g); drift(f, w, d, sd, kind, (2 + g * 2) * up, 0, 6 + g * 1.5); }
+    else if (s === FALLEN) { fallen(f, w, d, sd, base, 0); dust(f, w, d, 14, sd, kind, 1 + g * 0.6); drift(f, w, d, sd, kind, (6 + g * 1.2) * up, 0.25 + g * 0.22, 10); }
+    else if (s === HEAP) { tips(f, w, d, sd, 7 - g * 2, 8.5 - g * 1.6, base); drift(f, w, d, sd, kind, (9 - g * 1.2) * up, 1, 11); }
+    else { drift(f, w, d, sd, kind, [4.6, 3.2, 2, 1.1][g] * up, 1, 12 - g); if (g < 2) tips(f, w, d, sd, 2 - g, 4.5 - g * 1.5, base); if (kind === 'dune') tufts(f, w, d, sd, 1 + g); }
+    return true;
+  }
+  function over2(f, it, g, kind) { // a garden nobody tends: the wind lays sand or snow over it patch by patch
+    if (!GRAINS[kind]) return false; const c = GRAINS[kind], x = it.w / 2, y = it.d / 2; for (let v = Math.floor(it.y - it.w); v <= it.y + it.w; v++) for (let u = Math.floor(it.x - it.w); u <= it.x + it.w; u++) { const X = u - f.x, Y = v - f.y, a = X * f.c + Y * f.s, b = -X * f.s + Y * f.c; if (Math.abs(a) > x || Math.abs(b) > y) continue; const n = soft(u, v, 7, it.sd) * 0.8 + h2(u, v, it.sd) * 0.2; if (g < 3 && n > 0.35 + g * 0.22) flat(u, v, h2(u >> 1, v >> 1, it.sd) < 0.4 ? 0x9a8458 : 0x8b7a4c); else if (n < 0.9 - g * 0.12) flat(u, v, c[n < 0.3 ? 0 : 1]); }
+    for (let q = 0; q < 6 - g * 2; q++) { const a = (h2(it.sd, q, 90) - 0.5) * it.w; line(pt(f, a, q & 1 ? y : -y, 0), pt(f, a + 0.6, q & 1 ? y : -y, 2.2), 0x8a7050); } return true;
+  }
+  const isLive = () => live;
   const busy = (s) => s >= SITE && s <= DOWN; // is a house at this stage being built, done up or taken down?
-  return { busy, stage, farm, street, tile, wild, cover, when, yearOf, wind, show, known, as, settled, now, look: look2, age, site, beams, scaffold, fallen, heap, weeds, torn, patch, step: () => pace, NONE, WHOLE, BURNT, WORN, FALLEN, HEAP, WEEDS, SITE, FRAME, SCAFFOLD, DOWN };
+  return { fate, taken, garden: over2, live: isLive, busy, stage, farm, street, tile, wild, cover, when, yearOf, wind, show, known, as, settled, now, look: look2, age, site, beams, scaffold, fallen, heap, weeds, torn, patch, step: () => pace, NONE, WHOLE, BURNT, WORN, FALLEN, HEAP, WEEDS, SITE, FRAME, SCAFFOLD, DOWN };
 })();
