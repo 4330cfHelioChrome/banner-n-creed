@@ -11,18 +11,19 @@ const TownView = (() => {
     ensureTerrainCache();
     if (fineGround.world !== world) drawGroundCache(-1); { const t0 = performance.now(); const go = framePaint(); ready = TownGround.update(share(paintTime()), true); if (go) spent(t0); } if (!ready) unfinished('ground', ms => cam.scale >= TOWN_ZOOM && !TownGround.update(ms)); else if (stillFor > 3) { idleWork('ahead', ms => cam.scale >= TOWN_ZOOM && (TownGround.ahead(ms) || woodsAhead(ms))); if (!paused) idleWork('towns', ms => cam.scale >= TOWN_ZOOM && TownMini.follow(ms)); } // (the far picture of the town keeps up, for whoever zooms out again)
     if (!TownGround.whole) safeDraw(TownMini.update, false); // no picture of a town at all yet: a small one is ready long before its ground
-    if (!TownGround.whole) { // the level before shows wherever a chunk is not ready yet: only there while the camera moves, painted once while it rests
-      if (stillFor < 1) { ctx.save(); ctx.clip(TownGround.gaps()); before(s, now); ctx.restore(); } else drawStill('before', fineGround.ver + '|' + forestVer + '|' + TownMini.version(), () => before(s, now), 900);
+    if (!TownGround.whole) { // the level before shows wherever a chunk is not ready yet: only there while one zooms, else painted once (`drawStill`)
+      if (zooming) { ctx.save(); ctx.clip(TownGround.gaps()); before(s, now); ctx.restore(); } else drawStill('before', fineGround.ver + '|' + forestVer + '|' + TownMini.version(), () => before(s, now), 900);
     }
-    const wait = TownGround.whole ? 0 : 200; drawStill('ground', TownGround.version(), () => TownGround.draw('g', now), wait);
+    const wait = TownGround.whole ? 0 : 200; drawStill('ground', TownGround.version(), () => TownGround.draw('g', now), wait, parts('g', now));
     safeDraw(RiverFlow.draw, 5, now); safeDraw(RiverFlow.lap, 5, now); TownGround.draw('surf', now);
     const N = world.size, x = -cam.x * s + canvas.width / 2, y = -cam.y * s + canvas.height / 2;
     ctx.globalAlpha = Math.min(1, 0.07 * SETTINGS.tint); ctx.imageSmoothingEnabled = true; /* (no hard squares on the water of a mouth) */ ctx.drawImage(terrainCache.tint.cv, x, y, N * s, N * s); ctx.globalAlpha = 1; ctx.imageSmoothingEnabled = false;
     borders(s);
     safeDraw(TownLife.under, now);
-    drawStill('tall', TownGround.version(), () => TownGround.draw('o', now), wait);
+    drawStill('tall', TownGround.version(), () => TownGround.draw('o', now), wait, parts('o', now));
     safeDraw(TownLife.over, now);
   }
+  const parts = (layer, now) => ({ now: TownGround.version, paint: (since) => TownGround.draw(layer, now, since) });
   function before(s, now) { drawGroundCache(0); safeDraw(drawRoutes, 4, now); safeDraw(forest, s); safeDraw(TownMini.draw, 'm'); }
   function forest(s) { const w = canvas.width / 2 / s, h = canvas.height / 2 / s, N = world.size; if (s >= SETTINGS.treeZoom) drawForest(Math.max(0, Math.floor(cam.x - w) - 1), Math.min(N - 1, Math.ceil(cam.x + w)), Math.max(0, Math.floor(cam.y - h) - 1), Math.min(N - 1, Math.ceil(cam.y + h)), s, 4, null); } // the woods of the level before, until the chunks are ready
   function borders(s) { // borders between two nations as rows of painted stones (not along the sea or free land)
