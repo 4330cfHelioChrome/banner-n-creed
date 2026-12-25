@@ -2799,6 +2799,7 @@ function drawArmies(lod, now) {
       const o = formShape(form, (col2 - (inRow - 1) / 2) * 2 / Math.max(1, cols), prog, a.id & 1 ? 1 : -1, Math.max(0.3, fw / 2), fighting), la = lat + o[0], de = depth + lunge + (fighting ? 0.25 : 0) + o[1];
       let mx = a.vx + nx * la + fx * de, my = a.vy + ny * la + fy * de; if (wet && inStream(mx, my)) { let q = 0; for (; q < 6 && inStream(mx, my); q++) { mx += (a.vx - mx) * 0.3; my += (a.vy - my) * 0.3; } if (q === 6) continue; } // nobody stands in the river
       if (gapL > 0.2 && isWater(world, Math.floor(mx), Math.floor(my))) { mx = a.vx + (mx - a.vx) * 0.35; my = a.vy + (my - a.vy) * 0.35; } // nor in the sea
+      for (let q = 0; q < 5 && corpsBlocked(state, a, Math.floor(mx), Math.floor(my)) && !corpsBlocked(state, a, Math.floor(a.vx), Math.floor(a.vy)); q++) { mx += (a.vx - mx) * 0.35; my += (a.vy - my) * 0.35; } // nor on a wall or among the houses
       const x = (mx - cam.x) * s + W / 2, y = (my - cam.y - bob) * s + H / 2;
       drawSoldier(x, y, s, col, fx, fy, fine, k2 === 0, now, hh);
       if (fighting && fine && (hh & 3) === 0) { // an arrow flying toward the enemy
