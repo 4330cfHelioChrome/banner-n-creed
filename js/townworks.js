@@ -75,8 +75,10 @@ const TownHarbor = (() => {
     for (let i = 0; i < C.D.length; i++) if (C.sea[i] && C.D[i] >= 58) { const x = C.X0 + (i % C.w + 0.5) * CELL, y = C.Y0 + (((i / C.w) | 0) + 0.5) * CELL; if (x > 60 && y > 60 && x < end && y < end) L.push([Math.hypot(x - X, y - Y), x, y]); }
     L.sort((q, r) => q[0] - r[0]); const slipway = p.harbor.slips.map(s => [s.x + Math.cos(s.a) * 152, s.y + Math.sin(s.a) * 152]);
     for (const [, x, y] of L) { if (out.length >= 12) break; if (out.some(o => Math.hypot(o.x - x, o.y - y) < ROAD) || slipway.some(o => Math.hypot(o[0] - x, o[1] - y) < 100) || p.harbor.slots.some(s => Math.hypot(s.x - x, s.y - y) < 40 + s.L)) continue; out.push({ x, y, a: a + (h2(x | 0, y | 0, 3) - 0.5) * 0.5 }); }
+    const more = C.outer = []; for (const [, x, y] of L) { if (more.length >= 48) break; if (more.some(o => Math.hypot(o.x - x, o.y - y) < 88) || out.some(o => Math.hypot(o.x - x, o.y - y) < 104) || slipway.some(o => Math.hypot(o[0] - x, o[1] - y) < 100) || p.harbor.slots.some(s => Math.hypot(s.x - x, s.y - y) < 40 + s.L)) continue; more.push({ x, y, a: a + (h2(x | 0, y | 0, 4) - 0.5) * 0.9 }); }
     return out;
   }
+  const outer = (p) => { roads(p); return chart(p).outer; }; // farther out: for the escorts
   const DECK = MAT.planks(0xa9855a), FACE = (u, v) => (Math.floor(u) % 9 < 2 ? 0x4b3522 : 0x2f2a28);
   const portSize = (c) => (c.gone === undefined ? c.size : Math.max(0, Math.floor(c.size * (1 - (state.year - c.gone - 40) / 110)))); // the piers of a port that was given up go one after another
   function draw(p, ox, oy, S) {
@@ -139,7 +141,7 @@ const TownHarbor = (() => {
     while (heap.size) { const i = heap.pop(); if (i === g) break; const x = i % w, c0 = cost[i]; for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) { const j = i + dy * w + dx, X = x + dx; if (X < 0 || X >= w || j < 0 || j >= D.length || !C.sea[j]) continue; const c = c0 + (dx && dy ? 1.414 : 1) * (1 + Math.max(0, 80 - D[j]) / 6); if (c < cost[j] - 1e-4) { cost[j] = c; from[j] = i; heap.push(c + rest(j), j); } } }
     if (g !== s && from[g] < 0) return null; const l = []; for (let i = g, k = 0; i !== -1; i = i === s ? -1 : from[i], k++) if (k % 3 === 0 || i === s) l.push(placeOf(C, i)); return l.reverse();
   }
-  return { plan, draw, roads, portSize, near, pierGap, onMole, chart, room, works, way, open, clearWay, HULL, FAR };
+  return { plan, draw, roads, outer, portSize, near, pierGap, onMole, chart, room, works, way, open, clearWay, HULL, FAR };
 })();
 
 const TownCastle = (() => {
