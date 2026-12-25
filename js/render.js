@@ -2689,6 +2689,13 @@ function firstWay(a) {
   }
   return way;
 }
+// Where an army that walks home is drawn: on the middle of the drawn road, or a little beside the straight way through open country
+function strollAt(x, y) {
+  const N = world.size, i = Math.floor(y) * N + Math.floor(x), l = waysAt().get(i); if (l) { let b = null, bd = 0.9; for (let q = 0; q < l.length; q += 2) { if (l[q].old) continue; const p = routeCurve(l[q])[l[q + 1]], d = p ? Math.hypot(p[0] - x, p[1] - y) : 9; if (d < bd) { bd = d; b = p; } } if (b) return [b[0], b[1]]; }
+  for (const j of [0, 1, -1, N, -N]) if (world.river[i + j]) return null; return [x + (Pix3D.soft(x, y, 3.1, 331) - 0.5) * 1.3, y + (Pix3D.soft(x, y, 3.1, 332) - 0.5) * 1.3];
+}
+// What an army still has before it in the picture (it runs behind the simulation, which may have it at home already)
+function armyAhead(a) { const m = armyMoves.get(a); return m ? m.trail.slice(1).concat([[m.gx, m.gy]], m.pts) : []; }
 function armyWay(a) { const m = armyMoves.get(a); return m ? m.way : null; }
 // An army that has just been raised sets out from the training ground of its town (TownLife.setOut), along the streets and out to where the
 // corps began: `lead` = how many places of that way are still before it, `from` = where its men come from.
@@ -2705,14 +2712,17 @@ function moveArmies(now) {
       continue;
     }
     const dt = Math.min(0.6, (now - m.t) / 1000), pts = m.pts, n = pts.length; m.t = now; if (!dt) continue;
-    if (n ? pts[n - 1][0] !== a.x || pts[n - 1][1] !== a.y : m.gx !== a.x || m.gy !== a.y) {
+    const calm = !m.lead && (a.mode === 'home' || a.mode === 'transfer');
+    if (calm) { // on its way home it keeps to the drawn road, and in open country it winds a little: every step of its way is kept
+      if (m.rx !== a.x || m.ry !== a.y) { m.gap += (clamp(now - m.at, 16, 500) - m.gap) * 0.25; m.at = now; m.rx = a.x; m.ry = a.y; const l = pts[n - 1] || [m.gx, m.gy], q = strollAt(a.x, a.y); if (q && walkableLine(a, l[0], l[1], q[0], q[1]) && walkableLine(a, q[0], q[1], a.x, a.y)) pts.push(q); else pts.push([a.x, a.y]); }
+    } else if (n ? pts[n - 1][0] !== a.x || pts[n - 1][1] !== a.y : m.gx !== a.x || m.gy !== a.y) {
       m.gap += (clamp(now - m.at, 16, 500) - m.gap) * 0.25; m.at = now; pts.push([a.x, a.y]);
       if (!m.lead && walkableLine(a, m.gx, m.gy, a.x, a.y)) pts.splice(0, pts.length - 1);
       else while (pts.length > (m.lead || 0) + 2 && walkableLine(a, pts[pts.length - 3][0], pts[pts.length - 3][1], a.x, a.y)) pts.splice(pts.length - 2, 1);
     }
     let left = 0, px = m.gx, py = m.gy; for (const q of pts) { left += Math.hypot(q[0] - px, q[1] - py); px = q[0]; py = q[1]; }
     const lag = 0.45 + m.gap / 1000; m.v += (left / lag - m.v) * (1 - Math.exp(-dt * 4 / lag));
-    if (m.lead) m.v = Math.min(m.v, a.fight ? 9 : LEAD_PACE); else if (pts.length > 1) { const c = 2 + Math.hypot(pts[0][0] - m.gx, pts[0][1] - m.gy) * 3; if (m.v > c) m.v += (c - m.v) * (1 - Math.exp(-dt / 0.1)); } // (corners left in the way go round water or a wall: slow down before them)
+    if (m.lead) m.v = Math.min(m.v, a.fight ? 9 : LEAD_PACE); else if (pts.length > 1 && !calm) { const c = 2 + Math.hypot(pts[0][0] - m.gx, pts[0][1] - m.gy) * 3; if (m.v > c) m.v += (c - m.v) * (1 - Math.exp(-dt / 0.1)); } // (corners left in the way go round water or a wall: slow down before them)
     let go = Math.min(left, m.v * dt * (1 - 0.6 * m.k)); const todo = deckShut();
     if (todo.size && pts.length) { // a bridge that is not finished in the picture yet: they wait on the bank
       const at = (x, y) => Math.floor(y) * world.size + Math.floor(x), [qx, qy] = pts[0], n = Math.ceil(Math.hypot(qx - m.gx, qy - m.gy) / 0.1); if (!todo.has(at(m.gx, m.gy))) for (let k = 1; k <= Math.min(n, 12); k++) if (todo.has(at(m.gx + (qx - m.gx) * k / n, m.gy + (qy - m.gy) * k / n))) { go = Math.min(go, Math.max(0, Math.hypot(qx - m.gx, qy - m.gy) * (k - 1) / n - 0.25)); m.v = Math.min(m.v, 1); break; }
@@ -2731,7 +2741,7 @@ function moveArmies(now) {
       gx = tr[q][0]; gy = tr[q][1]; tr.splice(0, q);
     }
     m.k += ((clear ? 0 : 1) - m.k) * (1 - Math.exp(-dt / 0.1));
-    const k = 7 + m.k * 3, e = Math.exp(-k * dt), dx = a.vx - gx, dy = a.vy - gy, qx = (m.sx + k * dx) * dt, qy = (m.sy + k * dy) * dt;
+    m.soft = (m.soft ?? 0) + ((calm ? 1 : 0) - (m.soft ?? 0)) * (1 - Math.exp(-dt / 0.4)); const k = 7 + m.k * 3 + m.soft * 6, e = Math.exp(-k * dt), dx = a.vx - gx, dy = a.vy - gy, qx = (m.sx + k * dx) * dt, qy = (m.sy + k * dy) * dt;
     let x = gx + (dx + qx) * e, y = gy + (dy + qy) * e; m.sx = (m.sx - k * qx) * e; m.sy = (m.sy - k * qy) * e;
     const shut = (x, y) => { const X = Math.floor(x), Y = Math.floor(y); return isWater(world, X, Y) || corpsBlocked(state, a, X, Y) || (world.river[Y * world.size + X] === 1 && !onBridge(x, y, 0.3)); };
     if (!free && shut(x, y) && !shut(a.vx, a.vy) && !shut(a.x, a.y)) { if (!shut(x, a.vy)) { y = a.vy; m.sy = 0; } else if (!shut(a.vx, y)) { x = a.vx; m.sx = 0; } else { x = a.vx; y = a.vy; m.sx = m.sy = 0; } } // it slides along a wall or a shore
