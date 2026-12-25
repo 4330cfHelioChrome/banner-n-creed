@@ -342,7 +342,7 @@ const TownLife = (() => {
   const grounds = new WeakMap(); let blocked = []; // blocked: those near the army that is being drawn
   function solidGround(c) {
     const had = grounds.get(c); if (had && had.year === state.year && had.size === c.size) return had;
-    const p = TownPlan.peek(c); if (!p) return had || null; const cs = c.castle, key = p.rev + '|' + (c.homes && c.homes.size ? Math.floor(state.year / 24) : 0) + '|' + c.size + '|' + TownPlan.level(c) + '|' + (cs ? cs.segs.reduce((a, g) => a + (g.on && g.hp > 0 ? g.i % 9973 : 0), 0) : 0); let g = had; if (g && g.key === key) { g.year = state.year; return g; }
+    const p = TownPlan.peek(c); if (!p) return had || null; const cs = c.castle, key = p.rev + '|' + (c.homes && c.homes.size ? Math.floor(state.year / 24) : 0) + '|' + c.size + '|' + TownPlan.level(c) + '|' + (cs ? cs.segs.reduce((a, s) => { const g = TownCastle.left(c, s); return a + (g.on && g.hp > 0 ? g.i % 9973 : 0); }, 0) : 0); let g = had; if (g && g.key === key) { g.year = state.year; return g; }
     let [x0, y0, x1, y1] = p.box; const P = cs ? TownCastle.geo(c).P : []; for (const q of P) { x0 = Math.min(x0, q[0] - A); y0 = Math.min(y0, q[1] - A); x1 = Math.max(x1, q[0] + A); y1 = Math.max(y1, q[1] + A); }
     x0 = Math.floor(x0 / 4) * 4; y0 = Math.floor(y0 / 4) * 4; const w = Math.ceil((x1 - x0) / 4), h = Math.ceil((y1 - y0) / 4), m = new Int32Array(w * h).fill(-1), full = [];
     const set = (X, Y) => { if (X >= 0 && Y >= 0 && X < w && Y < h && m[Y * w + X] === -1) { m[Y * w + X] = -2; full.push(Y * w + X); } };
@@ -350,7 +350,7 @@ const TownLife = (() => {
       const st = i.t === 'prop' ? 0 : TownPlan.stage(c, i) & 15; if (!st || st === Homes.WEEDS) continue; const cs2 = Math.cos(i.a), sn = Math.sin(i.a), hw = i.w / 2 + 2, hd = i.d / 2 + 2, r = Math.hypot(hw, hd);
       for (let Y = Math.floor((i.y - r - y0) / 4); Y <= (i.y + r - y0) / 4; Y++) for (let X = Math.floor((i.x - r - x0) / 4); X <= (i.x + r - x0) / 4; X++) { const px = x0 + X * 4 + 2 - i.x, py = y0 + Y * 4 + 2 - i.y; if (Math.abs(px * cs2 + py * sn) <= hw && Math.abs(-px * sn + py * cs2) <= hd) set(X, Y); }
     }
-    if (cs) cs.segs.forEach((s, k) => { if (!s.on || s.hp <= 0 || s.type === 'gate') return; const nb = TownCastle.geo(c).nb[k], r = s.type === 'tower' ? 15 : 10; for (const n of nb.concat(k)) for (let u = 0; u <= 0.5; u += 0.08) { const wx = P[k][0] + (P[n][0] - P[k][0]) * u, wy = P[k][1] + (P[n][1] - P[k][1]) * u, q = u < 0.2 ? r : 10; for (let Y = Math.floor((wy - q - y0) / 4); Y <= (wy + q - y0) / 4; Y++) for (let X = Math.floor((wx - q - x0) / 4); X <= (wx + q - x0) / 4; X++) if (Math.hypot(x0 + X * 4 + 2 - wx, y0 + Y * 4 + 2 - wy) <= q) set(X, Y); } });
+    if (cs) cs.segs.forEach((s, k) => { s = TownCastle.left(c, s); if (!s.on || s.hp <= 0 || s.type === 'gate') return; const nb = TownCastle.geo(c).nb[k], r = s.type === 'tower' ? 15 : 10; for (const n of nb.concat(k)) for (let u = 0; u <= 0.5; u += 0.08) { const wx = P[k][0] + (P[n][0] - P[k][0]) * u, wy = P[k][1] + (P[n][1] - P[k][1]) * u, q = u < 0.2 ? r : 10; for (let Y = Math.floor((wy - q - y0) / 4); Y <= (wy + q - y0) / 4; Y++) for (let X = Math.floor((wx - q - x0) / 4); X <= (wx + q - x0) / 4; X++) if (Math.hypot(x0 + X * 4 + 2 - wx, y0 + Y * 4 + 2 - wy) <= q) set(X, Y); } });
     spread(m, w, full);
     grounds.set(c, g = { m, w, h, x0, y0, key, year: state.year, size: c.size }); return g;
   }
