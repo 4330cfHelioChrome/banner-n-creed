@@ -775,7 +775,7 @@ function roadDecks(r) {
     const k = Math.round(u), near = world.river[r.path[k]] || world.river[r.path[Math.max(0, k - 1)]] || world.river[r.path[Math.min(n, k + 1)]], q = routePoint(cv, u); // (beside the river it only gets planks where the drawn water really reaches the road)
     if (TownGround.river(q[0] * TOWN_ART, q[1] * TOWN_ART, near ? 3 : 0)) { if (!cur) list.push(cur = { t: k, a: u, b: u, pts: [] }); cur.b = u; cur.pts.push(q); } else cur = null;
   }
-  for (const d of list) if (d.pts.length === 1) d.pts.push([d.pts[0][0] + 0.05, d.pts[0][1]]);
+  for (const d of list) { if (d.pts.length === 1) d.pts.push([d.pts[0][0] + 0.05, d.pts[0][1]]); d.tiles = []; for (let k = Math.floor(d.a); k <= Math.ceil(d.b); k++) if (world.river[r.path[k]]) d.tiles.push(r.path[k]); d.side = r.way < 0 ? 1 : 0; } // (side: the end from which it is built)
   const whole = r.old ? list.filter(d => d.a > 0.5 && d.b < n - 0.5) : list; let from = 0, to = n; if (r.old) { while (from < n && world.river[r.path[from]]) from++; while (to > 0 && world.river[r.path[to]]) to--; } // (what is left of an old road may begin or end in the river: no half bridge there)
   bridgeDecks.set(r, { w: world, p: r.path, list: whole, from, to }); return whole;
 }
@@ -786,45 +786,74 @@ function roadShown(r, k) {
   if (r.old) { roadDecks(r); const m = bridgeDecks.get(r); return k >= m.from && k <= m.to; }
   return roadDone(r) || (roadTileLaid(r, k) && !roadDecks(r).some(d => k > d.a - 0.5 && k < d.b + 0.5 && !deckLaid(r, d)));
 }
-// A new bridge is built before one's eyes, though the road over it is laid at once: a few boards from both banks first (so that nobody ever wades), then piles, beams and
-// planks. It is drawn live, by the play clock (DECK_MS), and not in the painted pictures: those change only every few seconds, each spot at its own moment (morph.js), and
-// showed one or two stages of it at most, in patches. They leave the water open; bridges.js draws all bridges over them, at LOD 2-5.
+// A new bridge is built before one's eyes, from the bank where the people are to the other: a few boards for the carpenters first, then piles, beams and planks. Nobody else sets
+// foot on it before it is finished (`deckOpen`, `roadOpen`, `deckShut`). It is drawn live and not in the painted pictures: those change only every few seconds, each spot at its
+// own moment (morph.js), and showed one or two stages of it at most, in patches. They leave the water open; bridges.js draws all bridges over them, at LOD 2-5.
+// How far it is comes from the simulation (`state.spans`, corps.js). Bridges it knows nothing of (a street that shows in the picture some decades late, a bend of the drawn river
+// that only touches the road) take the same BRIDGE_YEARS from the year they were first seen (`e.t`, `e.clock`).
 // `deckBook` remembers every bridge by the place where it lies, not by its road: the way of settlers becomes a road, then a street of the town that grows over it, and it is
-// the same bridge all the time. Who asks for a bridge that lies where one is already known gets its beginning; only one at a new place is begun. A new one stands for DECK_STAY at least, though its road be given up at once. Render-only.
-const DECK_MS = 14000, DECK_STAY = 60000, deckBook = new Map(); let bookOf = null, bookYear = 0, bookFirst = 0;
+// the same bridge all the time. Who asks for a bridge that lies where one is already known gets what is built of it; only one at a new place is begun. A finished one stands for DECK_STAY after its road is given up, so that whoever is on the way gets over it. Render-only.
+const DECK_MS = 8000, DECK_STAY = 60000, deckBook = new Map(); let bookOf = null, bookYear = 0, bookFirst = 0; // DECK_MS: only for a street's bridge that is put up again (bridges.js)
 const deckId = (pts) => { const q = pts[pts.length >> 1]; return Math.round(q[0] * 8) + '|' + Math.round(q[1] * 8) + '|' + pts.length; };
 function decksOver(pts, list) { // which of these bridges lie under it? (null: a good part of it lies on open water)
   let on = 0; const by = new Set(), m = pts[pts.length >> 1], near = []; for (const o of list) if (Math.abs(o.pts[0][0] - m[0]) < 5 && Math.abs(o.pts[0][1] - m[1]) < 5) near.push(o); if (!near.length) return null;
   for (const p of pts) for (const o of near) if (o.pts.some(q => (q[0] - p[0]) ** 2 + (q[1] - p[1]) ** 2 < 0.1)) { on++; by.add(o); break; } return on >= pts.length * 0.7 ? [...by] : null;
 }
-function deckBegun(d, fresh) { // when was it begun? -Infinity: long ago. `fresh`: is it a new one, if nothing is known of it?
+const deckTiles = (pts) => { const N = world.size, s = new Set(); for (const q of pts) { const i = Math.floor(q[1]) * N + Math.floor(q[0]); if (world.river[i]) s.add(i); } return [...s]; };
+function simShare(d) { let v; for (const i of d.tiles || []) { const s = bridgeAt(state, i); if (s) v = Math.min(v ?? 1, bridgeShare(state, s)); } return v; } // how far it is in the simulation (undefined: not known there)
+function deckEntry(d, fresh) { // its entry in the book: { id, pts, v (0-1), t (year), clock }. `fresh`: is it a new one, if nothing is known of it?
   if (bookOf !== state || state.year - bookYear > 60 || state.year < bookYear) { deckBook.clear(); bookOf = state; bookFirst = state.year; } bookYear = state.year;
-  let e = d.book; if (e && deckBook.get(e.id) === e) { e.y = state.year; return e.t; } const id = deckId(d.pts); e = deckBook.get(id);
-  if (!e) { const under = decksOver(d.pts, deckBook.values()), t = under ? Math.max(...under.map(o => o.t)) : fresh && state.year > bookFirst ? playNow() : -Infinity; deckBook.set(id, e = { id, pts: d.pts, t, y: 0, from: state.year }); }
-  e.y = state.year; d.book = e; return e.t;
+  let e = d.book; if (e && deckBook.get(e.id) === e) { e.y = state.year; e.seen = playNow(); return e; } const id = deckId(d.pts); e = deckBook.get(id);
+  if (!e) { const under = decksOver(d.pts, deckBook.values()), q = simShare(d); e = { id, pts: d.pts, v: 1, t: state.year, y: 0, clock: false }; if (under) { const o = under.reduce((a, b) => (b.v > a.v ? b : a)); e.v = o.v; e.t = o.t; e.clock = o.clock; } else if (q < 1) e.v = q; else if (fresh && state.year > bookFirst) { e.v = 0; e.clock = true; } deckBook.set(id, e); }
+  e.y = state.year; e.seen = playNow(); d.book = e; return e;
 }
-const deckDone = (d, fresh) => Math.min(1, (playNow() - deckBegun(d, fresh)) / DECK_MS);
+function deckDone(d, fresh, old = false) { // how much of it is built (0-1); old: the work was given up
+  const e = deckEntry(d, fresh); if (e.v >= 1 || old) return e.v; const q = e.clock ? undefined : simShare(d);
+  e.v = Math.max(e.v, Math.min(1, q ?? (state.year - e.t) / BRIDGE_YEARS)); return e.v;
+}
+// May people cross it? It is finished, in the picture too, or an army's pontoon bridge lies there
+const rafts = (i) => { const p = state.pontoons && state.pontoons.get(i); return !!p && !p.real && p.ready <= state.year; };
+function deckOpen(d) { if (d.tiles && d.tiles.length && d.tiles.every(rafts)) return true; const v = deckDone(d, true), e = d.book; return v >= 1 && !(e.shown < 1 && playNow() - e.at < 1000); }
+const roadsOpen = new WeakMap(); // road -> looked up once a year
+function roadOpen(r) { if (r.old) return true; let m = roadsOpen.get(r); if (!m || m.y !== state.year || m.p !== r.path) roadsOpen.set(r, m = { y: state.year, p: r.path, ok: roadDecks(r).every(deckOpen) }); return m.ok; }
+const roadPass = (r, k) => roadShown(r, k) && !roadDecks(r).some(d => k > d.a - 0.5 && k < d.b + 0.5 && !deckOpen(d));
+let shutSet = new Set(), shutYear = -1, shutOf = null; // river tiles whose bridge is not finished in the picture (looked up once a year)
+function deckShut() {
+  if (shutYear === state.year && shutOf === state) return shutSet; shutYear = state.year; shutOf = state; shutSet = new Set(); if (bookOf !== state) return shutSet; const live = [...deckBook.values()].filter(e => state.year - e.y < 3), up = (e) => e.v >= 1 && !(e.shown < 1 && playNow() - e.at < 1000);
+  for (const e of live) if (!up(e)) for (const i of deckTiles(e.pts)) if (!rafts(i)) shutSet.add(i); if (shutSet.size) for (const e of live) if (up(e)) for (const i of deckTiles(e.pts)) shutSet.delete(i); return shutSet;
+}
 // The bridges of all roads: fn(road, bridge). Settlers begin theirs when they come to the bank, long before their way is a road
 function eachRoadDeck(fn) {
   const known = (d) => { const e = d.book && deckBook.get(d.book.id); return e ? state.year - e.y < 3 : !!decksOver(d.pts, deckBook.values()); }; // (the settlers have arrived, but the road is not laid that far yet: their bridge stays)
-  for (const r of roadLines()) if (!r.trod && fadeOf(r) >= DECK_KEEP) for (const d of roadDecks(r)) if (r.old || roadDone(r) || deckLaid(r, d) || (r.laid !== undefined && known(d))) fn(r, d);
-  for (const t of state.treks || []) if (t.road) for (const d of roadDecks(t.road)) if (t.i >= d.a - 1.6 || deckLaid(t.road, d)) fn(t.road, d);
+  const begun = (r, d) => { if (!d.tiles.length) return deckLaid(r, d); for (let k = Math.floor(d.a); k <= Math.ceil(d.b); k++) if (world.river[r.path[k]] && roadTileLaid(r, k)) return true; return false; }; // (the road has come to the river)
+  for (const r of roadLines()) if (!r.trod && fadeOf(r) >= DECK_KEEP) for (const d of roadDecks(r)) if (r.old ? deckDone(d, false, true) >= 1 : roadDone(r) || begun(r, d) || (r.laid !== undefined && known(d))) fn(r, d);
+  for (const t of state.treks || []) if (t.road) for (const d of roadDecks(t.road)) if ((t.i >= d.a - 1.6 || begun(t.road, d)) && (!d.tiles.length || d.tiles.some(i => bridgeAt(state, i)))) fn(t.road, d); // (or they cross on the rafts of an army)
 }
 function noteDecks() { // once a year
-  eachRoadDeck((r, d) => deckBegun(d, !r.old)); for (const [id, e] of deckBook) if (state.year - e.y > 150 && playNow() - e.t > DECK_MS + DECK_STAY) deckBook.delete(id);
+  eachRoadDeck((r, d) => deckDone(d, !r.old, r.old)); for (const [id, e] of deckBook) if (state.year - e.y > 150 && playNow() - e.seen > DECK_STAY) deckBook.delete(id);
 }
-// Rafts laid by settlers are not drawn, nor those of an army where a real bridge stands: there is only one bridge at a place
-function underDeck(i, p) { const N = world.size, x = i % N + 0.5, y = ((i / N) | 0) + 0.5; for (const e of deckBook.values()) if (state.year - e.y < 3 && (p.start >= e.from - 12 || playNow() - e.t > DECK_MS) && e.pts.some(q => (q[0] - x) ** 2 + (q[1] - y) ** 2 < 0.3)) return true; return false; }
+// The bridge of settlers is not drawn as a pontoon, nor the rafts of an army where a real bridge stands: there is only one bridge at a place
+function underDeck(i, p) { if (p.real) return true; const N = world.size, x = i % N + 0.5, y = ((i / N) | 0) + 0.5; for (const e of deckBook.values()) if (e.v >= 1 && state.year - e.y < 3 && e.pts.some(q => (q[0] - x) ** 2 + (q[1] - y) ** 2 < 0.3)) return true; return false; }
 // The bridges of the streets of a town: work begins when the street shows in the picture, which may be some decades after its tile was settled (homes.js)
 const streetNew = (c, s) => { const m = c.gone === undefined && c.homes && c.homes.get(c.footprint[s.k]); return !!m && m[1] === HOME_UP && m[2] >= 0.6 && Homes.yearOf(c) - m[0] <= 200; };
 const streetWays = new WeakMap(); // plan -> its bridges [{ s, pts }] (tiles)
 function streetDecks(p) { // (looks at the river itself: a plan may be asked before the town view has seen it)
   let l = streetWays.get(p); if (l) return l; streetWays.set(p, l = []);
   for (const [list, lane] of [[p.streets, false], [p.lanes, true]]) for (const s of list) {
-    let run = null; for (let u = 0; u <= 8.001; u += 0.1) { const k = Math.min(7, Math.floor(u + 1e-6)), j = u - k, x = s.pts[k][0] + (s.pts[k + 1][0] - s.pts[k][0]) * j, y = s.pts[k][1] + (s.pts[k + 1][1] - s.pts[k][1]) * j; if (!TownGround.river(x, y, 2)) { run = null; continue; } if (!run) l.push(run = { s, lane, pts: [] }); run.pts.push([x / TOWN_ART, y / TOWN_ART]); }
+    let run = null; for (let u = 0; u <= 8.001; u += 0.1) { const k = Math.min(7, Math.floor(u + 1e-6)), j = u - k, x = s.pts[k][0] + (s.pts[k + 1][0] - s.pts[k][0]) * j, y = s.pts[k][1] + (s.pts[k + 1][1] - s.pts[k][1]) * j; if (!TownGround.river(x, y, 2)) { run = null; continue; } if (!run) l.push(run = { s, lane, pts: [], side: s.a > s.b ? 1 : 0, k0: k }); run.k1 = k; run.pts.push([x / TOWN_ART, y / TOWN_ART]); }
   }
-  return l = l.filter(d => d.pts.length > 1), streetWays.set(p, l), l;
+  for (const d of l) d.tiles = d.lane ? [] : deckTiles(d.pts); return l = l.filter(d => d.pts.length > 1), streetWays.set(p, l), l;
 }
+// How much of the street or lane of such a bridge shows in the picture (0-1), and is the bridge a new one?
+// The simulation builds the bridge of a town first and the houses beyond it when it is finished: such a bridge shows from the beginning, though no street leads on yet
+function streetAhead(p, d) {
+  const c = p.c, s = d.s; if (d.lane || c.fort || c.village || c.gone !== undefined || !state.spans) return false; const [a, b] = s.a < s.b ? [s.a, s.b] : [s.b, s.a], wet = (k) => k > 0 && k < c.size && world.river[c.footprint[k]] === 1 && state.spans.has(c.footprint[k]);
+  return (wet(b) && beyond(c, b) >= 0) || (wet(a) && (b < c.size || beyond(c, a) === b));
+}
+const streetSeen = (p, d) => (streetAhead(p, d) ? 1 : d.lane ? TownPlan.laneShown(p.c, d.s) : Homes.street(p.c, d.s.k, d.s.pts[4][0], d.s.pts[4][1], laneLaid(p.c, d.s.e * 3) > 0.05)) || 0;
+const streetDone = (p, d, seen) => deckDone(d, d.lane ? seen < 0.9 && p.c.gone === undefined : !streetAhead(p, d) && streetNew(p.c, d.s));
+// Such a bridge is two pieces of street that meet over the river: the second one is begun when the first is done
+function streetPart(p, d, v) { if (v >= 1 || !streetAhead(p, d)) return v; const c = p.c, b = Math.max(d.s.a, d.s.b); return b < c.size && world.river[c.footprint[b]] ? Math.min(1, v * 2) : Math.max(0, v * 2 - 1); }
 // How far each part of the work is when v of all is done: [boards, piles, beams, planks], each from both banks to the middle
 const deckWork = (v) => [v / 0.08, (v - 0.06) / 0.3, (v - 0.24) / 0.3, (v - 0.46) / 0.52].map(q => clamp(q, 0, 1));
 // How far the drawn water reaches from the middle of a river tile along each arm of a pontoon bridge: [[dx, dy, tiles]], render-only
@@ -2619,8 +2648,8 @@ const ARMY_TURN = 1.6, ARMY_SWING = 4.5; // radians per second at most, and how 
 // Is this place (tiles) on a bridge? The deck of a bridge runs from the middle of its river tile to the middle of the tiles it leads to (r = half its width).
 function onBridge(x, y, r) {
   const N = world.size, X = Math.floor(x), Y = Math.floor(y), b = state.bridgeTiles; if (!b || !b.get) return false;
-  for (const [t, own] of [[Y * N + X, true], [Y * N + X + 1], [Y * N + X - 1], [Y * N + X + N], [Y * N + X - N]]) {
-    const l = b.get(t); if (!l) continue; const ax = t % N + 0.5, ay = ((t / N) | 0) + 0.5;
+  const shut = deckShut(); for (const [t, own] of [[Y * N + X, true], [Y * N + X + 1], [Y * N + X - 1], [Y * N + X + N], [Y * N + X - N]]) {
+    const l = b.get(t); if (!l || shut.has(t)) continue; const ax = t % N + 0.5, ay = ((t / N) | 0) + 0.5;
     for (const j of l) { if (!own && j !== Y * N + X) continue; const dx = (j % N) + 0.5 - ax, dy = ((j / N) | 0) + 0.5 - ay, u = clamp(((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy), 0, 1); if (Math.hypot(x - ax - dx * u, y - ay - dy * u) <= r) return true; }
   }
   return false;
@@ -2672,7 +2701,10 @@ function moveArmies(now) {
     let left = 0, px = m.gx, py = m.gy; for (const q of pts) { left += Math.hypot(q[0] - px, q[1] - py); px = q[0]; py = q[1]; }
     const lag = 0.45 + m.gap / 1000; m.v += (left / lag - m.v) * (1 - Math.exp(-dt * 4 / lag));
     if (m.lead) m.v = Math.min(m.v, a.fight ? 9 : LEAD_PACE); else if (pts.length > 1) { const c = 2 + Math.hypot(pts[0][0] - m.gx, pts[0][1] - m.gy) * 3; if (m.v > c) m.v += (c - m.v) * (1 - Math.exp(-dt / 0.1)); } // (corners left in the way go round water or a wall: slow down before them)
-    let go = Math.min(left, m.v * dt * (1 - 0.6 * m.k));
+    let go = Math.min(left, m.v * dt * (1 - 0.6 * m.k)); const todo = deckShut();
+    if (todo.size && pts.length) { // a bridge that is not finished in the picture yet: they wait on the bank
+      const at = (x, y) => Math.floor(y) * world.size + Math.floor(x), [qx, qy] = pts[0], n = Math.ceil(Math.hypot(qx - m.gx, qy - m.gy) / 0.1); if (!todo.has(at(m.gx, m.gy))) for (let k = 1; k <= Math.min(n, 12); k++) if (todo.has(at(m.gx + (qx - m.gx) * k / n, m.gy + (qy - m.gy) * k / n))) { go = Math.min(go, Math.max(0, Math.hypot(qx - m.gx, qy - m.gy) * (k - 1) / n - 0.25)); m.v = Math.min(m.v, 1); break; }
+    }
     while (pts.length && go > 0) { const q = pts[0], d = Math.hypot(q[0] - m.gx, q[1] - m.gy); if (d <= go + 1e-6) { m.gx = q[0]; m.gy = q[1]; go -= d; pts.shift(); if (m.lead) m.lead--; } else { m.gx += (q[0] - m.gx) / d * go; m.gy += (q[1] - m.gy) / d * go; go = 0; } }
     // the army on its spring (critically damped, exact for any frame time) is drawn to the guide, or round a corner to the farthest place of the guide's way that it can walk to straight
     const tr = m.trail; let gx = m.gx, gy = m.gy, free = false; const clear = walkableLine(a, a.vx, a.vy, gx, gy);
