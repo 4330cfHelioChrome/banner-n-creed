@@ -311,9 +311,9 @@ const TownPlan = (() => {
     const key = planKey(c); if (p && p.world === world && p.key === key) { p.year = state.year; return true; } start(c, key); return key;
   }
   const old = (c) => { const p = plans.get(c); return p && p.world === world ? p : null; };
-  function* finish(c) { for (let tries = 0; ;) { const key = current(c); if (key === true) return; const d = start(c, key); try { if (d.run.next().done) return; } catch (e) { doing.delete(c); if (++tries > 3) throw e; } yield; } } // (a town that merged in the middle of it: once more)
+  function* finish(c) { for (let tries = 0; ;) { let d = doing.get(c); if (!d || d.world !== world) { const key = current(c); if (key === true) return; d = start(c, key); } /* (one that has been begun goes on: its key is not worked out anew at every step) */ try { if (d.run.next().done) return; } catch (e) { doing.delete(c); if (++tries > 3) throw e; } yield; } } // (a town that merged in the middle of it: once more)
   function* need(c) { while (!old(c)) yield* finish(c); }
-  function peek(c) { const q = old(c); if (q && performance.now() - q.at < 9000) return q; if (current(c) !== true) later(c, () => finish(c)); return old(c); }
+  function peek(c) { const q = old(c); const now = performance.now(); if (q && (now - q.at < 14000 || now - q.seen < 1500)) return q; if (current(c) !== true) later(c, () => finish(c)); else if (q) q.seen = now; return old(c); } // (looked at once in a while: the key goes over all tiles of the town and its roads)
   let revs = 0;
   // where the streets of a city cross on footprint tile k (art pixels)
   function corner(c, k) { const N = world.size, t = c.footprint[k], seed = (c.x * 977 + c.y * 31) | 0, st = c.styles[k], j = k === 0 || world.river[t] || (c.castle && c.castle.segs.some(g => g.i === t)) ? 0 : st === 'G' ? 4 : st === 'R' ? 12 : 26; return [(t % N + 0.5) * A + (h2(t, 1, seed) - 0.5) * j, (((t / N) | 0) + 0.5) * A + (h2(t, 2, seed) - 0.5) * j]; }
