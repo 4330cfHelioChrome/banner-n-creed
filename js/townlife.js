@@ -7,7 +7,7 @@ const TownLife = (() => {
   const A = TOWN_ART, { h2, mul, mix, hex, box, gable, hip, drum, dome, frame, pt, line, dot, poly, target, outline, MAT } = Pix3D;
   const pics = new Map(), TAU = Math.PI * 2; let frameNo = 0;
   let S = 64, Q = 1, CX = 0, CY = 0, W = 0, H = 0, X0 = 0, Y0 = 0, X1 = 0, Y1 = 0; // this frame's view, in tiles
-  function view() { ctx.imageSmoothingQuality = 'low'; S = cam.scale; Q = S / A; W = canvas.width; H = canvas.height; CX = W / 2 - cam.x * S; CY = H / 2 - cam.y * S; X0 = cam.x - W / 2 / S; X1 = cam.x + W / 2 / S; Y0 = cam.y - H / 2 / S; Y1 = cam.y + H / 2 / S; ctx.imageSmoothingEnabled = S < 50; ctx.imageSmoothingQuality = 'medium'; frameNo++; if (pics.size > 2200) for (const [k, p] of pics) if (p.t < frameNo - 900 || (pics.size > 4000 && p.t < frameNo - 2)) pics.delete(k); } // drop pictures not used for a while
+  function view() { ctx.imageSmoothingQuality = 'low'; S = cam.scale; steady = S === lastS ? steady + 1 : 0; lastS = S; bakes = 50; Q = S / A; W = canvas.width; H = canvas.height; CX = W / 2 - cam.x * S; CY = H / 2 - cam.y * S; X0 = cam.x - W / 2 / S; X1 = cam.x + W / 2 / S; Y0 = cam.y - H / 2 / S; Y1 = cam.y + H / 2 / S; ctx.imageSmoothingEnabled = S < 50; ctx.imageSmoothingQuality = 'medium'; frameNo++; if (pics.size > 2200) for (const [k, p] of pics) if (p.t < frameNo - 900 || (pics.size > 4000 && p.t < frameNo - 2)) pics.delete(k); } // drop pictures not used for a while
   const seen = (x, y, m = 1) => x > X0 - m && x < X1 + m && y > Y0 - m && y < Y1 + m;
   const colOf = (n) => (state.nations[n] ? TownGround.hexOf(state.nations[n].color) : 0x888888);
   function toCanvas(w, h, c) { const cv = document.createElement('canvas'); cv.width = w; cv.height = h; cv.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(c.buffer), w, h), 0, 0); return cv; }
@@ -26,10 +26,18 @@ const TownLife = (() => {
     const t = target(w, h, 0, 0); build(ax, ay); outline(w, h, t.c, t.z); p = { cv: toCanvas(w, h, t.c), w, h, ax, ay, t: frameNo }; pics.set(key, p); return p;
   }
   function mirror(p) { if (!p.fl) { const cv = document.createElement('canvas'); cv.width = p.w; cv.height = p.h; const c = cv.getContext('2d'); c.translate(p.w, 0); c.scale(-1, 1); c.drawImage(p.cv, 0, 0); p.fl = cv; } return p.fl; }
+  // A crowd is a thousand and more pictures a frame, and shrinking each of them anew was most of the cost of a battle. While the zoom stays, every picture
+  // is shrunk once to the size it has on the screen and only copied from then on (about a quarter of the time, and the same pixels)
+  let steady = 0, lastS = 0, bakes = 0;
+  function small(p, flip) {
+    if (steady < 6 || p.t === undefined || p.w * p.h > 30000) return null; let m = p.sm; if (!m || m.q !== Q) m = p.sm = { q: Q, n: 0, a: null, b: null }; // (pictures without `t` are painted anew all the time)
+    const have = flip ? m.b : m.a; if (have) return have; if (++m.n < 4 || bakes <= 0) return null; bakes--;
+    const cv = document.createElement('canvas'); cv.width = Math.ceil(p.w * Q); cv.height = Math.ceil(p.h * Q); const c = cv.getContext('2d'); c.imageSmoothingEnabled = S < 50; c.imageSmoothingQuality = 'medium'; c.drawImage(flip ? mirror(p) : p.cv, 0, 0, cv.width, cv.height); return flip ? m.b = cv : m.a = cv;
+  }
   function put(p, x, y, z = 0, flip = false) { // stand a picture on the map (tiles), z art pixels above the ground
     const X = Math.round(CX + x * S - (flip ? p.w - p.ax : p.ax) * Q), Y = Math.round(CY + y * S - (p.ay + z) * Q);
     if (X > W || Y > H || X + p.w * Q < 0 || Y + p.h * Q < 0) return;
-    ctx.drawImage(flip ? mirror(p) : p.cv, X, Y, Math.ceil(p.w * Q), Math.ceil(p.h * Q));
+    const m = small(p, flip); if (m) ctx.drawImage(m, X, Y); else ctx.drawImage(flip ? mirror(p) : p.cv, X, Y, Math.ceil(p.w * Q), Math.ceil(p.h * Q));
   }
   // People, soldiers, carts and tents stand in the same space as houses, trees and walls. They wait here (`stand`) until those are drawn and
   // are drawn after them, back to front, without the parts that something in front of them (its foot is further south) hides.
@@ -56,7 +64,7 @@ const TownLife = (() => {
       if (!any) { put(p, x, y, z, flip); continue; }
       if (ghost) { ctx.globalAlpha = al * SHINE; put(p, x, y, z, flip); ctx.globalAlpha = al; }
       const X = Math.round(CX + x * S - (flip ? p.w - p.ax : p.ax) * Q), Y = Math.round(CY + y * S - (p.ay + z) * Q), cv = flip ? mirror(p) : p.cv, kx = Math.ceil(p.w * Q) / p.w, ky = Math.ceil(p.h * Q) / p.h, H2 = Q < 0.7 ? 4 : 2, W2 = Q < 0.7 ? (p.w > 40 ? 6 : p.w > 16 ? 7 : p.w) : p.w > 40 || Q < 1.4 ? 3 : 2; // (every strip is a picture of its own to draw: at 2 px a crowd among houses took 1300 of them a frame)
-      const flush = (u0, u1, a, b) => { if (a < 0) return; const dx = Math.round(X + u0 * kx), dy = Math.round(Y + a * ky); ctx.drawImage(cv, u0, a, u1 - u0, b - a, dx, dy, Math.max(1, Math.round(X + u1 * kx) - dx), Math.max(1, Math.round(Y + b * ky) - dy)); };
+      const sm = small(p, flip), flush = (u0, u1, a, b) => { if (a < 0) return; const dx = Math.round(X + u0 * kx), dy = Math.round(Y + a * ky); if (sm) { const w = Math.min(sm.width, Math.max(1, Math.round(X + u1 * kx) - dx)), h = Math.max(1, Math.round(Y + b * ky) - dy); ctx.drawImage(sm, dx - X, dy - Y, w, h, dx, dy, w, h); return; } ctx.drawImage(cv, u0, a, u1 - u0, b - a, dx, dy, Math.max(1, Math.round(X + u1 * kx) - dx), Math.max(1, Math.round(Y + b * ky) - dy)); };
       let u0 = 0, a0 = -1, b0 = -1; // strips side by side that show the same rows are drawn as one
       for (let u = 0; u < p.w; u += W2) {
         const uw = Math.min(W2, p.w - u); let from = -1, a = -1, b = -1, extra = null;
@@ -268,7 +276,7 @@ const TownLife = (() => {
     for (const a of state.corps) {
       if (!inView(a)) continue; list.push(a); vis += Math.min(500, Math.sqrt(a.vtr) * 12);
     }
-    crowd = Math.ceil(Math.min(1, (S < TOWN_ZOOM ? 1800 : 2800) * [1, 0.5, 0.25][drawLoad] / Math.max(1, vis)) * 8) / 8; // in steps, so that ranks do not reform with every nudge of the camera
+    crowd = Math.ceil(Math.min(1, (S < TOWN_ZOOM ? 1800 : 2800) * [1, 0.5, 0.25, 0.15][drawLoad] / Math.max(1, vis)) * 8) / 8; // in steps, so that ranks do not reform with every nudge of the camera
     seeks = 2.5; shines = true; for (const a of list.sort((p, q) => p.vy - q.vy)) army(a, now, jobs); shines = false;
     return jobs;
   }
@@ -411,13 +419,20 @@ const TownLife = (() => {
     for (const g of nearBy(x, y)) { const X = Math.floor((x * A - g.x0) / 4), Y = Math.floor((y * A - g.y0) / 4); if (X < 0 || Y < 0 || X >= g.w || Y >= g.h) continue; const t = g.m[Y * g.w + X]; if (t < 0) continue; spot[0] = (g.x0 + (t % g.w) * 4 + 2) / A; spot[1] = (g.y0 + ((t / g.w) | 0) * 4 + 2) / A; return false; } return true;
   }
   // Nobody walks through a house or a wall. `clear`: can one walk straight from one place to the other? (who stands inside something solid may come out of it)
-  let areas = new Map(), areaOf = null, areaN = 0, areaK = -1, areaL = null; const NONE = []; // (areaK, areaL: the square asked for last: men look step by step)
+  let areaOf = null, areaN = 0, areaK = -1, areaL = null; const NONE = [], areasOf = new WeakMap(); // (areaK, areaL: the square asked for last: men look step by step)
   function nearBy(x, y) { // those of `blocked` that reach into this square of 8 x 8 tiles
-    if (areaOf !== blocked || areaN !== blocked.length) { areaOf = blocked; areaN = blocked.length; areas = new Map(); areaK = -1; } if (!areaN) return NONE;
-    const X = x >> 3, Y = y >> 3, k = Y * 4096 + X; if (k === areaK) return areaL; let L = areas.get(k); if (!L) areas.set(k, L = blocked.filter(g => g.x0 < (X + 1) * 8 * A && g.y0 < (Y + 1) * 8 * A && g.x0 + g.w * 4 > X * 8 * A && g.y0 + g.h * 4 > Y * 8 * A)); areaK = k; return areaL = L;
+    const X = x >> 3, Y = y >> 3, k = Y * 4096 + X; if (areaOf === blocked && areaN === blocked.length && k === areaK) return areaL; if (!blocked.length) return NONE;
+    let e = areasOf.get(blocked); if (!e || e.n !== blocked.length) areasOf.set(blocked, e = { n: blocked.length, m: new Map() }); areaOf = blocked; areaN = e.n; areaK = k;
+    let L = e.m.get(k); if (!L) e.m.set(k, L = blocked.filter(g => g.x0 < (X + 1) * 8 * A && g.y0 < (Y + 1) * 8 * A && g.x0 + g.w * 4 > X * 8 * A && g.y0 + g.h * 4 > Y * 8 * A)); return areaL = L;
   }
   const solidAt = (x, y) => { for (const g of nearBy(x, y)) { const X = Math.floor((x * A - g.x0) / 4), Y = Math.floor((y * A - g.y0) / 4); if (X >= 0 && Y >= 0 && X < g.w && Y < g.h && g.m[Y * g.w + X] >= 0) return true; } return false; };
-  function clear(x0, y0, x1, y1) { const n = Math.ceil(Math.hypot(x1 - x0, y1 - y0) / 0.045); let out = !solidAt(x0, y0); for (let k = 1; k <= n; k++) { const s = solidAt(x0 + (x1 - x0) * k / n, y0 + (y1 - y0) * k / n); if (s && out) return false; if (!s) out = true; } return true; }
+  function clear(x0, y0, x1, y1) {
+    const n = Math.ceil(Math.hypot(x1 - x0, y1 - y0) / 0.045);
+    if ((x0 >> 3) === (x1 >> 3) && (y0 >> 3) === (y1 >> 3)) { // mostly the way lies in one square: the same as below in one loop
+      const L = nearBy(x0, y0); if (!L.length) return true; let out = false;
+      for (let k = 0; k <= n; k++) { const u = n ? k / n : 0, x = (x0 + (x1 - x0) * u) * A, y = (y0 + (y1 - y0) * u) * A; let s = false; for (let q = 0; q < L.length && !s; q++) { const g = L[q], X = Math.floor((x - g.x0) / 4), Y = Math.floor((y - g.y0) / 4); s = X >= 0 && Y >= 0 && X < g.w && Y < g.h && g.m[Y * g.w + X] >= 0; } if (s && out) return false; if (!s) out = true; } return true;
+    }
+    let out = !solidAt(x0, y0); for (let k = 1; k <= n; k++) { const s = solidAt(x0 + (x1 - x0) * k / n, y0 + (y1 - y0) * k / n); if (s && out) return false; if (!s) out = true; } return true; }
   // How far (0-1) from an army to a place before a castle wall is in the way
   function wallPart(x0, y0, x1, y1) { const G = blocked.filter(g => g.walls); if (!G.length) return 1; const n = Math.ceil(Math.hypot(x1 - x0, y1 - y0) / 0.08); let out = false; for (let k = 0; k <= n; k++) { const x = (x0 + (x1 - x0) * k / n) * A, y = (y0 + (y1 - y0) * k / n) * A; let on = false; for (const g of G) { const X = Math.floor((x - g.x0) / 4), Y = Math.floor((y - g.y0) / 4); if (X >= 0 && Y >= 0 && X < g.w && Y < g.h && g.walls[Y * g.w + X]) on = true; } if (on && out) return Math.max(0, k - 1) / n; if (!on) out = true; } return 1; }
   // The way round (A* over cells of 4 px, pulled straight), or null. most = how many cells may be looked at, room = tiles round the two places
@@ -466,7 +481,7 @@ const TownLife = (() => {
     const form = corpsForm(state, a), tac = fight ? (fight.a === a ? fight.ta : fight.tb) : '', wing = a.id & 1 ? 1 : -1, ring = form === 'square' || form === 'circle'; let pr = fight ? clamp((state.year - fight.start) / fight.dur) : 0; pr = w.pr = fight && w.fight === fight ? w.pr + (pr - w.pr) * (1 - Math.exp(-w.dt / 0.6)) : pr; w.fight = fight;
     const rout = fight && fight.loser === a ? clamp((pr - 0.8) / 0.2) * 0.5 : 0;
     const slots = ranks(w, a, total, form === 'column' ? 7 : Math.max(4, Math.min(Math.round(width / G), Math.ceil(total / (form === 'wall' ? 6 : 3)))), mixr, Math.atan2(fy, fx)), cols = w.cols, gl = line || fight ? Math.min(G * 1.6, width / cols) : G; if (fight) fallenField(fight, a, cols * gl, now); losses(w, a, slots, total);
-    blocked = TownPlan.all().filter(q => Math.hypot(q.x - a.vx, q.y - a.vy) < 9 + (q.castle ? q.castle.R : 5)).map(solidGround).filter(Boolean); floods = floodsNear(a.vx, a.vy, 11); w.solid = blocked.length > 0; w.walls = blocked.some(g => g.walls); blocked.push(...floods); w.trail = null;
+    blocked = TownPlan.all().filter(q => Math.hypot(q.x - a.vx, q.y - a.vy) < 9 + (q.castle ? q.castle.R : 5)).map(solidGround).filter(Boolean); floods = floodsNear(a.vx, a.vy, 11); w.solid = blocked.length > 0; w.walls = blocked.some(g => g.walls); blocked.push(...floods); { const L = w.near; if (L && L.length === blocked.length && L.every((g, k) => g === blocked[k])) blocked = L; else w.near = blocked; } /* (the same list as long as it holds the same: what `nearBy` found in it stays good) */ w.trail = null;
     const near = castlesNear(a, 9), shut = near.filter(q => state.owner[q.y * world.size + q.x] !== a.nation).map(keep).filter(k => !inKeep(k, a.vx, a.vy));
     const pose = fight ? 2 : 0, all = [], stranded = a.mode === 'stranded'; if (stranded) ctx.globalAlpha = 0.6;
     const col0 = !line && !fight && !ring && !a.engines ? column(a) : null, deep = Math.ceil(total / 7) * D + Math.floor(total / 35) * 0.12 + (a.vtr > 220 ? 1.6 : 0.1), tail = col0 ? (col0.length - 1) * 0.1 : 0;
@@ -528,7 +543,16 @@ const TownLife = (() => {
     if (deadOf !== state) { dead.length = 0; fields.clear(); deadOf = state; }
     for (const [f, F] of fields) if (F.turn !== turn) { fields.delete(f); for (let q = 0; q < F.n; q++) { const b = fieldBody(F, q); lay(b[0], b[1], q % 9 ? 'pike' : 'horse', b[2], now, LIE + h2(q, F.id, 13) * 1500, q & 1); } } turn++;
     for (let k = dead.length - 1; k >= 0; k--) if (now > dead[k].end) dead.splice(k, 1);
-    for (const b of dead) { if (!seen(b.x, b.y, 0.5)) continue; const t = now - b.at; ctx.globalAlpha = clamp((b.end - now) / 1500); put(typeof b.kind === 'object' ? TownFolk.lying(b.kind.look, b.kind.sort) : b.kind === 'cannon' ? cannon(head16(b.left ? -1 : 1, 0)) : soldier(b.kind, b.col, t < 0 ? 0 : t < 160 ? 3 : 4), b.x, b.y, 0, !!b.left); } ctx.globalAlpha = 1;
+    for (const b of dead) if (now - b.at < 600 && seen(b.x, b.y, 0.5)) body(b, now); // (who is just falling)
+    if (dead.some(b => seen(b.x, b.y)) || [...fields.values()].some(F => seen(F.mx, F.my, 4)) || state.effects.some(e => e.kind === 'fallen' && seen(e.x, e.y, 2))) drawStill('dead', Math.floor(now / 280) + '', () => lying(now), 200);
+  }
+  function body(b, now) { const t = now - b.at; ctx.globalAlpha = clamp((b.end - now) / 1500); put(typeof b.kind === 'object' ? TownFolk.lying(b.kind.look, b.kind.sort) : b.kind === 'cannon' ? cannon(head16(b.left ? -1 : 1, 0)) : soldier(b.kind, b.col, t < 0 ? 0 : t < 160 ? 3 : 4), b.x, b.y, 0, !!b.left); ctx.globalAlpha = 1; }
+  // All who lie still are in one picture that is painted a few times a second (`drawStill`): in a big war they were a fifth of everything drawn in a frame
+  function lying(now) {
+    ctx.imageSmoothingEnabled = S < 50; ctx.imageSmoothingQuality = 'medium';
+    for (const e of state.effects) if (e.kind === 'fallen' && seen(e.x, e.y, 2)) { const t = (now - e.t0) / EFFECT_LIFE.fallen, sd = Math.floor(e.seed * 1e6); ctx.globalAlpha = t > 0.8 ? Math.max(0, (1 - t) * 5) : 1; for (let k = 0; k < 16; k++) put(soldier(k % 7 ? 'pike' : 'horse', [0x7a746a, 0x8a4a3a, 0x4a5a6a][k % 3], 4), e.x + (h2(sd, k) - 0.5) * 1.5, e.y + (h2(sd, k, 2) - 0.5) * 1.1, 0, k & 1); ctx.globalAlpha = 1; }
+    for (const F of fields.values()) for (let q = 0; q < F.n; q++) { const [x, y, col] = fieldBody(F, q); if (seen(x, y) && TownGround.wetness(x * A, y * A) < 0.4) put(soldier(q % 9 ? 'pike' : 'horse', col, 4), x, y, 0, q & 1); }
+    for (const b of dead) if (seen(b.x, b.y, 0.5) && now - b.at > 160) body(b, now);
   }
   // Is the army, as it is drawn, in a town or in open flat country, where hardly anybody dies? Not under the walls of a castle it besieges
   function gentle(a) {
@@ -542,8 +566,7 @@ const TownLife = (() => {
   }
   const fieldBody = (F, q) => { const u = (h2(q, F.id, 11) - 0.5) * F.width, v = (h2(q, F.id, 12) - 0.5) * 1.5; return [F.mx + F.nx * u + F.fx * v, F.my + F.ny * u + F.fy * v, v < 0 ? F.ca : F.cb]; };
   function fallenField(f, a, width, now) { // the dead between the two lines: more of them as the battle goes on
-    if (f.a !== a) return; const lost = clamp((f.a0 + f.b0 - f.a.troops - f.b.troops) / Math.max(1, f.a0 + f.b0)), n = Math.round(lost * 150 * crowd) + 4, b = f.b, mx = (a.vx + (b.vx ?? b.x)) / 2, my = (a.vy + (b.vy ?? b.y)) / 2, nx = -a.vfy, ny = a.vfx, F = { mx, my, nx, ny, fx: a.vfx, fy: a.vfy, width, n, id: a.id, ca: colOf(a.nation), cb: colOf(b.nation), turn }; fields.set(f, F);
-    for (let q = 0; q < n; q++) { const [x, y, col] = fieldBody(F, q); if (seen(x, y) && TownGround.wetness(x * A, y * A) < 0.4) put(soldier(q % 9 ? 'pike' : 'horse', col, 4), x, y, 0, q & 1); }
+    if (f.a !== a) return; const lost = clamp((f.a0 + f.b0 - f.a.troops - f.b.troops) / Math.max(1, f.a0 + f.b0)), n = Math.round(lost * 150 * crowd) + 4, b = f.b, mx = (a.vx + (b.vx ?? b.x)) / 2, my = (a.vy + (b.vy ?? b.y)) / 2, nx = -a.vfy, ny = a.vfx, F = { mx, my, nx, ny, fx: a.vfx, fy: a.vfy, width, n, id: a.id, ca: colOf(a.nation), cb: colOf(b.nation), turn }; fields.set(f, F); // (drawn by `lying`)
   }
   // Where an engine really stands: on the march the engines come behind one another on the army's way (and so over its bridges), at a siege they
   // fan out. It rolls from one place to the other, and never into a river, the sea or a house.
@@ -651,7 +674,6 @@ const TownLife = (() => {
     men.forEach(([x, y, kind], i) => lay(x, y, kind, col, now + h2(f.id, i, 43) * 700, LIE + h2(f.id, i, 44) * 1500, i & 1));
   }
   function fallen(now) {
-    for (const e of state.effects) if (e.kind === 'fallen' && seen(e.x, e.y, 2)) { const t = (now - e.t0) / EFFECT_LIFE.fallen, sd = Math.floor(e.seed * 1e6); ctx.globalAlpha = t > 0.8 ? Math.max(0, (1 - t) * 5) : 1; for (let k = 0; k < 16; k++) put(soldier(k % 7 ? 'pike' : 'horse', [0x7a746a, 0x8a4a3a, 0x4a5a6a][k % 3], 4), e.x + (h2(sd, k) - 0.5) * 1.5, e.y + (h2(sd, k, 2) - 0.5) * 1.1, 0, k & 1); ctx.globalAlpha = 1; }
     state.fades = state.fades.filter(f => now - f.t0 < f.dur); if (lastMen.size > 60) for (const [id, g] of lastMen) if (now - g.t > 3000) lastMen.delete(id);
     for (const f of state.fades) {
       let g = goers.get(f); if (g === undefined) { g = lastMen.get(f.id) || null; if (g && now - g.t > 1500) g = null; if (g) { g = { men: g.men.map(q => [g.m[q[5]], g.m[q[5] + 1], q[2]]), way: g.way, x: g.x, y: g.y, v: g.v, ahead: armyAhead(g.a) }; lastMen.delete(f.id); if (!f.fell) dismiss(f, g, now); } goers.set(f, g); } // (seen last just now: his men go on from where they are)
