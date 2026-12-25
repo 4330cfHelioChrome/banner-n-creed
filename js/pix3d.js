@@ -8,6 +8,8 @@
 const Pix3D = (() => {
   let W = 0, H = 0, C = null, Z = null, I = null, who = 0, OX = 0, OY = 0; // (I: whose each pixel is, see morph.js; `own` says who paints now)
   const own = (id) => { who = id; }; // the picture drawn into: colour (canvas order ABGR), depth, its top-left corner
+  // Something long and flat (a pier, a slipway) grows from one end to the other: fn(x, y) = how far along each of its pixels lies, 0-1 (in the bits morph.js reads as its order)
+  function rank(id, x0, y0, x1, y1, fn) { if (!I) return; for (let y = Math.max(0, Math.floor(y0 - OY)); y < Math.min(H, y1 - OY); y++) for (let x = Math.max(0, Math.floor(x0 - OX)); x < Math.min(W, x1 - OX); x++) { const i = y * W + x; if (I[i] === id) I[i] = id | Math.max(1, Math.min(255, Math.round(fn(x + OX, y + OY) * 255))) << 16; } }
   function target(w, h, ox, oy, c, z, i = null) { I = i; W = w; H = h; OX = ox; OY = oy; C = c || new Uint32Array(w * h); Z = z || new Float32Array(w * h); if (!c) Z.fill(-1e9); return { w, h, c: C, z: Z }; }
   const h2 = (x, y, s = 0) => { let h = Math.imul(x | 0, 374761393) ^ Math.imul(y | 0, 668265263) ^ Math.imul(s | 0, 1442695041); h = Math.imul(h ^ (h >>> 13), 1274126177); return ((h ^ (h >>> 16)) >>> 0) / 4294967296; };
   const pack = (c, b) => { // 0xRRGGBB times brightness b
@@ -192,5 +194,5 @@ const Pix3D = (() => {
     slabs: (base, q = 5) => { const d = mul(base, 0.84), l = mul(base, 1.07); return (u, v) => { const a = Math.floor(u), b = Math.floor(v), r = Math.floor(b / q); return b % q === 0 || (a + (r & 1) * (q >> 1)) % q === 0 ? d : h2(Math.floor((a + (r & 1) * (q >> 1)) / q), r) < 0.25 ? l : base; }; },
     stripes: (a, b, q = 2) => (u) => (Math.floor(u / q) & 1 ? a : b),
   };
-  return { target, own, weather, poly, dot, flat, mound, soft, line, stamp, outline, frame, pt, box, gable, gableY, hip, drum, dome, MAT, h2, mul, mix, hex, pack };
+  return { target, own, rank, weather, poly, dot, flat, mound, soft, line, stamp, outline, frame, pt, box, gable, gableY, hip, drum, dome, MAT, h2, mul, mix, hex, pack };
 })();
