@@ -21,14 +21,14 @@ const TownMini = (() => {
   const signature = (c) => (cam.scale < TOWN_ZOOM ? Homes.now(() => sign(c)) : sign(c)); // (in the town view the clock of a town is wound there: this picture follows it)
   function sign(c) {
     let h = (c.village ? c.village.id * 64 : 0) + c.size + TownPlan.level(c) * 1000 + (TownPlan.suburb(c)?.h || 0) | 0; const add = (v) => { h = Math.imul(h ^ v, 16777619) + 13 | 0; }, n = state.nations[state.owner[c.y * world.size + c.x]];
-    add(n ? n.id * 997 + (parseInt(n.color.slice(1), 16) || 0) * 7 : 0); add(c.dock ? c.dock.x * 256 + c.dock.y : c.lakeDock ? 1 : 0); if (c.homes && c.homes.size) { const y = Homes.when(c.x, c.y, Homes.yearOf(c)), s = Homes.step() * 2; for (const [t, m] of c.homes) add(t + m[1] * 7 + (m[1] === HOME_BURNT ? 0 : Math.floor((y - m[0]) / s) * 31)); } if (c.gone !== undefined) add(Math.floor((state.year - c.gone) / 24));
+    add(n ? n.id * 997 + (parseInt(n.color.slice(1), 16) || 0) * 7 : 0); add(c.dock ? c.dock.x * 256 + c.dock.y : c.lakeDock ? 1 : 0); if (c.homes && c.homes.size) { const y = Homes.when(c.x, c.y, Homes.yearOf(c)), s = Homes.step() * 2; for (const [t, m] of c.homes) add(t + m[1] * 7 + (m[1] === HOME_BURNT ? 0 : Math.floor((y - m[0]) / s) * 31)); } if (c.gone !== undefined) add(Math.floor((Homes.yearOf(c) - c.gone) / 24));
     add(TownPlan.peek(c)?.rev || 0); if (c.laneLaid) { let l = 0; for (const v of c.laneLaid) l += v > 0.5 ? 1 : 0; add(l); }
-    if (c.castle) for (const g of c.castle.segs) add(g.i * 16 + (g.on ? 1 + (g.hp <= 0 ? 0 : Math.ceil(g.hp / g.max * 3)) : 6 + TownCastle.stage(c, g))); return h;
+    if (c.castle) for (const s of c.castle.segs) { const g = TownCastle.left(c, s); add(g.i * 16 + (g.on ? 1 + (g.hp <= 0 ? 0 : Math.ceil(g.hp / g.max * 3)) : 6 + TownCastle.stage(c, s))); } return h;
   }
   let BO = new Uint32Array(0), BZ = new Float32Array(0), BW = new Uint32Array(0); // (its own buffers: others paint while a town waits for the next frame)
   const R = 32;
   function* bake(c) { // a town piece by piece
-    yield* TownPlan.need(c); Homes.wind(c, cam.scale >= TOWN_ZOOM); const sig = sign(c), p = TownPlan.peek(c), f = A / R, N = world.size, n = state.nations[state.owner[c.y * N + c.x]], na = { col: n ? TownGround.hexOf(n.color) : 0x888888 }, list = p.items.filter(i => TownPlan.shown(c, i));
+    yield* TownPlan.need(c); const clock = Homes.yearOf(c), sig = sign(c), p = TownPlan.peek(c), f = A / R, N = world.size, n = state.nations[state.owner[c.y * N + c.x]], na = { col: n ? TownGround.hexOf(n.color) : 0x888888 }, list = p.items.filter(i => TownPlan.shown(c, i));
     let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9; const grow = (x, y, a, up = a) => { x0 = Math.min(x0, x - a); x1 = Math.max(x1, x + a); y0 = Math.min(y0, y - up); y1 = Math.max(y1, y + a); };
     for (let k = 0; k < c.size && k < c.footprint.length; k++) { const t = c.footprint[k]; grow((t % N + 0.5) * A, (((t / N) | 0) + 0.5) * A, 42); }
     for (const i of list) grow(i.x, i.y, i.big * 0.7 + 4, Math.max(i.big * 0.7 + i.h + 26, TownPlan.tall(i))); if (c.castle) for (const q of TownCastle.geo(c).P) grow(q[0], q[1], 34, 100);
@@ -54,7 +54,7 @@ const TownMini = (() => {
     const q = p.plaza; if (q && Homes.street(c, 0, q.x, q.y) > 0.5) for (let y = -q.ry; y <= q.ry; y += f) for (let x = -q.rx; x <= q.rx; x += f) if (Math.abs(x / q.rx) ** 3 + Math.abs(y / q.ry) ** 3 <= 1 && dry(q.x + x, q.y + y)) put(Math.floor((q.x + x - x0) / f), Math.floor((q.y + y - y0) / f), TownPlan.surface(p, TownPlan.grade(p)), 1.02);
     yield; const sx = 8 / f, sy = 2 / f | 0; for (let y = sy; y < H; y++) for (let x = sx; x < W; x++) { const i = y * W + x; if (out[i]) continue; let s = false; for (let k = 1; k <= sx && !s; k++) if (out[i - k] || out[i - sy * W - k]) s = true; if (!s || !dry(x0 + (x + 0.5) * f, y0 + (y + 0.5) * f)) continue; const v = g[i]; g[i] = v ? (0xff000000 | (((v >>> 16) & 255) * 0.68 << 16) | (((v >>> 8) & 255) * 0.68 << 8) | ((v & 255) * 0.68)) >>> 0 : 0x50101408; } // shadows fall to the east
     if (x0 < 0 || y0 < 0 || x1 > N * A || y1 > N * A) for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { const X = x0 + (x + 0.5) * f, Y = y0 + (y + 0.5) * f; if (X < 0 || Y < 0 || X > N * A || Y > N * A) g[y * W + x] = out[y * W + x] = 0; } // nothing hangs over the edge of the map: the town view has no ground there either
-    const P = { x: x0 / A, y: y0 / A, w: w / A, h: h / A, R, sig, wears: na.col, open, at: performance.now() };
+    const P = { x: x0 / A, y: y0 / A, w: w / A, h: h / A, R, sig, clock, wears: na.col, open, at: performance.now() };
     P.g = toCanvas(W, H, g); yield; P.o = toCanvas(W, H, out); yield; const zz = P.z = new Uint8Array(W * H), who = new Uint32Array(W * H); P.W = W; P.H = H; P.f = f; P.x0 = x0; P.y0 = y0; for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) if (out[y * W + x]) { const a = y * f * w + x * f, b = a + w; zz[y * W + x] = Math.max(hi[a], hi[b + 1], 1); who[y * W + x] = bw[a] || bw[b + 1] || bw[a + 1] || bw[b]; } yield; Morph.spread(out, who, W, H);
     yield; const gg = g.slice(); for (let i = 0; i < gg.length; i++) if (out[i]) gg[i] = out[i]; else if (gg[i] >>> 24 < 255) gg[i] = 0; yield; const m = shrink(gg, W, H, 2, 1); yield; for (let y = 0; y < m.H; y++) for (let x = 0; x < m.W; x++) if (!m.out[y * m.W + x]) { const q = g[y * 2 * W + x * 2]; if (q && q >>> 24 < 255) m.out[y * m.W + x] = q; } const cm = P.m = toCanvas(m.W, m.H, m.out, true), c2 = cm.getContext('2d'), q2 = f * 2; let mills = false;
     for (const i of list) if (i.kind === 'windmill' && !TownPlan.burnt(c, i)) { mills = true; const s = TownLife.sails(i.k % 8); c2.drawImage(s.cv, (i.x - x0 - s.ax) / q2, (i.y + 6 - 25 - y0 - s.ay) / q2, s.w / q2, s.h / q2); }
@@ -70,42 +70,47 @@ const TownMini = (() => {
     const full = (p) => ({ g: lay(p.px.g, p.W, p.H, p.x0, p.y0, Uint32Array, W, H), o: { c: lay(p.px.o.c, p.W, p.H, p.x0, p.y0, Uint32Array, W, H), who: lay(p.px.o.who, p.W, p.H, p.x0, p.y0, Uint32Array, W, H), z: lay(p.px.o.z, p.W, p.H, p.x0, p.y0, Uint8Array, W, H) } });
     const half = (p) => { const l = (a, To) => lay(a, p.px.mW, p.px.mH, p.x0, p.y0, To, W2, H2), m = p.px.m; return { c: l(m.c, Uint32Array), who: l(m.who, Uint32Array), z: l(m.z, Uint8Array) }; };
     was.wait = true; /* stands still meanwhile */ const at = Morph.begin(), L = was.turn && was.x0 === x0 && was.y0 === y0 && was.W === W && was.H === H ? was.turn.layers : [], a = full(was); yield; const ma = half(was); yield; const b = full(P); yield; const mb = half(P); yield; const top = Morph.things(a.o, b.o, W * H, at, L[0]); yield; const low = Morph.floor(a.g, b.g, a.o, b.o, W, H, x0, y0, f, at, L[1]); yield; const all = Morph.floor(ma.c, mb.c, ma, mb, W2, H2, x0, y0, f * 2, at, L[2]); yield;
-    const cg = toCanvas(W, H, a.g); yield; const co = toCanvas(W, H, a.o.c); yield; const Q = { ...P, wears: was.wears, open: was.open, olds: (was.olds || []).concat(was.turn ? [{ open: was.turn.next.open, at: was.turn.at }] : []), x: x0 / A, y: y0 / A, w: W * f / A, h: H * f / A, x0, y0, W, H, z: a.o.z, g: cg, o: co, m: toCanvas(W2, H2, ma.c), px: { g: a.g, o: a.o, m: ma, mW: W2, mH: H2 } }; if (top.n + low.n + all.n === 0) return P;
+    const cg = toCanvas(W, H, a.g); yield; const co = toCanvas(W, H, a.o.c); yield; const Q = { ...P, clock: was.clock, wears: was.wears, open: was.open, olds: (was.olds || []).concat(was.turn ? [{ open: was.turn.next.open, at: was.turn.at }] : []), x: x0 / A, y: y0 / A, w: W * f / A, h: H * f / A, x0, y0, W, H, z: a.o.z, g: cg, o: co, m: toCanvas(W2, H2, ma.c), px: { g: a.g, o: a.o, m: ma, mW: W2, mH: H2 } }; if (top.n + low.n + all.n === 0) return P;
     Q.turn = { at, next: P, layers: [Morph.layer(Q.o, a.o.c, b.o.c, W, H, top, [[a.o.z, b.o.z], [a.o.who, b.o.who]]), Morph.layer(Q.g, a.g, b.g, W, H, low), Morph.layer(Q.m, ma.c, mb.c, W2, H2, all, [[ma.z, mb.z], [ma.who, mb.who]])] }; return Q;
   }
   function* work(c, k) { const P = yield* bake(c), was = pics.get(k); return was && was.px && was.g && was.used === stamp ? yield* turnInto(was, P) : P; }
+  const appear = (p) => { if (p.c && p.clock !== undefined && (cam.scale < TOWN_ZOOM || Homes.known(p.c) === undefined)) Homes.show(p.c, p.clock); }; // the picture shows this year now, so the clock of the town goes on (in the town view that is for its own pictures to say)
   let turnAt = 0;
   function turnOn(now) { // goes with every frame
     if (now - turnAt < (drawMs > 20 ? 260 : 120)) return; turnAt = now; let any = false, going = false; for (const [k, p] of pics) {
       if (p.wait && !(job && job.key === k)) p.wait = false; const t = p.turn; if (!t || p.wait) continue; const slot = Morph.slot(t.at);
-      if (slot >= Morph.STEPS || p.used < stamp - 1) { const n = t.next; n.used = p.used; n.big = p.big; n.old = p.old; n.since = p.since; pics.set(k, n); any = true; continue; }
-      if (slot >= 34) p.wears = t.next.wears; going = true; for (const l of t.layers) if (Morph.step(l, slot)) any = true;
+      if (slot >= Morph.STEPS || p.used < stamp - 1) { const n = t.next; n.used = p.used; n.big = p.big; n.old = p.old; n.since = p.since; pics.set(k, n); appear(n); any = true; continue; }
+      if (slot >= 34) { p.wears = t.next.wears; if (p.clock !== t.next.clock) { p.clock = t.next.clock; appear(p); } } going = true; for (const l of t.layers) if (Morph.step(l, slot)) any = true;
     } if (any) ver++; if (going) showSoon();
   }
 
   const ids = new WeakMap(); let lastId = 0; const key = (c) => { const o = c.village || c; let i = ids.get(o); if (!i) ids.set(o, i = ++lastId); return i; }, /* (a town that is given up keeps its picture) */ sees = (c, m = 11) => Math.abs(c.x - cam.x) < canvas.width / 2 / cam.scale + m && Math.abs(c.y - cam.y) < canvas.height / 2 / cam.scale + m;
   let ver = 0, gaps = 0;
   const version = () => ver + '|' + state.cities.length + (gaps ? '|' + state.year : ''); // changes when the towns on screen look different
-  let waitTill = 0, checkedYear = -1, checkedAt = 0, stamp = 0, timer = 0;
+  // Places that were given up change faster than any other, and a house that stands from afar must not be a ruin close up: they come first
+  const age = (c, p) => (c.gone === undefined ? 0 : WoodView.year - Math.max(c.gone, (p && p.clock) ?? c.gone)), hurry = (c, p) => c.gone !== undefined && (!p || age(c, p) > 24);
+  let waitTill = 0, soonTill = 0, checkedYear = -1, checkedAt = 0, stamp = 0, timer = 0;
   let job = null;
   function update(full, ms = 0) { // full: the big pictures are wanted (LOD 4)
     // paint at most one town, then rest in proportion to what it cost
     TownGround.ready(); if (forState !== state) { pics.clear(); forState = state; } stamp++;
     const now = performance.now(); if (!ms) turnOn(now); const check = checkedYear !== state.year && now - checkedAt > 700, N = world.size; if (check) { checkedYear = state.year; checkedAt = now; }
-    let best = null, bd = 1e9, missing = 0;
+    let best = null, bd = 1e9, missing = 0, urgent = false;
     for (const c of TownPlan.all()) {
-      if ((c.gone === undefined && state.owner[c.y * N + c.x] < 0) || !sees(c, c.village ? 4 : 11) || (c.village && cam.scale < 5)) continue; const p = pics.get(key(c)); if (p && (p.g || p.bad || !full)) { p.used = stamp; if (full) p.big = stamp; if (check) p.old = signature(c) !== p.sig; if (!p.old) p.since = now; if (!p.old || now - p.at < (full ? 2500 : 5000)) continue; } else { if (p) p.used = stamp; missing++; }
-      const d = Math.hypot(c.x - cam.x, c.y - cam.y) + (p ? (p.g ? 1000 - Math.min(600, (now - (p.since || now)) / 100) : 300) : 0) /* (who has waited longest comes first) */ + (c.village ? 60 : 0); if (d < bd) { bd = d; best = c; }
+      if ((c.gone === undefined && state.owner[c.y * N + c.x] < 0) || !sees(c, c.village ? 4 : 11) || (c.village && cam.scale < 5 && c.gone === undefined)) continue; const p = pics.get(key(c)); if (p && (p.g || p.bad || !full)) { p.used = stamp; if (full) p.big = stamp; if (check) p.old = signature(c) !== p.sig; if (!p.old) p.since = now; if (!p.old || now - p.at < (full ? 2500 : 5000)) continue; } else { if (p) p.used = stamp; missing++; }
+      const d = Math.hypot(c.x - cam.x, c.y - cam.y) + (p ? (p.g ? 1000 - Math.min(600, (now - (p.since || now)) / 100) : 300) : 0) /* (who has waited longest comes first) */ + (c.village ? 60 : 0) - (hurry(c, p) ? 2000 + 10 * age(c, p) : 0); if (d < bd) { bd = d; best = c; urgent = hurry(c, p); }
     }
     if (job && (job.state !== state || job.world !== world || !sees(job.c))) job = null;
-    if (!job && best && now >= waitTill) job = { c: best, key: key(best), run: work(best, key(best)), cost: 0, state, world };
+    if (!job && best && (now >= waitTill || (urgent && now >= soonTill))) { // the year it is painted for: the present, in the town view the one its pictures show
+      const run = work(best, key(best)), year = (cam.scale >= TOWN_ZOOM && Homes.known(best)) || WoodView.year, c = best; job = { c, key: key(c), run: { next: () => Homes.as(c, year, () => run.next()) }, cost: 0, state, world };
+    }
     let done = false; if (job) {
-      const limit = ms || share(paintTime() * (missing ? 0.9 : 0.6), missing > 0); try { let r; do r = job.run.next(); while (!r.done && performance.now() - now < limit); if (r.done) { done = true; r.value.used = r.value.big = stamp; pics.set(job.key, r.value); } } catch (e) { done = true; pics.set(job.key, { bad: true, sig: NaN, at: now, used: stamp }); // (tried again after a while)
+      const limit = ms || share(paintTime() * (missing ? 0.9 : 0.6), missing > 0); try { let r; do r = job.run.next(); while (!r.done && performance.now() - now < limit); if (r.done) { done = true; r.value.used = r.value.big = stamp; r.value.c = job.c; if (r.value.turn) r.value.turn.next.c = job.c; pics.set(job.key, r.value); appear(r.value); } } catch (e) { done = true; pics.set(job.key, { bad: true, sig: NaN, at: now, used: stamp }); // (tried again after a while)
         console.error('town picture', e); }
       job.cost += performance.now() - now; if (!ms) spent(now);
     }
     if (done) {
-      ver++; showSoon(); waitTill = performance.now() + job.cost * (missing > 1 ? 0.2 : full ? 5 : 10); job = null;
+      ver++; showSoon(); soonTill = performance.now() + job.cost * 2; waitTill = performance.now() + job.cost * (missing > 1 ? 0.2 : full ? 5 : 10); job = null;
       if (pics.size > 260) { const l = [...pics].sort((a, b) => a[1].used - b[1].used); for (let k = 0; k < l.length - 260; k++) if (l[k][1].used !== stamp) pics.delete(l[k][0]); }
       const big = [...pics.values()].filter(e => e.g); if (big.length > 40) { big.sort((a, b) => a.big - b.big); for (let k = 0; k < big.length - 40; k++) if (big[k].big !== stamp || !full) big[k].g = big[k].o = big[k].z = big[k].px = big[k].turn = null; } // (far away only the small ones are needed)
     }
@@ -120,7 +125,7 @@ const TownMini = (() => {
     const s = cam.scale, N = world.size, bx = canvas.width / 2 - cam.x * s, by = canvas.height / 2 - cam.y * s, list = TownPlan.all().filter(c => (c.gone !== undefined || state.owner[c.y * N + c.x] >= 0) && sees(c, c.village ? 4 : 11)).sort((a, b) => a.y - b.y);
     ctx.imageSmoothingEnabled = s !== R; ctx.imageSmoothingQuality = 'medium';
     for (const c of list) {
-      const p = get(c); if (!p) { if (layer !== 'o' && c.gone === undefined) blocks(c, s, bx, by); continue; } const at = [bx + p.x * s, by + p.y * s, p.w * s, p.h * s];
+      const p = get(c); if (!p) { if (layer !== 'o' && (c.gone === undefined || state.year - c.gone < 60)) blocks(c, s, bx, by); continue; } const at = [bx + p.x * s, by + p.y * s, p.w * s, p.h * s];
       if (layer === 'm' && p.g && s > 16) { ctx.drawImage(p.g, ...at); ctx.drawImage(p.o, ...at); } else if (layer === 'm' || !p.g) { if (layer !== 'o') ctx.drawImage(p.m, ...at); } else ctx.drawImage(p[layer], ...at);
     }
     ctx.imageSmoothingEnabled = false;
