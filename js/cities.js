@@ -528,7 +528,7 @@ function updateCities(world, state) {
         for (let k = 0; k < c.size && !c.dock; k++) {
           const t = c.footprint[k], d = findDock(world, t % size, (t / size) | 0);
           if (!d) continue;
-          c.dock = d; c.berths = findBerths(world, d); c.lakeDock = null;
+          c.dock = d; c.berths = findBerths(world, d); c.lakeDock = null; c.portAt = state.year; // (since when the port is being built: the pictures ask for it)
           c.industry = industryOf(c.resCount, true);
           c.kinds = c.footprint.map((tt, kk) => pickKind(world, c, kk));
           if (c.size >= 10) logEvent(state, `${c.name}, a city of ${n.name}, has grown to the coast and built a harbor`);
@@ -538,7 +538,7 @@ function updateCities(world, state) {
         for (let k = 0; k < c.size && !c.lakeDock; k++) {
           const t = c.footprint[k], d = findLakeDock(world, t % size, (t / size) | 0);
           if (!d) continue;
-          c.lakeDock = d; c.lakeBerths = findBerths(world, d);
+          c.lakeDock = d; c.lakeBerths = findBerths(world, d); c.portAt = state.year;
           if (c.industry === 'Crafts') c.industry = industryOf(c.resCount, false, true);
           if (c.size >= 10) logEvent(state, `${c.name}, a city of ${n.name}, has built a fishing harbor on the lake`);
         }
