@@ -273,6 +273,7 @@ function blockadePost(world, state, s, ports, occ) {
 }
 function homeTrip(world, s) {
   const path = seaPath(world, { x: s.x, y: s.y }, s.home);
+  s.post = null; s.out = undefined; s.homeTile = s.home.y * world.size + s.home.x;
   if (!path) s.dead = true;
   else if (path.length > 1) { s.path = path; s.i = 0; }
   else s.path = null;
@@ -361,6 +362,23 @@ function settle(world, state, s) {
 // there (they stay on the map as a landed army); the ship is empty afterwards and sails home.
 // Peacetime sea transfers: a nation whose land is split in parts without a way over land moves soldiers by ship from a port with
 // spare soldiers to a port that is short (same rhythm as the land transfers). The ship carries what it loaded in port (up to its capacity).
+// A war ship without a task lies in port for some years (`lies` = until when), then cruises for a few decades (`out` = since when) from one place off the coast to the
+// next (`post`), each away from the other ships, and comes home to take on soldiers again. Before this all of them drifted about right before the harbor
+const LIE_YEARS = 14, CRUISE_YEARS = 38, CRUISE_SPEED = 0.35;
+const inPort = (state, s) => s.kind === 'war' && !s.path && !s.battle && !s.adrift && !s.hunt && (s.lies || 0) > state.year && !!s.home && Math.hypot(s.x - s.home.x, s.y - s.home.y) <= 3;
+const homeward = (s) => s.kind === 'war' && !s.mission && !s.invasion && !s.transfer && !s.retiring && !s.station && !!s.path && !!s.home && s.path[s.path.length - 1] === s.homeTile;
+function makeFast(state, s) { s.path = null; s.wait = 0; s.post = null; s.out = undefined; s.lies = state.year + LIE_YEARS + Math.floor(Math.random() * LIE_YEARS); reload(state, s); } // back in port
+function cruisePost(world, state, s) { // open water in sight of the ship, 6-24 tiles from its port and as far as can be from other ships and their places
+  const near = (n => n && n.seaPlan && n.seaPlan.kind === 'guard')(state.nations[s.nation]) ? 14 : 24, { size } = world; let best = null, bs = 0;
+  for (let k = 0; k < 14; k++) {
+    const a = Math.random() * Math.PI * 2, r = 6 + Math.random() * (near - 6), x = Math.round(s.home.x + Math.cos(a) * r), y = Math.round(s.home.y + Math.sin(a) * r);
+    if (x < 1 || y < 1 || x > size - 2 || y > size - 2 || !isWater(world, x, y) || !waterBetween(world, s, { x, y })) continue;
+    let d = 12; for (const o of state.ships) if (o !== s && !o.river && !o.dead) { d = Math.min(d, Math.hypot(o.x - x, o.y - y)); if (o.post) d = Math.min(d, Math.hypot(o.post.x - x, o.post.y - y)); }
+    const score = d + r * 0.15 + 0.01; if (score > bs) { bs = score; best = { x, y, year: state.year }; }
+  }
+  return best;
+}
+
 function stepSeaTransfers(world, state, ports) {
   if (state.year % TRANSFER_EVERY !== 8) return;
   const { nations, size } = state;
@@ -642,7 +660,7 @@ function stepShips(world, state) {
         const rate = sea ? 0.7 : beach ? 0.45 : 0.03;
         const mine = ships.filter(s => s.nation === x && s.kind === 'war' && !s.dead && !s.retiring && !s.adrift);
         const onTrip = mine.filter(s => s.invasion).length, cap = Math.max(1, Math.floor(mine.length * 0.6));
-        const idle = mine.filter(s => !s.path && !s.mission && !s.invasion && !s.transfer && !s.battle && s.troops >= 60);
+        const idle = mine.filter(s => (!s.path || homeward(s)) && !s.mission && !s.invasion && !s.transfer && !s.battle && s.troops >= 60);
         const limit = sea || beach ? Math.min(cap, 8) : 1;
         let launched = 0;
         while (idle.length && onTrip + launched < limit && launched < 3 && rnd() < rate) {
@@ -654,7 +672,7 @@ function stepShips(world, state) {
           // escorted landing (idle war ships without a mission sail beside the transport and fight the enemy ships met on the way)
           const mode = rnd();
           if (mode < 0.3) {
-            const mates = idle.filter(o => o.city === sh.city && Math.hypot(o.x - sh.x, o.y - sh.y) <= 6).slice(0, 5);
+            const mates = idle.filter(o => o.city === sh.city && Math.hypot(o.x - sh.x, o.y - sh.y) <= 14).slice(0, 5);
             const end = site.path[site.path.length - 1], goal = { x: end % size, y: (end / size) | 0 };
             let sent = 0;
             for (const o of mates) {
@@ -666,7 +684,7 @@ function stepShips(world, state) {
             }
             if (sent) logEvent(state, `${nations[x].name} sends a wave of ${sent + 1} transports against ${nations[y].name}`);
           } else if (mode < 0.55) {
-            const guards = mine.filter(o => o !== sh && !o.escortOf && !o.path && !o.mission && !o.invasion && !o.transfer && !o.battle && !idle.includes(o) && Math.hypot(o.x - sh.x, o.y - sh.y) <= 8).slice(0, 3);
+            const guards = mine.filter(o => o !== sh && !o.escortOf && !o.path && !o.mission && !o.invasion && !o.transfer && !o.battle && !idle.includes(o) && Math.hypot(o.x - sh.x, o.y - sh.y) <= 16).slice(0, 3);
             for (const o of guards) o.escortOf = sh;
             if (guards.length) logEvent(state, `${nations[x].name} sends ${guards.length} escort${guards.length > 1 ? 's' : ''} with a transport toward ${nations[y].name}`);
           }
@@ -689,6 +707,9 @@ function stepShips(world, state) {
       s.acc -= 1;
       if (s.i < s.path.length - 1) {
         const j = s.path[s.i + 1], other = occ.get(j);
+        // the harbor mouth stays free: a war ship that comes home makes fast beside it, or farther out when others are in its way (they all once waited for that one tile)
+        if (homeward(s) && (j === s.homeTile || (other && other !== s && Math.hypot(s.x - s.home.x, s.y - s.home.y) <= 3))) { makeFast(state, s); continue; }
+        if (s.retiring && !s.river && other && other !== s && s.i >= s.path.length - 5) { s.path = null; retireShip(state, s); continue; } // an old ship does not queue before a full port: it is broken up from where it is
         if (other && other !== s) {
           s.wait = (s.wait || 0) + 1; s.acc += 1;
           if (s.wait >= 3) { // blocked for a while: sidestep onto a free neighboring water tile that is also next to the next route tile
@@ -715,7 +736,7 @@ function stepShips(world, state) {
         else if (s.transfer) arriveTransfer(world, state, s);
         else if (s.retiring) retireShip(state, s);
         else if (s.station) s.path = null; // on its post off an enemy harbor
-        else { s.path = null; reload(state, s); } // back in port (also after changing the home port)
+        else makeFast(state, s); // back in port (also after changing the home port)
       }
       continue;
     }
@@ -727,7 +748,7 @@ function stepShips(world, state) {
       continue;
     }
     // A war ship lying in its home port takes on soldiers again (also after it landed an army)
-    if (s.kind === 'war' && s.city && (s.troops || 0) < TROOPS[s.type] * 0.7 && (state.year % 2 === 0 || atWar(state, s.nation)) && Math.hypot(s.x - s.city.x, s.y - s.city.y) <= 3) reload(state, s);
+    if (s.kind === 'war' && s.city && (s.troops || 0) < TROOPS[s.type] * 0.7 && (state.year % 2 === 0 || atWar(state, s.nation)) && (inPort(state, s) || Math.hypot(s.x - s.city.x, s.y - s.city.y) <= 3)) reload(state, s);
     // War ships on patrol: hunt the nearest enemy ship, otherwise cruise slowly near home
     // Hunters are spread over the enemy ships: a target is chased by at most 3 war ships (2 for a merchant), the rest look for another one
     const sp = seaKind(s.nation), base = s.station || s.home;
@@ -751,7 +772,15 @@ function stepShips(world, state) {
       if (post) { s.station = post.at; s.path = post.path; s.i = 0; s.wait = 0; stations.set(s.nation, (stations.get(s.nation) || 0) + 1); continue; }
     }
     if (tgt) hunters.set(tgt, (hunters.get(tgt) || 0) + 1);
-    s.acc = (s.acc || 0) + (tgt || lead ? 0.5 : 0.25);
+    if (tgt || lead) { s.lies = 0; s.post = null; }
+    else if (!s.station && !s.adrift && s.home) {
+      if (inPort(state, s)) continue;
+      if (s.out === undefined) s.out = state.year;
+      const war = atWar(state, s.nation); // (in a war it stays at sea, unless it has hardly any soldiers left)
+      if (war ? state.year - s.out > 20 && (s.troops || 0) < TROOPS[s.type] * 0.4 : state.year - s.out > CRUISE_YEARS) { s.out = state.year; const out = Math.hypot(s.x - s.home.x, s.y - s.home.y); if (out <= 1.5) makeFast(state, s); else { homeTrip(world, s); s.dead = false; } continue; }
+      if (!s.post || Math.hypot(s.post.x - s.x, s.post.y - s.y) <= 1.5 || state.year - s.post.year > 60) s.post = cruisePost(world, state, s);
+    }
+    s.acc = (s.acc || 0) + (tgt || lead ? 0.5 : s.post ? CRUISE_SPEED : 0.25);
     if (s.acc < 1) continue;
     s.acc -= 1;
     if (lead && !tgt && Math.hypot(lead.x - s.x, lead.y - s.y) <= 2) continue; // close enough beside the transport
@@ -762,6 +791,7 @@ function stepShips(world, state) {
       let score;
       if (tgt) score = (tgt.x - nx) ** 2 + (tgt.y - ny) ** 2 + rnd() * 8;
       else if (lead) score = (lead.x - nx) ** 2 + (lead.y - ny) ** 2 + rnd() * 4;
+      else if (s.post && !s.station) score = (s.post.x - nx) ** 2 + (s.post.y - ny) ** 2 + rnd() * 4;
       else { const dh = Math.hypot(base.x - nx, base.y - ny); score = (dh > (s.station ? 4 : 25) ? dh * dh : 0) + rnd() * 30; }
       if (score < bs) { bs = score; bx = nx; by = ny; }
     }
