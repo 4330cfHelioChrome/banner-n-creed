@@ -549,7 +549,7 @@ const TownGround = (() => {
     let done = 0; const seenOn = (q, m) => q.x >= v.x0 - m && q.x <= v.x1 + m && q.y >= v.y0 - m && q.y <= v.y1 + m;
     if (job && (job.state !== state || job.world !== world || !seenOn(job, 1))) job = null;
     if (job) { const k = todo.findIndex(t => t[4] === job.key); if (k > 0) todo.unshift(todo.splice(k, 1)[0]); else if (k < 0 && (todo.length || !job.ahead)) job = null; }
-    if (missing || mayPaint() || !inFrame) for (const [, , x, y, key] of todo) { if (done && performance.now() - t0 > ms * 0.7) break; if (!work(x, y, key, t0, ms)) break; done++; }
+    if (missing || !inFrame || framePaint()) for (const [, , x, y, key] of todo) { if (done && performance.now() - t0 > ms * 0.7) break; if (!work(x, y, key, t0, ms)) break; done++; }
     if (batch && done >= todo.length) finish(here, t0);
     trim(v);
     for (const ch of chunks.values()) if (ch.used !== stamp) { ch.look = true; if (ch.next) { keep(ch.next); ch.next = null; } if (!ch.turn && stamp - ch.used > 900) ch.px = null; /* its pixels are only needed on screen; without them it changes at once */ } // check again when it comes back on screen
