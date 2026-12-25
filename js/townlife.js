@@ -486,7 +486,7 @@ const TownLife = (() => {
     for (let q = 0; q < horses; q++) { const s = q & 1 ? 1 : -1, k = q >> 1, o = line || fight ? formShape(form, s, pr, wing, half, !!fight) : ZERO, ox = o[0], oy = o[1] - rout, p = ring ? at2(((q % 6) - 2.5) * 0.15, ((q / 6) | 0) * 0.2 - 0.5) : tac === 'charge' ? at2(((q % 14) - 6.5) * 0.17, 0.55 + 0.45 * Math.sin(now / 1500 + a.id + (q % 14) * 0.12) - ((q / 14) | 0) * 0.24 - rout) : line || fight ? at2(ox + s * (half + (k % 4) * 0.2), oy - (k >> 2) * 0.28 + (fight ? (h2(q, Math.floor(now / (900 + h2(a.id, q, 5) * 900)), 29) - 0.5) * 0.3 : 0)) : at2(((q % 6) - 2.5) * 0.17, 0.35 + ((q / 6) | 0) * 0.3); add(600 + q, p, 'horse', h2(a.id, q, 3), 1, ride); }
     const guns = Math.min(8, Math.floor(a.vtr / 220)); for (let q = 0; q < guns; q++) { const p = at2((q - (guns - 1) / 2) * Math.max(0.42, half * 1.6 / guns), line || fight ? 0.12 - (fight ? 0.7 : 0) : -Math.ceil(total / cols) * D - 0.7 - (q >> 1) * 0.3); add(700 + q, p, 'cannon', h2(a.id, q, 4), q, roll); }
     const chiefs = ['banner', 'officer', 'drum', 'banner', 'drum']; for (let q = 0; q < Math.min(5, 1 + (total / 50 | 0)); q++) { const p = at2((q - 1) * (snake ? 0.16 : 0.55), 0.14 - (fight ? 0.35 : 0)); add(720 + q, p, chiefs[q], 0.3 + q * 0.13, 0, foot); }
-    lastMen.set(a.id, { men: all, m: w.m, way: snake, t: now, v: w.dt ? Math.hypot(w.dx, w.dy) / w.dt : 0, x: a.vx, y: a.vy });
+    lastMen.set(a.id, { men: all, m: w.m, way: snake, t: now, v: w.dt ? Math.hypot(w.dx, w.dy) / w.dt : 0, x: a.vx, y: a.vy, a });
     all.sort((p, q) => p[1] - q[1]);
     for (const [x, y, kind, hh, r, k] of all) {
       if (!seen(x, y, 0.5) || TownGround.wetness(x * A, y * A) > 0.5 || (floods.length && inStream(x, y))) continue;
@@ -595,23 +595,30 @@ const TownLife = (() => {
     }
     return out;
   }
+  // Nobody walks as if along a ruler: long straight pieces of a way through open ground get a few bends
+  function winding(x, y, way) {
+    const out = []; for (let k = 0; k < way.length; k++) { const q = way[k], d = Math.hypot(q[0] - x, q[1] - y), n = Math.min(24, Math.floor(d / 0.8)), nx = -(q[1] - y) / d, ny = (q[0] - x) / d; let a = x, b = y;
+      if (d > 1.6) for (let j = 1; j < n; j++) { const X = x + (q[0] - x) * j / n, Y = y + (q[1] - y) * j / n, s = (Pix3D.soft(X, Y, 1.9, 333) - 0.5) * 1.5 * Math.min(1, 2 * Math.min(j, n - j) / n + 0.3), u = X + nx * s, v = Y + ny * s; if (open(u, v) && clear(a, b, u, v) && clear(u, v, q[0], q[1])) out.push([a = u, b = v]); }
+      out.push(q); x = q[0]; y = q[1]; } return out;
+  }
   function dismiss(f, g, now) {
     const list = [], n = g.men.length, way = g.way && g.way.length > 1 ? g.way : null, hx = g.x, hy = g.y; let ends = null;
     if (f.into) { const men = g.men.map((q, i) => ({ x: q[0], y: q[1], kind: q[2], u: h2(f.id, i, 33) - 0.5, w: h2(f.id, i, 34) - 0.5, v: 0.85 + h2(f.id, i, 35) * 0.4, st: 0 })), J = { into: f.into, men, col: colOf(f.nation), t: now }; for (let i = men.length - 1; i > 0; i--) { const j = (h2(f.id, i, 36) * (i + 1)) | 0; [men[i], men[j]] = [men[j], men[i]]; } joining.set(f.into, J); homing.push(J); return; }
-    const c = f.city, p = c && TownPlan.peek(c), net = p && TownFolk.net(p); // where they go: up to 7 places not far from where they come in
+    const rest = g.ahead || [], [ex, ey] = rest.length ? rest[rest.length - 1] : [hx, hy], c = f.city, p = c && TownPlan.peek(c), net = p && TownFolk.net(p); // (rest: the way the army had not gone yet in the picture. From its end) where they go: up to 7 places not far from where they come in
     if (net) {
-      const a0 = net.near(hx * A, hy * A, 170), yards = (net.works.get('drill') || []).concat(net.works.get('drillS') || [], net.works.get('barracks') || []), far = (o) => Math.hypot(o.x / A - hx, o.y / A - hy);
+      const a0 = net.near(ex * A, ey * A, 420), yards = (net.works.get('drill') || []).concat(net.works.get('drillS') || [], net.works.get('barracks') || []), far = (o) => Math.hypot(o.x / A - ex, o.y / A - ey);
       const doors = net.homes.filter(o => far(o) < 9), pickd = yards.filter(o => far(o) < 12).slice(0, 2); for (let q = 0; q < 24 && pickd.length < 7 && doors.length; q++) { const o = doors[(h2(f.id, q, 37) * doors.length) | 0]; if (!pickd.includes(o)) pickd.push(o); }
       if (a0 >= 0) for (const o of pickd) { const L = TownFolk.way(net, a0, o.n); if (L) (ends ||= []).push(L.map(q => [q[0] / A, q[1] / A]).concat([[o.x / A, o.y / A]])); }
     }
     if (!ends) ends = [0, 1, 2, 3].map(q => [[f.tx + (h2(f.id, q, 38) - 0.5) * 1.6, f.ty + (h2(f.id, q, 39) - 0.5) * 1.6]]);
+    if (rest.length) ends = ends.map(E => rest.concat(E));
     { // into the town through a gate or a breach, and round its houses
-      around(hx, hy, 14); blocked.push(...floodsNear(hx, hy, 14)); const known = new Map(); ends = ends.map(E => { const out = []; let p = [hx, hy]; E.forEach((q, k) => { if (k < E.length - 1 || E.length === 1) { if (!open(q[0], q[1])) q = spot.slice(); if (!clear(p[0], p[1], q[0], q[1])) { const key = p + '|' + q; let L = known.get(key); if (L === undefined) known.set(key, L = seek(p[0], p[1], q[0], q[1], 30000, 9)); if (L) out.push(...L.slice(0, -1)); } } out.push(p = q); }); return out; });
+      around(hx, hy, 14); blocked.push(...floodsNear(hx, hy, 14)); const known = new Map(); ends = ends.map(E => { const out = []; let p = [hx, hy]; E.forEach((q, k) => { if (k < E.length - 1 || E.length === 1) { if (!open(q[0], q[1])) q = spot.slice(); if (!clear(p[0], p[1], q[0], q[1])) { const key = p + '|' + q; let L = known.get(key); if (L === undefined) known.set(key, L = seek(p[0], p[1], q[0], q[1], 30000, 9)); if (L) out.push(...L.slice(0, -1)); } } out.push(p = q); }); return winding(hx, hy, out); });
     }
     const legs = new Map(); floods = floodsNear(hx, hy, 12); blocked = floods;
     for (let i = 0; i < n; i++) {
-      const [x, y, kind] = g.men[i], path = [[x, y]]; let off = (h2(f.id, i, 40) - 0.5) * 0.22;
-      if (way) { let k = 0, bd = 1e9; for (let q = 0; q < way.length; q++) { const d = (way[q][0] - x) ** 2 + (way[q][1] - y) ** 2; if (d < bd) { bd = d; k = q; } } off = clamp((x - way[k][0]) * -way[k][3] + (y - way[k][1]) * way[k][2], -0.3, 0.3); for (let q = k - 4; q > 0; q -= 4) path.push([way[q][0] - way[q][3] * off, way[q][1] + way[q][2] * off]); }
+      const [x, y, kind] = g.men[i], path = [[x, y]]; let off = (h2(f.id, i, 40) - 0.5) * 0.8; // (each has his own side of the way: they go in a loose crowd, not in a file)
+      if (way) { let k = 0, bd = 1e9; for (let q = 0; q < way.length; q++) { const d = (way[q][0] - x) ** 2 + (way[q][1] - y) ** 2; if (d < bd) { bd = d; k = q; } } const o = clamp((x - way[k][0]) * -way[k][3] + (y - way[k][1]) * way[k][2], -0.3, 0.3); for (let q = k - 4; q > 0; q -= 4) path.push([way[q][0] - way[q][3] * o, way[q][1] + way[q][2] * o]); }
       path.push([hx, hy]); const end = ends[(h2(f.id, i, 41) * ends.length) | 0]; for (const q of end) path.push(q);
       list.push({ x, y, kind, path: floods.length ? roundWater(path, legs) : path, k: 1, off, v: 0.9 + h2(f.id, i, 42) * 0.22, st: 0, al: 1 });
     }
@@ -626,7 +633,7 @@ const TownLife = (() => {
         g.v += (PACE - g.v) * (1 - Math.exp(-dt / 0.9));
         for (const m of g.men) {
           let l = g.v * m.v * dt; const last = m.path.length - 1; m.st += l;
-          while (l > 0 && m.k <= last) { let [X, Y] = m.path[m.k]; if (m.k > 1 && m.k < last) { const [a, b] = m.path[m.k - 1], e = Math.hypot(X - a, Y - b); if (e > 0.01 && Math.abs(m.x - m.path[0][0]) + Math.abs(m.y - m.path[0][1]) > 0.5) { X -= (Y - b) / e * m.off * 0.4; Y += (X - a) / e * m.off * 0.4; if (solidAt(X, Y)) [X, Y] = m.path[m.k]; } }
+          while (l > 0 && m.k <= last) { let [X, Y] = m.path[m.k]; if (m.k > 1 && m.k < last) { const [a, b] = m.path[m.k - 1], e = Math.hypot(X - a, Y - b); if (e > 0.01 && Math.abs(m.x - m.path[0][0]) + Math.abs(m.y - m.path[0][1]) > 0.5) { const o = m.off * (townMask(state).at.has(Math.floor(Y) * world.size + Math.floor(X)) ? 0.3 : 0.55 + 0.35 * Math.sin(m.k * 0.9 + m.off * 40)), vx = (X - a) / e, vy = (Y - b) / e; X -= vy * o; Y += vx * o; if (solidAt(X, Y)) [X, Y] = m.path[m.k]; } }
             let by = false; if (!(m.sure === m.k && now < m.till) && (m.k < last || last < 3 ? !clear(m.x, m.y, X, Y) : wallPart(m.x, m.y, X, Y) < 1)) { if (solidAt(X, Y) && m.k < last && !solidAt(m.x, m.y)) { m.k++; continue; } const c = corner(m.by ||= {}, m.x, m.y, X, Y, now); if (!c) { if (m.by.bad > 4) m.lost = true; break; } [X, Y] = c; by = true; } else if (m.sure !== m.k || now >= m.till) { m.sure = m.k; m.till = now + 700; } // (a house or a wall before him: round it)
             const dx = X - m.x, dy = Y - m.y, d = Math.hypot(dx, dy); if (Math.abs(dx) > 0.01) m.dx = dx; if (d <= l) { m.x = X; m.y = Y; l -= d; if (!by) m.k++; else if (d < 1e-3) break; } else { m.x += dx / d * l; m.y += dy / d * l; l = 0; } }
           if (m.k > last) m.al -= dt * 5; else if (m.lost || TownGround.wetness(m.x * A, m.y * A) > 0.6 && !onBridge(m.x, m.y, 0.3) && !TownGround.river(m.x * A, m.y * A, 6)) { m.lost = true; m.al -= dt * 4; } else if (m.k === last) { const e = m.path[last]; m.al = clamp(Math.hypot(e[0] - m.x, e[1] - m.y) * 5, 0.25, 1); }
@@ -645,7 +652,7 @@ const TownLife = (() => {
     for (const e of state.effects) if (e.kind === 'fallen' && seen(e.x, e.y, 2)) { const t = (now - e.t0) / EFFECT_LIFE.fallen, sd = Math.floor(e.seed * 1e6); ctx.globalAlpha = t > 0.8 ? Math.max(0, (1 - t) * 5) : 1; for (let k = 0; k < 16; k++) put(soldier(k % 7 ? 'pike' : 'horse', [0x7a746a, 0x8a4a3a, 0x4a5a6a][k % 3], 4), e.x + (h2(sd, k) - 0.5) * 1.5, e.y + (h2(sd, k, 2) - 0.5) * 1.1, 0, k & 1); ctx.globalAlpha = 1; }
     state.fades = state.fades.filter(f => now - f.t0 < f.dur); if (lastMen.size > 60) for (const [id, g] of lastMen) if (now - g.t > 3000) lastMen.delete(id);
     for (const f of state.fades) {
-      let g = goers.get(f); if (g === undefined) { g = lastMen.get(f.id) || null; if (g && now - g.t > 1500) g = null; if (g) { g = { men: g.men.map(q => [g.m[q[5]], g.m[q[5] + 1], q[2]]), way: g.way, x: g.x, y: g.y, v: g.v }; lastMen.delete(f.id); if (!f.fell) dismiss(f, g, now); } goers.set(f, g); } // (seen last just now: his men go on from where they are)
+      let g = goers.get(f); if (g === undefined) { g = lastMen.get(f.id) || null; if (g && now - g.t > 1500) g = null; if (g) { g = { men: g.men.map(q => [g.m[q[5]], g.m[q[5] + 1], q[2]]), way: g.way, x: g.x, y: g.y, v: g.v, ahead: armyAhead(g.a) }; lastMen.delete(f.id); if (!f.fell) dismiss(f, g, now); } goers.set(f, g); } // (seen last just now: his men go on from where they are)
       if (f.fell) { drop(f, g, now); continue; } if (g || f.tx !== f.x || f.ty !== f.y) continue; // (who was not in the picture when he left is not drawn on his way)
       if (!seen(f.x, f.y, 3) && !seen(f.tx, f.ty, 3)) continue; const t = (now - f.t0) / f.dur, col = colOf(f.nation), go = !f.fell && (f.tx !== f.x || f.ty !== f.y), n = clamp(Math.round(Math.sqrt(f.troops) * 4), 6, 150);
       for (let k = 0; k < n; k++) { const h = h2(f.id, k); if (go) { const u = clamp(t * 1.5 - k / n * 0.5), al = 1 - clamp((u - 0.75) * 4); if (al <= 0) continue; ctx.globalAlpha = al; stand(soldier(k ? ['pike', 'shield', 'gun', 'bow'][(k >> 3) & 3] : 'banner', col, Math.floor(now / 180 + h * 5) & 1), f.x + (f.tx - f.x) * u + ((k % 6) - 2.5) * 0.1, f.y + (f.ty - f.y) * u + (h - 0.5) * 0.3, 0, f.tx < f.x); } else { ctx.globalAlpha = 1 - clamp((t - 0.65) / 0.35); put(soldier(k % 11 ? ['pike', 'shield'][k & 1] : 'horse', col, t < h * 0.3 ? 3 : 4), f.x + (h - 0.5) * 1.8, f.y + (h2(f.id, k, 2) - 0.5) * 1.2, 0, k & 1); } }
