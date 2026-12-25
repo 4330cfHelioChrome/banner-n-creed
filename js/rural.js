@@ -95,9 +95,9 @@ function burnVillage(state, v, by) {
 
 function stepRural(world, state) {
   if (!state.villages) state.villages = []; // (saves from before the countryside)
-  const N = world.size, { owner, nations } = state, rnd = Math.random, list = state.villages, alive = new Set(state.cities), built = new Map();
-  for (const c of state.cities) { for (let k = 0; k < c.size && k < c.footprint.length; k++) built.set(c.footprint[k], c); if (c.castle) for (const t of c.castle.region) built.set(t, c); }
-  const counts = new Map(), main = new Set(); for (const r of state.routes) for (let k = 0; k < r.path.length; k++) if (roadTileLaid(r, k)) main.add(r.path[k]);
+  const N = world.size, { owner, nations } = state, rnd = Math.random, list = state.villages, alive = new Set(state.cities), town = new Int16Array(N * N), cs0 = state.cities, built = { has: (t) => town[t] > 0, get: (t) => cs0[town[t] - 1] }; // (tile -> number of its town + 1)
+  cs0.forEach((c, n) => { for (let k = 0; k < c.size && k < c.footprint.length; k++) town[c.footprint[k]] = n + 1; if (c.castle) for (const t of c.castle.region) town[t] = n + 1; });
+  const counts = new Map(), main = new Uint8Array(N * N); for (const r of state.routes) for (let k = 0; k < r.path.length; k++) if (roadTileLaid(r, k)) main[r.path[k]] = 1;
   for (const v of list) {
     const o = owner[v.y * N + v.x];
     const eaten = v.ground.some((t, k) => k < 2 && (built.has(t) || state.wallBlock.has(t))) && (built.get(v.ground[0]) || built.get(v.ground[1]) || v.city);
@@ -111,7 +111,7 @@ function stepRural(world, state) {
       if (b !== v.city) { v.city = b; stale = true; }
     }
     counts.set(v.city, (counts.get(v.city) || 0) + 1);
-    if (!stale && (state.year + v.id) % 5 === 0) { const own = v.track.path.length - 1; const e = v.track.path[own], cs = v.city.castle; if (own > 1 && main.has(v.track.path[own - 1])) stale = true; if (own === v.path.length - 1 && !built.has(e) && !(cs && cs.segs.some(s => s.i === e))) stale = true; /* (the town has drawn back from its end) */ for (let k = 0; k < v.path.length && !stale; k++) { const t = v.path[k]; if ((state.wallBlock.has(t) && k < v.path.length - 1) || (k > own && k < v.path.length - 1 && !state.roadTiles.has(t)) || (k > 0 && k < v.path.length - 1 && built.get(t) === v.city)) stale = true; } }
+    if (!stale && (state.year + v.id) % 5 === 0) { const own = v.track.path.length - 1; const e = v.track.path[own], cs = v.city.castle; if (own > 1 && main[v.track.path[own - 1]]) stale = true; if (own === v.path.length - 1 && !built.has(e) && !(cs && cs.segs.some(s => s.i === e))) stale = true; /* (the town has drawn back from its end) */ for (let k = 0; k < v.path.length && !stale; k++) { const t = v.path[k]; if ((state.wallBlock.has(t) && k < v.path.length - 1) || (k > own && k < v.path.length - 1 && !state.roadTiles.has(t)) || (k > 0 && k < v.path.length - 1 && built.get(t) === v.city)) stale = true; } }
     if (stale && !villageWay(world, state, v)) { v.dead = true; continue; }
     if (v.track.laid < v.track.path.length) layOn(world, state, v.track, 1);
     // people and harvest
