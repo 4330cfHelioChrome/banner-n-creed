@@ -603,7 +603,7 @@ let wayTiles = null, vergeOf = new Map();
 const landNow = () => ({ year: state.year, lines: roadLines().map(r => ({ ...r })), housed: housedTiles(), ways: null, verges: new Map() });
 function waysAt() {
   const then = WoodView.then; if (then) return then.ways ||= waysOf(then.lines);
-  const lines = roadLines(); if (!wayTiles) noteDecks(lines); return wayTiles ||= waysOf(lines);
+  const lines = roadLines(); if (!wayTiles) noteDecks(); return wayTiles ||= waysOf(lines);
 }
 function waysOf(lines) {
   const out = new Map();
@@ -766,8 +766,7 @@ function drawBridgeSprite(px, py, s, tile) {
   if (f < 0.97) sp = spriteScaled(sp, f);
   drawSprite(sp, px + s / 2 - sp.w * PX / 2, py + s / 2 - sp.h * PX / 2, PX, d === 3);
 }
-// Bridges of the roads between cities: a deck of planks as wide as the road, only over the drawn water and its banks (as in the town
-// view, where the road itself turns to planks there), in the road's own muted tone, so that they do not stand out on the map.
+// Where the roads between cities cross the drawn water
 const bridgeDecks = new WeakMap(); // route -> [{ t: path index, pts }], render-only
 function roadDecks(r) {
   let m = bridgeDecks.get(r); if (m && m.w === world && m.p === r.path) return m.list;
@@ -789,18 +788,35 @@ function roadShown(r, k) {
 }
 // A new bridge is built before one's eyes, though the road over it is laid at once: a few boards from both banks first (so that nobody ever wades), then piles, beams and
 // planks. It is drawn live, by the play clock (DECK_MS), and not in the painted pictures: those change only every few seconds, each spot at its own moment (morph.js), and
-// showed one or two stages of it at most, in patches. They leave the water open; bridges.js draws all bridges over them. deckAt: river tile in the middle of a bridge -> when it was begun (missing: it has always been there); render-only
-const DECK_MS = 14000, DECK_HOLD = 45000, deckAt = new Map(); let deckSeen = new Set(), deckState = null, deckYear = 0;
-const deckTile = (r, d) => r.path[Math.max(0, Math.min(r.path.length - 1, Math.round((d.a + d.b) / 2)))];
-function noteDecks(lines) { // once a year: which bridges are new?
-  const all = deckState !== state || state.year - deckYear > 60 || state.year < deckYear, now = new Set(), t0 = playNow(); if (all) deckAt.clear();
-  for (const r of lines) for (const d of roadDecks(r)) { if (!r.old && !roadDone(r) && !deckLaid(r, d)) continue; const t = deckTile(r, d); now.add(t); if (!all && !r.old && !deckSeen.has(t)) deckAt.set(t, t0); }
-  for (const [t, y] of deckAt) if (!now.has(t) || t0 - y > DECK_MS + DECK_HOLD) deckAt.delete(t); deckSeen = now; deckState = state; deckYear = state.year;
+// showed one or two stages of it at most, in patches. They leave the water open; bridges.js draws all bridges over them, at LOD 2-5.
+// `deckBook` remembers every bridge by the place where it lies, not by its road: the way of settlers becomes a road, then a street of the town that grows over it, and it is
+// the same bridge all the time. Who asks for a bridge that lies where one is already known gets its beginning; only one at a new place is begun. A new one stands for DECK_STAY at least, though its road be given up at once. Render-only.
+const DECK_MS = 14000, DECK_STAY = 60000, deckBook = new Map(); let bookOf = null, bookYear = 0, bookFirst = 0;
+const deckId = (pts) => { const q = pts[pts.length >> 1]; return Math.round(q[0] * 8) + '|' + Math.round(q[1] * 8) + '|' + pts.length; };
+function decksOver(pts, list) { // which of these bridges lie under it? (null: a good part of it lies on open water)
+  let on = 0; const by = new Set(), m = pts[pts.length >> 1], near = []; for (const o of list) if (Math.abs(o.pts[0][0] - m[0]) < 5 && Math.abs(o.pts[0][1] - m[1]) < 5) near.push(o); if (!near.length) return null;
+  for (const p of pts) for (const o of near) if (o.pts.some(q => (q[0] - p[0]) ** 2 + (q[1] - p[1]) ** 2 < 0.1)) { on++; by.add(o); break; } return on >= pts.length * 0.7 ? [...by] : null;
 }
-const deckPart = (r, d) => { const y = deckAt.size ? deckAt.get(deckTile(r, d)) : undefined; return y === undefined ? 1 : Math.min(1, (playNow() - y) / DECK_MS); };
-// The same for the streets of a town. Work begins when the street shows in the picture (`risingDecks`), which may be some decades after its tile was settled (homes.js)
-const streetAt = new WeakMap(), begun = (c, s) => streetAt.get(c)?.get(c.footprint[s.k]), streetNew = (c, s) => { const m = c.gone === undefined && c.homes && c.homes.get(c.footprint[s.k]); return m && m[1] === HOME_UP && m[2] >= 0.6 ? m : null; };
-const streetDeck = (c, s) => { const y = begun(c, s); if (y !== undefined) return Math.min(1, (playNow() - y) / DECK_MS); const m = streetNew(c, s); return !m || Homes.yearOf(c) - m[0] > 120 ? 1 : 0; };
+function deckBegun(d, fresh) { // when was it begun? -Infinity: long ago. `fresh`: is it a new one, if nothing is known of it?
+  if (bookOf !== state || state.year - bookYear > 60 || state.year < bookYear) { deckBook.clear(); bookOf = state; bookFirst = state.year; } bookYear = state.year;
+  let e = d.book; if (e && deckBook.get(e.id) === e) { e.y = state.year; return e.t; } const id = deckId(d.pts); e = deckBook.get(id);
+  if (!e) { const under = decksOver(d.pts, deckBook.values()), t = under ? Math.max(...under.map(o => o.t)) : fresh && state.year > bookFirst ? playNow() : -Infinity; deckBook.set(id, e = { id, pts: d.pts, t, y: 0, from: state.year }); }
+  e.y = state.year; d.book = e; return e.t;
+}
+const deckDone = (d, fresh) => Math.min(1, (playNow() - deckBegun(d, fresh)) / DECK_MS);
+// The bridges of all roads: fn(road, bridge). Settlers begin theirs when they come to the bank, long before their way is a road
+function eachRoadDeck(fn) {
+  const known = (d) => { const e = d.book && deckBook.get(d.book.id); return e ? state.year - e.y < 3 : !!decksOver(d.pts, deckBook.values()); }; // (the settlers have arrived, but the road is not laid that far yet: their bridge stays)
+  for (const r of roadLines()) if (!r.trod && fadeOf(r) >= DECK_KEEP) for (const d of roadDecks(r)) if (r.old || roadDone(r) || deckLaid(r, d) || (r.laid !== undefined && known(d))) fn(r, d);
+  for (const t of state.treks || []) if (t.road) for (const d of roadDecks(t.road)) if (t.i >= d.a - 1.6 || deckLaid(t.road, d)) fn(t.road, d);
+}
+function noteDecks() { // once a year
+  eachRoadDeck((r, d) => deckBegun(d, !r.old)); for (const [id, e] of deckBook) if (state.year - e.y > 150 && playNow() - e.t > DECK_MS + DECK_STAY) deckBook.delete(id);
+}
+// Rafts laid by settlers are not drawn, nor those of an army where a real bridge stands: there is only one bridge at a place
+function underDeck(i, p) { const N = world.size, x = i % N + 0.5, y = ((i / N) | 0) + 0.5; for (const e of deckBook.values()) if (state.year - e.y < 3 && (p.start >= e.from - 12 || playNow() - e.t > DECK_MS) && e.pts.some(q => (q[0] - x) ** 2 + (q[1] - y) ** 2 < 0.3)) return true; return false; }
+// The bridges of the streets of a town: work begins when the street shows in the picture, which may be some decades after its tile was settled (homes.js)
+const streetNew = (c, s) => { const m = c.gone === undefined && c.homes && c.homes.get(c.footprint[s.k]); return !!m && m[1] === HOME_UP && m[2] >= 0.6 && Homes.yearOf(c) - m[0] <= 200; };
 const streetWays = new WeakMap(); // plan -> its bridges [{ s, pts }] (tiles)
 function streetDecks(p) { // (looks at the river itself: a plan may be asked before the town view has seen it)
   let l = streetWays.get(p); if (l) return l; streetWays.set(p, l = []);
@@ -808,16 +824,6 @@ function streetDecks(p) { // (looks at the river itself: a plan may be asked bef
     let run = null; for (let u = 0; u <= 8.001; u += 0.1) { const k = Math.min(7, Math.floor(u + 1e-6)), j = u - k, x = s.pts[k][0] + (s.pts[k + 1][0] - s.pts[k][0]) * j, y = s.pts[k][1] + (s.pts[k + 1][1] - s.pts[k][1]) * j; if (!TownGround.river(x, y, 2)) { run = null; continue; } if (!run) l.push(run = { s, lane, pts: [] }); run.pts.push([x / TOWN_ART, y / TOWN_ART]); }
   }
   return l = l.filter(d => d.pts.length > 1), streetWays.set(p, l), l;
-}
-function risingDecks(plans) { // what is drawn live now: [{ key, pts, w: width (art pixels), v: 0-1 how far }]
-  const out = [], now = playNow(), X = canvas.width / 2 / cam.scale + 3, Y = canvas.height / 2 / cam.scale + 3, near = (q) => Math.abs(q[0] - cam.x) < X && Math.abs(q[1] - cam.y) < Y;
-  if (deckAt.size) for (const r of roadLines()) if (!r.old) for (const d of roadDecks(r)) if (near(d.pts[0]) && deckAt.has(deckTile(r, d)) && (roadDone(r) || deckLaid(r, d))) out.push({ key: d, pts: d.pts, w: r.rural ? 8.5 : 11, v: deckPart(r, d) });
-  for (const p of plans) for (const d of streetDecks(p)) {
-    if (d.lane || !near(d.pts[0])) continue; let y = begun(p.c, d.s);
-    if (y === undefined) { if (streetDeck(p.c, d.s) === 1 || !Homes.street(p.c, d.s.k, d.s.pts[4][0], d.s.pts[4][1], laneLaid(p.c, d.s.e * 3) > 0.05)) continue; let l = streetAt.get(p.c); if (!l) streetAt.set(p.c, l = new Map()); l.set(p.c.footprint[d.s.k], y = now); }
-    if (now - y < DECK_MS + DECK_HOLD) out.push({ key: d, pts: d.pts, w: d.s.w, v: Math.min(1, (now - y) / DECK_MS) });
-  }
-  return out;
 }
 // How far each part of the work is when v of all is done: [boards, piles, beams, planks], each from both banks to the middle
 const deckWork = (v) => [v / 0.08, (v - 0.06) / 0.3, (v - 0.24) / 0.3, (v - 0.46) / 0.52].map(q => clamp(q, 0, 1));
@@ -830,33 +836,10 @@ function armsOf(i, p) {
 }
 function drawFarPontoons(s, W, H) {
   for (const [i, p] of state.pontoons || []) {
-    const x = (i % world.size + 0.5 - cam.x) * s + W / 2, y = (((i / world.size) | 0) + 0.5 - cam.y) * s + H / 2; if (x < -s || y < -s || x > W + s || y > H + s) continue;
+    const x = (i % world.size + 0.5 - cam.x) * s + W / 2, y = (((i / world.size) | 0) + 0.5 - cam.y) * s + H / 2; if (x < -s || y < -s || x > W + s || y > H + s || underDeck(i, p)) continue;
     const done = clamp((state.year - p.start + 1) / Math.max(1, p.ready - p.start), 0, 1), w = Math.max(1.5, s * 0.17);
     armsOf(i, p).forEach(([dx, dy, u], k) => { const a = k ? 0 : (1 - Math.min(1, done * 2)) * u, b = k ? Math.max(0, done * 2 - 1) * u : u; if (b <= a) return; ctx.beginPath(); ctx.moveTo(x + dx * a * s, y + dy * a * s); ctx.lineTo(x + dx * b * s, y + dy * b * s); ctx.strokeStyle = '#4a3824'; ctx.lineWidth = w + Math.max(1, s * 0.08); ctx.stroke(); ctx.strokeStyle = '#b08d5a'; ctx.lineWidth = w; ctx.stroke(); });
   }
-}
-const cssOf = (v) => '#' + v.toString(16).padStart(6, '0');
-function drawRoadBridges(lod) {
-  if (lod !== 3) return; // (closer up: bridges.js)
-  const W = canvas.width, H = canvas.height, s = cam.scale, wide = Math.min(8, Math.max(1.5, s * 0.17)); ctx.save(); ctx.lineCap = 'butt';
-  for (const r of roadLines()) for (const d of fadeOf(r) < DECK_KEEP ? [] : roadDecks(r)) {
-    if (!r.old && !roadDone(r) && !deckLaid(r, d)) continue; // not built yet
-    const X = (d.pts[0][0] - cam.x) * s + W / 2, Y = (d.pts[0][1] - cam.y) * s + H / 2; if (X < -s * 3 || Y < -s * 3 || X > W + s * 3 || Y > H + s * 3) continue;
-    if (!r.old && deckPart(r, d) < 1) continue; // (drawn live: risingDecks)
-    const way = (a, b) => { ctx.beginPath(); for (let k = a; k <= b; k++) { const q = d.pts[k], x = (q[0] - cam.x) * s + W / 2, y = (q[1] - cam.y) * s + H / 2; if (k > a) ctx.lineTo(x, y); else ctx.moveTo(x, y); } }, n = d.pts.length - 1;
-    way(0, n); const [edge, deck] = Bridges.tone(Bridges.roadMake(r, d)).map(cssOf);
-    ctx.strokeStyle = edge; ctx.lineWidth = wide + Math.max(1, s * 0.045); ctx.stroke(); ctx.strokeStyle = deck; ctx.lineWidth = wide; ctx.stroke();
-  }
-  drawFarPontoons(s, W, H); // (closer up they are drawn in townlife.js)
-  ctx.restore();
-}
-function drawFarDecks(plans) { // LOD 3: the bridges that are being built, as lines
-  const W = canvas.width, H = canvas.height, s = cam.scale, wide = Math.min(8, Math.max(1.5, s * 0.17)); ctx.save(); ctx.lineCap = 'butt';
-  for (const { pts, v } of risingDecks(plans)) {
-    const n = pts.length - 1, part = (q, col, w) => { if (q <= 0) return; ctx.strokeStyle = col; ctx.lineWidth = w; for (const e of q >= 1 ? [0] : [0, 1]) { ctx.beginPath(); for (let k = 0; k <= 8; k++) { const u = k / 8 * (q >= 1 ? n : q * n / 2), f = e ? n - u : u, a = Math.min(n - 1, f | 0), t = f - a; ctx.lineTo((pts[a][0] + (pts[a + 1][0] - pts[a][0]) * t - cam.x) * s + W / 2, (pts[a][1] + (pts[a + 1][1] - pts[a][1]) * t - cam.y) * s + H / 2); } ctx.stroke(); } };
-    const [boards, piles, beams, planks] = deckWork(v); if (piles < 1 || planks < 1) { ctx.setLineDash([Math.max(1, s / 24), s / 6]); part(piles, '#4a3524', wide + 1.5); ctx.setLineDash([]); } part(beams, '#6f5a3c', wide * 0.8); part(boards, '#a48a5e', Math.max(1, wide * 0.36)); part(planks, '#6f5a3c', wide + Math.max(1, s * 0.045)); part(planks, '#a48a5e', wide);
-  }
-  ctx.restore();
 }
 // The tracks from the lanes of the fields to the village or the road (Farm.net)
 function farmTracks(s) {
@@ -1351,9 +1334,8 @@ function draw() {
     safeDraw(TownLife.under, now);
     safeDraw(drawStill, 'tall', forestVer + '|' + SETTINGS.treeZoom + '|' + TownMini.version(), () => { safeDraw(drawForest, x0, x1, y0, y1, s, woodLod(s)); safeDraw(TownMini.draw, 'o'); safeDraw(drawForestFront, s, false); }, 100); safeDraw(TownLife.over, now); ctx.globalAlpha = 1; ctx.imageSmoothingEnabled = true;
   } else {
-    if (lod === 3) safeDraw(drawRoadBridges, lod);
     if (lod === 1) safeDraw(drawCities, lod, now); else { safeDraw(TownMini.update, false); safeDraw(drawStill, 'towns', TownMini.version() + (lod === 3 ? '|' + forestVer : ''), () => { TownMini.draw('m'); if (lod === 3) safeDraw(drawForestFront, s, true); }, lod === 3 ? 150 : 0); ctx.imageSmoothingEnabled = true; }
-    if (lod === 3) safeDraw(TownLife.far, now);
+    if (lod > 1) safeDraw(Bridges.far, now); if (lod === 3) { safeDraw(drawFarPontoons, s, W, H); safeDraw(TownLife.far, now); }
     const art = lod === 3; if (art) beginArt(s); // small things go through the pixel-art layer in the near view
     // Every object pass is guarded: a bug in one of them must never leave `ctx` pointing at the pixel-art layer (that froze
     // the map for good, even after a new world, until the page was reloaded). The error is reported once and the rest is drawn.
