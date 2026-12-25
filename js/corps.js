@@ -485,38 +485,51 @@ function sendCorps(world, state, city, enemy, sector, troops) {
 }
 
 // The front gets built up. Where a corps stands guard at a border in a war it sets up a camp (tents, a barracks hut when it is big,
-// a campfire) and its soldiers put barricades along the border tiles close to it, a few every year. They are decoration only
-// (state.camps is read by the renderer and by nothing else) and are taken down some years after the corps leaves or the war ends.
+// a campfire), and in front of a camp that is held for some years its soldiers build one line of field works that runs along the border.
+// They are decoration only (state.camps is read by the renderer and by nothing else). A camp is taken down some years after the corps
+// leaves or the war ends, its line is then carried off piece by piece.
+const LINE_AFTER = 4, LINE_HALF = 4.5, LINE_MAX = 40, LINE_GONE = 12; // years until the line is begun, tiles to each side, lines in the world, years it takes to clear one away
 function stepCamps(world, state) {
   if (!state.camps) state.camps = new Map();
-  const { owner, size, nations } = state, camps = state.camps, houses = townMask(state).at; // (no tents and barricades among houses)
-  let nBar = 0;
-  for (const v of camps.values()) if (v.kind === 'barricade') nBar++;
+  const { owner, size, nations } = state, camps = state.camps, houses = townMask(state).at; // (no tents and field works among houses)
+  const lines = []; for (const v of camps.values()) if (v.kind === 'line') lines.push(v);
   for (const c of state.corps) {
     if (c.mode !== 'march' || c.sortie || c.enemy === undefined || c.enemy < 0 || c.troops < CORPS_MIN || !corpsWar(state, c)) continue;
     if (!c.fight && Math.hypot(c.tx - c.x, c.ty - c.y) > 4) continue; // only corps that have reached their sector
     const cx = Math.floor(c.x), cy = Math.floor(c.y);
-    let has = false;
-    for (const v of camps.values()) if (v.kind === 'camp' && v.ref === c.ref && Math.abs(v.x - cx) <= 3 && Math.abs(v.y - cy) <= 3) { v.seen = state.year; v.big = v.big || c.troops >= 300; has = true; break; }
-    if (!has && camps.size < 160 && !isWater(world, cx, cy) && !houses.has(cy * size + cx)) camps.set(cy * size + cx, { kind: 'camp', nation: c.nation, ref: c.ref, enemy: c.enemy, x: cx, y: cy, born: state.year, seen: state.year, big: c.troops >= 300 });
-    let made = 0;
-    for (let dy = -5; dy <= 5; dy++) for (let dx = -5; dx <= 5; dx++) {
-      const x = cx + dx, y = cy + dy;
-      if (x < 0 || y < 0 || x >= size || y >= size) continue;
-      const i = y * size + x;
-      if (owner[i] !== c.nation || (state.castleZone && state.castleZone.has(i))) continue;
-      const old = camps.get(i);
-      if (old) { if (old.kind === 'barricade') old.seen = state.year; continue; }
-      if (made >= 1 || nBar >= 90 || camps.size >= 160 || isWater(world, x, y) || houses.has(i)) continue;
-      for (const [ex, ey] of DIRS) {
-        const nx = x + ex, ny = y + ey;
-        if (nx >= 0 && ny >= 0 && nx < size && ny < size && owner[ny * size + nx] === c.enemy) { camps.set(i, { kind: 'barricade', nation: c.nation, ref: c.ref, enemy: c.enemy, x, y, dx: ex, dy: ey, born: state.year, seen: state.year }); made++; nBar++; break; }
-      }
-    }
+    let camp = null;
+    for (const v of camps.values()) if (v.kind === 'camp' && v.ref === c.ref && Math.abs(v.x - cx) <= 3 && Math.abs(v.y - cy) <= 3) { v.seen = state.year; v.big = v.big || c.troops >= 300; camp = v; break; }
+    if (!camp && camps.size < 160 && !isWater(world, cx, cy) && !houses.has(cy * size + cx)) camps.set(cy * size + cx, { kind: 'camp', nation: c.nation, ref: c.ref, enemy: c.enemy, x: cx, y: cy, born: state.year, seen: state.year, big: c.troops >= 300 });
+    for (const v of lines) if (!v.end && v.ref === c.ref && v.enemy === c.enemy && Math.hypot(v.x - c.x, v.y - c.y) < 7) v.seen = state.year;
+    if (!camp || c.fight || c.nx === undefined || state.year - camp.born < LINE_AFTER || state.year < (camp.tried || 0) || lines.length >= LINE_MAX) continue;
+    const pts = fieldLine(world, state, c, lines); camp.tried = state.year + 10; if (!pts) continue;
+    const m = (pts.length >> 2) * 2, line = { kind: 'line', nation: c.nation, ref: c.ref, enemy: c.enemy, x: pts[m], y: pts[m + 1], nx: c.nx, ny: c.ny, pts, born: state.year, seen: state.year };
+    lines.push(line); camps.set('line' + Math.round(line.x * 8) + '_' + Math.round(line.y * 8), line);
   }
   for (const [i, v] of camps) {
-    if (nations[v.nation] !== v.ref || state.year - v.seen > 5 || !state.wars.has(pairKey(v.nation, v.enemy)) || houses.has(i) || (v.kind === 'barricade' && owner[i] !== v.nation)) camps.delete(i);
+    const over = nations[v.nation] !== v.ref || !state.wars.has(pairKey(v.nation, v.enemy));
+    if (v.kind === 'line') {
+      if (!v.end && (over || state.year - v.seen > 8 || owner[Math.floor(v.y - v.ny * 2) * size + Math.floor(v.x - v.nx * 2)] === v.enemy)) v.end = state.year; // (or it was overrun)
+      if (v.end && state.year - v.end > LINE_GONE) camps.delete(i);
+    } else if (over || v.kind !== 'camp' || state.year - v.seen > 5 || houses.has(i)) camps.delete(i); // (other kinds: single barricades of older saves)
   }
+}
+// The course of the field works before a corps: half a tile behind the border, which it follows in one smooth sweep. It is found once and
+// stays, however the border moves later. [x, y, ...] every half tile from one end to the other; null where there is no border to follow or a line of ours already.
+function fieldLine(world, state, c, lines) {
+  const { owner, size } = state, n = LINE_HALF * 2, deep = [], tx = -c.ny, ty = c.nx;
+  for (let q = -n; q <= n; q++) {
+    let d = null;
+    for (let u = -2; u <= 7 && d === null; u += 0.5) { const x = Math.floor(c.x + tx * q / 2 + c.nx * u), y = Math.floor(c.y + ty * q / 2 + c.ny * u); if (x < 1 || y < 1 || x >= size - 1 || y >= size - 1) break; if (owner[y * size + x] === c.enemy) d = u; }
+    deep.push(d);
+  }
+  let a = n, b = n; if (deep[n] === null) return null;
+  while (a > 0 && deep[a - 1] !== null && Math.abs(deep[a - 1] - deep[a]) <= 2) a--; while (b < deep.length - 1 && deep[b + 1] !== null && Math.abs(deep[b + 1] - deep[b]) <= 2) b++;
+  let row = deep.slice(a, b + 1); for (let k = 0; k < 8; k++) row = row.map((d, q) => (row[Math.max(0, q - 1)] + d * 2 + row[Math.min(row.length - 1, q + 1)]) / 4);
+  const at = row.map((d, q) => { const u = (a + q - n) / 2, e = d - 0.6; return [c.x + tx * u + c.nx * e, c.y + ty * u + c.ny * e]; });
+  const free = ([x, y]) => !isWater(world, Math.floor(x), Math.floor(y)) && !lines.some(l => { if (l.nation !== c.nation && l.end) return false; const r = l.nation === c.nation ? 2.5 : 0.8; for (let k = 0; k < l.pts.length; k += 2) if (Math.hypot(l.pts[k] - x, l.pts[k + 1] - y) < r) return true; return false; });
+  let best = [], run = []; for (const p of at) { if (free(p)) { run.push(p); if (run.length > best.length) best = run; } else run = []; }
+  return best.length < 7 ? null : best.flat().map(v => Math.round(v * 100) / 100);
 }
 
 // How many soldiers each city of a nation has to spare or lacks (peacetime): a border city wants more than an inland one
