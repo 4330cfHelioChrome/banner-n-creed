@@ -95,6 +95,16 @@ function homeField(world, state, id, only, noBarracks) { // only: a field that l
   return { dist, foreign, cityAt };
 }
 
+// The field of a nation at war is used for up to FIELD_KEEP years: making them all anew every year was a quarter of the simulation, and land changes hands
+// slowly. It is made anew at once when its cities, camps or friends are not the same any more. (Kept outside of `state`: it can always be worked out again.)
+const FIELD_KEEP = 3, fieldStore = new WeakMap();
+function keptField(world, state, id) {
+  let m = fieldStore.get(state); if (!m) fieldStore.set(state, m = new Map());
+  const list = state.byNation.get(id) || [], was = m.get(id); let friends = alliesOf(state, id).sort().join(); for (const [v, o] of state.vassals) if (v === id || o.lord === id) friends += '|' + v + '>' + o.lord;
+  if (was && was.ref === state.nations[id] && state.year >= was.year && state.year - was.year < FIELD_KEEP && was.friends === friends && was.at.length === list.length && list.every((c, k) => was.at[k][0] === c && was.at[k][1] === c.x && was.at[k][2] === c.y)) return was.field;
+  const field = homeField(world, state, id); m.set(id, { ref: state.nations[id], year: state.year, friends, at: list.map(c => [c, c.x, c.y]), field }); return field;
+}
+
 // Walk one year along the way home (downhill in the distance field). Returns the city reached, if any.
 // Rivers: the way home never steps into a river tile without a bridge. When the downhill step would, the corps takes an A* route
 // (c.hroute, kept apart from the march route) to the nearest city over bridges, or over one that it lays itself.
@@ -272,15 +282,16 @@ function corpsBlocked(state, c, ix, iy) {
 // Armies do not march through houses: the built tiles of towns and villages are closed to them, but for the country roads that run through.
 // They muster at the edge of their town (`musterSpot`), go round other towns, and are home when they reach the first houses (`homeAt`).
 // Where a town leaves no way round at all, a corps may go through it for a while (`c.through`, see `corpsRoute`).
-const townMasks = { state: null, year: -1, n: -1, m: null, at: null };
-function townMask(state) { // m: 1 = houses, at: which city's
+const townMasks = { state: null, year: -1, n: -1, m: null, at: null, no: null };
+function townMask(state) { // m: 1 = houses, at: which city's, no: the same as a number (0 = none)
   const t = townMasks, n = state.cities.length;
   if (t.state === state && t.year === state.year && t.n === n) return t;
   const m = new Uint8Array(state.size * state.size), at = new Map(), roads = state.roadTiles || new Map();
   for (const c of state.cities) for (let k = 0; k < c.size && k < c.footprint.length; k++) { const i = c.footprint[k]; at.set(i, c); if (!roads.has(i)) m[i] = 1; }
   for (const v of state.villages || []) for (let k = 0, q = villageSize(v); k < q; k++) if (!roads.has(v.ground[k])) m[v.ground[k]] = 1;
   if (state.castleZone) for (const [i, c] of state.castleZone) at.set(i, c);
-  t.state = state; t.year = state.year; t.n = n; t.m = m; t.at = at; return t;
+  const no = new Uint16Array(state.size * state.size), nr = new Map(); for (const [i, c] of at) { let q = nr.get(c); if (!q) nr.set(c, q = nr.size + 1); no[i] = q; }
+  t.state = state; t.year = state.year; t.n = n; t.m = m; t.at = at; t.no = no; return t;
 }
 function homeAt(state, x, y, fld) { // the town of this field whose first houses (or gate) are next to the tile
   const at = townMask(state).at, size = state.size;
@@ -421,23 +432,26 @@ const RW = {}; // (working space of the search)
 function findCorpsRoute(world, state, c, goal, fld, roads = false) { // roads: they are liked much better than open country
   const size = world.size, N = size * size, start = Math.floor(c.y) * size + Math.floor(c.x), gx = goal % size, gy = (goal / size) | 0, at = townMask(state).at, town = at.get(goal);
   if (start === goal || (town ? corpsWalled(state, c, gx, gy) : corpsBlocked(state, c, gx, gy))) return null;
-  if (!RW.g || RW.g.length !== N) { RW.g = new Float64Array(N); RW.from = new Int32Array(N); RW.seen = new Uint32Array(N); RW.done = new Uint32Array(N); RW.run = 0; }
-  const heap = new MinHeap(), { g, from, seen, done } = RW, run = ++RW.run; seen[start] = run; g[start] = 0; from[start] = -1; // (seen/done hold the number of the search, so nothing has to be emptied)
+  if (!RW.g || RW.g.length !== N) { RW.g = new Float64Array(N); RW.from = new Int32Array(N); RW.seen = new Uint32Array(N); RW.done = new Uint32Array(N); RW.known = new Uint32Array(N); RW.step = new Float64Array(N); RW.like = new Float64Array(N); RW.run = 0; }
+  const heap = new MinHeap(), { g, from, seen, done, known, step, like } = RW, run = ++RW.run, no = townMask(state).no, mine = town ? no[goal] : -1, river = world.river, D = DIRS.length;
+  const look = (j, nx, ny) => { // what a tile costs to enter (-1: closed), worked out once per search: every tile is a neighbour of eight
+    known[j] = run; if (isWater(world, nx, ny) || (fld && fld.dist[j] < 0) || corpsBlocked(state, c, nx, ny)) { step[j] = -1; return; }
+    step[j] = 1 / groundAt(world, nx + 0.5, ny + 0.5).speed; if (roads) like[j] = state.roadTiles.has(j) ? 0.5 : 1 + 0.35 * Math.sin(nx * 0.55 + gx) * Math.cos(ny * 0.47 + gy);
+  };  seen[start] = run; g[start] = 0; from[start] = -1; // (seen/done hold the number of the search, so nothing has to be emptied)
   heap.push(0, start);
   for (let n = 0; heap.size && n < 6000; n++) {
     const i = heap.pop();
     if (done[i] === run) continue;
     done[i] = run;
-    if (i === goal || (town && i !== start && DIRS.some(([dx, dy]) => at.get(i + dy * size + dx) === town))) { const path = [i]; for (let k = i; from[k] >= 0; k = from[k]) path.push(from[k]); return path.reverse().slice(1); }
+    let there = i === goal; if (town && i !== start) for (let k = 0; k < D && !there; k++) there = no[i + DIRS[k][1] * size + DIRS[k][0]] === mine;
+    if (there) { const path = [i]; for (let k = i; from[k] >= 0; k = from[k]) path.push(from[k]); return path.reverse().slice(1); }
     const x = i % size, y = (i / size) | 0;
-    for (const [dx, dy] of DIRS) {
-      const nx = x + dx, ny = y + dy;
+    for (let k = 0; k < D; k++) {
+      const nx = x + DIRS[k][0], ny = y + DIRS[k][1];
       if (nx < 0 || ny < 0 || nx >= size || ny >= size) continue;
-      const j = ny * size + nx;
-      if (done[j] === run || isWater(world, nx, ny) || (fld && fld.dist[j] < 0) || corpsBlocked(state, c, nx, ny)) continue;
-      let cost = g[i] + 1 / groundAt(world, nx + 0.5, ny + 0.5).speed;
-      if (roads) cost = g[i] + (cost - g[i]) * (state.roadTiles.has(j) ? 0.5 : 1 + 0.35 * Math.sin(nx * 0.55 + gx) * Math.cos(ny * 0.47 + gy));
-      if ((world.river[i] || world.river[j]) && !crossOk(world, state, i, j)) cost += PONTOON_COST;
+      const j = ny * size + nx; if (done[j] === run) continue; if (known[j] !== run) look(j, nx, ny); if (step[j] < 0) continue;
+      let cost = g[i] + step[j]; if (roads) cost = g[i] + (cost - g[i]) * like[j];
+      if ((river[i] || river[j]) && !crossOk(world, state, i, j)) cost += PONTOON_COST;
       if (seen[j] !== run || cost < g[j]) { seen[j] = run; g[j] = cost; from[j] = i; heap.push(cost + Math.hypot(nx - gx, ny - gy) * (roads ? 0.5 : 1), j); }
     }
   }
@@ -771,7 +785,7 @@ function stepCorps(world, state, edges) {
   for (const b of state.landings) if (b.supply > 0) { let l = state.byNation.get(b.nation); if (!l) { l = []; state.byNation.set(b.nation, l); } l.push(b); }
 
   const fields = new Map();
-  const fieldOf = (id) => { let f = fields.get(id); if (!f) { f = homeField(world, state, id); fields.set(id, f); } return f; };
+  const fieldOf = (id) => { let f = fields.get(id); if (!f) { f = keptField(world, state, id); fields.set(id, f); } return f; };
   // a sector is only a goal for a nation's corps when they can get there over friendly land (at most 3 steps over foreign soil):
   // otherwise they would march through a third country, run out of supplies and starve far from home
   const reachable = (id, q) => { const f = fieldOf(id), qi = clamp(Math.floor(q.y), 0, size - 1) * size + clamp(Math.floor(q.x), 0, size - 1); return f.dist[qi] >= 0 && f.foreign[qi] <= 3; };
@@ -858,7 +872,7 @@ function stepCorps(world, state, edges) {
   // 3. Ground, supply and march. Harsh ground kills soldiers and slows the march; an army far from friendly land
   // starves; an army that cannot reach friendly land at all is stranded and starves or surrenders. When a war is over
   // (or its front is gone) corps walk home over friendly land and rejoin their city.
-  const homes = new Set(); for (const q of state.cities) for (let k = 0; k < q.size && k < q.footprint.length; k++) homes.add(q.footprint[k]); for (const v of state.villages || []) for (const t of v.ground) homes.add(t);
+  const homes = new Uint8Array(size * size); for (const q of state.cities) for (let k = 0; k < q.size && k < q.footprint.length; k++) homes[q.footprint[k]] = 1; for (const v of state.villages || []) for (const t of v.ground) homes[t] = 1;
   for (const c of state.corps) {
     if (c.fight) { // the two lines close up to fighting distance (the soldiers wear down as the battle goes on, see the fights above)
       const o = c.fight.a === c ? c.fight.b : c.fight.a, d = Math.hypot(c.x - o.x, c.y - o.y);
@@ -875,7 +889,7 @@ function stepCorps(world, state, edges) {
     if (c.mode === 'stranded') { retreat = retreatTile(world, state, c, fld); extra = retreat ? 0.05 * MARCH_TOLL : 0.12; }
     else if (fld.foreign[idx] > 3) extra = 0.04 * MARCH_TOLL;       // deep in foreign land: no supplies
     else if (fld.foreign[idx] > 0) extra = 0.006 * MARCH_TOLL;
-    const tt = world.tiles[Math.floor(c.y)][Math.floor(c.x)], safe = tt === T.PLAIN || tt === T.BEACH || homes.has(idx); // open flat country, towns and villages: hardly anybody dies there
+    const tt = world.tiles[Math.floor(c.y)][Math.floor(c.x)], safe = tt === T.PLAIN || tt === T.BEACH || homes[idx] === 1; // open flat country, towns and villages: hardly anybody dies there
     rate = safe ? extra * SAFE_TOLL : rate + extra;
     c.troops *= 1 - Math.min(0.5, rate);
     if (c.mode === 'stranded') {
