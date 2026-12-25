@@ -24,37 +24,37 @@ const TownHarbor = (() => {
     for (let q = -span; q <= span; q++) {
       const a = shore[q + span]; if (!a || (!lake && (q & 1) && Math.abs(q) === 3)) continue;
       const t = (h2(q, 5, seed) - 0.5) * 0.3, dx = vx + nx * t, dy = vy + ny * t, len = reach(a[0], a[1], dx, dy, lake ? 52 : 100 + h2(q, 6, seed) * 90 - Math.abs(q) * 10); if (len < 24) continue;
-      const min = minOf(q), an = Math.atan2(dy, dx), main = { x: a[0] - dx * 8, y: a[1] - dy * 8, a: an, l: len + 8, w: q ? 8 : 11, min }; piers.push(main);
+      const min = minOf(q), an = Math.atan2(dy, dx), main = { x: a[0] - dx * 8, y: a[1] - dy * 8, a: an, l: len + 8, w: q ? 8 : 11, min, wait: 20, time: 60 + len * 0.35 }, done = 20 + main.time, on = (u) => ({ wait: done + h2(u, q, 12) * 40, time: 10 }); piers.push(main);
       if (lake) continue;
       const side = h2(q, 7, seed) < 0.5 ? 1 : -1; // jetties for small craft on one side, great ships along the other
-      for (const s of [-side, side]) for (let u = 40; u < len + 10; u += 12) slots.push({ x: a[0] + dx * u - dy * s * (main.w / 2 + 15), y: a[1] + dy * u + dx * s * (main.w / 2 + 15), a: an + (h2(u, q) < 0.5 ? Math.PI : 0), small: false, min });
+      for (const s of [-side, side]) for (let u = 40; u < len + 10; u += 12) slots.push({ x: a[0] + dx * u - dy * s * (main.w / 2 + 15), y: a[1] + dy * u + dx * s * (main.w / 2 + 15), a: an + (h2(u, q) < 0.5 ? Math.PI : 0), small: false, min, of: main });
       for (let u = 34; u < len - 6; u += 30) { // side jetties
         const px = a[0] + dx * u, py = a[1] + dy * u, sx = -dy * side, sy = dx * side, r = reach(px, py, sx, sy, 17 + h2(q, u, seed) * 7); if (r < 12) continue;
-        piers.push({ x: px, y: py, a: Math.atan2(sy, sx), l: r, w: 5, min: min + 3 + u / 12 });
-        slots.push({ x: px + dx * 9 + sx * 19, y: py + dy * 9 + sy * 19, a: Math.atan2(sy, sx), small: true, min: min + 3 + u / 12 });
+        const side1 = { x: px, y: py, a: Math.atan2(sy, sx), l: r, w: 5, min: min + 3 + u / 12, wait: done + u / 4, time: 45 }; piers.push(side1);
+        slots.push({ x: px + dx * 9 + sx * 19, y: py + dy * 9 + sy * 19, a: Math.atan2(sy, sx), small: true, min: min + 3 + u / 12, of: side1 });
       }
-      decor.push({ x: a[0] + dx * (len - 2), y: a[1] + dy * (len - 2), t: 'lamp', min }); if (h2(q, 8, seed) < 0.75) decor.push({ x: a[0] + dx * 14, y: a[1] + dy * 14, t: 'crane', min: min + 6, a: an });
-      for (let u = 16; u < len; u += 13) decor.push({ x: a[0] + dx * u + nx * (h2(u, q) - 0.5) * 6, y: a[1] + dy * u + ny * (h2(u, q) - 0.5) * 6, t: 'cargo', min: min + (h2(u, q, 4) * 20 | 0), sd: u * 7 + q });
+      decor.push({ x: a[0] + dx * (len - 2), y: a[1] + dy * (len - 2), t: 'lamp', min, wait: done, time: 24 }); if (h2(q, 8, seed) < 0.75) decor.push({ x: a[0] + dx * 14, y: a[1] + dy * 14, t: 'crane', min: min + 6, a: an, wait: done, time: 50 });
+      for (let u = 16; u < len; u += 13) decor.push({ x: a[0] + dx * u + nx * (h2(u, q) - 0.5) * 6, y: a[1] + dy * u + ny * (h2(u, q) - 0.5) * 6, t: 'cargo', min: min + (h2(u, q, 4) * 20 | 0), sd: u * 7 + q, ...on(u) });
     }
     if (!lake) for (let k = 0; k < piers.length; k++) for (let j = k + 1; j < piers.length; j++) { // walkways that tie neighbouring piers together
       const p = piers[k], q = piers[j]; if (p.w < 8 || q.w < 8) continue; const u = 0.35 + h2(k, j, seed) * 0.4, a = [p.x + Math.cos(p.a) * p.l * u, p.y + Math.sin(p.a) * p.l * u], b = [q.x + Math.cos(q.a) * q.l * u, q.y + Math.sin(q.a) * q.l * u], dx = b[0] - a[0], dy = b[1] - a[1], len = Math.hypot(dx, dy); if (len > 88 || h2(k, j, 9) < 0.35) continue;
-      let ok = true; for (let t = 0.1; t < 1; t += 0.1) if (!wet(a[0] + dx * t, a[1] + dy * t)) ok = false; if (ok) piers.push({ x: a[0], y: a[1], a: Math.atan2(dy, dx), l: len, w: 6, min: Math.max(p.min, q.min) + 8 });
+      let ok = true; for (let t = 0.1; t < 1; t += 0.1) if (!wet(a[0] + dx * t, a[1] + dy * t)) ok = false; if (ok) piers.push({ x: a[0], y: a[1], a: Math.atan2(dy, dx), l: len, w: 6, min: Math.max(p.min, q.min) + 8, wait: Math.max(p.wait + p.time, q.wait + q.time), time: 60 });
     }
     // slipways: one or two timber ramps on the shore between the piers, where ships are built and broken up
     const slips = []; if (!lake) for (let t = 0; t < 520 && slips.length < 2; t++) { // (from 130 on: a port with little room looks farther along its shore)
       const wide = t >= 130, j = wide ? (t - 130) % 78 : t % 26, q = ((j >> 1) + 1) * (wide ? 0.25 : 0.5) * (j & 1 ? -1 : 1), g = [0, 0.35, -0.35, 0.75, -0.75][wide ? ((t - 130) / 78) | 0 : (t / 26) | 0], cg = Math.cos(g), sg = Math.sin(g), ux = vx * cg - vy * sg, uy = vx * sg + vy * cg; const x0 = bx + nx * q * 46, y0 = by + ny * q * 46; let hit = null; for (let u = -150; u < 150 && !hit; u += 3) if (onMap(x0 + vx * (u - 6), y0 + vy * (u - 6)) && !wet(x0 + vx * (u - 6), y0 + vy * (u - 6)) && wet(x0 + vx * u, y0 + vy * u) && wet(x0 + vx * (u + 40), y0 + vy * (u + 40))) hit = [x0 + vx * u, y0 + vy * u]; if (!hit) continue;
-      const s = { x: hit[0] - ux * 78, y: hit[1] - uy * 78, a: Math.atan2(uy, ux), l: 98 }, side = (u, w) => [s.x + ux * u - uy * w, s.y + uy * u + ux * w]; let ok = true;
+      const s = { x: hit[0] - ux * 78, y: hit[1] - uy * 78, a: Math.atan2(uy, ux), l: 98, min: 0, wait: 0, time: 40 }, side = (u, w) => [s.x + ux * u - uy * w, s.y + uy * u + ux * w]; let ok = true;
       for (let u = 6; u < 130 && ok; u += 8) for (const w of [-14, 0, 14]) { const [x, y] = side(u, w); if (!onMap(x, y)) ok = false; if (u < 60 ? wet(x, y) || TownGround.river(x, y, 6) : u > 92 && !wet(x, y)) ok = false; for (const p of piers) if (Math.hypot(...((c, n, t) => [x - p.x - c * t, y - p.y - n * t])(Math.cos(p.a), Math.sin(p.a), clamp((x - p.x) * Math.cos(p.a) + (y - p.y) * Math.sin(p.a), 0, p.l))) < p.w / 2 + 10) ok = false; if (c.castle && c.castle.segs.some(g => Math.hypot((g.x + 0.5) * A - x, (g.y + 0.5) * A - y) < 42)) ok = false; }
       if (ok && Math.hypot(s.x - (c.x + 0.5) * A, s.y - (c.y + 0.5) * A) > 60 && !slips.some(o => Math.hypot(o.x - s.x, o.y - s.y) < 46)) slips.push(s);
     }
     // the quay stops on both sides of a slipway: the ramp runs down to the water between its two ends
     const onRamp = (x, y, m) => slips.some(s => { const c = Math.cos(s.a), n = Math.sin(s.a), u = (x - s.x) * c + (y - s.y) * n; return u > -10 - m && u < s.l + 6 + m && Math.abs(-(x - s.x) * n + (y - s.y) * c) < 16 + m; });
-    for (const q of quay.splice(0)) { const at = (u) => [q.a[0] + (q.b[0] - q.a[0]) * u / 24, q.a[1] + (q.b[1] - q.a[1]) * u / 24]; let from = -1; for (let u = 0; u <= 25; u++) { const free = u < 25 && !onRamp(...at(u), 9); if (free && from < 0) from = u; if (!free && from >= 0) { if (u - 1 - from > 4) quay.push({ a: at(from), b: at(u - 1), min: q.min }); from = -1; } } }
+    for (const q of quay.splice(0)) { const at = (u) => [q.a[0] + (q.b[0] - q.a[0]) * u / 24, q.a[1] + (q.b[1] - q.a[1]) * u / 24]; let from = -1; for (let u = 0; u <= 25; u++) { const free = u < 25 && !onRamp(...at(u), 9); if (free && from < 0) from = u; if (!free && from >= 0) { if (u - 1 - from > 4) quay.push({ a: at(from), b: at(u - 1), min: q.min, wait: h2(u, quay.length, 13) * 25, time: 70 }); from = -1; } } }
     let mole = null; // a breakwater of rocks curving round the harbour, with a lighthouse at its head
     if (!lake) for (const s of [1, -1]) {
       const a = shore[span + s * span]; if (!a || mole) continue; const pts = [];
       for (let u = 0; u <= 26; u++) { const k = u / 26, x = a[0] + vx * Math.sin(k * 1.5) * 210 + nx * s * (34 - k * k * 90), y = a[1] + vy * Math.sin(k * 1.5) * 210 + ny * s * (34 - k * k * 90); if ((!wet(x, y) && u > 2) || !onMap(x, y)) break; if (!onRamp(x, y, 14)) pts.push([x, y]); }
-      if (pts.length > 14) { mole = { pts, min: 18 }; const h = pts[pts.length - 1]; put('lighthouse', h[0], h[1], 0, 0); items[items.length - 1].min = 18; items[items.length - 1].k = Math.min(17, c.footprint.length - 1); }
+      if (pts.length > 14) { mole = { pts, min: 18, parts: pts.map((q, k) => ({ x: q[0], y: q[1], min: 18, wait: 30 + k * 6, time: 18 })) }; const h = pts[pts.length - 1]; put('lighthouse', h[0], h[1], 0, 0); items[items.length - 1].min = 18; items[items.length - 1].late = { x: h[0], y: h[1], min: 18, wait: 50 + pts.length * 6, time: 100 }; items[items.length - 1].k = Math.min(17, c.footprint.length - 1); }
     }
     let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9; for (const p of piers) for (const u of [0, p.l]) { const x = p.x + Math.cos(p.a) * u, y = p.y + Math.sin(p.a) * u; x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
     if (mole) for (const [x, y] of mole.pts) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
@@ -81,24 +81,62 @@ const TownHarbor = (() => {
   const outer = (p) => { roads(p); return chart(p).outer; }; // farther out: for the escorts
   const DECK = MAT.planks(0xa9855a), FACE = (u, v) => (Math.floor(u) % 9 < 2 ? 0x4b3522 : 0x2f2a28);
   const portSize = (c) => (c.gone === undefined ? c.size : Math.max(0, Math.min(c.size, Math.floor(c.size * (1 - (Homes.yearOf(c) - c.gone - 40) / 110))))); // the piers of a port that was given up go one after another
+  // How far a piece of the port is, 0 (not begun) - 1 (finished), by the clock of the town: q = { x, y, min, wait, time }. It is begun when the town has grown big
+  // enough for it or when the harbor was founded (c.portAt), whichever was later, `wait` years after that, and takes `time` years. What is older than the notes of the
+  // tiles (c.homes) stands. A finished pier stays while its town shrinks and grows again.
+  function grown(c, q) {
+    const y = Homes.yearOf(c); if (q.gy === y && q.gs === c.size && q.gc === c) return q.gv; q.gy = y; q.gs = c.size; q.gc = c; if (c.gone !== undefined) return q.gv = q.min <= portSize(c) ? 1 : 0; if (q.min > c.size) return q.gv = 0;
+    const m = c.homes && c.homes.get(c.footprint[Math.min(Math.max(1, Math.ceil(q.min)), c.footprint.length) - 1]); let from = -1e9; if (m && m[1] === HOME_UP && m[2] > 0.6) from = m[0]; if (c.portAt !== undefined) from = Math.max(from, c.portAt);
+    const v = (Homes.when(q.x / A, q.y / A, y) - from - q.wait) / q.time; return q.gv = v >= 1 ? 1 : v <= 0 ? 0 : Math.max(1, Math.floor(v * 16)) / 16;
+  }
+  const pieces = (h) => h.all || (h.all = [...h.piers, ...h.quay.map(q => Object.assign(q, { x: (q.a[0] + q.b[0]) / 2, y: (q.a[1] + q.b[1]) / 2 })), ...h.slips, ...h.decor, ...(h.mole ? h.mole.parts : [])]);
+  const mark = (p) => { let h = 3; for (const q of pieces(p.harbor)) h = Math.imul(h ^ grown(p.c, q) * 16, 16777619) + 5 | 0; return h; }; // changes with every step of the work
+  const berth = (p, s) => s.min <= p.c.size && (!s.of || grown(p.c, s.of) >= 1); // may a ship lie here? Only beside a finished pier
+  const along = (q, u) => [q.x + Math.cos(q.a) * u, q.y + Math.sin(q.a) * u], sea = (x, y) => TownGround.wetness(x, y) > 0.6;
+  // Where men are at work on the port just now: [x, y, height] (art pixels)
+  function hands(p) {
+    const out = [], c = p.c, h = p.harbor, going = (q) => { const v = grown(c, q); return v > 0 && v < 1 ? v : 0; }; let v;
+    for (const q of h.piers) if ((v = going(q))) { const u = q.l * clamp((v - 0.35) / 0.6), n = q.w > 7 ? 3 : 1; for (let k = 0; k < n; k++) out.push([...along(q, Math.max(4, u - 4 - k * 7)), u > 4 ? 4 : 0]); }
+    for (const q of h.quay) if ((v = going(q))) for (const k of [0, 1]) { const u = clamp(v - k * 0.14); out.push([q.a[0] + (q.b[0] - q.a[0]) * u - h.out[0] * 9, q.a[1] + (q.b[1] - q.a[1]) * u - h.out[1] * 9, 0]); }
+    for (const q of h.slips) if ((v = going(q))) for (const k of [-1, 1]) { const [x, y] = along(q, Math.min(68, q.l * v)); out.push([x - Math.sin(q.a) * k * 8, y + Math.cos(q.a) * k * 8, 1]); }
+    if (h.mole) { const k = h.mole.parts.findIndex(q => grown(c, q) < 1); if (k > 0) for (const j of [1, 2]) if (k - j >= 0) out.push([h.mole.parts[k - j].x, h.mole.parts[k - j].y, 4]); }
+    return out;
+  }
+  const T1 = 0xb08a55, T2 = 0x7a5a38, T3 = 0x5a4028;
+  function barge(x, y, a, sd, stones) { // a flat boat of the builders: with a frame that drives the piles in, or with rocks and a crane for the breakwater
+    if (!sea(x, y) || !sea(x + 12, y) || !sea(x - 12, y)) return; const f = frame(x, y, a); box(f, -12, -7, 12, 7, 0, 2.6, MAT.stripes(0x7a5a34, 0x5c4226, 3), (u, v) => (Math.floor(v) % 4 === 0 ? 0x8a6a42 : 0xa98452));
+    if (stones) { for (let k = 0; k < 6; k++) Flora.put('rock', sd + k, x - Math.cos(a) * 5 + (h2(sd, k, 21) - 0.5) * 9, y - Math.sin(a) * 5 + (h2(sd, k, 22) - 0.5) * 6 + 1); const m = pt(f, 6, 0, 2), e = pt(f, 20, 5, 2); line(m, [m[0], m[1], 24], T3, 2); line([m[0], m[1], 21], [e[0], e[1], 27], T2, 2); line([e[0], e[1], 27], [e[0], e[1], 13], 0xd8ceb0); dot(e[0], e[1], 12, 0x9a948a, 4); return; }
+    for (const s of [-4, 4]) line(pt(f, 8, s, 2), pt(f, 11, s * 0.5, 27), T2, 2); line(pt(f, -7, 0, 2), pt(f, 11, 0, 26), T3); line(pt(f, 11, -3, 27), pt(f, 11, 3, 27), T3, 2); const w = pt(f, 12, 0, 12 + h2(sd, 5, 23) * 9); box(frame(w[0], w[1]), -2, -2, 2, 2, w[2], w[2] + 5, 0x4a4a4e, 0x6a6a70); line([w[0], w[1], w[2] + 5], pt(f, 12, 0, 27), 0xd8ceb0);
+  }
   function draw(p, ox, oy, S) {
-    const h = p.harbor, n = portSize(p.c); if (h.box[0] > ox + S || h.box[2] < ox || h.box[1] > oy + S || h.box[3] < oy) return;
+    const h = p.harbor, c = p.c, own = (x, y) => Pix3D.own(Morph.owner(x, y)); if (h.box[0] > ox + S || h.box[2] < ox || h.box[1] > oy + S || h.box[3] < oy) return; pieces(h); let v; // (every piece changes at its own moment)
     const strip = (x, y, a, l, w, z, top, face) => { const f = frame(x, y, a); box(f, 0, -w / 2, l, w / 2, 0, z, face, (u, v) => top(v, u)); return f; };
-    for (const q of h.quay) if (q.min <= n) { const dx = q.b[0] - q.a[0], dy = q.b[1] - q.a[1]; strip(q.a[0], q.a[1], Math.atan2(dy, dx), Math.hypot(dx, dy) + 1, 15, 4, MAT.slabs(0xb4aa96, 4), MAT.wall({ k: 'stone', base: 0x8d8576, trim: 0x8d8576, w: 40, noWin: 1 })); }
-    for (const q of h.slips) { // the ramp: beams across two rails, posts and stacks of timber beside it
-      const f = frame(q.x, q.y, q.a); box(f, -4, -15, 80, 15, 0, 0.3, null, (u, v) => (h2(u / 2 | 0, v / 2 | 0, 7) < 0.3 ? 0xa58a60 : 0x94794f)); for (let u = 0; u < q.l; u += 7) box(f, u, -11, u + 2.4, 11, 0.3, 1.6, 0x6b4b2c, 0x8a6236); for (const s of [-5, 5]) line(pt(f, 0, s, 2), pt(f, q.l, s, 1), 0xb08a55, 2);
-      for (const u of [8, 36, 62]) for (const s of [-14, 14]) line(pt(f, u, s, 0), pt(f, u, s, 12), 0x5a4028, 2); for (let k = 0; k < 3; k++) box(f, 14, 16 + k * 1.6, 34, 17.4 + k * 1.6, 0, 2 + (k & 1) * 1.6, 0x9b7443, 0xc49a62);
+    for (const q of h.quay) if ((v = grown(c, q))) { // a row of piles before the bank, then the wall course by course from one end to the other, last the slabs
+      own(q.x, q.y); const dx = q.b[0] - q.a[0], dy = q.b[1] - q.a[1], L = Math.hypot(dx, dy) + 1, a = Math.atan2(dy, dx), stone = MAT.wall({ k: 'stone', base: 0x8d8576, trim: 0x8d8576, w: 40, noWin: 1 }); if (v >= 1) { strip(q.a[0], q.a[1], a, L, 15, 4, MAT.slabs(0xb4aa96, 4), stone); continue; }
+      const f = frame(q.a[0], q.a[1], a), sd = Math.sign(-Math.sin(a) * h.out[0] + Math.cos(a) * h.out[1]) || 1, at = L * clamp((v - 0.2) / 0.75), rough = (u, w) => mul(h2(u / 4 | 0, w / 3 | 0, 24) < 0.3 ? 0x9a8f7a : 0x857d6e, 0.9 + h2(u | 0, w | 0, 25) * 0.15);
+      for (let u = 2; u < L; u += 5) if (u / L < v * 4) line(pt(f, u, sd * 9, 0), pt(f, u, sd * 9, 6 + h2(u, 1, 26) * 2), T3, 2); if (v > 0.1) box(f, 0, -7.5, Math.min(L, at + 14), 7.5, 0, 1.6, rough, rough); if (at > 1) box(f, 0, -7.5, at, 7.5, 0, 4, stone, v > 0.6 ? MAT.slabs(0xb4aa96, 4) : rough);
+      for (let k = 0; k < 4; k++) box(f, L * 0.4 + (k % 3) * 4, -sd * 14, L * 0.4 + (k % 3) * 4 + 3.4, -sd * 14 + 3, ((k / 3) | 0) * 2.4, ((k / 3) | 0) * 2.4 + 2.2, 0x9a917e, 0xbab09c); // stones lying ready
     }
-    for (const q of h.piers) if (q.min <= n) {
-      const f = strip(q.x, q.y, q.a, q.l, q.w, 3.6, (u, v) => DECK(u, v), FACE);
-      for (let u = 6; u < q.l; u += 12) for (const s of [-1, 1]) line(pt(f, u, s * q.w / 2, 0), pt(f, u, s * q.w / 2, 6), 0x5a4028, 2);
+    for (const q of h.slips) if ((v = grown(c, q))) { // the ramp: beams across two rails, posts and stacks of timber beside it. The ground is levelled first, then it is laid from its upper end
+      own(q.x, q.y); const f = frame(q.x, q.y, q.a), L = q.l * clamp(v / 0.65), R = q.l * clamp((v - 0.35) / 0.6); box(f, -4, -15, 80, 15, 0, 0.3, null, (u, w) => (h2(u / 2 | 0, w / 2 | 0, 7) < 0.3 ? 0xa58a60 : 0x94794f)); for (let u = 0; u < L; u += 7) box(f, u, -11, u + 2.4, 11, 0.3, 1.6, 0x6b4b2c, 0x8a6236); if (R > 1) for (const s of [-5, 5]) line(pt(f, 0, s, 2), pt(f, R, s, 2 - R / q.l), 0xb08a55, 2);
+      for (const u of [8, 36, 62]) if (v >= 1 || u < v * 60) for (const s of [-14, 14]) line(pt(f, u, s, 0), pt(f, u, s, 12), 0x5a4028, 2); for (let k = 0; k < 3; k++) box(f, 14, 16 + k * 1.6, 34, 17.4 + k * 1.6, 0, 2 + (k & 1) * 1.6, 0x9b7443, 0xc49a62);
     }
-    if (h.mole && h.mole.min <= n) h.mole.pts.forEach(([x, y], k) => { for (let j = 0; j < 9; j++) Flora.put('rock', k * 9 + j, x + (h2(k, j, 1) - 0.5) * 20, y + (h2(k, j, 2) - 0.5) * 14); });
-    for (const q of h.decor) if (q.min <= n) {
-      const f = frame(q.x, q.y);
-      if (q.t === 'lamp') { line([q.x, q.y, 3], [q.x, q.y, 14], 0x3a3028); dot(q.x, q.y, 15, 0xffd860, 3); }
-      else if (q.t === 'crane') { box(f, -4, -4, 4, 4, 3, 9, MAT.stripes(0x8a6236, 0x6b4b2c), 0x9b7443); line([q.x, q.y, 9], [q.x, q.y, 26], 0x6b4b2c, 2); const ex = q.x + Math.cos(q.a + 1.2) * 15, ey = q.y + Math.sin(q.a + 1.2) * 15; line([q.x, q.y, 22], [ex, ey, 30], 0x7a5a38, 2); line([q.x, q.y, 26], [ex, ey, 30], 0xc9b890); line([ex, ey, 30], [ex, ey, 14], 0xc9b890); box(frame(ex, ey), -2, -2, 2, 2, 10, 14, 0xb98f58, 0xd0a468); }
-      else { const r = h2(q.sd, 3); if (r < 0.35) drum(f, 0, 0, 1.8, 1.8, 8, 3.6, 7, 0x8a5a30, 0xb98f58); else if (r < 0.7) box(f, -2, -2, 2, 2, 3.6, 7.6, MAT.stripes(0x9b7443, 0x805c33), 0xb98f58); else for (let j = 0; j < 5; j++) dot(q.x - 2 + j, q.y + (j & 1), 4, j & 1 ? 0x7f98a0 : 0xa8bcc0, 2); }
+    for (const q of h.piers) if ((v = grown(c, q))) { // piles are driven from the shore outward, beams laid over them, then the planks
+      own(q.x + 1, q.y); const f = frame(q.x, q.y, q.a), P = v >= 1 ? q.l : q.l * clamp(v / 0.5), B = q.l * clamp((v - 0.18) / 0.5), D = v >= 1 ? q.l : q.l * clamp((v - 0.35) / 0.6);
+      if (D > 1) strip(q.x, q.y, q.a, D, q.w, 3.6, (u, w) => DECK(u, w), FACE); if (v < 1 && B > D) { for (const s of [-1, 1]) line(pt(f, D, s * (q.w / 2 - 1), 3), pt(f, B, s * (q.w / 2 - 1), 3), T1, 2); for (let u = Math.ceil(D / 12) * 12 + 6; u < B; u += 12) line(pt(f, u, -q.w / 2, 3), pt(f, u, q.w / 2, 3), T2, 2); }
+      for (let u = 6; u < q.l && u <= P; u += 12) for (const s of [-1, 1]) line(pt(f, u, s * q.w / 2, 0), pt(f, u, s * q.w / 2, 6 + (u > D ? 3 : 0)), 0x5a4028, 2);
+      if (v < 0.95 && q.w > 7) { const [x, y] = along(q, Math.min(q.l, P) + 16); barge(x, y, q.a + Math.PI, q.x | 0, false); }
+    }
+    if (h.mole) { // rocks are tipped into the sea from the shore outward
+      const M = h.mole.parts; M.forEach((q, k) => { const g = grown(c, q); if (!g) return; own(q.x, q.y); for (let j = 0; j < Math.ceil(g * 9); j++) Flora.put('rock', k * 9 + j, q.x + (h2(k, j, 1) - 0.5) * 20, q.y + (h2(k, j, 2) - 0.5) * 14); });
+      const k = M.findIndex(q => grown(c, q) < 1); if (c.gone === undefined && k >= 0 && grown(c, M[0])) { const q = M[Math.min(M.length - 1, k + 1)], o = M[Math.max(0, k - 1)], a = Math.atan2(q.y - o.y, q.x - o.x); own(q.x, q.y + 2); barge(q.x + Math.cos(a) * 14, q.y + Math.sin(a) * 14, a + Math.PI, k, true); }
+    }
+    for (const q of h.decor) if ((v = grown(c, q))) {
+      own(q.x, q.y); const f = frame(q.x, q.y);
+      if (q.t === 'lamp') { line([q.x, q.y, 3], [q.x, q.y, 3 + 11 * v], 0x3a3028); if (v >= 1) dot(q.x, q.y, 15, 0xffd860, 3); }
+      else if (q.t === 'crane') { // its foot, the mast, the boom, and then the first load
+        box(f, -4, -4, 4, 4, 3, 3 + 6 * clamp(v * 3), MAT.stripes(0x8a6236, 0x6b4b2c), 0x9b7443); if (v > 0.33) line([q.x, q.y, 9], [q.x, q.y, 9 + 17 * clamp((v - 0.3) * 3)], 0x6b4b2c, 2); if (v < 0.7) continue; const ex = q.x + Math.cos(q.a + 1.2) * 15, ey = q.y + Math.sin(q.a + 1.2) * 15; line([q.x, q.y, 22], [ex, ey, 30], 0x7a5a38, 2); line([q.x, q.y, 26], [ex, ey, 30], 0xc9b890); if (v < 1) continue; line([ex, ey, 30], [ex, ey, 14], 0xc9b890); box(frame(ex, ey), -2, -2, 2, 2, 10, 14, 0xb98f58, 0xd0a468);
+      } else { const r = h2(q.sd, 3); if (r < 0.35) drum(f, 0, 0, 1.8, 1.8, 8, 3.6, 7, 0x8a5a30, 0xb98f58); else if (r < 0.7) box(f, -2, -2, 2, 2, 3.6, 7.6, MAT.stripes(0x9b7443, 0x805c33), 0xb98f58); else for (let j = 0; j < 5; j++) dot(q.x - 2 + j, q.y + (j & 1), 4, j & 1 ? 0x7f98a0 : 0xa8bcc0, 2); }
     }
   }
   // how far a spot is from the nearest pier (art pixels), and where the rocks of the mole push a hull
@@ -141,7 +179,7 @@ const TownHarbor = (() => {
     while (heap.size) { const i = heap.pop(); if (i === g) break; const x = i % w, c0 = cost[i]; for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) { const j = i + dy * w + dx, X = x + dx; if (X < 0 || X >= w || j < 0 || j >= D.length || !C.sea[j]) continue; const c = c0 + (dx && dy ? 1.414 : 1) * (1 + Math.max(0, 80 - D[j]) / 6); if (c < cost[j] - 1e-4) { cost[j] = c; from[j] = i; heap.push(c + rest(j), j); } } }
     if (g !== s && from[g] < 0) return null; const l = []; for (let i = g, k = 0; i !== -1; i = i === s ? -1 : from[i], k++) if (k % 3 === 0 || i === s) l.push(placeOf(C, i)); return l.reverse();
   }
-  return { plan, draw, roads, outer, portSize, near, pierGap, onMole, chart, room, works, way, open, clearWay, HULL, FAR };
+  return { plan, draw, roads, outer, portSize, grown, mark, berth, hands, pieces, near, pierGap, onMole, chart, room, works, way, open, clearWay, HULL, FAR };
 })();
 
 const TownCastle = (() => {
