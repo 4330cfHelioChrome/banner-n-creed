@@ -46,7 +46,7 @@ const TownFolk = (() => {
     }
     return now < (T.till || 0);
   }
-  // Refugees go to the nearest place that is safe, town or village alike, along the roads and tracks that are there, and round every house on the way.
+  // Refugees go to the nearest place that is safe, town or village alike, along the roads and tracks that are there (across country when none leads anywhere), and round every house on the way.
   const flights = []; // on the country roads: { cv: places a quarter of a tile apart, n: length in tiles, t0, many, id, fixed, off }
   const STEP = 0.25, evenly = (L) => { const out = [L[0]]; let left = STEP; for (let i = 1; i < L.length; i++) { const [ax, ay] = L[i - 1], dx = L[i][0] - ax, dy = L[i][1] - ay, l = Math.hypot(dx, dy); let u = left; for (; u <= l; u += STEP) out.push([ax + dx / l * u, ay + dy / l * u]); left = u - l; } if (out.length < 2) out.push(L[L.length - 1]); return out; };
   function refuge(c, T) { // the way to the nearest other town or village: { L: places, to } or null
@@ -60,7 +60,30 @@ const TownFolk = (() => {
       if (place.has(t)) { const L = []; let k = t, last = null; for (const seen = new Set(); k !== undefined && !seen.has(k);) { seen.add(k); const f = from.get(k), cv = f ? routeCurve(f.r) : last; if (f) { L.push(cv[f.k]); last = routeCurve(f.r)[f.p]; k = f.t; } else { if (last) L.push(last); break; } } return { L: L.length ? L.reverse() : [[t % N + 0.5, ((t / N) | 0) + 0.5]], to: place.get(t) }; }
       const l = at.get(t); for (let i = 0; i < l.length; i += 2) for (const s of [1, -1]) { const r = l[i], k = l[i + 1] + s, j = r.path[k]; if (j === undefined || !roadShown(r, k)) continue; const x = j % N + 0.5, y = ((j / N) | 0) + 0.5; reach(j, d + Math.hypot(j % N - t % N, ((j / N) | 0) - ((t / N) | 0)) + (T.foes.some(f => Math.hypot(f[0] - x, f[1] - y) < 1.6) ? 14 : 0), { t, r, k, p: k - s }); } // (rather not through the enemy)
     }
-    return null;
+    return crossCountry(c, T.foes, place, new Set(tilesOf(c).concat(c.y * N + c.x)));
+  }
+  // No road leads to a safe place: they go across country, along whatever road there is on the way. Never through water, over a river without a bridge or through a wall.
+  // Where nobody can be reached at all (an islet, a river all round) they flee as far from the enemy as they can. Only a picture: no road or track comes of it
+  const HARD = { [T.FOREST]: 1.7, [T.DESERT]: 1.3, [T.MOUNTAIN]: 4, [T.SNOW]: 1.6 };
+  function crossCountry(c, foes, place, starts) {
+    const N = world.size, w = world.tiles, wall = (t) => !!((state.wallBlock && state.wallBlock.has(t)) || (state.wallSite && state.wallSite.has(t))), roads = state.roadTiles || new Map(), dist = new Map(), from = new Map(), todo = [], done = []; let far = 0, goal = -1;
+    const reach = (t, d, f) => { if (d >= (dist.get(t) ?? 1e9)) return; dist.set(t, d); from.set(t, f); const b = Math.floor(d * 2); (todo[b] ||= []).push(t); far = Math.max(far, b); }, bare = (x, y) => x >= 0 && y >= 0 && x < N && y < N && !isWater(world, x, y) && !world.river[y * N + x];
+    for (const t of starts) if (bare(t % N, (t / N) | 0) && !wall(t)) reach(t, Math.hypot(t % N - c.x, ((t / N) | 0) - c.y), -1);
+    for (let b = 0; b <= far && b < 240 && goal < 0; b++) for (let q = 0; todo[b] && q < todo[b].length; q++) {
+      const t = todo[b][q], d = dist.get(t), x = t % N, y = (t / N) | 0; if (Math.floor(d * 2) !== b) continue; if (place.has(t)) { goal = t; break; } done.push(t);
+      for (const [dx, dy] of DIRS8) {
+        const X = x + dx, Y = y + dy, j = Y * N + X; if (X < 0 || Y < 0 || X >= N || Y >= N || isWater(world, X, Y) || wall(j) || !crossOk(world, state, t, j) || (dx && dy && !(bare(X, y) && bare(x, Y)))) continue;
+        reach(j, d + Math.hypot(dx, dy) * (roads.has(j) ? 0.7 : HARD[w[Y][X]] || 1.1) + (foes.some(f => Math.hypot(f[0] - X - 0.5, f[1] - Y - 0.5) < 1.6) ? 14 : 0), t);
+      }
+    }
+    if (goal < 0) { let best = 0; for (const t of done) { const x = t % N + 0.5, y = ((t / N) | 0) + 0.5, d = Math.hypot(x - c.x - 0.5, y - c.y - 0.5); if (d < 2.5 || d > 14 || world.river[t]) continue; const v = d + 0.5 * Math.min(10, ...foes.map(f => Math.hypot(f[0] - x, f[1] - y))) + (w[(t / N) | 0][t % N] === T.FOREST ? 3 : 0); if (v > best) { best = v; goal = t; } } if (goal < 0) return null; }
+    const raw = []; for (let t = goal; t >= 0; t = from.get(t)) raw.push([t % N + 0.5, ((t / N) | 0) + 0.5]); raw.reverse();
+    // pulled straight where the ground is open, then the corners are rounded
+    const dry = (x, y) => { const X = Math.floor(x), Y = Math.floor(y); return X >= 0 && Y >= 0 && X < N && Y < N && !isWater(world, X, Y) && !wall(Y * N + X) && TownGround.wetness(x * A, y * A) < 0.4 && !TownGround.river(x * A, y * A, 6); };
+    const clear = (a, b) => { const n = Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / 0.15), l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1, ox = -(b[1] - a[1]) / l * 0.25, oy = (b[0] - a[0]) / l * 0.25; for (let k = 0; k <= n; k++) { const x = a[0] + (b[0] - a[0]) * k / n, y = a[1] + (b[1] - a[1]) * k / n; if (!dry(x, y) || !dry(x + ox, y + oy) || !dry(x - ox, y - oy)) return false; } return true; };
+    const L = [raw[0]]; for (let i = 0; i < raw.length - 1;) { let j = i + 1; for (let k = Math.min(raw.length - 1, i + 7); k > i + 1; k--) if (clear(raw[i], raw[k])) { j = k; break; } L.push(raw[j]); i = j; }
+    let P = evenly(L); for (let n = 0; n < 4; n++) P = P.map((q, k) => { if (!k || k === P.length - 1) return q; const m = [(P[k - 1][0] + q[0] * 2 + P[k + 1][0]) / 4, (P[k - 1][1] + q[1] * 2 + P[k + 1][1]) / 4]; return dry(m[0], m[1]) ? m : q; });
+    return { L: P, to: place.get(goal) || null };
   }
   // Leads a way (places in tiles) round houses, gardens and walls: every stretch that crosses one is searched anew on a net of 5 art pixels
   function roundHouses(L, { around, open }, from = 0) {
@@ -82,7 +105,7 @@ const TownFolk = (() => {
     if (now < (T.fled || 0) || flights.length > 11) return; T.fled = now + 45000; const w = refuge(c, T); T.road = null; if (!w) return;
     // out of the town by its streets, and on into the place where they are taken in
     const lane = (q, at, most) => { const p = TownPlan.peek(q); if (!p) return []; const g = net(p), n = g.mid < 0 ? -1 : g.near(at[0] * A, at[1] * A, 130), l = n < 0 ? null : way(g, n, g.mid), out = []; let s = 0; if (l) for (let k = 0; k < l.length && s < most; k++) { if (k) s += Math.hypot(l[k][0] - l[k - 1][0], l[k][1] - l[k - 1][1]) / A; out.push([l[k][0] / A, l[k][1] / A]); } return out; };
-    const whole = [...lane(c, w.L[0], 3).reverse(), ...w.L, ...lane(w.to, w.L[w.L.length - 1], 2.5)].filter((q, k, l) => !k || Math.hypot(q[0] - l[k - 1][0], q[1] - l[k - 1][1]) > 0.02), cv = evenly(roundHouses(evenly(whole), tools)); if (cv.length < 3) return; T.road = cv.slice(0, 40); const plans = TownPlan.towns().filter(q => cv.some(p => Math.hypot(p[0] - q.x, p[1] - q.y) < 9));
+    const whole = [...lane(c, w.L[0], 3).reverse(), ...w.L, ...(w.to ? lane(w.to, w.L[w.L.length - 1], 2.5) : [])].filter((q, k, l) => !k || Math.hypot(q[0] - l[k - 1][0], q[1] - l[k - 1][1]) > 0.02), cv = evenly(roundHouses(evenly(whole), tools)); if (cv.length < 3) return; T.road = cv.slice(0, 40); const plans = TownPlan.towns().filter(q => cv.some(p => Math.hypot(p[0] - q.x, p[1] - q.y) < 9));
     flights.push({ cv, n: (cv.length - 1) * STEP, t0: now, many: c.village ? 7 + (dice() * 7 | 0) : 12 + (dice() * 14 | 0), id: (dice() * 1e6) | 0, from: c, to: w.to, unknown: plans.filter(q => !TownPlan.peek(q)), off: [] });
   }
   function refugees(now, tools) {
