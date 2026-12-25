@@ -277,8 +277,8 @@ const TownLife = (() => {
   // Changing the formation (march, battle line, a turn, losses) only gives him another place, to which he walks.
   const MEN = 740, MF = 7, walkers = new WeakMap(); // per man: x, y, speed x, speed y, steps walked, faces left, known
   function walker(a, now) {
-    let w = walkers.get(a); if (!w) walkers.set(a, w = { m: new Float32Array(MEN * MF), t: now, dt: 0, x: a.vx, y: a.vy }); const gap = now - w.t;
-    w.dt = clamp(gap / 1000, 0, 0.6); if (gap > 1500) { w.m.fill(0); w.cols = 0; w.x = a.vx; w.y = a.vy; } w.t = now; w.dx = a.vx - w.x; w.dy = a.vy - w.y; w.x = a.vx; w.y = a.vy; return w;
+    let w = walkers.get(a); if (!w) walkers.set(a, w = { m: new Float32Array(MEN * MF), t: now, dt: 0, sp: 0, x: a.vx, y: a.vy }); const gap = now - w.t;
+    w.dt = clamp(gap / 1000, 0, 0.6); if (gap > 1500) { w.m.fill(0); w.cols = 0; w.x = a.vx; w.y = a.vy; } w.t = now; w.dx = a.vx - w.x; w.dy = a.vy - w.y; if (w.dt) w.sp += (Math.min(12, Math.hypot(w.dx, w.dy) / w.dt) - w.sp) * (1 - Math.exp(-w.dt / 0.25)); w.x = a.vx; w.y = a.vy; return w;
   }
   function walk(w, a, i, tx, ty, now, left, o) { // o: loose = how far off his place, every = ms between shifts, w0/w1 = slowest and quickest follower, far = longest lag on the march
     const m = w.m, k = i * MF, h = h2(a.id, i, 21), g = h2(a.id, i, 22), ep = Math.floor(now / (o.every * (0.6 + g)) + h * 9);
@@ -290,12 +290,16 @@ const TownLife = (() => {
     if (m[k + 6] === 2) { // still on the training ground: out by its gate
       const [X, Y] = w.lead.gate, dx = X + (h - 0.5) * 0.12 - m[k], dy = Y - m[k + 1], d = Math.hypot(dx, dy), l = Math.min(d, (1.7 + g * 0.8) * w.dt); if (d > 0) { m[k] += dx / d * l; m[k + 1] += dy / d * l; } if (w.dt) { m[k + 2] = d ? dx / d * l / w.dt : 0; m[k + 3] = d ? dy / d * l / w.dt : 0; } m[k + 4] = (m[k + 4] + l / 0.05) % 1024; if (Math.abs(dx) > 0.02) m[k + 5] = dx < 0 ? 1 : 0; if (d - l < 0.04) m[k + 6] = 1; return k;
     }
-    const f = o.w0 + (o.w1 - o.w0) * g, dt = w.dt, x0 = m[k], y0 = m[k + 1]; if (!dt) return k; let round = false;
-    if (floods.length && dryPart(x0, y0, tx, ty) < 1) { // a river lies between him and his place: he goes the way the army went, over the bridge
-      const L = w.trail || (w.trail = column(a)); let n = -1, bd = 9; for (let q = 0; q < L.length; q++) { const d = (L[q][0] - x0) ** 2 + (L[q][1] - y0) ** 2; if (d < bd) { bd = d; n = q; } }
+    const f = Math.max(o.w0 + (o.w1 - o.w0) * g, 2 * w.sp / (0.6 + g * 0.8)), /* (a spring lags 2 x speed / f behind: at most about a tile, however fast the army marches) */ dt = w.dt, x0 = m[k], y0 = m[k + 1]; if (!dt) return k; let round = false;
+    const behind = Math.hypot(tx - x0, ty - y0), late = (w.late ||= new Float32Array(MEN)); late[i] = behind > 3.5 ? late[i] + dt : behind < 2 ? 0 : late[i]; if (late[i] > 3) { late[i] = 0; m[k + 6] = 0; (w.since0 ||= new Float64Array(MEN))[i] = now; w.back = true; return k; } // (caught for good: he turns up with the others again)
+    if ((floods.length && dryPart(x0, y0, tx, ty) < 1) || (w.solid && behind > 1.2 && !solidAt(x0, y0) && !clear(x0, y0, tx, ty))) { // a river, or houses and walls and a good bit of way, lie between him and his place: he goes the way the army went, over the bridge and through the gate
+      const L = w.trail || (w.trail = openTrail(w, column(a))); let n = -1, bd = 9; for (let q = 0; q < L.length; q++) { const d = (L[q][0] - x0) ** 2 + (L[q][1] - y0) ** 2; if (d < bd) { bd = d; n = q; } }
       if (n < 0 || (n === 0 && bd > 0.04)) { if (Math.hypot(tx - x0, ty - y0) > 7) m[k + 6] = 0; return k; }
-      const v = (1.7 + g * 0.8 + Math.max(0, n * 0.1 - 1) * 1.6) * dt, on = bd < 0.12, p = L[on ? Math.max(0, n - 2 - Math.floor(v * 10)) : n], side = (h - 0.5) * 0.2; let X = p[0] - p[3] * side, Y = p[1] + p[2] * side; const l = Math.hypot(X - x0, Y - y0) || 1, c = Math.min(1, v / l); X = x0 + (X - x0) * c; Y = y0 + (Y - y0) * c;
-      if (slideBy(x0, y0, X, Y)) { X = slid[0]; Y = slid[1]; } m[k] = X; m[k + 1] = Y; m[k + 2] = (X - x0) / dt; m[k + 3] = (Y - y0) / dt; m[k + 4] = (m[k + 4] + Math.min(Math.hypot(X - x0, Y - y0) / 0.05, dt * (6 + h * 3))) % 1024; if (Math.abs(X - x0) > 0.1 * dt) m[k + 5] = X < x0 ? 1 : 0; return k;
+      const v = (1.7 + g * 0.8 + Math.max(0, behind - 0.8) * 3.5) * dt, on = bd < 0.12, p = L[on ? Math.max(0, n - 2 - Math.floor(v * 10)) : n], side = (h - 0.5) * 0.2; let X = p[0] - p[3] * side, Y = p[1] + p[2] * side; // (the farther behind the faster: an army never leaves its men behind)
+      if (w.solid && !clear(x0, y0, X, Y)) { const E = (w.by ||= new Map()).get(i) || {}; w.by.set(i, E); const q = clear(x0, y0, p[0], p[1]) ? p : on && clear(x0, y0, L[Math.max(0, n - 2)][0], L[Math.max(0, n - 2)][1]) ? L[Math.max(0, n - 2)] : corner(E, x0, y0, p[0], p[1], now); if (q) { X = q[0]; Y = q[1]; } }
+      const l = Math.hypot(X - x0, Y - y0) || 1, c = Math.min(1, v / l); X = x0 + (X - x0) * c; Y = y0 + (Y - y0) * c;
+      if (slideBy(x0, y0, X, Y)) { X = slid[0]; Y = slid[1]; }
+      m[k] = X; m[k + 1] = Y; m[k + 2] = (X - x0) / dt; m[k + 3] = (Y - y0) / dt; m[k + 4] = (m[k + 4] + Math.min(Math.hypot(X - x0, Y - y0) / 0.05, dt * (6 + h * 3))) % 1024; if (Math.abs(X - x0) > 0.1 * dt) m[k + 5] = X < x0 ? 1 : 0; return k;
     }
     if (w.solid) { // a house or a wall lies between him and his place: he goes round it
       if (solidAt(x0, y0)) { if (!open(x0, y0)) { tx = spot[0]; ty = spot[1]; round = true; } }
@@ -486,6 +490,16 @@ const TownLife = (() => {
     const put1 = (X, Y) => out.push([X, Y, sx, sy, world.river[Math.floor(Y) * N + Math.floor(X)] ? 0.4 : at.has(Math.floor(Y) * N + Math.floor(X)) ? 0.62 : 1]); put1(x, y); need = 0.1;
     for (let k = way.length - 1; k >= 0; k--) { const [qx, qy] = way[k], d = Math.hypot(qx - x, qy - y); if (d < 1e-4) continue; const ux = (x - qx) / d, uy = (y - qy) / d; sx += (ux - sx) * 0.35; sy += (uy - sy) * 0.35; const l = Math.hypot(sx, sy) || 1; sx /= l; sy /= l; let u = need; while (u <= d) { put1(x - ux * u, y - uy * u); u += 0.1; } need = u - d; x = qx; y = qy; }
     for (let k = 1; k < out.length; k++) out[k][4] = Math.min(out[k][4], out[k - 1][4] + 0.08); for (let k = out.length - 2; k >= 0; k--) out[k][4] = Math.min(out[k][4], out[k + 1][4] + 0.08);
+    return out;
+  }
+  // The same way for men who have fallen behind: where it touches a house, a wall or a bank it leads round it. Looked for once for the whole army, not by every man
+  function openTrail(w, L) {
+    if (!w.solid) return L; const out = [], F = (w.fixes ||= new Map()); if (F.size > 60) F.clear();
+    for (let k = 0; k < L.length; k++) {
+      const p = L[k], q = out[out.length - 1]; if (solidAt(p[0], p[1])) continue; if (!q || clear(q[0], q[1], p[0], p[1])) { out.push(p); continue; }
+      const key = Math.round(q[0] * 5) + ',' + Math.round(q[1] * 5) + ',' + Math.round(p[0] * 5) + ',' + Math.round(p[1] * 5); let r = F.get(key); if (r === undefined && seeks > 0) { const t0 = performance.now(); r = seek(q[0], q[1], p[0], p[1], 20000, 9); seeks -= performance.now() - t0; F.set(key, r); }
+      let x = q[0], y = q[1]; for (const e of r || []) { const d = Math.hypot(e[0] - x, e[1] - y), m = Math.ceil(d * 10); for (let j = 1; j <= m; j++) out.push([x + (e[0] - x) * j / m, y + (e[1] - y) * j / m, (x - e[0]) / (d || 1), (y - e[1]) / (d || 1), 0.3]); x = e[0]; y = e[1]; } out.push(p); // (from the head of the column backwards)
+    }
     return out;
   }
   const lastMen = new Map(); // where the men of an army were drawn last (by corps id), for those who then go into a town
@@ -706,7 +720,7 @@ const TownLife = (() => {
   }
   function pontoons(now) {
     for (const [i, p] of state.pontoons || []) {
-      const x = i % world.size + 0.5, y = ((i / world.size) | 0) + 0.5; if (!seen(x, y, 1.5)) continue; const done = Math.min(8, Math.floor((state.year - p.start + 1) / Math.max(1, p.ready - p.start) * 8)), arms = armsOf(i, p);
+      const x = i % world.size + 0.5, y = ((i / world.size) | 0) + 0.5; if (!seen(x, y, 1.5) || underDeck(i, p)) continue; const done = Math.min(8, Math.floor((state.year - p.start + 1) / Math.max(1, p.ready - p.start) * 8)), arms = armsOf(i, p);
       put(pontoon(arms, done), x, y); if (state.year >= p.ready) continue; const col = colOf(p.nation), q = done < 4 ? 0 : 1, [dx, dy, u] = arms[Math.min(q, arms.length - 1)], e = q ? u * (done / 4 - 1) : u * (1 - done / 4); heard('build', x, y); // the men who lay the planks
       for (let k = 0; k < 3; k++) stand(soldier('axe', col, Math.floor(now / 230 + k) & 1), x + dx * e + (dy ? (k - 1) * 0.1 : (q ? -1 : 1) * dx * k * 0.1), y + dy * e + (dx ? (k - 1) * 0.07 : (q ? -1 : 1) * dy * k * 0.1), 1, dx < 0);
     }
@@ -1253,6 +1267,6 @@ const TownLife = (() => {
     if (S >= TOWN_ZOOM) { safeDraw(sea, now); safeDraw(animals, now); } safeDraw(Bridges.draw, now, plans, { worker, stand }); safeDraw(Traffic.step, now); safeDraw(() => TownFolk.draw(now, plans, tools)); safeDraw(Settlers.draw, now, plans, tools); late2 = []; safeDraw(drills, now); safeDraw(caravans, now); safeDraw(pontoons, now);  safeDraw(camps, now); safeDraw(fallen, now); late = []; safeDraw((t) => { late = armies(t); }, now); safeDraw((t) => HouseFire.under(t, plans, tools), now);
   }
   function over(now) { view(); safeDraw(drawStood); stood = []; safeDraw(roofs, now); safeDraw((t) => HouseFire.over(t, tools), now); safeDraw(ships, now); safeDraw(garrisons, now); for (const f of late) f(); late = []; for (const f of late2) f(); late2 = []; ctx.globalAlpha = 1; safeDraw(fires, now); safeDraw(effects, now); if (S >= TOWN_ZOOM) safeDraw(birds, now); }
-  function far(now) { view(); plans.length = 0; for (const c of state.cities) if (state.owner[c.y * world.size + c.x] >= 0 && seen(c.x, c.y, 18) && TownMini.get(c)) { const p = TownPlan.peek(c); if (p) plans.push(p); } safeDraw(drawFarDecks, plans); safeDraw(ships, now); safeDraw((t) => { HouseFire.under(t, plans, { ...tools, stand: put }); HouseFire.over(t, tools, true); fires(t, true); }, now); ctx.globalAlpha = 1; ctx.imageSmoothingEnabled = true; } // LOD 3: ships only
+  function far(now) { view(); plans.length = 0; for (const c of state.cities) if (state.owner[c.y * world.size + c.x] >= 0 && seen(c.x, c.y, 18) && TownMini.get(c)) { const p = TownPlan.peek(c); if (p) plans.push(p); } safeDraw(ships, now); safeDraw((t) => { HouseFire.under(t, plans, { ...tools, stand: put }); HouseFire.over(t, tools, true); fires(t, true); }, now); ctx.globalAlpha = 1; ctx.imageSmoothingEnabled = true; } // LOD 3: ships only
   return { under, over, far, get fleet() { return fleet; }, sails, pics, lineOf, setOut, encamped, raised };
 })();
