@@ -61,9 +61,11 @@ const Homes = (() => {
   // capital, a house where a street has gone) is built like any other, though its tile has long been settled
   function anew(c, i, st, year) {
     if (i.t === 'prop' && i.v < 0.55 && !i.since) return st; let v = 2; if (i.late) v = TownHarbor.grown(c, i.late); else if (i.since !== undefined) v = pace2(i, year - i.since);
-    const s = st & 15; return v >= 1 || (s !== WHOLE && s !== WORN && s !== SCAFFOLD) ? st : v <= 0 ? NONE : i.t === 'house' || i.t === 'lm' ? along(v, RISE) : deg(SITE, v);
+    const s = st & 15, far = GROWN.indexOf(s); if (v >= 1 || far < 0) return st; if (v <= 0) return NONE; const r = i.t === 'house' || i.t === 'lm' ? along(v, RISE) : deg(SITE, v), f = GROWN.indexOf(r & 15);
+    return far < f || (far === f && ((st >> 7) & 3) < ((r >> 7) & 3)) ? st : r; // (on young ground there are two timetables, and the slower one counts: a frame that stood by the first was once gone again by the second and begun anew)
   }
-  const pace2 = (i, age) => { const id = (Math.round(i.x) * 31 + Math.round(i.y) * 1009) | 0; return (age - h2(id, 6, 5) * 40) / (55 + h2(id, 7, 5) * 40); }; // every one starts at its own time and is built at its own pace
+  const GROWN = [SITE, FRAME, SCAFFOLD, WORN, WHOLE];
+  const pace2 = (i, age) => { const id = (Math.round(i.x) * 31 + Math.round(i.y) * 1009) | 0; return (age - h2(id, 6, 5) * (i.spread || 40)) / (55 + h2(id, 7, 5) * 40); }; // every one starts at its own time and is built at its own pace
   function outside(c, i) { // the suburbs come and go with the people of the city (TownPlan.level)
     const lv = TownPlan.levelOf(c), year = when((i.x / A) | 0, (i.y / A) | 0, yearOf(c)); if (i.sub <= lv.n) { const u = lv.up[i.sub], v = u === undefined ? 2 : pace2(i, year - u); return v >= 1 ? anew(c, i, WHOLE, year) : v <= 0 ? NONE : i.t === 'house' || i.t === 'lm' ? along(v, RISE) : deg(SITE, v); }
     const u = lv.off[i.sub]; if (u === undefined) return NONE; const id = (Math.round(i.x) * 31 + Math.round(i.y) * 1009) | 0, q = (year - u - h2(id, 1, 5) * 40) / 130; return i.t === 'house' || i.t === 'lm' ? decay(q, h2(id, 2, 5)) : q < 0.6 ? WHOLE : NONE;
@@ -75,18 +77,19 @@ const Homes = (() => {
     if (i.t === 'prop' && i.v < 0.55) return m[1] === HOME_UP ? (m[2] < 0.8 || w < h * 0.35 ? WHOLE : w < 0.35 + h * 0.5 ? deg(SITE, (0.35 + h * 0.5 - w) / (0.35 + h * 0.15)) : NONE) : m[1] === HOME_BURNT ? (burnt ? BURNT : WHOLE) : w < 0.6 + h * 0.4 ? WHOLE : NONE; // a tree outlives the people
     if (m[1] === HOME_BURNT) return burnt ? BURNT : i.t === 'house' ? renew(i, year) : WHOLE;
     const u = (v) => (v - h * 0.3) / 0.52; // 1 at 0.52-0.82: the streets last longer than the houses
+    if (m[1] === HOME_LEFT && m[4] && year - m[0] < HOME_WAIT) return course(c, i, m[4], homeWear(m[4], m[0]), m[0]); // given up half built: it stands as it was for a while, somebody may go on with it
     if (m[1] === HOME_LEFT) { const g = m[3] && !burnt ? Math.max(0, w - m[2]) : w, q = m[3] && burnt ? Math.max(0.56, u(w)) : u(g); if (i.t !== 'house' && i.t !== 'lm') return q <= 0 ? WHOLE : q < 0.8 ? deg(WORN, q / 0.8) : NONE; if (q <= 0) return i.t === 'house' ? renew(i, year) : WHOLE; return decay(q, k); }
     // built up, or taken in hand again
     if (m[3] && !burnt) return WHOLE; const was = u(m[2]), v = m[2] > 0 ? ((m[2] - w) / m[2] - h2(id, 3, 5) * 0.4) / (0.3 + h2(id, 4, 5) * 0.28) : 2; /* every house starts at its own time and is built at its own pace */
-    if (v >= 1 || (was <= 0 && !m[3])) return i.t === 'house' ? renew(i, year) : WHOLE; if (i.t !== 'house' && i.t !== 'lm') return m[2] < 0.3 ? WHOLE : v < 0.45 ? NONE : deg(SITE, (v - 0.45) / 0.55);
+    if (v >= 1 || (was <= 0 && !m[3])) return i.t === 'house' ? renew(i, year, m[0]) : WHOLE; if (i.t !== 'house' && i.t !== 'lm') return m[2] < 0.3 ? WHOLE : v < 0.45 ? NONE : deg(SITE, (v - 0.45) / 0.55);
     if (m[2] < 0.3 && !m[3]) return v < 0 ? decay(was, k) : deg(SCAFFOLD, v);
     return v < 0 ? (m[2] > 0.98 ? NONE : m[3] ? HEAP : decay(Math.min(0.99, was), k)) : along(v, RISE);
   }
   // One house in four is renewed every PERIOD years or so: it wears out, then it is done up or torn down and built anew
   const PERIOD = 3000;
-  function renew(i, year) {
+  function renew(i, year, up = -1e9) { // up: when it was built. A new house is not done up within its first 200 years
     if (h2(i.sd, 7, 5) > 0.26) return WHOLE; const p = year + h2(i.sd, 8, 5) * PERIOD * 40, gen = Math.floor(p / PERIOD), at = p - gen * PERIOD, anew = h2(i.sd, gen, 9) < 0.5, l = (gen % 7) * 16;
-    if (at >= 330) return WHOLE | l; const before = ((gen + 6) % 7) * 16; if (at < 110) return deg(WORN, at / 140) | before;
+    if (at >= 330 || year - at < up + 200) return WHOLE | l; const before = ((gen + 6) % 7) * 16; if (at < 110) return deg(WORN, at / 140) | before;
     if (!anew) return deg(SCAFFOLD, (at - 110) / 220) | (at < 200 ? before : l); return at < 160 ? deg(DOWN, (at - 110) / 50) | before : along((at - 160) / 170, RISE) | l;
   }
   // How well kept a street or lane is, in tenths (0: not there): k = the footprint tile it belongs to
