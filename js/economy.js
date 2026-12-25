@@ -89,8 +89,13 @@ function landPath(world, state, a, b, bend = null) { // bend: makes some ground 
 function buildRoutes(world, state) {
   const { cities, owner, size } = state, rnd = Math.random;
   if (cities.length < 2) return;
+  if (state.year % 10 === 3) for (const c of cities) { // a town that has lost its road to the town its settlers came from (`origin`), and has no other, gets it back
+    const o = c.origin; if (!o) continue; if (!cities.includes(o)) { c.origin = null; continue; }
+    if (owner[o.y * size + o.x] !== owner[c.y * size + c.x] || state.routes.some(r => r.a === c || r.b === c)) continue;
+    const path = landPath(world, state, o, c); if (path && path.length <= 140) state.routes.push({ a: o, b: c, path, laid: 0, way: 1 });
+  }
   for (let t = 0; t < 8; t++) {
-    const a = cities[(rnd() * cities.length) | 0], b = cities[(rnd() * cities.length) | 0];
+    let a = cities[(rnd() * cities.length) | 0], b = cities[(rnd() * cities.length) | 0]; if (b.born < a.born) [a, b] = [b, a]; // (from the older town to the younger one)
     if (a === b || a.pop < 4000 || b.pop < 4000) continue;
     const d = Math.hypot(a.x - b.x, a.y - b.y);
     if (d < 8 || d > 70) continue;
@@ -100,30 +105,40 @@ function buildRoutes(world, state) {
     if (na < 0 || nb < 0 || (na !== nb && (!state.trades.has(pairKey(na, nb)) || state.wars.has(pairKey(na, nb))))) continue;
     const path = landPath(world, state, a, b);
     if (!path || path.length > 140) continue;
-    state.routes.push({ a, b, path, laid: 0 }); // built over the years by layRoads
+    state.routes.push({ a, b, path, laid: 0, way: 1 }); // built over the years by layRoads
     return;
   }
 }
 
-// A road is not there overnight: it is laid ROAD_PACE tiles a year, from both cities toward the middle (`r.laid` = tiles
-// laid so far, in the order start, end, start+1, end-1, ...). Only laid tiles are in `roadTiles` (cheap paths, bridges for
+// A road is not there overnight: it is laid ROAD_PACE tiles a year (`r.laid` = tiles laid so far), and it goes out from where people are:
+// `r.way` 1 = from its start (the older city, or the town the settlers left), -1 = from its end (the track of a village, from its town or
+// the road it leaves), missing = as in older saves: a road from both ends toward the middle, a track from the village. Only laid tiles are in `roadTiles` (cheap paths, bridges for
 // armies, no trees), and caravans use a road only once it is finished. `laid` missing (older saves) = finished.
 const ROAD_PACE = 2;
 const roadDone = (r) => r.laid === undefined || r.laid >= r.path.length;
+const roadWay = (r) => r.way || (r.rural ? 1 : 0);
+function roadEnds(r) { // where they are at work on an unfinished road: [path position, direction]; settlers tread their way themselves
+  if (roadDone(r) || r.trod) return []; const n = r.path.length, l = Math.floor(r.laid), way = roadWay(r);
+  return (way ? [way > 0 ? [l - 0.7, 1] : [n - l - 0.3, -1]] : [[Math.ceil(l / 2) - 0.3, 1], [n - 1 - Math.floor(l / 2) + 0.3, -1]]).filter(e => e[0] >= 0 && e[0] <= n - 1);
+}
 function roadTileLaid(r, k) {
   if (roadDone(r)) return true;
-  const n = r.path.length, l = Math.floor(r.laid); if (r.rural) return k < l; // the track of a village is laid from the village on
+  const n = r.path.length, l = Math.floor(r.laid), way = roadWay(r); if (way) return way > 0 ? k < l : k >= n - l;
   return k < Math.ceil(l / 2) || k >= n - Math.floor(l / 2);
 }
+const ROAD_WAIT = 25; // years an unfinished road waits for peace and trade between its cities before it is given up
 function layRoads(state) {
-  const { owner, size } = state;
+  const { owner, size } = state, off = [];
   for (const r of state.routes) {
     if (roadDone(r)) continue;
+    const oa = owner[r.a.y * size + r.a.x], ob = owner[r.b.y * size + r.b.x];
+    if (oa < 0 || ob < 0 || (oa !== ob && (!state.trades.has(pairKey(oa, ob)) || state.wars.has(pairKey(oa, ob))))) { r.wait = (r.wait || 0) + 1; if (r.wait > ROAD_WAIT) off.push(r); continue; } // nobody builds a road that nobody would use
     r.laid = Math.min(r.path.length, r.laid + ROAD_PACE);
     if (!roadDone(r)) continue;
-    const na = owner[r.a.y * size + r.a.x], nb = owner[r.b.y * size + r.b.x];
-    if (na >= 0 && nb >= 0 && na !== nb && state.nations[na] && state.nations[nb]) logEvent(state, `A road now links ${r.a.name} (${state.nations[na].name}) and ${r.b.name} (${state.nations[nb].name})`);
+    const na = oa, nb = ob; r.first = true; // (its first caravan sets out at once)
+    if (na !== nb && state.nations[na] && state.nations[nb]) logEvent(state, `A road now links ${r.a.name} (${state.nations[na].name}) and ${r.b.name} (${state.nations[nb].name})`);
   }
+  if (off.length) { for (const r of off) leaveTrace(state, r); state.routes = state.routes.filter(r => !off.includes(r)); }
 }
 
 // roadTiles (how many roads use each tile) is made again every year from the roads that exist and the tiles laid so far, so a
@@ -132,7 +147,8 @@ function rebuildRoadTiles(state) {
   const m = new Map();
   for (const r of state.routes) for (let k = 0; k < r.path.length; k++) if (roadTileLaid(r, k)) m.set(r.path[k], (m.get(r.path[k]) || 0) + 1);
   for (const r of state.routes) if (r.next) for (let k = 0; k < r.next.path.length; k++) if (roadTileLaid(r.next, k)) m.set(r.next.path[k], (m.get(r.next.path[k]) || 0) + 1); // a new way being laid
-  for (const v of state.villages || []) if (v.track) for (let k = 0; k < v.track.path.length && k < v.track.laid; k++) m.set(v.track.path[k], (m.get(v.track.path[k]) || 0) + 1); // the tracks of the villages
+  for (const v of state.villages || []) if (v.track) for (let k = 0; k < v.track.path.length; k++) if (roadTileLaid(v.track, k)) m.set(v.track.path[k], (m.get(v.track.path[k]) || 0) + 1); // the tracks of the villages
+  for (const t of state.treks || []) if (t.road) for (let k = 0; k < t.path.length; k++) if (roadTileLaid(t.road, k)) m.set(t.path[k], (m.get(t.path[k]) || 0) + 1); // the way settlers have trodden
   state.roadTiles = m;
 }
 
@@ -167,8 +183,8 @@ function findDetour(world, state, r) {
   const at = (t) => ({ x: t % N, y: (t / N) | 0 }), mid = landPath(world, state, at(p[i]), at(p[j]), bend); if (!mid || mid.length > (j - i) * 1.3 + 3) return null;
   const old = new Set(p), ends = new Set(p.slice(0, i).concat(p.slice(j + 1))), wet = (l) => l.reduce((s, t) => s + (world.river[t] ? 1 : 0), 0), path = p.slice(0, i).concat(mid, p.slice(j + 1));
   if (mid.some(t => ends.has(t)) || path.length > 140 || mid.filter(t => !old.has(t)).length < 8 || wet(mid) > wet(p.slice(i, j + 1))) return null;
-  let same = 0; while (same < path.length && path[same] === p[same]) same++; let back = 0; while (back < path.length - same && path[path.length - 1 - back] === p[p.length - 1 - back]) back++;
-  return { a: r.a, b: r.b, path, laid: Math.min(same, back) * 2 };
+  let same = 0; while (same < path.length && path[same] === p[same]) same++;
+  return { a: r.a, b: r.b, path, laid: same, way: 1 };
 }
 function stepRoadAge(world, state) {
   const gone = [];
@@ -180,7 +196,7 @@ function stepRoadAge(world, state) {
       const nx = r.next; if (!r.active && r.wear < 0.7) { leaveTrace(state, nx, new Set(r.path)); r.next = null; continue; } // trade has stopped: the work is given up
       nx.laid = Math.min(nx.path.length, nx.laid + ROAD_PACE);
       if (roadDone(nx) && (!r.caravan || r.caravan.i === 0)) { // done: everybody takes the new way (a caravan at its next start)
-        leaveTrace(state, r, new Set(nx.path)); r.path = nx.path; r.next = null; r.age = 0; if (r.caravan) r.caravan.idx = r.caravan.dir > 0 ? 0 : r.path.length - 1;
+        leaveTrace(state, r, new Set(nx.path)); r.path = nx.path; r.laid = r.path.length; r.next = null; r.age = 0; if (r.caravan) r.caravan.idx = r.caravan.dir > 0 ? 0 : r.path.length - 1;
       }
     } else if (r.active && r.age > DETOUR_AGE && Math.random() < DETOUR) r.next = findDetour(world, state, r);
   }
@@ -209,7 +225,7 @@ function stepCaravans(world, state) {
       const o = owner[t];
       if (o >= 0 && o !== na && o !== nb && (state.wars.has(pairKey(o, na)) || state.wars.has(pairKey(o, nb)))) { r.active = false; break; }
     }
-    if (r.active && !r.caravan && rnd() < 0.03) { r.caravan = { route: r, dir: 1, i: 0, acc: 0, idx: 0 }; state.caravans.push(r.caravan); }
+    if (r.active && !r.caravan && (r.first || rnd() < 0.1)) { r.first = false; r.caravan = { route: r, dir: 1, i: 0, acc: 0, idx: 0 }; state.caravans.push(r.caravan); }
   }
   stepRoadAge(world, state);
   for (const car of state.caravans) {
