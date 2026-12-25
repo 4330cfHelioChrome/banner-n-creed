@@ -44,14 +44,14 @@ function requestDraw() {
 }
 // Draw cost is measured (smoothed) so the animation and the yearly redraw back off on a slow machine instead of piling up
 let drawMs = 8, lastDrawAt = 0, slowRun = 0;
-let drawLoad = 0, loadAt = 0; // 0-2: how much too slow drawing is on this machine. Fewer soldiers stand for an army then (townlife.js). It rises within seconds and falls only after a long quiet time, so that the ranks do not form anew again and again
+let drawLoad = 0, loadAt = 0; // 0-3: how much too slow drawing is on this machine. Fewer soldiers stand for an army then (townlife.js). It rises within seconds and falls only after a long quiet time, so that the ranks do not form anew again and again
 function timedDraw() {
   const t0 = performance.now();
   draw();
   BoxSelect.place();
   const t1 = performance.now();
   drawMs += (Math.min(200, t1 - t0) - drawMs) * 0.25; lastDrawAt = t1;
-  if (drawMs > 26 && drawLoad < 2 && t1 - loadAt > 5000) { drawLoad++; loadAt = t1; } else if (drawMs < 10 && drawLoad && t1 - loadAt > 60000) { drawLoad--; loadAt = t1; }
+  if (drawMs > (drawLoad < 2 ? 26 : 42) && drawLoad < 3 && t1 - loadAt > 3000) { drawLoad++; loadAt = t1; } else if (drawMs < 10 && drawLoad && t1 - loadAt > 60000) { drawLoad--; loadAt = t1; }
   if (lodOf(cam.scale) === 3) { // if frames stay slow, leave out the finishing of the pixel-art layer; bring it back once they are clearly fast
     slowRun = t1 - t0 > 30 ? slowRun + 1 : t1 - t0 < 11 ? Math.max(-80, slowRun - 1) : Math.max(0, slowRun - 1);
     if (!artLow && slowRun >= 6) { artLow = true; slowRun = 0; } else if (artLow && slowRun <= -60) { artLow = false; slowRun = 0; }
@@ -204,11 +204,14 @@ function computeMountainRange() {
   if (mtnHi - mtnLo < 0.05) { mtnLo = 0.7; mtnHi = 1; }
 }
 
-function newWorld(seedText) {
+let currentSketch = null; // the drawn map this world was made from (js/sketch.js), or null
+// The address names this world, so it can be shared or loaded again
+const worldAddress = () => '#seed=' + encodeURIComponent(currentSeedText) + (currentSketch ? '&map=' + encodeSketch(currentSketch) : '');
+function newWorld(seedText, sketch = null) {
   const text = (seedText || '').trim() || String(Math.floor(Math.random() * 1000000));
   document.getElementById('seed').value = text; currentSeedText = text;
-  history.replaceState(null, '', '#seed=' + encodeURIComponent(text)); // the address now names this world, so it can be shared
-  world = generateMap(MAP_SIZE, seedFrom(text));
+  currentSketch = sketch; history.replaceState(null, '', worldAddress());
+  world = generateMap(MAP_SIZE, seedFrom(text), sketch);
   state = createNations(world);
   updateFlagSpots(state);
   computeMountainRange();
@@ -240,9 +243,10 @@ canvas.addEventListener('mousedown', e => {
 window.addEventListener('mousemove', e => {
   if (BoxSelect.dragging) { if (e.buttons) BoxSelect.move(e.clientX, e.clientY); else BoxSelect.end(); return; } // (no button: it was let go outside the window)
   if (!drag) return;
-  cam.x = clamp(cam.x - (e.clientX - drag.x) / cam.scale, 0, MAP_SIZE);
-  cam.y = clamp(cam.y - (e.clientY - drag.y) / cam.scale, 0, MAP_SIZE);
-  drag.x = e.clientX; drag.y = e.clientY;
+  const dx = Math.round(e.clientX - drag.x), dy = Math.round(e.clientY - drag.y); // whole pixels, so that the pictures on the screen can be moved along (`drawStill`)
+  cam.x = clamp(cam.x - dx / cam.scale, 0, MAP_SIZE);
+  cam.y = clamp(cam.y - dy / cam.scale, 0, MAP_SIZE);
+  drag.x += dx; drag.y += dy;
   requestDraw();
 });
 window.addEventListener('mouseup', e => {
@@ -360,9 +364,10 @@ canvas.addEventListener('touchmove', e => {
     zoomAt((t[0].clientX + t[1].clientX) / 2 - r.left, (t[0].clientY + t[1].clientY) / 2 - r.top, d / touch.pinch);
     touch.pinch = d;
   } else if (t.length === 1 && !touch.pinch && touch.x !== undefined) {
-    cam.x = clamp(cam.x - (t[0].clientX - touch.x) / cam.scale, 0, MAP_SIZE);
-    cam.y = clamp(cam.y - (t[0].clientY - touch.y) / cam.scale, 0, MAP_SIZE);
-    touch.x = t[0].clientX; touch.y = t[0].clientY;
+    const dx = Math.round(t[0].clientX - touch.x), dy = Math.round(t[0].clientY - touch.y); // (whole pixels, see mousemove)
+    cam.x = clamp(cam.x - dx / cam.scale, 0, MAP_SIZE);
+    cam.y = clamp(cam.y - dy / cam.scale, 0, MAP_SIZE);
+    touch.x += dx; touch.y += dy;
     if (Math.hypot(touch.x - touch.sx, touch.y - touch.sy) > 8) touch.moved = true;
     requestDraw();
   }
@@ -392,7 +397,7 @@ let currentSeedText = '';
 const gzipOk = typeof CompressionStream === 'function' && typeof DecompressionStream === 'function';
 async function saveToFile() {
   if (!state) return;
-  const text = serializeGame(state, { seedText: currentSeedText, cam: { x: cam.x, y: cam.y, scale: cam.scale }, speed });
+  const text = serializeGame(state, { seedText: currentSeedText, sketch: currentSketch ? encodeSketch(currentSketch) : undefined, cam: { x: cam.x, y: cam.y, scale: cam.scale }, speed });
   const blob = gzipOk ? await new Response(new Blob([text]).stream().pipeThrough(new CompressionStream('gzip'))).blob() : new Blob([text], { type: 'application/json' });
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
@@ -406,13 +411,14 @@ async function loadFromFile(file) {
     const text = head[0] === 0x1f && head[1] === 0x8b // gzip
       ? await new Response(file.stream().pipeThrough(new DecompressionStream('gzip'))).text() : await file.text();
     const { state: loaded, extra } = deserializeGame(text);
-    currentSeedText = extra.seedText || '';
-    world = generateMap(MAP_SIZE, seedFrom(currentSeedText));
+    const drawn = extra.sketch ? decodeSketch(extra.sketch) : null; if (extra.sketch && !drawn) throw new Error('bad map');
+    currentSeedText = extra.seedText || ''; currentSketch = drawn;
+    world = generateMap(MAP_SIZE, seedFrom(currentSeedText), drawn);
     state = finishLoadedState(loaded);
     computeMountainRange();
     selected = -1; selectedCity = null; lastLine = null; lastLegend = ''; BoxSelect.clear();
     document.getElementById('seed').value = currentSeedText;
-    history.replaceState(null, '', '#seed=' + encodeURIComponent(currentSeedText));
+    history.replaceState(null, '', worldAddress());
     if (extra.cam) { cam.x = extra.cam.x; cam.y = extra.cam.y; cam.scale = clamp(extra.cam.scale, minScale(), MAX_SCALE); }
     if (SPEEDS.includes(extra.speed)) { speed = extra.speed; document.getElementById('speed').value = String(speed); }
     logEvent(state, `Game loaded (year ${state.year})`);
@@ -476,6 +482,7 @@ settingsEl.addEventListener('click', e => { if (e.target === settingsEl) closeSe
 // Keyboard: Space pause, + / - speed, Esc clears the selection, N new random world (not while typing in the seed box)
 const SPEEDS = [0.25, 0.5, 1, 2, 4, 8];
 window.addEventListener('keydown', e => {
+  if (MapDraw.key(e)) return;
   if (e.key === 'Escape' && !settingsEl.hidden) { closeSettings(); return; }
   if (e.target.tagName === 'INPUT' || !settingsEl.hidden || e.ctrlKey || e.metaKey || e.altKey) return;
   const sel = document.getElementById('speed');
@@ -489,7 +496,10 @@ window.addEventListener('keydown', e => {
 
 applyStaticText();
 resize();
-newWorld((/^#seed=(.+)$/.exec(location.hash) || [])[1] ? decodeURIComponent(RegExp.$1) : '');
+{ // the address may name a world: #seed=... and, for a drawn one, &map=...
+  const m = /^#seed=([^&]+)(?:&map=(\w+))?/.exec(location.hash) || [], drawn = m[2] ? decodeSketch(m[2]) : null; let seed = ''; try { seed = decodeURIComponent(m[1] || ''); } catch (e) { /* (not an address of ours) */ }
+  newWorld(seed, drawn && sketchLand(drawn) >= SKETCH_MIN_LAND ? drawn : null);
+}
 window.addEventListener('load', () => { resize(); draw(); });
 
 // Animation loop: effects (explosions, naval battles) and the close-up views keep moving between simulation ticks
