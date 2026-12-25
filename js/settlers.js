@@ -1,12 +1,15 @@
 // ---------- Settlers: how a new town begins (render-only, LOD 2-5) ----------
 // The simulation knows where a train of settlers is (`state.treks`, realm.js). Here it is drawn as people, carts and cattle that walk there one after the
 // other, and, once they have arrived, as the camp in which they live until the first houses stand: tents round a fire, the carts, people at work.
+// The first town of every nation begins with such a camp too, and so do villages, with fewer people and carts.
 const Settlers = (() => {
   const { h2 } = Pix3D, A = TOWN_ART, CANVAS = [0xb8a582, 0xa8906a, 0xc4b494], CARTS = [['cover', 0.55], ['timber', 1.45], ['cover', 2.35]], LENGTH = 4.2;
   const clamp = (v, a = 0, b = 1) => (v < a ? a : v > b ? b : v);
   let trains = [], forState = null, last = -1, seed = 0;
   // Everybody in the train: [how far behind its head, aside, what]
   const crowd = Array.from({ length: 24 }, (_, k) => { const h = h2(k, 1, 301); return [k < 3 ? k * 0.12 : 0.3 + k * 0.155 + h * 0.08, (k & 1 ? 1 : -1) * (0.1 + h2(k, 2, 301) * 0.08), k > 19 ? (k & 1 ? 'cow' : 'goat') : h < 0.36 ? 'woman' : h < 0.54 ? 'child' : 'man']; });
+
+  const few = crowd.slice(0, 9).concat([[1.75, 0.13, 'goat'], [1.9, -0.14, 'cow']]), small = (t) => t.people < 200, folk = (t) => (small(t) ? few : crowd), carts = (t) => (small(t) ? CARTS.slice(0, 1) : CARTS); // people for a village: one cart
 
   // How many tiles of the way lie in the old town (they are not drawn among its houses)
   function edge(t) { const c = t.from, own = new Set(c.footprint.slice(0, c.size).concat((c.castle && c.castle.region) || [])); let k = 0; for (let i = 0; i < t.path.length - 6; i++) if (own.has(t.path[i])) k = i; return k; }
@@ -26,30 +29,41 @@ const Settlers = (() => {
     step(now); const { stand, seen, beast } = tools, put = (q, x, y) => stand(q, x, y, 0, false), figure = TownFolk.figure;
     for (const e of trains) {
       if (!near(e, seen)) continue; const sd = e.t.back ? -1 : 1, moving = Math.abs(e.v) > 0.05, legs = e.gone * A / 2.1;
-      for (const [cargo, off] of CARTS) {
+      for (const [cargo, off] of carts(e.t)) {
         const u = e.d - off, al = fade(e, u); if (al <= 0) continue; ctx.globalAlpha = al; const r = Wagons.drive(put, (d) => at(e, u - d * sd), cargo, 1, e.gone, e.id + off * 9 | 0, moving); if (r) heard('cart', r.x, r.y);
       }
-      crowd.forEach(([off, side, what], k) => {
+      folk(e.t).forEach(([off, side, what], k) => {
         const u = e.d - off, al = fade(e, u); if (al <= 0) return; const a = at(e, u), b = at(e, u + 0.2), c = at(e, u - 0.2), dx = (b[0] - c[0]) * sd, dy = (b[1] - c[1]) * sd, l = Math.hypot(dx, dy) || 1, x = a[0] - dy / l * side, y = a[1] + dx / l * side; if (!seen(x, y, 0.4)) return;
         ctx.globalAlpha = al; const st = moving ? Math.floor(legs + k * 1.7) & 3 : 4, view = Math.abs(dy) > Math.abs(dx) ? (dy > 0 ? 1 : 2) : 0; heard('stepsdirt', x, y);
         if (what === 'cow' || what === 'goat') stand(beast(what, st & 1), x, y, 0, dx > 0);
         else stand(figure((h2(e.id, k, 302) * 160) | 0, view, st, what === 'child' ? '' : ['staff', 'pack', 'sack', 'basket', 'wood'][k % 5], what), x, y, 0, view === 0 && dx < 0);
       });
     }
-    ctx.globalAlpha = 1; for (const p of plans) if (!p.c.village && !p.c.fort) camp(p, now, tools);
+    ctx.globalAlpha = 1; for (const p of plans) if (!p.c.fort) camp(p, now, tools);
   }
   // The camp: it is pitched tent by tent when they arrive and taken down again one by one as the houses are finished
   const UP = 55, DOWN = 190, year = () => state.year;
-  const camping = (c) => c.level < 3 && c.born > 0 && c.gone === undefined && year() - c.born < DOWN && !c.ruins.size;
+  const since = (c) => c.camp ?? (c.level < 3 && c.born > 0 ? c.born : undefined), first = (c) => (since(c) === 0 ? UP : 0); // (saves from before camps were noted; when the world begins the tents stand already)
+  const camping = (c) => since(c) !== undefined && c.gone === undefined && year() - since(c) < DOWN && !c.ruins.size;
+  // Where the camp lies: on the square of a town; in a village where there is most room between its houses
+  const spots = new WeakMap();
+  function site(p) {
+    if (p.plaza) return [p.plaza.x / A, p.plaza.y / A]; let s = spots.get(p); if (s) return s; const c = p.c, near = p.items.filter(i => i.k < 3 && (i.t === 'house' || i.t === 'lm')); let bv = -1e9;
+    for (let k = 0; k < 49; k++) {
+      const x = (c.x + 0.5 + (k % 7 - 3) * 0.25) * A, y = (c.y + 0.5 + (((k / 7) | 0) - 3) * 0.25) * A; if (TownGround.wetness(x, y) > 0.3 || TownGround.river(x, y, 10)) continue;
+      let d = 60; for (const i of near) d = Math.min(d, Math.max(Math.abs(i.x - x) - (i.w || 24) / 2, Math.abs(i.y - y) - (i.d || 20) / 2)); const v = d - Math.hypot(x / A - c.x - 0.5, y / A - c.y - 0.5) * 12; if (v > bv) { bv = v; s = [x / A, y / A]; }
+    }
+    s = s || [c.x + 0.5, c.y + 0.5]; spots.set(p, s); return s;
+  }
   function camp(p, now, tools) {
-    const c = p.c; if (!camping(c) || !tools.seen(c.x + 0.5, c.y + 0.5, 2) || castleBesieged(state, c)) return; const { stand, beast, tent, smoke } = tools, y0 = year() - c.born, X = p.plaza.x / A, Y = p.plaza.y / A, sd = p.seed, figure = TownFolk.figure;
-    const dry = (x, y) => TownGround.wetness(x * A, y * A) < 0.4 && !TownGround.river(x * A, y * A, 4), show = (k, n) => clamp((y0 - 4 - k / n * UP * 0.6) / 5) * clamp((DOWN - 70 + k / n * 66 - y0) / 6);
-    const tents = [[-0.3, -0.2, 0], [0.3, -0.22, 1], [-0.36, 0.17, 1], [0.35, 0.2, 0], [0.02, -0.34, 2]];
+    const c = p.c; if (!camping(c) || !tools.seen(c.x + 0.5, c.y + 0.5, 2) || castleBesieged(state, c)) return; const { stand, beast, tent, smoke } = tools, y0 = year() - since(c), [X, Y] = site(p), rural = !!c.village, sd = p.seed, figure = TownFolk.figure;
+    const dry = (x, y) => TownGround.wetness(x * A, y * A) < 0.4 && !TownGround.river(x * A, y * A, 4), show = (k, n) => clamp((y0 + first(c) - 4 - k / n * UP * 0.6) / 5) * clamp((DOWN - 70 + k / n * 66 - y0) / 6);
+    const tents = [[-0.3, -0.2, 0], [0.3, -0.22, 1], [-0.36, 0.17, 1], [0.35, 0.2, 0], [0.02, -0.34, 2]].slice(0, rural ? 3 : 5);
     tents.forEach(([dx, dy, v], k) => { const al = show(k, 5); if (al <= 0 || !dry(X + dx, Y + dy)) return; ctx.globalAlpha = al; stand(tent(CANVAS[(k + sd) % 3 | 0], v), X + dx, Y + dy); });
-    [['cover', -0.62, 0.02], ['timber', 0.62, 0.02]].forEach(([cargo, dx, dy], k) => { const al = show(k, 2), x = X + dx, y = Y + dy; if (al <= 0 || !dry(x, y)) return; ctx.globalAlpha = al; Wagons.drive((q, a, b) => stand(q, a, b, 0, false), (d) => [x - d * Math.sign(dx) * 0.4, y - d * 0.9], cargo, 1, 0, sd % 97 + k, false); });
+    [['cover', -0.62, 0.02], ['timber', 0.62, 0.02]].slice(0, rural ? 1 : 2).forEach(([cargo, dx, dy], k) => { const al = show(k, 2), x = X + dx, y = Y + dy; if (al <= 0 || !dry(x, y)) return; ctx.globalAlpha = al; Wagons.drive((q, a, b) => stand(q, a, b, 0, false), (d) => [x - d * Math.sign(dx) * 0.4, y - d * 0.9], cargo, 1, 0, sd % 97 + k, false); });
     const al = show(0.5, 1); if (al <= 0) { ctx.globalAlpha = 1; return; } ctx.globalAlpha = al; if (dry(X, Y + 0.05)) { stand(HouseFire.flame(0, Math.floor(now / 62) + sd), X, Y + 0.05); smoke(X, Y + 0.05, 12, (now / 2600) % 1); }
     // people: some sit talking by the fire, the others fetch and carry between the carts and the edge of the camp
-    for (let k = 0; k < 9; k++) {
+    for (let k = 0; k < (rural ? 6 : 9); k++) {
       const h = h2(sd, k, 303), look = (h * 160) | 0, sort = h < 0.35 ? 'woman' : h < 0.5 ? 'child' : 'man'; if (k < 3) { const a = k * 2.1 + h; ctx.globalAlpha = al; stand(figure(look, a % 6.28 > 3.14 ? 1 : 2, 4, '', sort), X + Math.cos(a) * 0.13, Y + 0.05 + Math.sin(a) * 0.1); continue; }
       const T = 5200 + h * 3800, w = now / T + h * 9, q = Math.floor(w), f = clamp((w - q) * 1.7), spot = (m) => (m & 1 ? [X + (k & 1 ? 0.5 : -0.5), Y + 0.02 + h2(k, m, 304) * 0.1] : [X + (h2(k, m, 305) - 0.5) * 1.5, Y + (h2(k, m, 306) < 0.5 ? -0.42 : 0.4) + h2(k, m, 307) * 0.12]), a = spot(q), b = spot(q + 1), x = a[0] + (b[0] - a[0]) * f, y = a[1] + (b[1] - a[1]) * f, go = f < 1; if (!dry(x, y)) continue;
       const dx = b[0] - a[0], dy = b[1] - a[1], view = go && Math.abs(dy) > Math.abs(dx) ? (dy > 0 ? 1 : 2) : 0, work = !go && !(q & 1) && sort === 'man'; if (work) heard('build', x, y);
@@ -60,7 +74,11 @@ const Settlers = (() => {
   // The distant views: carts (LOD 3) or dots (LOD 2)
   function far(lod, now) {
     step(now); const s = cam.scale, W = canvas.width / 2, H = canvas.height / 2;
-    for (const e of trains) for (const [cargo, off] of CARTS) {
+    for (const c of TownPlan.towns()) { // the camps: a few tents
+      if (c.fort || !camping(c)) continue; const y0 = year() - since(c) + first(c), al = clamp((y0 - 6) / 10) * clamp((DOWN - 30 - y0 + first(c)) / 30), x = (c.x + 0.5 - cam.x) * s + W, y = (c.y + 0.5 - cam.y) * s + H; if (al <= 0 || x < -20 || y < -20 || x > W * 2 + 20 || y > H * 2 + 20) continue;
+      ctx.globalAlpha = al; const d = Math.max(2, Math.round(s * 0.3)); [[-1.3, -0.9], [0.6, -1.1], [-0.4, 0.5]].forEach(([a, b], k) => { const X = Math.round(x + a * d), Y = Math.round(y + b * d); ctx.fillStyle = '#4a3826'; ctx.beginPath(); ctx.moveTo(X - 1, Y + d); ctx.lineTo(X + d / 2, Y - 1); ctx.lineTo(X + d + 1, Y + d); ctx.fill(); ctx.fillStyle = ['#d8c49c', '#c4a878', '#e2d2ac'][k]; ctx.beginPath(); ctx.moveTo(X, Y + d); ctx.lineTo(X + d / 2, Y); ctx.lineTo(X + d, Y + d); ctx.fill(); });
+    }
+    for (const e of trains) for (const [cargo, off] of carts(e.t)) {
       const u = e.d - off, al = fade(e, u); if (al <= 0) continue; const p = at(e, u), q = at(e, u + 0.3 * (e.t.back ? -1 : 1)), x = (p[0] - cam.x) * s + W, y = (p[1] - cam.y) * s + H; if (x < -20 || y < -20 || x > W * 2 + 20 || y > H * 2 + 20) continue; ctx.globalAlpha = al;
       if (lod === 2) { ctx.fillStyle = '#3a2a1a'; ctx.fillRect(x - 1.5, y - 1.5, 3, 3); ctx.fillStyle = '#f4ead0'; ctx.fillRect(x - 0.5, y - 0.5, 2, 1); } else drawFarCart(cargo, 1, Math.atan2(q[1] - p[1], q[0] - p[0]), x, y, e.gone);
     }
