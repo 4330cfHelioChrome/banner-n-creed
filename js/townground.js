@@ -96,7 +96,7 @@ const TownGround = (() => {
     for (const p of plansIn(x0 * A, y0 * A, (x0 + CH) * A, (y0 + CH) * A)) {
       const c = p.c; add(planPart(p, cx, cy)); add((c.size > 34) * 2 + TownPlan.grade(p) * 4 + (c.castle ? TownPlan.grade(p, 8) * 16 : 0)); { let gs = 0; for (const s of p.streets) { const [sx, sy] = s.pts[4]; if (sx > (x0 - 1.5) * A && sy > (y0 - 1.5) * A && sx < (x0 + CH + 1.5) * A && sy < (y0 + CH + 1.5) * A) gs += TownPlan.grade(p, s.k, s.main) * (s.e % 97 + 1); } add(gs); } // (what its streets are made of)
       const o = state.nations[state.owner[c.y * N + c.x]]; add(o ? o.id + (parseInt(o.color.slice(1), 16) || o.color.charCodeAt(2)) * 32 : 0);
-      if (c.castle) for (const g of c.castle.segs) if (g.x >= x0 - 1 && g.y >= y0 - 1 && g.x <= x0 + CH && g.y <= y0 + CH + 1) add(g.i * 16 + (g.on ? 1 + (g.hp <= 0 ? 0 : Math.ceil(g.hp / g.max * 4)) : 6 + TownCastle.stage(c, g)));
+      if (c.castle) for (const s of c.castle.segs) if (s.x >= x0 - 1 && s.y >= y0 - 1 && s.x <= x0 + CH && s.y <= y0 + CH + 1) { const g = TownCastle.left(c, s); add(g.i * 16 + (g.on ? 1 + (g.hp <= 0 ? 0 : Math.ceil(g.hp / g.max * 4)) : 6 + TownCastle.stage(c, s))); }
     }
     const f = TownPlan.farmland(); for (let y = y0 - 2; y <= y0 + CH + 2; y++) for (let x = x0 - 2; x <= x0 + CH + 2; x++) { const g = f.get(y * N + x); if (g) { add(y * N + x); if (g.m) add(g.w * 32 + 77); } } add(Farm.sig(x0 - 1, y0 - 1, x0 + CH + 1, y0 + CH + 1));
     for (const net of Farm.nets(x0 - 1, y0 - 1, x0 + CH + 1, y0 + CH + 1)) add(net.h);
