@@ -53,29 +53,34 @@ function growCities(world, state) {
 }
 // ---- settlers ----
 // A new town does not spring up out of nothing: people leave a town of the nation with carts and cattle, walk there over land (state.treks: { from, nation,
-// x, y, path, i = tiles gone, people, back }) and begin with a camp and a few huts. When the land has been lost meanwhile, or somebody else has built there, they go home.
+// x, y, path, i = tiles gone, people, back, road }) and begin with a camp and a few huts. When the land has been lost meanwhile, or somebody else has built there, they go home.
+// Behind them their way becomes a road (`road`, laid close behind them): once the town stands it links it to the one they came from.
 const TREK_SPEED = 0.25, TREK_MAX = 110;
 function sendSettlers(world, state, n, mine, at) {
   const home = mine.filter(c => !c.decline && c.pop > 1500 && !castleBesieged(state, c)).sort((a, b) => Math.hypot(a.x - at.x, a.y - at.y) - Math.hypot(b.x - at.x, b.y - at.y));
   for (const c of home.slice(0, 2)) {
     const path = landPath(world, state, c, at); if (!path || path.length > TREK_MAX || path.length < 3) continue;
-    const people = Math.min(350, Math.round(c.pop * 0.06)); c.pop -= people; state.treks.push({ from: c, nation: n.id, x: at.x, y: at.y, path, i: 0, people, back: false });
+    const people = Math.min(350, Math.round(c.pop * 0.06)); c.pop -= people; state.treks.push({ from: c, nation: n.id, x: at.x, y: at.y, path, i: 0, people, back: false, road: { path, laid: 0, way: 1, wear: 0.6, trod: true } });
     logEvent(state, `Settlers leave ${c.name} (${n.name}) to found a new town`); return true;
   }
   return false;
 }
 function stepTreks(world, state) {
   const { owner, size, nations } = state; if (!state.treks || !state.treks.length) return;
+  const lost = (t) => { if (t.road) leaveTrace(state, t.road); return false; };
   state.treks = state.treks.filter(t => {
     const last = t.path.length - 1, goal = t.path[last], home = state.cities.includes(t.from), id = owner[home ? t.from.y * size + t.from.x : goal]; t.nation = id;
-    if (id < 0) return false; if (!t.back && (owner[goal] !== id || state.cities.some(c => Math.hypot(c.x - t.x, c.y - t.y) < (c.fort ? 7 : 10)))) t.back = true;
+    if (id < 0) return lost(t); if (!t.back && (owner[goal] !== id || state.cities.some(c => Math.hypot(c.x - t.x, c.y - t.y) < (c.fort ? 7 : 10)))) t.back = true;
     const k = Math.max(0, Math.min(last, Math.round(t.i))), next = k + (t.back ? -1 : 1);
     if (next >= 0 && next <= last && !crossOk(world, state, t.path[k], t.path[next])) { // a river: they lay a bridge of rafts as an army does
       awaitBridge(world, state, { x: t.path[k] % size + 0.5, y: ((t.path[k] / size) | 0) + 0.5, nation: id }, t.back ? t.path.slice().reverse() : t.path, t.back ? last - next : next); t.i = k; return true;
     }
-    t.i += t.back ? -TREK_SPEED : TREK_SPEED; if (t.back ? t.i > 0 : t.i < last) return true;
-    if (t.back) { if (home) t.from.pop += t.people; return false; }
-    const c = addCity(world, state, t.x, t.y, 1); c.pop += t.people; logEvent(state, `${nations[id].name}'s settlers from ${t.from.name} found the village ${c.name}`); t.city = c; return false;
+    t.i += t.back ? -TREK_SPEED : TREK_SPEED; if (t.road && !t.back) t.road.laid = Math.max(t.road.laid, Math.floor(t.i) - 3); if (t.back ? t.i > 0 : t.i < last) return true;
+    if (t.back) { if (home) t.from.pop += t.people; return lost(t); }
+    const c = addCity(world, state, t.x, t.y, 1); c.pop += t.people; logEvent(state, `${nations[id].name}'s settlers from ${t.from.name} found the village ${c.name}`); t.city = c;
+    if (!home) return lost(t); c.origin = t.from; let r = t.road || { path: t.path, laid: 0, way: 1 };
+    if (r.path.some(q => state.wallBlock.has(q))) { const path = landPath(world, state, t.from, c); lost(t); if (!path) return false; r = { path, laid: 0, way: 1 }; } // (a wall has been built across it meanwhile)
+    r.trod = false; r.a = t.from; r.b = c; state.routes.push(r); return false;
   });
 }
 
