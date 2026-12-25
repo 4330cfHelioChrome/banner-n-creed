@@ -175,5 +175,6 @@ const Homes = (() => {
     const x = w / 2, y = d / 2; site(f, w, d, sd); const low = 1.2 - g * 0.3; box(f, -x, -y, x * 0.4, -y + 1.6, 0, 9 * low, mul(base, 0.95), mul(base, 1.1)); box(f, -x, -y, -x + 1.6, y * 0.1, 0, 7 * low, mul(base, 0.88), mul(base, 1.05));
     for (const [u, v, h] of [[x, -y, 11], [-x, y, 8], [x, y, 5], [0, -y, 12]]) if (g < 3) line(pt(f, u, v, 0), pt(f, u, v, h * low), T3); if (g < 2) line(pt(f, 0, -y, 11 * low), pt(f, x, -y, 10 * low), T2); planks(f, -x * 0.4, y + 4, 2 + g, sd);
   }
-  return { stage, farm, street, tile, wild, cover, when, yearOf, wind, show, known, as, settled, now, look: look2, age, site, beams, scaffold, fallen, heap, weeds, torn, patch, step: () => pace, NONE, WHOLE, BURNT, WORN, FALLEN, HEAP, WEEDS, SITE, FRAME, SCAFFOLD, DOWN };
+  const busy = (s) => s >= SITE && s <= DOWN; // is a house at this stage being built, done up or taken down?
+  return { busy, stage, farm, street, tile, wild, cover, when, yearOf, wind, show, known, as, settled, now, look: look2, age, site, beams, scaffold, fallen, heap, weeds, torn, patch, step: () => pace, NONE, WHOLE, BURNT, WORN, FALLEN, HEAP, WEEDS, SITE, FRAME, SCAFFOLD, DOWN };
 })();
