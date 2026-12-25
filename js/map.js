@@ -52,7 +52,7 @@ let playAt = 0, playSeen = 0;
 function playNow() { const t = performance.now(); if (playSeen) playAt += (t - playSeen) * playRate(); else playAt = t; playSeen = t; return playAt; }
 
 // Returns { size, seed, tiles } where tiles[y][x] is a terrain id
-function generateMap(size, seed) {
+function generateMap(size, seed, sketch = null) { // sketch: a map drawn by the player (sketch.js), or null
   const heightNoise = makeNoise(seed);
   const moistNoise = makeNoise(seed + 1000);
   const tempNoise = makeNoise(seed + 2000);
@@ -60,6 +60,7 @@ function generateMap(size, seed) {
   const height = new Float32Array(size * size);
   const dens = new Uint8Array(size * size); // forest density 0-255
   const moist = new Float32Array(size * size), temp = new Float32Array(size * size); // (forest.js: woods and deserts move with the climate)
+  const bend = sketch && sketchFields(sketch, size, heightNoise);
   const k = 128 / size; // keeps continent shapes the same at any map size
 
   for (let y = 0; y < size; y++) {
@@ -68,18 +69,19 @@ function generateMap(size, seed) {
       // Height: noise minus distance from center, so land forms in the middle
       const dx = x / size * 2 - 1, dy = y / size * 2 - 1;
       const edge = Math.sqrt(dx * dx + dy * dy);
-      const h = clamp(fbm(heightNoise, x * 0.04 * k, y * 0.04 * k, 6) * 1.25 - edge * 0.35 + 0.1);
-
-      height[y * size + x] = h;
+      const h0 = fbm(heightNoise, x * 0.04 * k, y * 0.04 * k, 6);
+      let h = clamp(h0 * 1.25 - edge * 0.35 + 0.1);
 
       // Moisture: plain noise
-      const m = fbm(moistNoise, x * 0.05 * k, y * 0.05 * k, 4);
+      let m = fbm(moistNoise, x * 0.05 * k, y * 0.05 * k, 4);
 
       // Temperature: warm near the middle rows, cold at top/bottom and on high ground
       const lat = 1 - Math.abs(dy);
-      const t = clamp(lat * 0.75 + fbm(tempNoise, x * 0.05 * k, y * 0.05 * k, 3) * 0.3 - Math.max(0, h - 0.6) * 0.8);
+      const t0 = lat * 0.75 + fbm(tempNoise, x * 0.05 * k, y * 0.05 * k, 3) * 0.3;
+      let t = clamp(t0 - Math.max(0, h - 0.6) * 0.8);
+      if (bend) [h, m, t] = bend(x, y, h0, m, t0);
 
-      moist[y * size + x] = m; temp[y * size + x] = t;
+      height[y * size + x] = h; moist[y * size + x] = m; temp[y * size + x] = t;
       let terrain;
       if (h < 0.36) terrain = T.DEEP;
       else if (h < 0.43) terrain = T.SHALLOW;
@@ -102,7 +104,8 @@ function generateMap(size, seed) {
   const res = makeResources(tiles, size, rand);
   const water = labelWater(tiles, size);
   const rcomp = labelRivers(river, size);
-  return { size, seed, tiles, height, river, riverList, res, dens, moist, temp, waterComp: water.comp, waterSize: water.sizes, riverComp: rcomp.comp, riverSize: rcomp.sizes, riverDown, riverFlow };
+  if (sketch) seed = (seed ^ sketchHash(sketch)) >>> 0; // (names, flags and everything remembered by the seed belong to this very map)
+  return { size, seed, drawn: !!sketch, tiles, height, river, riverList, res, dens, moist, temp, waterComp: water.comp, waterSize: water.sizes, riverComp: rcomp.comp, riverSize: rcomp.sizes, riverDown, riverFlow };
 }
 
 // Resources (local specialties)
@@ -150,6 +153,7 @@ function makeRivers(tiles, height, size, rand) {
   const D4 = [[1, 0], [-1, 0], [0, 1], [0, -1]];
   const heap = new MinHeap(), order = [];
   for (let i = 0; i < N; i++) if (wet(i)) { seen[i] = 1; heap.push(-1, i); }
+  if (!heap.size) for (let q = 0; q < size; q++) for (const i of [q, (size - 1) * size + q, q * size, q * size + size - 1]) if (!seen[i]) { seen[i] = 1; heap.push(height[i], i); } // (a drawn map without any water: its rivers leave over the edge)
   while (heap.size) {
     const key = heap.k[0], i = heap.pop();
     order.push(i);
