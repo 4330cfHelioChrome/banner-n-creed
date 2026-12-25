@@ -711,6 +711,34 @@ const TownLife = (() => {
       for (let k = 0; k < 3; k++) stand(soldier('axe', col, Math.floor(now / 230 + k) & 1), x + dx * e + (dy ? (k - 1) * 0.1 : (q ? -1 : 1) * dx * k * 0.1), y + dy * e + (dx ? (k - 1) * 0.07 : (q ? -1 : 1) * dy * k * 0.1), 1, dx < 0);
     }
   }
+  // The bridges that are being built (render.js `risingDecks`): painted anew for every step of the work, pixel for pixel like the finished ones in the ground picture
+  const decks = new Map(), STEPS = 90;
+  function deckPic(pts, w, v) {
+    let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9; for (const [x, y] of pts) { x0 = Math.min(x0, x * A); x1 = Math.max(x1, x * A); y0 = Math.min(y0, y * A); y1 = Math.max(y1, y * A); } x0 = Math.floor(x0) - 9; y0 = Math.floor(y0) - 16; const W2 = Math.ceil(x1) + 10 - x0, H2 = Math.ceil(y1) + 10 - y0, c = new Uint32Array(W2 * H2), hw = w / 2, n = pts.length;
+    const at = [0]; for (let k = 1; k < n; k++) at.push(at[k - 1] + Math.hypot(pts[k][0] - pts[k - 1][0], pts[k][1] - pts[k - 1][1]) * A); const len = at[n - 1], [boards, piles, beams, planks] = deckWork(v), there = (l, q) => Math.min(l, len - l) <= q * (len / 2 + 1), col = (h, b = 1) => Pix3D.pack(h, b);
+    for (let y = 0; y < H2; y++) for (let x = 0; x < W2; x++) {
+      const X = x + x0 + 0.5, Y = y + y0 + 0.5; let bd = 1e9, l = 0, sd = 0; for (let k = 0; k < n - 1; k++) { const ax = pts[k][0] * A, ay = pts[k][1] * A, dx = pts[k + 1][0] * A - ax, dy = pts[k + 1][1] * A - ay, l2 = dx * dx + dy * dy || 1e-6, u = clamp(((X - ax) * dx + (Y - ay) * dy) / l2), d = Math.hypot(X - ax - dx * u, Y - ay - dy * u); if (d < bd - 0.01) { bd = d; l = at[k] + (at[k + 1] - at[k]) * u; sd = ((X - ax) * dy - (Y - ay) * dx) / Math.sqrt(l2); } }
+      if (bd > hw + 1.4) continue; const side = Math.abs(sd), e = Math.floor(l); let p = 0; if ((l <= 0 || l >= len) && bd > side + 1.5) continue;
+      if (there(l, planks)) p = bd > hw ? col(0x4a3524) : col(0x8d6a44, e % 3 === 0 ? 0.75 : 1); // the planks
+      else if (side < 2.3 && there(l, boards)) p = col(0xa98452, e % 9 === 0 ? 0.7 : 0.95 + h2(e / 9 | 0, 1, 33) * 0.12); // a footway of a few boards
+      else if (there(l, beams) && (Math.abs(side - hw + 1.6) < 1 || (e % 12 === 6 && side < hw))) p = col(e % 12 === 6 ? 0x6b4b2c : 0xb08a55);
+      else if (bd < hw + 0.5 && side < 3.4 && there(l, boards)) p = 0x50201408; if (p) c[y * W2 + x] = p;
+    }
+    if (planks < 1) for (let l = 3; l < len; l += 12) if (there(l, piles)) { // piles on both sides, higher than the deck until the planks come
+      let k = 0; while (k < n - 2 && at[k + 1] < l) k++; const f = (l - at[k]) / (at[k + 1] - at[k] || 1), dx = pts[k + 1][0] - pts[k][0], dy = pts[k + 1][1] - pts[k][1], g = Math.hypot(dx, dy) || 1, px = (pts[k][0] + dx * f) * A - x0, py = (pts[k][1] + dy * f) * A - y0, up = there(l, planks) ? 2 : 7;
+      for (const s of [-1, 1]) { const qx = Math.round(px + dy / g * s * (hw + 0.4)), qy = Math.round(py - dx / g * s * (hw + 0.4)); for (let z = 0; z <= up; z++) for (const j of [0, 1]) { const i = (qy - z) * W2 + qx + j; if (qy - z >= 0 && qx + j >= 0 && qx + j < W2 && i < c.length) c[i] = col(j ? 0x4a3524 : 0x7a5a38, z === up ? 1.25 : 1); } }
+    }
+    const cv = document.createElement('canvas'); cv.width = W2; cv.height = H2; cv.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(c.buffer), W2, H2), 0, 0); return { cv, x: x0 / A, y: y0 / A };
+  }
+  function bridges(now) {
+    const on = risingDecks(plans); if (!on.length) { decks.clear(); return; }
+    for (const d of on) {
+      const q = Math.floor(d.v * STEPS); let m = decks.get(d.key); if (!m || m.q !== q) decks.set(d.key, m = { q, ...deckPic(d.pts, d.w, q / STEPS) }); ctx.imageSmoothingEnabled = Q < 0.9; ctx.drawImage(m.cv, Math.round(CX + m.x * S), Math.round(CY + m.y * S), Math.ceil(m.cv.width * Q), Math.ceil(m.cv.height * Q)); ctx.imageSmoothingEnabled = false;
+      if (d.v >= 1) continue; const w = deckWork(d.v), u = w[3] > 0 ? w[3] : w[2] > 0 ? w[2] : w[1], n = d.pts.length - 1, mid = d.pts[n >> 1]; heard(w[2] > 0 && w[2] < 1 ? 'saw' : 'build', mid[0], mid[1]); // the carpenters work from both banks toward the middle
+      for (const e of [0, 1]) for (const k of [0, 1]) { const f = clamp(u * 0.5 - 0.04 - k * 0.1, 0, 0.48) * n, at = e ? n - f : f, a = d.pts[Math.min(n, at | 0)], b = d.pts[Math.min(n, (at | 0) + 1)], t = at - (at | 0); stand(worker(Math.floor(now / 290 + k + e * 0.5) & 1), a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t + 0.02, 1, e === 1); }
+    }
+    for (const k of decks.keys()) if (!on.some(d => d.key === k)) decks.delete(k);
+  }
   function camps(now) {
     const all = []; for (const v of (state.camps || new Map()).values()) if (v.kind === 'line' && state.nations[v.nation] === v.ref) all.push(v);
     const line2 = []; for (const v of all) if (seen(v.x, v.y, 6)) fieldwork(v, line2, now);
@@ -1240,7 +1268,7 @@ const TownLife = (() => {
   // Nobody stands on a wall that is not in the picture (yet): the pictures of towns and castles are painted after the simulation has built them
   function walled(m, X, Y) { const x = X * A, y = Y * A; for (let d = 2; d < 40; d += 5) { let v = 0; if (S >= TOWN_ZOOM) v = TownGround.top(x, y - d); else { const a = Math.floor((x - m.x0) / m.f), b = Math.floor((y - d - m.y0) / m.f); if (a >= 0 && b >= 0 && a < m.W && b < m.H) v = m.z[b * m.W + a]; } if (v >= 22) return true; /* (a wall still going up is lower than that) */ } return false; }
   function garrisons(now) {
-    for (const p of plans) { const c = p.c, cs = c.castle; if (!cs || !cs.segs.every(s => s.on)) continue; /* no garrison before the whole ring stands */ const mini = S < TOWN_ZOOM && TownMini.get(c); if (S < TOWN_ZOOM && !(mini && mini.z)) continue; const g = TownCastle.geo(c), id = state.owner[c.y * world.size + c.x], now2 = colOf(id), worn = (x, y) => (mini ? mini.wears : TownGround.wears(c, x, y)) ?? now2, siege = castleBesieged(state, c); let aim = null;
+    for (const p of plans) { const c = p.c, cs = c.castle; if (!cs || !cs.segs.every(s => TownCastle.left(c, s).on)) continue; /* no garrison before the whole ring stands */ const mini = S < TOWN_ZOOM && TownMini.get(c); if (S < TOWN_ZOOM && !(mini && mini.z)) continue; const g = TownCastle.geo(c), id = state.owner[c.y * world.size + c.x], now2 = colOf(id), worn = (x, y) => (mini ? mini.wears : TownGround.wears(c, x, y)) ?? now2, siege = castleBesieged(state, c); let aim = null;
       if (siege) { let bd = 1e9; for (const k of state.corps) { if (k.nation === id || k.sortie || !state.wars.has(pairKey(k.nation, id))) continue; const d = Math.hypot(k.x - c.x, k.y - c.y); if (d < bd && d < cs.R + 9) { bd = d; aim = [k.vx ?? k.x, k.vy ?? k.y]; } } }
       cs.segs.forEach((s, k) => { if (!s.on || s.hp < s.max * 0.3 || !seen(g.P[k][0] / A, g.P[k][1] / A, 1)) return; const x = g.P[k][0] / A, y = g.P[k][1] / A, j = g.nb[k][0], z = s.type === 'wall' ? TownCastle.H : s.type === 'tower' ? 0 : 38; if (s.type === 'tower' || j === undefined) return; const at = TownCastle.spot(c, k); if (!(mini ? TownMini.shows(c, at, 7, 7) : TownGround.shows(at, 7, 7))) return; const close = aim && Math.hypot(aim[0] - x, aim[1] - y) < 9, n = s.type === 'gate' ? 1 : close ? 4 : 2;
         for (let q = 0; q < n; q++) { const u = s.type === 'gate' ? 0 : 0.5 * (siege ? (q + 0.5) / n : 0.5 + 0.5 * Math.sin(now / 5200 + s.i + q * 3)), X = x + (g.P[j][0] / A - x) * u, Y = y + (g.P[j][1] / A - y) * u; if (!walled(mini, X, Y)) continue; const dl = aim ? aim[0] < X : g.out[k][0] < 0, col = worn(x, y); put(soldier(['bow', 'gun', 'pike', 'bow'][(s.i + q) & 3], col, close ? 2 + (Math.floor(now / 400 + q + s.i) & 1) : siege ? 0 : Math.floor(now / 220 + q) & 1), X, Y, z, dl); if (close) { const v = (now / 1700 + h2(s.i, q)) % 1; if (v < 0.6) shoot(X, Y, aim[0] + (h2(q, s.i, 2) - 0.5) * 2, aim[1] + (h2(q, s.i, 3) - 0.5) * 1.2, z + 10, v / 0.6, 20); } } });
@@ -1250,9 +1278,9 @@ const TownLife = (() => {
   function under(now) {
     stood = [];
     view(); plans.length = 0; const N = world.size; for (const c of TownPlan.towns()) if (state.owner[c.y * N + c.x] >= 0 && seen(c.x, c.y, c.village ? 5 : 18)) { const p = TownPlan.peek(c); if (p) plans.push(p); }
-    if (S >= TOWN_ZOOM) { safeDraw(sea, now); safeDraw(animals, now); } safeDraw(Traffic.step, now); safeDraw(() => TownFolk.draw(now, plans, tools)); safeDraw(Settlers.draw, now, plans, tools); late2 = []; safeDraw(drills, now); safeDraw(caravans, now); safeDraw(pontoons, now); safeDraw(camps, now); safeDraw(fallen, now); late = []; safeDraw((t) => { late = armies(t); }, now); safeDraw((t) => HouseFire.under(t, plans, tools), now);
+    if (S >= TOWN_ZOOM) { safeDraw(sea, now); safeDraw(animals, now); } safeDraw(bridges, now); safeDraw(Traffic.step, now); safeDraw(() => TownFolk.draw(now, plans, tools)); safeDraw(Settlers.draw, now, plans, tools); late2 = []; safeDraw(drills, now); safeDraw(caravans, now); safeDraw(pontoons, now);  safeDraw(camps, now); safeDraw(fallen, now); late = []; safeDraw((t) => { late = armies(t); }, now); safeDraw((t) => HouseFire.under(t, plans, tools), now);
   }
   function over(now) { view(); safeDraw(drawStood); stood = []; safeDraw(roofs, now); safeDraw((t) => HouseFire.over(t, tools), now); safeDraw(ships, now); safeDraw(garrisons, now); for (const f of late) f(); late = []; for (const f of late2) f(); late2 = []; ctx.globalAlpha = 1; safeDraw(fires, now); safeDraw(effects, now); if (S >= TOWN_ZOOM) safeDraw(birds, now); }
-  function far(now) { view(); plans.length = 0; for (const c of state.cities) if (state.owner[c.y * world.size + c.x] >= 0 && seen(c.x, c.y, 18) && TownMini.get(c)) { const p = TownPlan.peek(c); if (p) plans.push(p); } safeDraw(ships, now); safeDraw((t) => { HouseFire.under(t, plans, { ...tools, stand: put }); HouseFire.over(t, tools, true); fires(t, true); }, now); ctx.globalAlpha = 1; ctx.imageSmoothingEnabled = true; } // LOD 3: ships only
+  function far(now) { view(); plans.length = 0; for (const c of state.cities) if (state.owner[c.y * world.size + c.x] >= 0 && seen(c.x, c.y, 18) && TownMini.get(c)) { const p = TownPlan.peek(c); if (p) plans.push(p); } safeDraw(drawFarDecks, plans); safeDraw(ships, now); safeDraw((t) => { HouseFire.under(t, plans, { ...tools, stand: put }); HouseFire.over(t, tools, true); fires(t, true); }, now); ctx.globalAlpha = 1; ctx.imageSmoothingEnabled = true; } // LOD 3: ships only
   return { under, over, far, get fleet() { return fleet; }, sails, pics, lineOf, setOut, encamped, raised };
 })();
