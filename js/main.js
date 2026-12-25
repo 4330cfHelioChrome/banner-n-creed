@@ -44,14 +44,16 @@ function requestDraw() {
 }
 // Draw cost is measured (smoothed) so the animation and the yearly redraw back off on a slow machine instead of piling up
 let drawMs = 8, lastDrawAt = 0, slowRun = 0;
-let drawLoad = 0, loadAt = 0; // 0-3: how much too slow drawing is on this machine. Fewer soldiers stand for an army then (townlife.js). It rises within seconds and falls only after a long quiet time, so that the ranks do not form anew again and again
+const LOAD_KEY = 'banner-and-creed-load'; // (a slow machine is remembered: else every visit began with ten seconds of far too much, and armies met then kept all their men)
+let drawLoad = 0, loadAt = 0; try { drawLoad = clamp((Number(localStorage.getItem(LOAD_KEY)) | 0) - 1, 0, 2); } catch (e) { /* (no storage) */ }
+const keepLoad = () => { try { localStorage.setItem(LOAD_KEY, String(drawLoad)); } catch (e) { /* (no storage) */ } }; // 0-3: how much too slow drawing is on this machine. Fewer soldiers stand for an army then (townlife.js). It rises within seconds and falls only after a long quiet time, so that the ranks do not form anew again and again
 function timedDraw() {
   const t0 = performance.now();
   draw();
   BoxSelect.place();
   const t1 = performance.now();
   drawMs += (Math.min(200, t1 - t0) - drawMs) * 0.25; lastDrawAt = t1;
-  if (drawMs > (drawLoad < 2 ? 26 : 42) && drawLoad < 3 && t1 - loadAt > 3000) { drawLoad++; loadAt = t1; } else if (drawMs < 10 && drawLoad && t1 - loadAt > 60000) { drawLoad--; loadAt = t1; }
+  if (drawMs > (drawLoad < 2 ? 26 : 42) && drawLoad < 3 && t1 - loadAt > 3000) { drawLoad++; loadAt = t1; keepLoad(); } else if (drawMs < 10 && drawLoad && t1 - loadAt > 60000) { drawLoad--; loadAt = t1; keepLoad(); }
   if (lodOf(cam.scale) === 3) { // if frames stay slow, leave out the finishing of the pixel-art layer; bring it back once they are clearly fast
     slowRun = t1 - t0 > 30 ? slowRun + 1 : t1 - t0 < 11 ? Math.max(-80, slowRun - 1) : Math.max(0, slowRun - 1);
     if (!artLow && slowRun >= 6) { artLow = true; slowRun = 0; } else if (artLow && slowRun <= -60) { artLow = false; slowRun = 0; }
@@ -171,26 +173,31 @@ function restartTimer() {
   clearTimeout(timer);
   const gap = TICK_MS / speed;
   const run = () => { // the next year is planned after this one ends, so slow years never queue up and the page keeps time to draw and take input
-    const t0 = performance.now();
-    tick();
-    const spent = performance.now() - t0;
-    timer = setTimeout(run, Math.max(gap - spent, spent * (speed > 1 ? 0.5 : 1.2)));
+    const t0 = performance.now(); let spent = 0;
+    const part = () => { // the parts of a year are tasks of their own: a whole year in one go made many frames late
+      const t = performance.now(); let more = false; // events first, then the cities and ships together with the beginning of the next year: `state.year` changes in the same moment as they do, and the picture looks for what is new or gone once a year
+      if (paused) finishYear(); else { if (!yearPart || yearState !== state) partYear(); partYear(); more = yearPart > 1; if (!yearPart) partYear(); } const t1 = performance.now(); spent += t1 - t;
+      timer = more ? setTimeout(part, 0) : setTimeout(run, Math.max(gap - (t1 - t0), spent * (speed > 1 ? 0.5 : 1.2)));
+    };
+    part();
   };
   timer = setTimeout(run, gap);
 }
 
-let lastTickError = '';
-function tick(steps = 1) {
-  if (paused) return;
-  for (let k = 0; k < steps; k++) {
-    try {
-      stepNations(world, state);
-      stepEvents(world, state);
-      stepCities(world, state);
-    } catch (e) { // a bug in one year must not freeze the whole world: report it once and go on with the next year
-      if (e.message !== lastTickError) { lastTickError = e.message; console.error('tick error in year ' + state.year, e); }
-    }
+let lastTickError = '', yearPart = 0, yearState = null; // yearPart: which step of the year comes next (0 = no year is begun)
+const YEAR_STEPS = [(w, s) => stepNations(w, s), (w, s) => stepEvents(w, s), (w, s) => stepCities(w, s)];
+function partYear() {
+  if (yearState !== state) { yearState = state; yearPart = 0; } // (another world was made or loaded in between)
+  try { YEAR_STEPS[yearPart](world, state); yearPart = (yearPart + 1) % YEAR_STEPS.length; } catch (e) { // a bug in one year must not freeze the whole world: report it once and go on with the next year
+    yearPart = 0; if (e.message !== lastTickError) { lastTickError = e.message; console.error('tick error in year ' + state.year, e); }
   }
+  if (!yearPart) yearDone();
+}
+function finishYear() { while (yearPart && yearState === state) partYear(); } // before the game is paused or saved
+function tick(steps = 1) { // whole years in one go (tests)
+  if (paused) return; finishYear(); for (let k = 0; k < steps; k++) do partYear(); while (yearPart);
+}
+function yearDone() {
   if (lodOf(cam.scale) < 3 && performance.now() - lastDrawAt > Math.max(80, drawMs * 2.5)) requestDraw(); // (close by the animation loop draws all the time: a frame for every year on top of it was wasted)
   const now = performance.now(); // the side panels are rebuilt at most about 3 times a second, not on every tick
   if (now - lastUi > 300) { lastUi = now; updateLegend(); updateInfo(); updateLog(); }
@@ -397,7 +404,7 @@ let currentSeedText = '';
 const gzipOk = typeof CompressionStream === 'function' && typeof DecompressionStream === 'function';
 async function saveToFile() {
   if (!state) return;
-  const text = serializeGame(state, { seedText: currentSeedText, sketch: currentSketch ? encodeSketch(currentSketch) : undefined, cam: { x: cam.x, y: cam.y, scale: cam.scale }, speed });
+  finishYear(); const text = serializeGame(state, { seedText: currentSeedText, sketch: currentSketch ? encodeSketch(currentSketch) : undefined, cam: { x: cam.x, y: cam.y, scale: cam.scale }, speed });
   const blob = gzipOk ? await new Response(new Blob([text]).stream().pipeThrough(new CompressionStream('gzip'))).blob() : new Blob([text], { type: 'application/json' });
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
@@ -430,7 +437,7 @@ document.getElementById('load').addEventListener('click', () => document.getElem
 document.getElementById('loadFile').addEventListener('change', e => { const f = e.target.files[0]; e.target.value = ''; if (f) loadFromFile(f); });
 
 document.getElementById('speed').addEventListener('change', e => { speed = Number(e.target.value); restartTimer(); });
-function setPaused(p) { paused = p; const b = document.getElementById('pause'); b.dataset.i18n = paused ? 'resume' : 'pause'; b.textContent = t(b.dataset.i18n); }
+function setPaused(p) { if (p) finishYear(); paused = p; const b = document.getElementById('pause'); b.dataset.i18n = paused ? 'resume' : 'pause'; b.textContent = t(b.dataset.i18n); }
 document.getElementById('pause').addEventListener('click', () => setPaused(!paused));
 
 // Click a nation in the list: select it and move the camera to its capital
@@ -506,7 +513,7 @@ window.addEventListener('load', () => { resize(); draw(); });
 let lastAnim = 0;
 function animLoop(now) {
   requestAnimationFrame(animLoop);
-  const gapMs = Math.max([90, 90, 70, 50, 40, 33][lodOf(cam.scale)], drawMs * 1.7) - 5; // a slow draw spaces the animation out (at most about 60% of the time is spent drawing; 5 ms less, as the screen shows a frame only every 17 ms: one that was due a moment later waited for a whole one more)
+  const gapMs = Math.max([90, 90, 66, 33, 33, 33][lodOf(cam.scale)], drawMs < 7 ? 0 : drawMs * 1.6) - 5; // a slow draw spaces the animation out (at most about 60% of the time is spent drawing; 5 ms less, as the screen shows a frame only every 17 ms: one that was due a moment later waited for a whole one more)
   if (!state || now - lastAnim < gapMs || now - lastDrawAt < gapMs * 0.6 || document.hidden) return;
   refreshTip(); // an open tooltip follows the numbers as they change (the drawn army count eases between years)
   const lod = lodOf(cam.scale), t = playNow();
