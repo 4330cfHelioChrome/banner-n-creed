@@ -31,6 +31,7 @@
     <div id="mapdraw" class="dialog" hidden><div class="box" role="dialog" aria-labelledby="drawTitle"><h3 id="drawTitle" data-i18n="drawTitle">Draw a map</h3>
       <canvas id="drawCanvas" width="128" height="128"></canvas>
       <div class="tools"><div id="drawBrushes"></div>
+        <div class="field"><span data-i18n="drawShape">Brush shape</span><div id="drawShapes"></div></div>
         <label for="drawSize"><span data-i18n="drawSize">Brush size</span><input type="range" id="drawSize" min="2" max="40" step="1" value="14"></label>
         <div class="acts"><button type="button" id="drawFill" aria-pressed="false" data-i18n="drawFill">Fill</button><button type="button" id="drawUndo" data-i18n="drawUndo">Undo</button><button type="button" id="drawClear" data-i18n="drawClear">Clear</button><button type="button" id="drawWorld" data-i18n="drawWorld">Copy this world</button></div>
         <p class="note" id="drawNote"></p></div>
