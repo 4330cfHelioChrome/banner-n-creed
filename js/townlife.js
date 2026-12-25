@@ -981,8 +981,27 @@ const TownLife = (() => {
   // Every hull drops marks along the way its middle really took (the bow swings aside in a turn). From each mark two crests run outward (the V behind a ship) with a fainter ripple
   // inside, foam churns where the stern passed, and the water between is paler. All of it widens, breaks up into flecks and fades, also after the ship stopped.
   const wakes = new Map(); // hull -> { p: marks [x, y, time, side x, side y, speed, distance run], w: half width, len, thin (river), n }
+  const metAt = new Map(); // hull -> when it was last in the picture
+  // The way a hull has just come, from where it is backward, a point every `gap` tiles: along the trail it sailed (an escort: beside that of its leader), then along the tiles of its route, then straight on
+  function wayBack(b, gap, n) {
+    const o = b.lead || b.key, m = o && shipMoves.get(o), P = [[b.x, b.y]]; let len = 0; const want = gap * n + 1.5;
+    const to = (x, y) => { const q = P[P.length - 1], d = Math.hypot(x - q[0], y - q[1]); if (d > 0.05 && len < want) { P.push([x, y]); len += d; } };
+    if (m) {
+      const tr = m.tr, q = [0, 0]; let u = m.u, bd = 1e9; for (let k = 0; k < 60; k++) { trailAt(tr, m.u - k * 0.25, q); const d = Math.hypot(q[0] + 0.5 - b.x, q[1] + 0.6 - b.y); if (d < bd - 1e-6) { bd = d; u = m.u - k * 0.25; } } trailAt(tr, u, q);
+      const ox = b.lead ? b.x - q[0] : 0.5, oy = b.lead ? b.y - q[1] : 0.6; let i = tr.length - 3; while (i >= 0 && tr[i + 2] > u - 0.6) i -= 3; for (; i >= 0 && len < want; i -= 3) to(tr[i] + ox, tr[i + 1] + oy);
+      const R = o.path, N = world.size, a = tr[0], c = tr[1]; if (R && len < want) { let k = Math.min(o.i || 0, R.length - 1); while (k >= 0 && (R[k] % N !== a || ((R[k] / N) | 0) !== c)) k--; for (k--; k >= 0 && len < want; k--) to(R[k] % N + ox, ((R[k] / N) | 0) + oy); }
+    }
+    if (len < want) { const e = P[P.length - 1], f = P[Math.max(0, P.length - 4)], l = Math.hypot(e[0] - f[0], e[1] - f[1]), dx = l > 0.5 ? (e[0] - f[0]) / l : -Math.cos(b.a), dy = l > 0.5 ? (e[1] - f[1]) / l : -Math.sin(b.a); to(e[0] + dx * (want - len), e[1] + dy * (want - len)); }
+    let X = [], Y = []; for (let k = 0, i = 0, s = 0; k * gap <= want && i < P.length - 1; k++) { let l; while (i < P.length - 1 && k * gap > s + (l = Math.hypot(P[i + 1][0] - P[i][0], P[i + 1][1] - P[i][1]))) { s += l; i++; } if (i >= P.length - 1) break; const f = (k * gap - s) / (l || 1); X.push(P[i][0] + (P[i + 1][0] - P[i][0]) * f); Y.push(P[i][1] + (P[i + 1][1] - P[i][1]) * f); }
+    const soft = (V) => V.map((v, k) => { const r = Math.min(13, k, V.length - 1 - k); let s = 0; for (let j = -r; j <= r; j++) s += V[k + j]; return s / (2 * r + 1); }); for (let k = 0; k < 2; k++) { X = soft(X); Y = soft(Y); } return X.slice(0, n).map((x, k) => [x, Y[k]]);
+  }
   function trail(b, m, now) {
-    const x = b.x, y = b.y, key = b.key || b.wk; let w = wakes.get(key);
+    const x = b.x, y = b.y, key = b.key || b.wk; let w = wakes.get(key); const met = metAt.get(key); metAt.set(key, now); if (metAt.size > 900) for (const [k, t] of metAt) if (now - t > 5000) metAt.delete(k);
+    if ((met === undefined || now - met > 400) && b.v >= 0.25) { // it has just come into view: what it left behind on its way here is there already (else every wake began at the edge of the screen)
+      const gap = 0.09, v = Math.min(b.v, shipPace() * 1.3), n = Math.min(128, Math.ceil(v * 5 / gap)), P = wayBack(b, gap, n), p = []; let run = P.length * gap;
+      for (let k = P.length - 1; k > 0; k--) { const f = P[Math.max(0, k - 3)], e = P[Math.min(P.length - 1, k + 3)], l = Math.hypot(f[0] - e[0], f[1] - e[1]) || 1; p.push([P[k][0], P[k][1], now - k * gap / v * 1000, -(f[1] - e[1]) / l, (f[0] - e[0]) / l, v, run - k * gap, P.length - k]); }
+      const e = p[p.length - 1]; wakes.set(key, w = { p, w: 0, len: 0, thin: false, n: P.length, x, y, run, dx: e ? e[4] : Math.cos(b.a), dy: e ? -e[3] : Math.sin(b.a) });
+    }
     if (!w) { if (b.v < 0.25) return; wakes.set(key, w = { p: [], w: 0, len: 0, thin: false, n: 0, x, y, run: 0, dx: Math.cos(b.a), dy: Math.sin(b.a) }); }
     w.w = m.B * 0.42 / A; w.len = m.L * 0.8 / A; w.thin = b.type === 'barge'; w.t = now; const d = Math.hypot(x - w.x, y - w.y); if (d > 2.5) { w.x = x; w.y = y; w.p.length = 0; return; }
     const gap = 0.09; if (d < gap || b.v < 0.2) return; const k = Math.min(12, Math.floor(d / gap)); // even marks, however fast it sails
@@ -1027,10 +1046,10 @@ const TownLife = (() => {
   function berths(used) {
     const L = plans.filter(p => p.harbor), C = L.map(p => TownHarbor.chart(p)); if (C.length !== portCharts.length || C.some((c, k) => c !== portCharts[k])) { portCharts = C; portVer++; }
     const home = new Map(); for (const p of L) if (p.c.dock) home.set(p.c.dock.y * world.size + p.c.dock.x, p); const lying = [], full = [];
-    for (const sh of [...state.ships, ...shipGhosts.filter(G => G.yard && !G.h).map(G => G.sh)]) { const p = !sh.battle && !sh.river && sh.home && sh.x === sh.home.x && sh.y === sh.home.y && home.get(sh.home.y * world.size + sh.home.x); if (p) lying.push([sh, p]); else shipBerths.delete(sh); }
+    for (const sh of [...state.ships, ...shipGhosts.filter(G => G.yard && !G.h).map(G => G.sh)]) { const p = !sh.battle && !sh.river && sh.home && ((sh.x === sh.home.x && sh.y === sh.home.y) || inPort(state, sh)) && home.get(sh.home.y * world.size + sh.home.x); if (p) lying.push([sh, p]); else shipBerths.delete(sh); }
     for (const again of [true, false]) for (const [sh, p] of lying) {
       const old = shipBerths.get(sh); if (again ? !old : old && old.ok) continue; const own = ownBerths(p), S = p.harbor.slots.filter(s => !s.small && TownHarbor.berth(p, s) && !own.includes(s)), taken = used.get(p) || new Set(); used.set(p, taken); let at = -1; if (again && old.road) { old.ok = false; continue; }
-      if (again) at = S.findIndex((s, i) => !taken.has(i) && Math.abs(s.x - old.px) + Math.abs(s.y - old.py) < 2); else for (let q = 0; q < S.length && at < 0; q++) { const i = (sh.id + q) % S.length; if (!taken.has(i) && S[i].L >= Math.min(50, (SHIP[sh.type] || SHIP.sloop).L * 0.5)) at = i; }
+      if (again) at = S.findIndex((s, i) => !taken.has(i) && Math.abs(s.x - old.px) + Math.abs(s.y - old.py) < 2); else { let far = 46; for (let q = 0; q < S.length; q++) { const i = (sh.id + q) % S.length; if (taken.has(i) || S[i].L < Math.min(50, (SHIP[sh.type] || SHIP.sloop).L * 0.5)) continue; let d = 1e9; for (const o of own) d = Math.min(d, Math.hypot(o.x - S[i].x, o.y - S[i].y)); for (const k of taken) d = Math.min(d, Math.hypot(S[k].x - S[i].x, S[k].y - S[i].y)); if (d > far) { far = d; at = i; } } } // the berth farthest from all that are taken; hulls never lie side against side: the next one rides at anchor
       if (at < 0) { if (old) { old.ok = false; if (!again) shipBerths.delete(sh); } if (!again) full.push([sh, p, old]); continue; } taken.add(at); if (old && again) old.ok = true; else shipBerths.set(sh, { x: S[at].x / A - 0.5, y: S[at].y / A - 0.6, a: S[at].a, px: S[at].x, py: S[at].y, ok: true });
     }
     const lie = new Map(); for (const [sh, p] of lying) { let l = lie.get(p); if (!l) lie.set(p, l = []); l.push(sh); } for (const [p, l] of lie) anchor(p, l);
@@ -1185,7 +1204,7 @@ const TownLife = (() => {
     for (const [id, q] of crews) { if (q.drawn === now || (q.p !== p && ports.includes(q.p))) continue; if (q.seen !== now) { q.al -= dt * 1.2; if (q.al <= 0) { crews.delete(id); continue; } } q.drawn = now; add(q.x, q.y, 'boat', q.col, q.a, false, { v: Math.max(0.3, q.v), id: q.k, wk: id, fish: q.fish, alpha: q.al }); }
   }
   // Merchants of the port's own: each has a berth to itself (no ship of the simulation is given it), lies there, sails out to sea and comes back
-  const coasters = new Map(), portSeen = new WeakMap(), ownBerths = (p) => { const L = p.harbor.slots.filter(s => !s.small && TownHarbor.berth(p, s)); return L.length < 4 ? [] : L.filter(s => h2(s.x | 0, s.y | 0, 5) < 0.3).slice(0, L.length >> 1); };
+  const coasters = new Map(), portSeen = new WeakMap(), ownBerths = (p) => { const L = p.harbor.slots.filter(s => !s.small && TownHarbor.berth(p, s)); if (L.length < 4) return []; const out = []; for (const s of L) if (h2(s.x | 0, s.y | 0, 5) < 0.3 && out.length < Math.min(4, L.length >> 2) && out.every(o => Math.hypot(o.x - s.x, o.y - s.y) > 70)) out.push(s); return out; };
   function traders(p, now, dt, add) {
     const c = p.c; if (!c.dock) return; const known = now - (portSeen.get(c) ?? -1e9) < 600, R = fishRoutes(c, c.dock, 9); portSeen.set(c, now); if (!R.length) return;
     for (const s of ownBerths(p)) {
@@ -1241,7 +1260,7 @@ const TownLife = (() => {
       const war = sh.kind !== 'trade', F = fightPicture(sh), bt = F && F.met ? F.bt : null, ang = Math.atan2(sh.hy ?? 0, sh.hx ?? 1), x = sh.vx + 0.5, y = sh.vy + 0.6, mv = shipMoves.get(sh) || {}, tied = !!mv.tied, shown = 1 - (mv.hide || 0); alpha = alpha ?? 1;
       const type = war && sh.type === 'galleon' ? 'flag' : sh.type; let dmg = 0; if (bt) { const p = F.p; dmg = sh === bt.loser ? p : p * 0.45; scars.set(sh, { t: now, d: dmg }); } else { const c = scars.get(sh); if (c && now - c.t < 14000) dmg = c.d * (1 - (now - c.t) / 14000); } // the winner still smokes for a while
       const side = bt ? (sh === bt.a ? 1 : -1) : 0, foe = bt && (sh === bt.a ? bt.b : bt.a), tac = bt ? (sh === bt.a ? bt.ta : bt.tb) : '', burn = tac === 'fire' ? clamp(F.p * 4 - 0.4) : 0, wound = (d) => (d > 0.72 ? 2 : d > 0.3 ? 1 : 0);
-      add(x, y, sh.river ? 'barge' : type, col, ang, war, { key: sh, alpha, v: shipSpeed(sh), furl: tied, bt, foe, foeId: foe && foe.id, dmg, hurt: wound(dmg), id: sh.id || 0, side, tac }); if (shown < 0.05) return; (sh.mates || []).forEach((m, q) => add(m.px + 0.5, m.py + 0.6, m.type, col, m.hx === undefined ? ang : Math.atan2(m.hy, m.hx), war, { key: m, alpha: alpha * shown, v: shipSpeed(m), bt, foe: foe && ((foe.mates || [])[q] || foe), foeId: foe && (foe.id || 0) * 5 + q + 1, dmg: q === 0 && burn ? Math.max(burn, 0.3) : dmg * 0.75, hurt: q === 0 && burn ? wound(burn) : wound(dmg * 0.75), id: (sh.id || 0) * 5 + q + 1, side, rear: q > 1, tac: q < 1 && burn ? 'burning' : tac }));
+      add(x, y, sh.river ? 'barge' : type, col, ang, war, { key: sh, alpha, v: shipSpeed(sh), furl: tied, bt, foe, foeId: foe && foe.id, dmg, hurt: wound(dmg), id: sh.id || 0, side, tac }); if (shown < 0.05) return; (sh.mates || []).forEach((m, q) => add(m.px + 0.5, m.py + 0.6, m.type, col, m.hx === undefined ? ang : Math.atan2(m.hy, m.hx), war, { key: m, lead: sh, alpha: alpha * shown, v: shipSpeed(m), bt, foe: foe && ((foe.mates || [])[q] || foe), foeId: foe && (foe.id || 0) * 5 + q + 1, dmg: q === 0 && burn ? Math.max(burn, 0.3) : dmg * 0.75, hurt: q === 0 && burn ? wound(burn) : wound(dmg * 0.75), id: (sh.id || 0) * 5 + q + 1, side, rear: q > 1, tac: q < 1 && burn ? 'burning' : tac }));
     };
     for (const sh of state.ships) {
       const l = launches.get(sh); if (!l) { one(sh, colOf(sh.nation), easeFade((now - (shipFirst.get(sh) ?? -Infinity)) / SHIP_FADE)); continue; }
@@ -1280,7 +1299,7 @@ const TownLife = (() => {
     }
     fleet = all.slice(); for (const w of wrecks(now)) all.push(w);
     all.sort((a, b) => a.y - b.y);
-    for (const b of all) if (!b.wreck && !b.furl && (b.key || b.wk) && !(b.alpha < 0.6)) trail(b, SHIP[b.type] || SHIP.sloop, now);
+    for (const b of all) if (!b.wreck && (b.key || b.wk)) { if (b.furl || b.alpha < 0.6) metAt.set(b.key || b.wk, now); else trail(b, SHIP[b.type] || SHIP.sloop, now); }
     drawWakes(now);
     for (let k = plunges.length - 1; k >= 0; k--) { if (now - plunges[k].t0 > 3000) plunges.splice(k, 1); else if (seen(...plunges[k].at, 3)) plunge(plunges[k], now); } // the spray of a launch lies under every ship
     linger(all, now, dt);
