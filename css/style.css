@@ -121,17 +121,21 @@
 .dialog .box { background: var(--panel); border: 1px solid var(--line); padding: 16px 18px; max-height: 94vh; overflow: hidden auto; }
 .dialog h3 { margin: 0 0 10px; }
 .dialog .actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 12px; }
-#mapdraw .box { display: grid; grid-template-columns: auto 210px; column-gap: 16px; }
+#mapdraw .box { display: grid; grid-template-columns: auto 256px; column-gap: 16px; }
 #mapdraw h3, #mapdraw .actions { grid-column: 1 / -1; }
-#drawCanvas { position: static; display: block; height: auto; width: min(512px, calc(94vh - 130px), calc(100vw - 300px)); aspect-ratio: 1; touch-action: none; cursor: crosshair; background: #2c6394; }
+#drawCanvas { position: static; display: block; height: auto; width: min(512px, calc(94vh - 130px), calc(100vw - 346px)); aspect-ratio: 1; touch-action: none; cursor: crosshair; background: #2c6394; }
 #mapdraw .tools { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
-#drawBrushes { display: flex; flex-direction: column; gap: 4px; }
+#drawBrushes { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; }
 #drawBrushes button { display: flex; align-items: center; gap: 8px; padding: 6px 8px; text-align: left; }
 #drawBrushes i { flex: none; width: 16px; height: 16px; }
 #mapdraw button[aria-pressed=true] { background: #4a4430; border-color: var(--gold); color: var(--gold); }
 #mapdraw button:disabled { opacity: .45; cursor: default; }
 #mapdraw label { flex-direction: column; align-items: stretch; gap: 4px; }
 #drawSize { width: 100%; padding: 0; border: 0; background: none; accent-color: var(--gold); }
+#mapdraw .field { display: flex; flex-direction: column; gap: 4px; }
+#drawShapes { display: grid; grid-template-columns: repeat(8, 1fr); gap: 3px; }
+#drawShapes button { display: grid; place-items: center; min-width: 0; padding: 5px 0; }
+#drawShapes svg { width: 16px; height: 16px; fill: currentColor; }
 #mapdraw .acts { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; }
 #mapdraw .acts button { padding: 6px 8px; }
 #drawWorld { grid-column: 1 / -1; }
