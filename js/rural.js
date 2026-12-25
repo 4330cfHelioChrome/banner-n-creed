@@ -83,9 +83,10 @@ function villageWay(world, state, v) {
   const c = v.city, path = landPath(world, state, v, c); if (!path || path.length > 45) return false;
   const town = new Set(c.footprint.slice(0, c.size)); if (c.castle) { for (const t of c.castle.region) town.add(t); for (const s of c.castle.segs) town.add(s.i); }
   let end = path.findIndex((t, k) => k > 0 && town.has(t)); if (end < 0) end = path.length - 1; path.length = end + 1; if (path.length < 2) return false;
-  const old = v.track, had = new Set(old ? old.path.slice(0, Math.floor(old.laid)) : []), road = (t) => (state.roadTiles.get(t) || 0) > (had.has(t) ? 1 : 0); let own = path.length - 1; while (own > 1 && road(path[own - 1])) own--; // from where on the roads of others lead all the way to the town
+  const old = v.track, had = new Set(old ? old.path.filter((t, k) => roadTileLaid(old, k)) : []), road = (t) => (state.roadTiles.get(t) || 0) > (had.has(t) ? 1 : 0); let own = path.length - 1; while (own > 1 && road(path[own - 1])) own--; // from where on the roads of others lead all the way to the town
   v.path = path; const mine = path.slice(0, own + 1); if (old && old.path.length === mine.length && old.city === c && old.path.every((t, k) => t === mine[k])) return true;
-  let laid = 0; while (laid < mine.length && had.has(mine[laid])) laid++; if (old) leaveTrace(state, old, new Set(path)); v.track = { path: mine, laid, rural: true, city: c }; v.cart = null; return true;
+  let laid = 0, tail = 0; while (laid < mine.length && had.has(mine[laid])) laid++; while (tail < mine.length && had.has(mine[mine.length - 1 - tail])) tail++; const way = laid > tail ? 1 : -1; // it comes from the town, or goes on from what is there already
+  if (old) leaveTrace(state, old, new Set(path)); v.track = { path: mine, laid: Math.max(laid, tail), way, rural: true, city: c }; v.cart = null; return true;
 }
 
 function burnVillage(state, v, by) {
@@ -111,7 +112,7 @@ function stepRural(world, state) {
       if (b !== v.city) { v.city = b; stale = true; }
     }
     counts.set(v.city, (counts.get(v.city) || 0) + 1);
-    if (!stale && (state.year + v.id) % 5 === 0) { const own = v.track.path.length - 1; if (own > 1 && main.has(v.track.path[own - 1])) stale = true; for (let k = 0; k < v.path.length && !stale; k++) { const t = v.path[k]; if ((state.wallBlock.has(t) && k < v.path.length - 1) || (k > own && k < v.path.length - 1 && !state.roadTiles.has(t)) || (k > 0 && k < v.path.length - 1 && built.get(t) === v.city)) stale = true; } }
+    if (!stale && (state.year + v.id) % 5 === 0) { const own = v.track.path.length - 1; const e = v.track.path[own], cs = v.city.castle; if (own > 1 && main.has(v.track.path[own - 1])) stale = true; if (own === v.path.length - 1 && !built.has(e) && !(cs && cs.segs.some(s => s.i === e))) stale = true; /* (the town has drawn back from its end) */ for (let k = 0; k < v.path.length && !stale; k++) { const t = v.path[k]; if ((state.wallBlock.has(t) && k < v.path.length - 1) || (k > own && k < v.path.length - 1 && !state.roadTiles.has(t)) || (k > 0 && k < v.path.length - 1 && built.get(t) === v.city)) stale = true; } }
     if (stale && !villageWay(world, state, v)) { v.dead = true; continue; }
     if (v.track.laid < v.track.path.length) v.track.laid = Math.min(v.track.path.length, v.track.laid + 1);
     // people and harvest
