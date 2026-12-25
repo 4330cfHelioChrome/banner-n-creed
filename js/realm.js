@@ -285,7 +285,12 @@ function markHomes(state, c, ground, size, ruins) {
 function leaveRemains(state, c, ground, size) { // a town or village that is given up
   if (!state.remains) state.remains = []; if (c.gone !== undefined) return; c.gone = state.year; if (!c.homes) c.homes = new Map(); size = Math.min(size, ground.length); c.left = size;
   for (let k = 0; k < size; k++) { const t = ground[k], m = c.homes.get(t); c.homes.set(t, [state.year, HOME_LEFT, m ? homeWear(m, state.year) : 0, m && m[1] === HOME_BURNT ? 1 : 0]); }
+  if (c.castle) for (const g of c.castle.segs) g.left = g.on ? g.hp : -1; // what stood when the people left (-1: never finished)
   state.remains.push(c); if (state.remains.length > REMAINS_MAX) state.remains.shift();
+}
+// What is left of a piece of wall `age` years after its castle was given up (the pictures ask for the year they show: TownCastle.left)
+function wallLeft(g, age) {
+  const r = ((hash(g.i) >>> 0) % 1000) / 1000, q = 1 - (age - 25 - r * 60) / 110; return { on: g.left >= 0 && age <= 175 + r * 70, hp: Math.max(0, q < 1 ? Math.min(g.left, g.max * q) : g.left) };
 }
 function stepHomes(state) {
   const none = new Set();
