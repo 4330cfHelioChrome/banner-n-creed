@@ -356,8 +356,7 @@ function ensureFineGround() {
   for (let i = 0; i < cols.length; i++) if (cols[i] !== fg.cols[i]) { const x = i % N, y = (i / N) | 0; for (let b = -1; b <= 1; b++) for (let a = -1; a <= 1; a++) { const X = x + a, Y = y + b; if (X >= 0 && Y >= 0 && X < N && Y < N) todo.add(Y * N + X); } }
   const moved = []; if (world.eco && fg.types !== world.eco.types) { fg.types = world.eco.types; for (const i of todo) { const t = world.tiles[(i / N) | 0][i % N]; if (fg.tt[i] !== t) { fg.tt[i] = t; fg.tg[i] = groundGroup(t); moved.push(i); } } } // a wood or a desert has a new edge
   for (const i of moved) { const x = i % N, y = (i / N) | 0; fineTiles(Math.max(0, x - 1), Math.max(0, y - 1), Math.min(N - 1, x + 1), Math.min(N - 1, y + 1)); }
-  fg.cols = cols; for (const i of todo) { const x = i % N, y = (i / N) | 0; paintFine(cols, x, y, x, y); lowFine(x, y, x, y); }
-  showFine(todo);
+  fg.cols = cols; for (const i of todo) fg.todo.add(i); // (painted by `fineFarms`, a few ms a frame, what is on the screen first: all at once was a jerk every year)
 }
 // Put repainted tiles into the ground picture, gathered in blocks of 16 x 16 tiles so far apart changes do not upload the whole map
 function showFine(tiles) {
@@ -373,7 +372,8 @@ function showFine(tiles) {
 // near views lag.
 // Pictures (woods, ground of the town view) are painted a few milliseconds per frame, more while the camera rests, and in the time left
 // between two frames: `idleWork(name, fn)` calls fn(ms) there as long as it returns true
-const paintTime = () => (stillFor > 3 ? (cam.scale >= TOWN_ZOOM ? (TownGround.whole ? 9 : 26) : 16) : 8);
+// (much time only as long as something on the screen has no picture at all; bringing what is there up to date must not be felt)
+const paintTime = () => (stillFor > 3 ? (cam.scale >= TOWN_ZOOM ? (TownGround.whole ? 5 : 26) : TownMini.missing || treeChunks.missing || fineGround.world !== world ? 16 : 6) : 8);
 // All who paint in a frame share that time (woods, towns, ground, fields, plans): each asks `share(ms)` and tells with `spent(t0)` what it took,
 // so they cannot add up to a long frame when all of them have something to do
 let paintUsed = 0; const share = (ms, first) => { const all = paintTime(); return Math.max(first ? all * 0.6 : 1.2, Math.min(ms, all - paintUsed - (!first && cam.scale < TOWN_ZOOM && TownMini.missing ? all * 0.6 : 0))); }, // (towns that have no picture yet come first)
@@ -389,7 +389,7 @@ function idleWork(name, fn) {
 // Pictures are not finished yet: fn paints on between the frames. Every frame costs far more than the piece painted in it, so while the camera
 // rests no frames are asked for on top of the animation's own, only one now and then to show what has been finished (`showSoon`).
 function unfinished(name, fn) { if (stillFor < 4 || typeof requestIdleCallback !== 'function') requestDraw(); idleWork(name, fn); }
-let soonTimer = 0; const showSoon = () => { if (!soonTimer) soonTimer = setTimeout(() => { soonTimer = 0; requestDraw(); }, 150); };
+let soonTimer = 0; /* (from LOD 3 on the animation loop draws anyway) */ const showSoon = () => { if (!soonTimer && lodOf(cam.scale) < 3) soonTimer = setTimeout(() => { soonTimer = 0; requestDraw(); }, 150); };
 // Things that take long to work out (the plan of a town 40-90 ms, the lanes of a stretch of fields up to 500) are generators that stand in
 // line here, so that nothing stops when they come into view: what needs them does without, or with the old one, until they are done.
 const laterJobs = new Map();
@@ -1007,7 +1007,10 @@ function buildTerrainCache() {
   tc.cv = all.cv; tc.borders = borders; tc.cols = cols; tc.lost = lost; tc.look = look; tc.lo = lo; tc.world = world;
   tc.state = state; tc.year = state.year; tc.tintSet = SETTINGS.tint;
 }
-function ensureTerrainCache() { if (terrainCache.state !== state || terrainCache.year !== state.year || terrainCache.tintSet !== SETTINGS.tint) buildTerrainCache(); }
+function ensureTerrainCache() { // at most a few times a second, however fast the years go by
+  const tc = terrainCache, now = performance.now(), other = tc.state !== state || tc.world !== world || tc.tintSet !== SETTINGS.tint || tc.year < 0; if (!other && tc.year === state.year) return;
+  if (!other && now - (tc.at || 0) < (cam.scale >= 6 ? 500 : 180)) { showSoon(); return; } buildTerrainCache(); tc.at = now;
+}
 const BORDER_COLORS = ['#111', '#ff2a2a', '#e0b43c', '#ff2a2a'];
 // the tint of a nation's land; rebels still show much of the colour of the realm they rise against
 function landColor(n) { if (!n) return [0, 0, 0]; const a = rgbOfColor(n.color); if (!n.rebel) return a; const b = rgbOfColor(n.rebel.of.color); return a.map((v, k) => v * 0.4 + b[k] * 0.6); }
@@ -1015,7 +1018,7 @@ function landColor(n) { if (!n) return [0, 0, 0]; const a = rgbOfColor(n.color);
 // only paints details. Only the part of the ground picture on screen is drawn.
 function drawGroundCache(only) { // only < 0: just bring the picture up to date
   const s = cam.scale, N = world.size, x = (0 - cam.x) * s + canvas.width / 2, y = (0 - cam.y) * s + canvas.height / 2, K = FINE_K;
-  ensureFineGround(); const t0 = performance.now(), all = fineFarms(share(cam.scale >= TOWN_ZOOM ? 2 : 8)); spent(t0); if (!all && cam.scale < TOWN_ZOOM) requestDraw(); // (in the town view only what shows in the gaps)
+  ensureFineGround(); const t0 = performance.now(), all = fineFarms(share(cam.scale >= TOWN_ZOOM ? 2 : 8)); spent(t0); if (!all && cam.scale < TOWN_ZOOM) idleWork('fine ground', ms => cam.scale < TOWN_ZOOM && fineGround.world === world && !fineFarms(ms)); // (in the town view only what shows in the gaps)
   if (only < 0) return;
   ctx.imageSmoothingEnabled = s < K; ctx.imageSmoothingQuality = s < 4 ? 'medium' : 'low'; // (medium makes a set of smaller copies of the whole picture first)
   const sx0 = Math.max(0, Math.floor((cam.x - canvas.width / 2 / s) * K) - 1), sy0 = Math.max(0, Math.floor((cam.y - canvas.height / 2 / s) * K) - 1);
@@ -1046,7 +1049,7 @@ function drawStill(name, key, paint, wait = 0) { // wait: ms a picture is kept a
   if (stillFor < 1) { paint(); return; }
   let l = stillLayers.get(name); if (!l) { const cv = document.createElement('canvas'); stillLayers.set(name, l = { cv, c: cv.getContext('2d'), key: '' }); }
   key = stillCam + '|' + key; const main = ctx, now = performance.now(), keep = l.key !== key && l.cam === stillCam && l.key && l.cv.width === canvas.width && l.cv.height === canvas.height && now - l.at < wait;
-  if (keep) { if (!stillTimer) stillTimer = setTimeout(() => { stillTimer = 0; requestDraw(); }, Math.max(wait, 30)); }
+  if (keep) { if (!stillTimer && lodOf(cam.scale) < 3) stillTimer = setTimeout(() => { stillTimer = 0; requestDraw(); }, Math.max(wait, 30)); }
   else if (l.key !== key) {
     if (l.cv.width !== canvas.width || l.cv.height !== canvas.height) { l.cv.width = canvas.width; l.cv.height = canvas.height; } else l.c.clearRect(0, 0, canvas.width, canvas.height);
     l.key = ''; l.c.setTransform(1, 0, 0, 1, 0, 0); l.c.globalAlpha = 1; ctx = l.c; try { paint(); } finally { ctx = main; } l.key = key; l.cam = stillCam; l.at = now;
@@ -2207,12 +2210,22 @@ const TACTIC_SLOTS = {
   board: [[0.1, 1.7], [0.1, -1.7], [1.3, 1.0], [1.3, -1.0]], cross: [[1.8, 0.1], [-1.8, 0.1], [2.9, 0.9], [-2.9, 0.9]], fire: [[1.5, 1.2], [0.4, -2.1], [1.7, 1.9], [1.7, -1.1]],
 };
 // How fast a ship may be seen to sail (tiles a second): the simulation takes it over five a second, which close by looks like a dash. It stays behind then,
-// and leaves out what it cannot make up: a loop in its course (it is where it will be again), or, far behind, it fades and comes up again farther on
+// and leaves out what it cannot make up: a loop in its course (it is where it will be again), or, far behind, it takes the straight way to where the ship
+// is now (`reroute`). It never fades or leaps while it is under way
 const shipPace = () => 2.6 * (1 + clamp(Math.log2(40 / cam.scale) / 2.3, 0, 1)); let sailMost = 9;
 const SHIP_WAY = 3.2, SHIP_TURN = 1.15, shipMoves = new WeakMap();         // stiffness of the spring (1/s), quickest turn (rad/s)
 const shipBerths = new WeakMap();                                          // ship -> its berth in the port it lies in { x, y, a } (set by TownLife)
 const shipSpeed = (o) => (shipMoves.get(o) || { v: 0 }).v;                 // tiles per second a ship or an escort is making on screen
-const shipOnView = (sh, m) => Math.abs(sh.x - cam.x) * cam.scale < canvas.width / 2 + m * cam.scale && Math.abs(sh.y - cam.y) * cam.scale < canvas.height / 2 + m * cam.scale;
+const placeOnView = (x, y, m) => Math.abs(x - cam.x) * cam.scale < canvas.width / 2 + m * cam.scale && Math.abs(y - cam.y) * cam.scale < canvas.height / 2 + m * cam.scale;
+const shipOnView = (sh, m) => placeOnView(sh.x, sh.y, m) || (sh.vx !== undefined && placeOnView(sh.vx, sh.vy, Math.min(m, 5))); // (the drawn ship lags behind: as long as it is to be seen it sails on)
+const mateBerths = new WeakMap();                                          // escort -> where it rides at anchor while its leader lies in port (set by TownLife)
+// The way over water between two places, pulled straight wherever it can be: [[x, y], ...] or null. At most one search every now and then
+let courseAt = 0;
+function courseTo(x0, y0, x1, y1) {
+  const N = world.size, wet = (x, y) => x >= 0 && y >= 0 && x < N && y < N && isWater(world, x, y), tile = (x, y) => { x = Math.round(x); y = Math.round(y); if (wet(x, y)) return { x, y }; for (const [a, b] of DIRS8) if (wet(x + a, y + b)) return { x: x + a, y: y + b }; return null; };
+  const a = tile(x0, y0), b = tile(x1, y1); if (!a || !b || world.waterComp[a.y * N + a.x] !== world.waterComp[b.y * N + b.x]) return null; const p = seaPath(world, a, b); if (!p) return null;
+  const at = (i) => ({ x: p[i] % N, y: (p[i] / N) | 0 }), out = []; let i = 0; while (i < p.length - 1) { let j = i + 1; for (let k = Math.min(p.length - 1, i + 14); k > i + 1; k--) if (waterBetween(world, at(i), at(k))) { j = k; break; } const q = at(j); out.push([q.x, q.y]); i = j; } return out;
+}
 const angleOff = (a, b) => { const d = (a - b) % (2 * Math.PI); return d > Math.PI ? d - 2 * Math.PI : d < -Math.PI ? d + 2 * Math.PI : d; };
 
 function newShipMove(o, x, y, a) { const m = { tr: [x, y, 0], u: 0, v: 0, gv: 0, a, w: 0, x, y, ox: 0, oy: 0, fx: 0, fy: 0, cx: 0, cy: 0, st: 0, bt: 0, seen: -1e9 }; shipMoves.set(o, m); return m; }
@@ -2251,7 +2264,7 @@ function sail(r, x, y, gx, gy, dt) { // moves r.x, r.y from x, y
 // A sea battle in the picture. The simulation lets two ships fight as soon as they are within two tiles of each other, but the drawn ships lag behind
 // it, so the picture keeps its own time: both sail up to the place, the guns speak only when they are there (`met`), they fight for FIGHT_MS at
 // least, and only then the loser goes down (its wreck waits). Out of view the simulation's own time counts. Render-only.
-const FIGHT_MS = 4500, FIGHT_WAIT = 10000, seaFights = new Map(), fighting = new WeakMap(); // battle -> its picture, ship -> its battle in the picture
+const FIGHT_MS = 4500, FIGHT_WAIT = 16000, seaFights = new Map(), fighting = new WeakMap(); // battle -> its picture, ship -> its battle in the picture
 function endFight(F) { seaFights.delete(F.bt); for (const s of [F.bt.a, F.bt.b]) if (fighting.get(s) === F.bt) fighting.delete(s); }
 function fightOf(sh, now) {
   const b = sh.battle; let F = seaFights.get(fighting.get(sh));
@@ -2279,7 +2292,6 @@ function updateShipVisual(sh, now) {
   }
   const m = shipMoves.get(sh) || newShipMove(sh, sh.x, sh.y, sh.hx === undefined ? (id % 2 ? Math.PI : 0) : Math.atan2(sh.hy, sh.hx)), tr = m.tr;
   // the trail: every tile the ship has been on (several years between two pictures: also the tiles of its route in between)
-  if (m.leap && m.al <= 0.02) { m.leap = false; m.seen = -1e9; m.end = true; }
   const near = shipOnView(sh, 16), port = near && cam.scale >= 6 && portCharts.length > 0 && !sh.river, fresh = near && cam.scale >= 6 && now - m.seen > 1000;
   let lx = tr[tr.length - 3], ly = tr[tr.length - 2];
   const add = (x, y) => { const d = Math.hypot(x - lx, y - ly); if (d > 0.01) { tr.push(x, y, tr[tr.length - 1] + d); lx = x; ly = y; } };
@@ -2297,20 +2309,26 @@ function updateShipVisual(sh, now) {
   const hx = m.lx ?? lx, hy = m.ly ?? ly; if (sh.x !== hx || sh.y !== hy) {
     if (Math.hypot(sh.x - hx, sh.y - hy) > 1.5 && sh.path) { let i = -1, j = -1; for (let q = Math.max(0, sh.i - 12); q <= Math.min(sh.path.length - 1, sh.i + 1); q++) { const c = sh.path[q]; if (c.x === hx && c.y === hy) i = q; if (c.x === sh.x && c.y === sh.y) j = q; } if (i >= 0) for (let q = i + 1; q < j; q++) go(sh.path[q].x, sh.path[q].y); }
     go(sh.x, sh.y); m.lx = sh.x; m.ly = sh.y;
-    if (tr.length > 420) tr.splice(0, 150);
+    if (tr.length > 900) tr.splice(0, 300);
   }
-  if (m.hold > now) { m.seen = now; m.hide = 0.94; for (const e of sh.mates) { e.px = sh.home.x; e.py = sh.home.y; } return; } // it is still on the slipway or sliding down (TownLife); its escorts come out of the port
+  if (near && cam.scale >= 6 && !fresh && !bt && !sh.river && now > (m.again || 0) && now - courseAt > 300) { // far behind, or cut off from its course: the straight way from where it is drawn
+    const lag = tr[tr.length - 1] - m.u, off = m.astray && now - m.astray > 3000; if (lag > 13 || off) {
+      m.again = now + 2500; courseAt = now; const P = courseTo(m.x, m.y, sh.x, sh.y); let l = 0; if (P) P.forEach((q, k) => { const o = k ? P[k - 1] : [m.x, m.y]; l += Math.hypot(q[0] - o[0], q[1] - o[1]); });
+      if (P && P.length && (off || l < lag * 0.8)) { tr.length = 0; tr.push(m.x, m.y, 0); lx = m.x; ly = m.y; m.u = 0; m.wait = 0; m.astray = 0; m.at = null; P.forEach((q, k) => go(q[0], q[1], k === P.length - 1 && !shipBerths.get(sh))); }
+    }
+  }
+  if (m.hold > now) { m.seen = now; m.hide = 0.94; for (const e of sh.mates) { const b = mateBerths.get(e) || sh.home; e.px = b.x; e.py = b.y; } return; } // it is still on the slipway or sliding down (TownLife); its escorts wait before the port
   const berth = port && !bt ? shipBerths.get(sh) : null; // lying at home: on to its berth, as part of the same course
   if (!berth) m.at = null; else if (m.at !== berth) { m.at = berth; m.wait = 0; go(berth.x, berth.y, true); add(berth.x, berth.y); m.turn = undefined; }
   if (m.wait && now - m.wait > 1200) rest(sh.x, sh.y);
   // way along it: a point runs along the trail like a mass on a spring, the ship steers after it
   let L = tr[tr.length - 1]; if (bt && sh.vx !== undefined) { if (m.fb !== bt) { m.fb = bt; m.fl = L; } L = Math.min(L, m.fl); } // (whatever the ship does after the battle: in the picture it stays till that is over)
-  const close = near && cam.scale >= 6, most = close ? shipPace() * (bt ? 1.9 : 1) : 99; sailMost = most * 1.3;
+  const close = near && cam.scale >= 6, pace = close ? shipPace() * (bt ? 1.9 : 1 + 0.6 * clamp((L - m.u - 5) / 10, 0, 1)) : 99; let most = pace; sailMost = pace * 1.3;
+  if (close && !bt && !fresh) { trailAt(tr, m.u, shipQ); const d = Math.hypot(shipQ[0] - m.x, shipQ[1] - m.y); most *= clamp((6 - d) / 3, 0, 1); m.astray = d > 4.5 ? m.astray || now : 0; } else m.astray = 0; // (its place on the course waits for it)
   for (let left = dt; left > 0; left -= 0.05) { const h = Math.min(0.05, left); m.gv = Math.min(most, m.gv + (SHIP_WAY * SHIP_WAY * (L - m.u) - 2 * SHIP_WAY * m.gv) * h); m.u += m.gv * h; }
-  if (m.u > L) { m.u = L; m.gv = 0; } if (!close) { m.al = 1; m.leap = false; if (m.u < L - 14) m.u = L - 14; }
+  if (m.u > L) { m.u = L; m.gv = 0; } if (!close) { if (m.u < L - 14) m.u = L - 14; }
   else {
-    if (m.end) { m.u = L; m.gv = 0; m.end = false; } if (L - m.u > 5 && now > (m.cut || 0)) { m.cut = now + 400; trailAt(tr, m.u, shipQ); for (let i = tr.length - 3; i > 0 && tr[i + 2] > m.u + 3; i -= 3) if (Math.hypot(tr[i] - shipQ[0], tr[i + 1] - shipQ[1]) < 0.7) { m.u = tr[i + 2]; break; } }
-    if (L - m.u > 30 && !bt) m.leap = true; m.al = clamp((m.al ?? 1) + (m.leap ? -dt * 0.5 : dt), 0, 1);
+    if (L - m.u > 5 && now > (m.cut || 0)) { m.cut = now + 400; trailAt(tr, m.u, shipQ); for (let i = tr.length - 3; i > 0 && tr[i + 2] > m.u + 3; i -= 3) if (Math.hypot(tr[i] - shipQ[0], tr[i + 1] - shipQ[1]) < 0.7) { m.u = tr[i + 2]; break; } }
   }
   if (port && L - m.u < 8 && m.gv > 1.7) { trailAt(tr, m.u, shipQ); m.gv += (1.7 - m.gv) * clamp((90 - portRoom(shipQ[0], shipQ[1])) / 40, 0, 1); } // slowly among the piers
   m.bt += ((bt && (!near || cam.scale < 6 || Math.hypot(bt.cx - m.x, bt.cy - m.y) < 4.5) ? 1 : 0) - m.bt) * (1 - Math.exp(-dt * 1.6));
@@ -2347,12 +2365,11 @@ function updateShipVisual(sh, now) {
   } else if (bt && Math.hypot(m.sx - m.x, m.sy - m.y) < 4) sail(m, m.x, m.y, m.sx, m.sy, dt); else sail(m, m.x, m.y, x, y, dt);
   const ashore = (r, u, sc) => { r.off = (r.off || 0) + ((swims(r.x, r.y, sc) ? 0 : 1) - (r.off || 0)) * (1 - Math.exp(-dt / 0.35)); if (r.off > 0.02) { trailAt(tr, u, shipR); slip(r, shipR[0], shipR[1], (0.8 + r.v * 0.6) * r.off); } }; // too near the shore: eased off it, softly on and off
   if (!ties) ashore(m, m.u, 1);
-  if (!bt && Math.hypot(m.x - x, m.y - y) > 9) m.leap = true;
   x = sh.vx = m.x; y = sh.vy = m.y; sh.hx = Math.cos(m.a); sh.hy = Math.sin(m.a);
   const ang = m.a, cur = sh.vdir; if (cur === undefined || Math.abs(angleOff(ang, cur * Math.PI / 4)) > Math.PI / 8 + 0.12) sh.vdir = dir8(sh.hx, sh.hy); // a little past the half-way angle, so it does not flip back and forth
   // escorts: st = 1 in line astern, 0 at their places round the leader
   const st = bt ? 0 : Math.min(1, m.gv / 1.6); m.st = fresh ? st : m.st + (st - m.st) * (1 - Math.exp(-dt * (st > m.st ? 1.3 : 0.5)));
-  m.hide = (m.hide || 0) + ((m.at && (!(sh.retiring || sh.dead) || m.hide > 0.5) ? 1 : 0) - (m.hide || 0)) * (fresh ? 1 : 1 - Math.exp(-dt * (m.at ? 0.7 : 1.5))); // the escorts are not shown while it lies at its berth: they go in between the piers
+  m.hide = fresh ? 0 : (m.hide || 0) * Math.exp(-dt * 1.5); // (only the escorts of a ship that is just being launched are not there yet)
   const tight = port && !bt ? clamp((150 - portRoom(x, y)) / 80, 0, 1) : 0, f = Math.max(tight, m.st * m.st * (3 - 2 * m.st)), form = fleetForm(state, sh);
   sh.mates.forEach((e, k) => {
     const r = shipMoves.get(e) || newShipMove(e, e.px, e.py, m.a), ph = id * 1.7 + k * 2.3, B = bt && tac === 'fire' && k === 0 && prog > 0.12 ? FIRE_SHIP : (bt && TACTIC_SLOTS[tac] || BATTLE_SLOTS)[k], q = m.bt;
@@ -2361,13 +2378,18 @@ function updateShipVisual(sh, now) {
       const pair = 1 + (k >> 1), d = (form === 'wedge' ? 0.2 + pair * 1.35 : form === 'abreast' ? 0.3 + pair * 0.35 : 2.3 + k * 2.15) + 0.25 * Math.sin(now / 7000 + ph), u = m.u - d; trailSmooth(tr, u, shipQ, port); trailSmooth(tr, u - 0.6, shipR, port);
       const dx = shipQ[0] - shipR[0], dy = shipQ[1] - shipR[1], l = Math.hypot(dx, dy) || 1, lat = (k & 1 ? 1 : -1) * Math.min(port ? portSlack(shipQ[0], shipQ[1]) : 9, (form === 'wedge' ? pair * 1.15 : form === 'abreast' ? pair * 1.6 : 0.5) * Math.min(1, l * 2)); tx += (shipQ[0] - dy / l * lat - tx) * f; ty += (shipQ[1] + dx / l * lat - ty) * f;
     }
-    if (m.at && sh.home) { tx = sh.home.x; ty = sh.home.y; }
-    const rd = drift(r, tx, ty); [tx, ty] = afloat(sh.x, sh.y, tx + r.ox * rd, ty + r.oy * rd, 0.8);
-    const dry = near && cam.scale >= 6 && TownGround.wetness((e.px + 0.5) * 64, (e.py + 0.6) * 64) < 0.5, lost = dry || Math.hypot(tx - e.px, ty - e.py) > 6; r.al = fresh || m.hide > 0.95 ? (dry ? 0 : 1) : clamp((r.al ?? 1) + (lost ? -dt : dt) * 0.8, 0, 1);
-    if (fresh || m.hide > 0.95 || (lost && r.al <= 0.02)) { e.px = r.x = tx; e.py = r.y = ty; r.a = m.a; r.w = 0; r.v = m.v; r.idle = true; }
+    const moor = m.at && mateBerths.get(e); if (moor) { tx = moor.x; ty = moor.y; } // it does not follow in between the piers, it rides at anchor before the port
+    else { const rd = drift(r, tx, ty); [tx, ty] = afloat(sh.vx, sh.vy, tx + r.ox * rd, ty + r.oy * rd, 0.8); if (port && portRoom(tx, ty) < TownHarbor.HULL) { if (r.good) [tx, ty] = r.good; } else r.good = [tx, ty]; }
+    if (fresh || m.hide > 0.9) { e.px = r.x = tx; e.py = r.y = ty; r.a = moor ? moor.a : m.a; r.w = 0; r.v = moor ? 0 : m.v; r.idle = true; r.way = null; }
     else {
-      sail(r, e.px, e.py, tx, ty, dt); if (bt && r.v < 0.5) steer(r, m.a, dt, 0.5);
-      ashore(r, m.u - 1.5, 0.8);
+      // left behind, or with a pier between it and its place: it finds its own way there, and never fades or leaps
+      const far = Math.hypot(tx - e.px, ty - e.py), shut = port && far > 0.8 && portCharts.find(C => !TownHarbor.clearWay(C, e.px, e.py, tx, ty)); let gx = tx, gy = ty;
+      if (shut || far > 5) {
+        if ((!r.way || now - r.wayAt > 2500) && now - courseAt > 40) { courseAt = now; r.wayAt = now; r.way = (shut && far < 14 && TownHarbor.way(shut, e.px, e.py, tx, ty)) || courseTo(e.px, e.py, tx, ty) || []; }
+        while (r.way && r.way.length && Math.hypot(r.way[0][0] - e.px, r.way[0][1] - e.py) < 0.9) r.way.shift(); if (r.way && r.way.length) [gx, gy] = r.way[0];
+      } else r.way = null;
+      sail(r, e.px, e.py, gx, gy, dt); if (bt && r.v < 0.5) steer(r, m.a, dt, 0.5);
+      if (!moor) ashore(r, m.u - 1.5, 0.8);
       e.px = r.x; e.py = r.y;
     }
     e.hx = Math.cos(r.a); e.hy = Math.sin(r.a);
@@ -2442,7 +2464,7 @@ function trackShips(now) {
   const broken = new Map((state.yards || []).filter(y => y.breaking).map(y => [y.id, y])), cur = new Set(state.ships), sunk = new Set(state.wrecks.map(w => w.ship));
   for (const sh of shipPrev) if (!cur.has(sh) && !sunk.has(sh) && sh.vx !== undefined) {
     const col = (state.nations[sh.nation] || {}).color || '#888888', own = shipMoves.get(sh); shipGhosts.push({ sh, yard: broken.get(sh.id), t0: now, col });
-    if (!own || (own.hide || 0) < 0.5) (sh.mates || []).forEach((m, q) => { const r = shipMoves.get(m); if (r && ((r.cl ?? 1) < 0.3 || (r.al ?? 1) < 0.3)) return; shipGhosts.push({ sh: { id: (sh.id || 0) * 5 + q + 1, kind: sh.kind, type: m.type, nation: sh.nation, x: Math.round(m.px), y: Math.round(m.py), vx: m.px, vy: m.py, hx: m.hx ?? sh.hx, hy: m.hy ?? sh.hy, vdir: sh.vdir, mates: [] }, key: m, lone: true, t0: now, col }); }); // (those in between the piers are not to be seen)
+    if (!own || (own.hide || 0) < 0.5) (sh.mates || []).forEach((m, q) => { shipGhosts.push({ sh: { id: (sh.id || 0) * 5 + q + 1, kind: sh.kind, type: m.type, nation: sh.nation, x: Math.round(m.px), y: Math.round(m.py), vx: m.px, vy: m.py, hx: m.hx ?? sh.hx, hy: m.hy ?? sh.hy, vdir: sh.vdir, mates: [] }, key: m, lone: true, t0: now, col }); });
     sh.mates = [];
   }
   for (const sh of cur) if (!shipFirst.has(sh)) shipFirst.set(sh, now);
