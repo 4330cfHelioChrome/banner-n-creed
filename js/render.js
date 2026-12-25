@@ -2352,7 +2352,7 @@ function updateShipVisual(sh, now) {
   const ang = m.a, cur = sh.vdir; if (cur === undefined || Math.abs(angleOff(ang, cur * Math.PI / 4)) > Math.PI / 8 + 0.12) sh.vdir = dir8(sh.hx, sh.hy); // a little past the half-way angle, so it does not flip back and forth
   // escorts: st = 1 in line astern, 0 at their places round the leader
   const st = bt ? 0 : Math.min(1, m.gv / 1.6); m.st = fresh ? st : m.st + (st - m.st) * (1 - Math.exp(-dt * (st > m.st ? 1.3 : 0.5)));
-  m.hide = (m.hide || 0) + ((m.at ? 1 : 0) - (m.hide || 0)) * (fresh ? 1 : 1 - Math.exp(-dt * (m.at ? 0.7 : 1.5))); // the escorts are not shown while it lies at its berth: they go in between the piers
+  m.hide = (m.hide || 0) + ((m.at && (!(sh.retiring || sh.dead) || m.hide > 0.5) ? 1 : 0) - (m.hide || 0)) * (fresh ? 1 : 1 - Math.exp(-dt * (m.at ? 0.7 : 1.5))); // the escorts are not shown while it lies at its berth: they go in between the piers
   const tight = port && !bt ? clamp((150 - portRoom(x, y)) / 80, 0, 1) : 0, f = Math.max(tight, m.st * m.st * (3 - 2 * m.st)), form = fleetForm(state, sh);
   sh.mates.forEach((e, k) => {
     const r = shipMoves.get(e) || newShipMove(e, e.px, e.py, m.a), ph = id * 1.7 + k * 2.3, B = bt && tac === 'fire' && k === 0 && prog > 0.12 ? FIRE_SHIP : (bt && TACTIC_SLOTS[tac] || BATTLE_SLOTS)[k], q = m.bt;
@@ -2426,9 +2426,9 @@ function hullOnWater(sh, x, y, sc) {
   return waterAt(sh, x, y + 0.15) && waterAt(sh, x - hw, y + 0.15) && waterAt(sh, x + hw, y + 0.15) && waterAt(sh, x, y - 0.1);
 }
 
-// Render-only: a new ship fades in at its dock and a ship that leaves service without sinking (retired, laid up, broken up,
-// gone with its nation) fades out where it was, instead of popping in or out. Sunk and scuttled
-// ships are left to drawWrecks. Nothing here is stored in `state` (WeakMap and a module list), so saves are not touched.
+// Render-only: a new ship fades in at its dock. A ship that leaves service without sinking (retired, laid up, scuttled, gone with its nation) becomes a
+// ghost, and so does each of its escorts: all of them are hauled ashore and taken apart there (`haul` in townlife.js, `ashore` on the far map), none
+// fades away. Ships sunk in battle are left to drawWrecks. Nothing here is stored in `state` (WeakMap and a module list), so saves are not touched.
 const SHIP_FADE = 1500, shipFirst = new WeakMap(), shipGhosts = [];
 let shipPrev = null, shipPrevState = null, shipPrevYear = -1;
 function trackShips(now) {
@@ -2440,10 +2440,32 @@ function trackShips(now) {
   if (state.year === shipPrevYear) return; // ships only come and go in a tick
   shipPrevYear = state.year;
   const broken = new Map((state.yards || []).filter(y => y.breaking).map(y => [y.id, y])), cur = new Set(state.ships), sunk = new Set(state.wrecks.map(w => w.ship));
-  for (const sh of shipPrev) if (!cur.has(sh) && !sunk.has(sh) && sh.vx !== undefined) shipGhosts.push({ sh, yard: broken.get(sh.id), t0: now, col: (state.nations[sh.nation] || {}).color || '#888888' });
+  for (const sh of shipPrev) if (!cur.has(sh) && !sunk.has(sh) && sh.vx !== undefined) {
+    const col = (state.nations[sh.nation] || {}).color || '#888888', own = shipMoves.get(sh); shipGhosts.push({ sh, yard: broken.get(sh.id), t0: now, col });
+    if (!own || (own.hide || 0) < 0.5) (sh.mates || []).forEach((m, q) => { const r = shipMoves.get(m); if (r && ((r.cl ?? 1) < 0.3 || (r.al ?? 1) < 0.3)) return; shipGhosts.push({ sh: { id: (sh.id || 0) * 5 + q + 1, kind: sh.kind, type: m.type, nation: sh.nation, x: Math.round(m.px), y: Math.round(m.py), vx: m.px, vy: m.py, hx: m.hx ?? sh.hx, hy: m.hy ?? sh.hy, vdir: sh.vdir, mates: [] }, key: m, lone: true, t0: now, col }); }); // (those in between the piers are not to be seen)
+    sh.mates = [];
+  }
   for (const sh of cur) if (!shipFirst.has(sh)) shipFirst.set(sh, now);
-  if (shipGhosts.length > 80) shipGhosts.splice(0, shipGhosts.length - 80);
+  if (shipGhosts.length > 240) shipGhosts.splice(0, shipGhosts.length - 240);
   shipPrev = cur;
+}
+// The way over water from a tile to the nearest place where `land(x, y)` finds something (render-only, a search tile by tile): { path: [[x, y], ...], hit } or null
+let shoreMark = null, shoreFrom = null, shoreRun = 0;
+function shoreWay(x0, y0, land, max = 9000) {
+  const N = world.size, float = (x, y) => x >= 0 && y >= 0 && x < N && y < N && isWater(world, x, y); x0 = Math.max(0, Math.min(N - 1, x0)); y0 = Math.max(0, Math.min(N - 1, y0));
+  if (!shoreMark || shoreMark.length !== N * N) { shoreMark = new Int32Array(N * N); shoreFrom = new Int32Array(N * N); } const run = ++shoreRun, list = [y0 * N + x0]; shoreMark[list[0]] = run; shoreFrom[list[0]] = -1;
+  for (let q = 0; q < list.length && q < max; q++) {
+    const i = list[q], x = i % N, y = (i / N) | 0; let edge = false; for (const [dx, dy] of DIRS8) { const a = x + dx, b = y + dy; if (a >= 0 && b >= 0 && a < N && b < N && !isWater(world, a, b)) edge = true; }
+    const hit = edge && land(x, y); if (hit) { const path = []; for (let k = i; k >= 0; k = shoreFrom[k]) path.push([k % N, (k / N) | 0]); return { path: path.reverse(), hit }; }
+    for (const [dx, dy] of DIRS8) { const a = x + dx, b = y + dy, j = b * N + a; if (!float(a, b) || shoreMark[j] === run || (dx && dy && !(float(a, y) && float(x, b)))) continue; shoreMark[j] = run; shoreFrom[j] = i; list.push(j); }
+  }
+  return null;
+}
+// The same on the far map (LOD 1-2), where a ship is a few pixels: it goes to the nearest shore, lies on it and gets less and less
+function ashore(G, now) {
+  const sh = G.sh; if (!G.far) { const w = shoreWay(Math.round(sh.vx), Math.round(sh.vy), (x, y) => DIRS8.map(([a, b]) => [x + a, y + b]).find(([a, b]) => a >= 0 && b >= 0 && a < world.size && b < world.size && !isWater(world, a, b) && !world.river[b * world.size + a])), P = w ? [[sh.vx, sh.vy], ...w.path.slice(1), w.hit] : [[sh.vx, sh.vy]]; G.far = { P, t0: now }; }
+  const { P, t0 } = G.far, d = (now - t0) / 1000 * 3.2, i = Math.floor(d), n = P.length - 1; if (i < n) { const f = d - i, a = P[i], b = P[i + 1]; sh.vx = a[0] + (b[0] - a[0]) * f; sh.vy = a[1] + (b[1] - a[1]) * f; if (dir8) sh.vdir = dir8(b[0] - a[0], b[1] - a[1]); return 1; }
+  sh.vx = P[n][0]; sh.vy = P[n][1]; G.far.up = true; return 1 - Math.floor((d - n) / 3.2 * 2) / 6; // (three seconds, in steps)
 }
 const easeFade = (u) => u <= 0 ? 0 : u >= 1 ? 1 : u * u * (3 - 2 * u);
 
@@ -2458,11 +2480,11 @@ function drawShips(lod, now) {
     drawShipNow(sh, state.nations[sh.nation].color, lod, now, px, py, easeFade((now - (shipFirst.get(sh) ?? -Infinity)) / SHIP_FADE), false);
   }
   for (let g = shipGhosts.length - 1; g >= 0; g--) { // ships leaving service
-    const G = shipGhosts[g], u = (now - G.t0) / SHIP_FADE;
-    if (u >= 1) { shipGhosts.splice(g, 1); continue; }
+    const G = shipGhosts[g], left = ashore(G, now);
+    if (left <= 0) { shipGhosts.splice(g, 1); continue; }
     const px = (G.sh.vx - cam.x) * s + W / 2, py = (G.sh.vy - cam.y) * s + H / 2;
     if (px < -s * 4 || py < -s * 4 || px > W + s * 4 || py > H + s * 4) continue;
-    drawShipNow(G.sh, G.col, lod, now, px, py, 1 - easeFade(u), true);
+    ctx.save(); ctx.translate(px + s / 2, py + s / 2); ctx.scale(left, left); ctx.translate(-px - s / 2, -py - s / 2); try { drawShipNow(G.sh, G.col, lod, now, px, py, 1, true); } finally { ctx.restore(); }
   }
 }
 // One ship with its escorts. a = how far it is there (0..1): below 1 it is fading in (new) or out (ghost: leaving service)
