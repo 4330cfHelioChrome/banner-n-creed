@@ -290,7 +290,21 @@ const TownPlan = (() => {
   // finished, though its town has changed meanwhile: begun anew every time, it was never ready while the years ran.
   const doing = new WeakMap();
   function start(c, key) { let d = doing.get(c); if (!d || d.world !== world) doing.set(c, d = { world, run: build(c, key) }); d.want = key; d.year = state.year; return d; }
-  function* build(c, key) { const w = world, p = yield* make(c); p.key = key; p.world = w; p.at = performance.now(); p.rev = ++revs; if (w === world) plans.set(c, p); doing.delete(c); }
+  function* build(c, key) { const w = world, p = yield* make(c); p.key = key; p.world = w; p.at = performance.now(); p.rev = ++revs; if (w === world) { compare(c, p); plans.set(c, p); } doing.delete(c); }
+  // What a new plan has that was not in the one before (or in that of a town that has just grown into this one) is new in the town, too: it is built (Homes.anew)
+  function compare(c, p) {
+    const q = old(c); p.fresh = []; if (!q) return; const id = (i) => i.t + (i.kind || '') + '|' + Math.round(i.x) + '|' + Math.round(i.y), had = new Map(), year = state.year - (q.year || 0) < 60 ? state.year : q.year;
+    const cells = new Map(), cell = (x, y) => Math.floor(x / 16) * 4096 + Math.floor(y / 16); // (the same kind of thing a few steps away is the old one)
+    for (const o of [...lately, q]) for (const i of o.items) { had.set(id(i), i); const k = cell(i.x, i.y), l = cells.get(k); if (l) l.push(i); else cells.set(k, [i]); }
+    const near = (i) => { for (let a = -16; a <= 16; a += 16) for (let b = -16; b <= 16; b += 16) for (const o of cells.get(cell(i.x + a, i.y + b)) || []) if (o.t === i.t && o.kind === i.kind && Math.abs(o.x - i.x) + Math.abs(o.y - i.y) < 16) return o; };
+    for (const i of p.items) { const o = had.get(id(i)) || near(i); if (!o) i.since = year; else if (o.since !== undefined) i.since = o.since; if (i.since !== undefined && state.year - i.since < 260) p.fresh.push(i); }
+  }
+  // a number that changes with everything in this town that is being built apart from the growth of its tiles (for the far picture)
+  function rising(c, p) {
+    let h = 5; const add = (i) => { h = Math.imul(h ^ Homes.stage(c, i), 16777619) + 7 | 0; }; for (const i of p.fresh || []) if (!i.sub) add(i);
+    if (c.castle && c.gone === undefined) { const l = levelOf(c); if (state.year - l.at < 260) { for (const i of p.items) if (i.sub) add(i); } else for (const i of p.fresh || []) if (i.sub) add(i); }
+    return p.harbor ? h + TownHarbor.mark(p) | 0 : h;
+  }
   function current(c) { // is the plan of this town up to date? (else its new key)
     const p = plans.get(c); if (p && p.world === world && p.year === state.year) return true; const d = doing.get(c); if (d && d.world === world && d.year === state.year) return d.want;
     const key = planKey(c); if (p && p.world === world && p.key === key) { p.year = state.year; return true; } start(c, key); return key;
@@ -554,7 +568,8 @@ const TownPlan = (() => {
     const walks = ways.filter(w => w.pts.length > 3).map((w, q) => { let len = 0; for (let k = 1; k < w.pts.length; k++) len += Math.hypot(w.pts[k][0] - w.pts[k - 1][0], w.pts[k][1] - w.pts[k - 1][1]); return { pts: w.pts, len, k: w.k || 0, sd: q * 5 + (seed & 31) }; });
     return { c, env, e, seed, lanes, P, streets: [], items, plaza: null, mid: null, door: door && [[P[0][0] / A, P[0][1] / A], [(P[0][0] + door[0]) / 2 / A, (P[0][1] + door[1]) / 2 / A], [door[0] / A, door[1] / A]], walks, occ: o.occ, gw: o.gw, gh: o.gh, ox: o.ox, oy: o.oy, harbor: null, pave: o.pave, dirt: o.dirt, box: o.box };
   }
-  const laneShown = (c, l) => (l.gate && c.gone === undefined && !TownCastle.stage(c, l.gate) ? 0 : l.sub === undefined || c.gone !== undefined ? Homes.street(c, l.sub === undefined ? l.k : 0, l.pts[4][0], l.pts[4][1]) : l.sub <= level(c) ? 1 : 0); // how well kept it is, 0 = not there
+  const outerLane = (c, s) => { const l = levelOf(c), y = Homes.yearOf(c); return s <= l.n ? (l.up[s] === undefined || y > l.up[s] ? 1 : 0) : l.off[s] === undefined ? 0 : Math.round(clamp(1 - (y - l.off[s] - 60) / 120) * 20) / 20; };
+  const laneShown = (c, l) => (l.gate && c.gone === undefined && !TownCastle.stage(c, l.gate) ? 0 : l.sub === undefined || c.gone !== undefined ? Homes.street(c, l.sub === undefined ? l.k : 0, l.pts[4][0], l.pts[4][1]) : outerLane(c, l.sub)); // how well kept it is, 0 = not there
   // The suburbs: cottages with gardens strung along the roads from the gates, a few back lanes, an inn and a mill, thinner with every step from
   // the wall. Everything carries `sub`, the level (see `level`) from which it stands.
   function suburbPlan(c, sub, { N, seed, e, env, disc, fits, take, items, put, house }) {
@@ -585,7 +600,14 @@ const TownPlan = (() => {
   }
   // Suburbs outside the walls grow and shrink with the people of the city: 0 (none) to 6
   const levels = new WeakMap();
-  function level(c) { if (!c.castle || c.castle.open || c.fort || c.castle.progress < c.castle.segs.length * 0.9) return 0; const v = clamp((c.pop - 40000) / 25000, 1, 6), l = levels.get(c); if (l !== undefined && Math.abs(v - l - 0.5) < 0.8) return l; const n = Math.floor(v); levels.set(c, n); return n; }
+  // (n = the level, up / off = since when each one is being built or given up, as far as it was seen here; at = when it changed last)
+  const NOLEVEL = { n: 0, up: [], off: [], at: -1e9 };
+  function levelOf(c) {
+    if (!c.castle || c.castle.open || c.fort) return NOLEVEL; const l = levels.get(c), v = c.castle.progress < c.castle.segs.length * 0.9 ? 0 : clamp((c.pop - 40000) / 25000, 1, 6); if (l && (v ? l.n && Math.abs(v - l.n - 0.5) < 0.8 : !l.n)) return l; const n = Math.floor(v);
+    if (!l) { const m = { n, up: [], off: [], at: -1e9 }; levels.set(c, m); return m; } if (n === l.n) return l;
+    for (let s = l.n + 1; s <= n; s++) { l.up[s] = state.year + (s - l.n - 1) * 14; l.off[s] = undefined; } for (let s = n + 1; s <= l.n; s++) { l.off[s] = state.year; l.up[s] = undefined; } l.n = n; l.at = state.year; return l;
+  }
+  const level = (c) => levelOf(c).n;
   const stage = Homes.stage, burnt = (c, i) => (stage(c, i) & 15) !== Homes.WHOLE; // is it anything but a whole house?
   const shown = (c, i) => stage(c, i) > 0; // does this part of the plan stand yet?
   // Is this spot (art pixels) covered by a street or a building of the plan? (trees and animals keep off)
@@ -600,6 +622,7 @@ const TownPlan = (() => {
       if (s === Homes.WORN || s === Homes.SCAFFOLD) { drawItem(p, it, city, nat, 1); if (s === Homes.WORN) Homes.age(f, it.w, it.d, it.h + 20, sd, g); else Homes.scaffold(f, w, d, big ? h : 8, g); }
       else (s === Homes.FALLEN ? Homes.fallen : s === Homes.HEAP ? Homes.heap : s === Homes.WEEDS ? (F, W1, D, S1) => Homes.weeds(F, W1, D, S1, 0.7, g) : s === Homes.SITE ? Homes.site : s === Homes.DOWN ? Homes.torn : (F, W1, D, S1) => Homes.beams(F, W1, D, h, S1, g, base))(f, w, d, sd, ...(s === Homes.SITE ? [g] : [base, g])); return;
     }
+    if (s === Homes.SITE) { if (it.t === 'plot') Homes.patch(f, it, g); else youngProp(p, it, g, f); return; }
     if (it.t === 'plot' && s > 2) { Homes.weeds(f, it.w, it.d, it.sd, 0.8 + g * 0.3, g); return; }
     if (it.t === 'house') {
       const fl = Math.max(1, Math.min(3, 1 + (city.size > 9 && it.dist < 4.6 ? 1 : 0) + (city.size > 34 && it.dist < 2.8 && it.r[2] > 0.45 ? 1 : 0) - (it.dist > 2.2 && it.r[3] < 0.4 ? 1 : 0)));
@@ -619,6 +642,13 @@ const TownPlan = (() => {
       else if (v < 0.9) drum(f, 0, 0, 3, 2, 8, 0, 4, MAT.roof('thatch', 0xd6b65c), 0xe0c46c);
       else { drum(f, 0, 0, 1.4, 1.4, 7, 0, 3, 0x8a5a30, 0x4a86a8); }
     }
+  }
+  function youngProp(p, it, g, f) { // what stands in the yards comes piece by piece: a tree is planted and grows, wood and sheaves pile up, the posts stand before the line
+    const v = it.v, x = it.x, y = it.y, e = p.e; if (v < 0.55) { const k = v < 0.4 ? e.tree : v < 0.48 ? 'bush' : e.name === 'desert' ? 'cactus' : 'birch'; Flora.put(k === 'bush' ? (g < 2 ? 'fern' : 'bush') : k.replace(/[0-5]$/, '') + Math.min(3, g), it.sd, x, y); }
+    else if (v < 0.65) for (let q = 0; q < 1 + (g > 1); q++) box(f, -4, -1 + q * 0.4, g < 1 ? 0 : 4, 1 + q * 0.4, q * 1.4, q * 1.4 + 1.3, MAT.stripes(0x8a5f36, 0xb98a55, 1), 0x9b7040);
+    else if (v < 0.75) box(f, -2, -2, 1, 1, 0, 1 + g * 0.7, MAT.stripes(0x9b7443, 0x805c33), 0xb98f58);
+    else if (v < 0.83) { line([x - 5, y, 0], [x - 5, y, 7], 0x6b4b2c); if (g > 0) line([x + 5, y, 0], [x + 5, y, 7], 0x6b4b2c); if (g > 2) line([x - 5, y, 7], [x + 5, y, 7], 0xe0d8c8); }
+    else if (v < 0.9) drum(f, 0, 0, 1.5 + g * 0.4, 1.5 + g * 0.4, 8, 0, 1 + g * 0.8, MAT.roof('thatch', 0xd6b65c), 0xe0c46c); else drum(f, 0, 0, 1.4, 1.4, 7, 0, 0.8 + g * 0.6, 0x8a5a30, 0x3d2b1c);
   }
   function ruin(f, w, d, sd) { // burnt out: the shell of the house with soot above its holes, ash and rubble inside, a few thin charred rafters
     const r = (q, k) => h2(sd, q, k), pick = (r(1, 1) * 4) | 0, base = [0x9a8c78, 0xb9a684, 0x94604c, 0x7a5a3e][pick], hw = w / 2, hd = d / 2, wall = MAT.wall({ k: ['stone', 'plaster', 'brick', 'log'][pick], base, trim: mul(base, 0.75), w, noWin: 1, seed: sd });
@@ -693,5 +723,5 @@ const TownPlan = (() => {
   function grade(p, k = 0, main = true) { const n = grown(p.c); return !main ? (n >= 40 + k * 0.7 ? 1 : 0) : n >= 50 + k * 0.7 ? 3 : n >= 31 + k * 0.55 ? 2 : n >= 17 + k * 0.4 ? 1 : 0; }
   const between = (a, b, q) => [16, 8, 0].reduce((v, z) => v | Math.round(((a >> z) & 255) + (((b >> z) & 255) - ((a >> z) & 255)) * q) << z, 0);
   const surface = (p, g, main = true) => (g === 0 ? mul(p.dirt, main ? 1.04 : 1.06) : between(p.dirt, p.pave, g === 1 ? 0.4 : g === 2 ? 0.8 : 1));
-  return { tall, get, peek, need, grade, surface, towns, hamlet, corner, laneShown, drawItem, taken, farmland, get farmAge() { return farmAge; }, seedOf: (c) => farmSeeds.get(c), level, shown, burnt, suburb, all, stage, MODELS, STYLES };
+  return { tall, get, peek, need, grade, surface, towns, hamlet, corner, laneShown, drawItem, taken, farmland, get farmAge() { return farmAge; }, seedOf: (c) => farmSeeds.get(c), level, levelOf, rising, shown, burnt, suburb, all, stage, MODELS, STYLES };
 })();
