@@ -8,9 +8,9 @@ const Morph = (() => {
   const { h2, soft } = Pix3D, SPAN = 5600, SLOTS = 64, FULL = 64; // SLOTS: steps of the whole change (one byte per pixel); FULL: height over which something rises
   const span = () => Math.max(2600, SPAN / Math.sqrt(Math.max(1, typeof speed === 'number' ? speed : 1)));
   const hot = new Set(); // owners that change at once: what fire or guns have broken does not wait
-  // What is being built changes as soon as a newer picture is there, and slowly enough to be seen, not once in a round of SPAN: that is half a hundred years, and most of the
-  // work was over before its next moment came. rising: until when (ms) an owner counts as being built, noted whenever it is painted unfinished
-  const rising = new Float64Array(65536), KEEP = 14000; let nowAt = 0; const builds = (id) => rising[id] > nowAt;
+  // What is being built changes slowly enough to be seen, and has a shorter round of its own (WORK steps, about as long as it takes until the next picture is there): were all
+  // begun with the new picture, dozens of houses of a growing town came up in the same second and then none for a long time. rising: until when (ms) an owner counts as being built, noted whenever it is painted unfinished
+  const rising = new Float64Array(65536), KEEP = 14000, WORK = 56; let nowAt = 0; const builds = (id) => rising[id] > nowAt;
   function owner(x, y, now = false, unfinished = false) { const id = 1 + ((h2(Math.round(x * 4), Math.round(y * 4), 211) * 65534) | 0); if (now) hot.add(id); else if (hot.size) hot.delete(id); if (unfinished) rising[id] = performance.now() + KEEP; return id; }
   const first = new Uint8Array(65536), pace = new Uint8Array(65536); for (let i = 1; i < 65536; i++) { first[i] = 2 + h2(i, 3, 212) * 46; pace[i] = 3 + h2(i, 4, 213) * 11; }
   const STEPS = SLOTS + 14, late = (id, up) => (up * (builds(id) ? 12 + (pace[id] & 7) : pace[id])) | 0; // up: 0-1, how late within its own change. (One that begins at the end of the round goes on beyond it)
@@ -20,8 +20,9 @@ const Morph = (() => {
   let at0 = 0, run = 0; const after = (s) => 1 + ((s - at0) % SLOTS + SLOTS) % SLOTS, goes = new Uint32Array(65536), waits = new Uint32Array(65536);
   // An owner whose moment is just now is asked: is the rest of an earlier change still to come (then it goes on), or does something new begin? Something
   // new waits for the next round. Else the battlements would come now and the wall under them a round later
-  function ask(id, up, pending) { if (builds(id)) return; const e = ((at0 - first[id]) % SLOTS + SLOTS) % SLOTS; if (!e || e > pace[id]) return; if (late(id, up) < e) waits[id] = run; else if (pending) goes[id] = run; }
-  function turn(id, up) { if (hot.has(id)) return 1; if (builds(id)) return 1 + (first[id] % 7) + late(id, up); const e = ((at0 - first[id]) % SLOTS + SLOTS) % SLOTS, l = late(id, up); return goes[id] === run && waits[id] !== run && l >= e ? 1 + l - e : after(first[id]) + l; }
+  const lasts = (id) => (builds(id) ? 12 + (pace[id] & 7) : pace[id]), since = (id) => { const r = builds(id) ? WORK : SLOTS; return ((at0 - first[id]) % r + r) % r; }; // (since: steps since its last moment began)
+  function ask(id, up, pending) { const e = since(id); if (!e || e > lasts(id)) return; if (late(id, up) < e) waits[id] = run; else if (pending) goes[id] = run; }
+  function turn(id, up) { if (hot.has(id)) return 1; const e = since(id), l = late(id, up); return goes[id] === run && waits[id] !== run && l >= e ? 1 + l - e : 1 + (e ? (builds(id) ? WORK : SLOTS) - e : 0) + l; }
   // A house rises from the ground up, but a tree is whole at every size: built up like a wall it would stand there with its top cut off. So the pixels of
   // a plant carry an order of their own (1-255, in the bits above the owner): how far out they lie from its foot, against the edge of its shape in that
   // direction. It grows out from the foot on all sides, and shrinks back the same way
