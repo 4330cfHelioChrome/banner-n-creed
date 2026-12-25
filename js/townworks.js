@@ -207,10 +207,19 @@ const TownCastle = (() => {
   const WALL_SLOW = 2, rankOf = (cs, s) => { let r = ranks.get(cs.segs); if (!r) ranks.set(cs.segs, r = new Map(cs.order.map((g, q) => [g.i, q]))); return r.get(s.i); }, work = (c, s) => { const cs = c.castle; return pieceWork(cs, rankOf(cs, s), cs.since + (Homes.yearOf(c) - cs.since) / WALL_SLOW); };
   const left = (c, s) => { // a piece of wall as the picture has it: of a castle that was given up by the clock of the picture, not as it is by now
     if (c.gone !== undefined) return s.left === undefined ? s : { ...s, ...wallLeft(s, Math.max(0, Homes.yearOf(c) - c.gone)) };
-    return s.on && Homes.yearOf(c) - c.castle.since < CASTLE_YEARS * WALL_SLOW && s.hp >= s.max * 0.98 && work(c, s) < 1 ? { ...s, on: false } : s;
+    return s.on && s.hp >= s.max * 0.98 && stage(c, s) < 7 ? { ...s, on: false } : s;
   };
-  function stage(c, s) { s = left(c, s);
-    if (s.on) return 7; if (c.gone !== undefined) return 0; const v = work(c, s); return v <= 0 ? 0 : 1 + Math.min(5, Math.floor(v * 6));
+  function plain(c, s) { // the stage by the clock alone
+    if (c.gone !== undefined) return left(c, s).on ? 7 : 0; if (s.on && (Homes.yearOf(c) - c.castle.since >= CASTLE_YEARS * WALL_SLOW || s.hp < s.max * 0.98)) return 7; const v = work(c, s); return v >= 1 ? (s.on ? 7 : 6) : v <= 0 ? 0 : 1 + Math.min(5, Math.floor(v * 6));
+  }
+  // Pictures of a town come decades apart (far more on a slow machine or at high speed), and then a wall went from its trench, or from nothing, to finished in one change:
+  // it rose out of the ground without a scaffold though it had long been built. So a picture that follows another one goes on by STRIDE stages at the most, and the
+  // next one brings the rest. Who has not looked for a while (AWAY) sees it as it is. `steps`: piece -> { y: town year of its picture, st, y0, st0: the picture before }
+  const STRIDE = 3, AWAY = 20000, steps = new WeakMap(), visits = new WeakMap(), visit = (c) => { const v = visits.get(c), t = performance.now(); if (!v) visits.set(c, { t, before: -1e9 }); else if (t - v.t > 600) { v.before = v.t; v.t = t; } }; // (visit: a picture of the town is begun)
+  function stage(c, s) {
+    const r = plain(c, s); if (c.gone !== undefined || (s.on && s.hp < s.max * 0.98)) return r; const y = Homes.yearOf(c), t = performance.now(); let e = steps.get(s);
+    if (!e) { const v = visits.get(c); if (Homes.live()) return v && t - v.t < AWAY ? Math.min(r, STRIDE) : r; const seen = v && v.t - v.before < AWAY; steps.set(s, e = { y, st: seen ? Math.min(r, STRIDE) : r, y0: y, st0: seen ? 0 : r, t }); return e.st; }
+    if (y === e.y && !Homes.live()) return e.st; if (y < e.y) return e.st0; const st = t - e.t > AWAY ? r : Math.min(r, e.st + STRIDE); if (Homes.live()) return st; e.y0 = e.y; e.st0 = e.st; e.y = y; e.st = st; e.t = t; return st;
   }
   const by = (x, y) => TownGround.river(x, y, 15); // too near a river for a ditch (walls of old saves may stand there)
   function moat(p, disc0) {
@@ -313,5 +322,5 @@ const TownCastle = (() => {
   // Notes in a picture how far each piece of the wall is in it (`open`, as for the houses): the garrison waits until its wall is finished there too
   const spot = (c, k) => { const p = geo(c).P[k]; return { x: p[0], y: p[1] }; };
   function note(c, open) { c.castle.segs.forEach((s, k) => { const q = spot(c, k); open.set(q.x + '|' + q.y, stage(c, s)); }); }
-  return { draw, moat, geo, close, stage, left, spot, note, H, TH };
+  return { visit, draw, moat, geo, close, stage, left, spot, note, H, TH };
 })();
