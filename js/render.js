@@ -394,14 +394,19 @@ function showFine(tiles) {
 const paintTime = () => (stillFor > 3 ? (cam.scale >= TOWN_ZOOM ? (TownGround.whole ? 5 : 26) : TownMini.missing || treeChunks.missing || fineGround.world !== world ? 16 : 6) : 8);
 // All who paint in a frame share that time (woods, towns, ground, fields, plans): each asks `share(ms)` and tells with `spent(t0)` what it took,
 // so they cannot add up to a long frame when all of them have something to do
+// Is something on the screen without a picture, or is the camera moving? Else painting only brings up to date what is there, and that has to rest
+// three times as long as it worked (less when the pictures fall far behind, or nobody would see anything being built): the world changes all the time, so there is always something to do, and it once took 30-40% of all time
+const REST = () => (WoodView.age > 6000 ? 0.4 : WoodView.age > 3000 ? 0.8 : 3), hungry = () => stillFor < 4 || fineGround.world !== world || (cam.scale >= TOWN_ZOOM ? !TownGround.whole : !!TownMini.missing || !!treeChunks.missing);
 let paintUsed = 0; const share = (ms, first) => { const all = paintTime(); return Math.max(first ? all * 0.6 : 1.2, Math.min(ms, all - paintUsed - (!first && cam.scale < TOWN_ZOOM && TownMini.missing ? all * 0.6 : 0))); }, // (towns that have no picture yet come first)
-  spent = (t0) => { paintUsed += performance.now() - t0; };
+  spent = (t0) => { const t = performance.now(); paintUsed += t - t0; rested(t - t0); };
+// `mayPaint`: is it time to go on with bringing up to date? Asked by all of them, in the frame and between the frames, so they share one rest
+let paintRest = 0; const rested = (cost) => { if (cost > 0.3 && !hungry()) paintRest = Math.max(paintRest, performance.now()) + cost * REST(); }, mayPaint = () => hungry() || performance.now() >= paintRest;
 const idleFns = new Map(); let idleOn = false;
 function idleWork(name, fn) {
   idleFns.set(name, fn); if (idleOn || typeof requestIdleCallback !== 'function') return; idleOn = true;
   const go = (dl) => {
-    idleOn = false; const ms = Math.min(12, dl.timeRemaining() - 2), e = idleFns.entries().next().value; if (!e || document.hidden) { idleFns.clear(); return; }
-    if (ms >= 3) { idleFns.delete(e[0]); if (e[1](ms) && !idleFns.has(e[0])) idleFns.set(e[0], e[1]); } if (idleFns.size) { idleOn = true; requestIdleCallback(go); }
+    idleOn = false; const t0 = performance.now(), ms = Math.min(12, dl.timeRemaining() - 2), k1 = WoodView.age > 3000 && ['ground', 'woods'].find(k => idleFns.has(k)), e = k1 ? [k1, idleFns.get(k1)] : idleFns.entries().next().value; /* (who holds the clock of the pictures goes first) */ if (!e || document.hidden) { idleFns.clear(); return; }
+    if (ms >= 3 && mayPaint()) { idleFns.delete(e[0]); if (e[1](ms) && !idleFns.has(e[0])) idleFns.set(e[0], e[1]); } if (idleFns.size) { idleOn = true; rested(performance.now() - t0); const rest = hungry() ? (performance.now() - t0) * 0.3 : paintRest - performance.now(); if (rest < 2) requestIdleCallback(go); else setTimeout(() => requestIdleCallback(go), rest); }
   }; requestIdleCallback(go);
 }
 // Pictures are not finished yet: fn paints on between the frames. Every frame costs far more than the piece painted in it, so while the camera
@@ -416,7 +421,7 @@ function runLater(ms) { // true while something is left to do
   const t0 = performance.now(); while (laterJobs.size) {
     const [key, { run, asked }] = laterJobs.entries().next().value; if (t0 - asked > 2500) { laterJobs.delete(key); continue; } // no longer in view
     let r; try { do r = run.next(); while (!r.done && performance.now() - t0 < ms); } catch (e) { r = { done: true }; console.error('later', e); }
-    if (r.done) { laterJobs.delete(key); TownGround.recheck(); showSoon(); } if (performance.now() - t0 >= ms) break;
+    if (r.done) { laterJobs.delete(key); if (r.value !== false) { TownGround.recheck(); showSoon(); } } if (performance.now() - t0 >= ms) break;
   } return laterJobs.size > 0;
 }
 const runShare = () => { const t0 = performance.now(), more = runLater(share(paintTime() * 0.5)); spent(t0); return more; };
@@ -502,7 +507,7 @@ function forestTurns(here, t0, dim) { // every tree on its way from the old pict
   if (any) forestVer++; if (going) showSoon();
 }
 function drawForest(x0, x1, y0, y1, s, lod, built, prepare, ahead) { // prepare: only bring the pictures up to date
-  const tc = treeChunks, size = world.size, CH = TREE_CHUNK, R = woodRes(lod), dim = (CH + 2) * R, W = canvas.width, H = canvas.height, t0 = performance.now(), limit = prepare > 1 ? prepare : share(paintTime() * 0.7); // prepare: true, or how many ms
+  const tc = treeChunks, size = world.size, CH = TREE_CHUNK, R = woodRes(lod), dim = (CH + 2) * R, W = canvas.width, H = canvas.height, t0 = performance.now(), turnOf = prepare !== true || mayPaint(), limit = prepare > 1 ? prepare : share(paintTime() * 0.7); // prepare: true, or how many ms
   TownGround.ready(); Farm.fresh(); if (tc.world !== world) { tc.map.clear(); tc.world = world; }
   const last = Math.ceil(size / CH) - 1, here = []; let late = false, seen = 0;
   if (!prepare) ctx.imageSmoothingEnabled = s !== R; ctx.imageSmoothingQuality = 'medium';
@@ -513,7 +518,7 @@ function drawForest(x0, x1, y0, y1, s, lod, built, prepare, ahead) { // prepare:
     if (!ahead && !missing && !tc.round && t0 > (tc.nextAt || 0) && here.some(h => h[3].ver !== WoodView.ver)) tc.round = { lod, id: tc.rounds = (tc.rounds || 0) + 1 };
     if (missing || tc.round) WoodView.hold('woods'); else WoodView.free('woods');
     for (const [cx, cy, key, ch] of here) {
-      if (ch && (missing || !tc.round || ch.round === tc.round.id)) continue; if (performance.now() - t0 > limit * 0.8) { late = true; break; }
+      if (ch && (missing || !tc.round || ch.round === tc.round.id)) continue; if (!turnOf || performance.now() - t0 > limit * 0.8) { late = true; break; }
       const sig = forestChunkSig(cx, cy, built); if (ch) { ch.next = null; ch.ver = WoodView.ver; } if (ch && ch.sig === sig) { ch.round = tc.round.id; continue; }
       // painted piece by piece (`treesInto` is a generator): a dense wood took 40 ms and more at once, which was felt as a jerk
       let job = tc.job; if (!job || job.key !== key || job.dim !== dim) { if (job && job.seen && job.dim === dim && performance.now() - job.seen < 200) { late = true; continue; } const px = { c: new Uint32Array(dim * dim), who: new Uint32Array(dim * dim), z: new Uint8Array(dim * dim) }; job = tc.job = { key, sig, dim, px, run: treesInto(px, dim, cx, cy, R, built) }; }
@@ -537,7 +542,7 @@ function drawForest(x0, x1, y0, y1, s, lod, built, prepare, ahead) { // prepare:
       }
     }
   }
-  if (prepare === true) spent(t0); if (prepare) { if (late && !ahead) { const w = world, z = cam.scale; (prepare === true ? unfinished : idleWork)('woods', ms => (world === w && cam.scale === z ? drawForest(x0, x1, y0, y1, s, lod, housedTiles(), Math.max(1.1, ms)) : false)); } return late; }
+  if (prepare === true && turnOf) spent(t0); if (prepare) { if (late && !ahead) { const w = world, z = cam.scale; (prepare === true ? unfinished : idleWork)('woods', ms => (world === w && cam.scale === z ? drawForest(x0, x1, y0, y1, s, lod, housedTiles(), Math.max(1.1, ms)) : false)); } return late; }
   const wanted = new Set(here.map(h => h[2])); for (const [l, most] of [[3, 150], [4, 60]]) { // the ones just drawn are the last; those on the screen that wait for their neighbours to be ready stay too
     const at = (k) => Math.floor(k / 1000000) === l; let n = 0; for (const k of tc.map.keys()) if (at(k)) n++; for (const k of tc.map.keys()) { if (n <= Math.max(most, seen)) break; if (at(k) && !wanted.has(k)) { tc.map.delete(k); n--; } }
   }
@@ -571,9 +576,10 @@ function* treesInto(px, dim, cx, cy, R, built) { // yields now and then, so that
 }
 
 // Tiles under houses and inside castle walls (and the walls themselves): no trees grow there. Rebuilt once per simulated year.
-let builtSet = null, builtState = null, builtYear = -1, builtCities = -1, builtRoads = -1;
-function builtTiles() {
+let builtSet = null, builtState = null, builtYear = -1, builtCities = -1, builtRoads = -1, builtAt = 0;
+function builtTiles() { // (while the years run fast looked at again twice a second at most, and the same set is kept when nothing has changed: whoever depends on it would begin anew)
   if (builtSet && builtState === state && builtYear === state.year && builtCities === state.cities.length && builtRoads === state.roadTiles.size) return builtSet;
+  if (builtSet && builtState === state && builtCities === state.cities.length && state.year > builtYear && state.year - builtYear < 20 && performance.now() - builtAt < 500) return builtSet;
   const set = new Set(state.roadTiles.keys()); // roads between cities too
   for (const c of state.cities) {
     for (let k = 0; k < c.size && k < c.footprint.length; k++) set.add(c.footprint[k]);
@@ -581,8 +587,8 @@ function builtTiles() {
   }
   for (const v of state.villages || []) for (let k = 0, n = villageSize(v); k < n; k++) set.add(v.ground[k]);
   Homes.cover(set); // the ruins of places that were given up
-  builtSet = set; builtState = state; builtYear = state.year; builtCities = state.cities.length; builtRoads = state.roadTiles.size;
-  return set;
+  if (builtState !== state || !builtSet || set.size !== builtSet.size || ![...set].every(i => builtSet.has(i))) builtSet = set; builtAt = performance.now(); builtState = state; builtYear = state.year; builtCities = state.cities.length; builtRoads = state.roadTiles.size;
+  return builtSet;
 }
 
 // The same without the roads: what grows beside a road is decided plant by plant (`roadside`), not by whole tiles
@@ -1086,7 +1092,7 @@ function landColor(n) { if (!n) return [0, 0, 0]; const a = rgbOfColor(n.color);
 // only paints details. Only the part of the ground picture on screen is drawn.
 function drawGroundCache(only) { // only < 0: just bring the picture up to date
   const s = cam.scale, N = world.size, x = (0 - cam.x) * s + canvas.width / 2, y = (0 - cam.y) * s + canvas.height / 2, K = FINE_K;
-  ensureFineGround(); const t0 = performance.now(), all = fineFarms(share(cam.scale >= TOWN_ZOOM ? 2 : 8)); spent(t0); if (!all && cam.scale < TOWN_ZOOM) idleWork('fine ground', ms => cam.scale < TOWN_ZOOM && fineGround.world === world && !fineFarms(ms)); // (in the town view only what shows in the gaps)
+  ensureFineGround(); const t0 = performance.now(), go = mayPaint(), all = go && fineFarms(share(cam.scale >= TOWN_ZOOM ? 2 : 8)); if (go) spent(t0); if (!all && cam.scale < TOWN_ZOOM) idleWork('fine ground', ms => cam.scale < TOWN_ZOOM && fineGround.world === world && !fineFarms(ms)); // (in the town view only what shows in the gaps)
   if (only < 0) return;
   ctx.imageSmoothingEnabled = s < K; ctx.imageSmoothingQuality = s < 4 ? 'medium' : 'low'; // (medium makes a set of smaller copies of the whole picture first)
   const sx0 = Math.max(0, Math.floor((cam.x - canvas.width / 2 / s) * K) - 1), sy0 = Math.max(0, Math.floor((cam.y - canvas.height / 2 / s) * K) - 1);
@@ -1114,7 +1120,7 @@ function stillFrame() { // once per frame, before the layers
 }
 let stillTimer = 0;
 function drawStill(name, key, paint, wait = 0) { // wait: ms a picture is kept at least when only its content changed
-  if (stillFor < 1) { paint(); return; }
+  if (stillFor < 1) { paint(); return; } if (wait && drawMs > 20) wait = Math.max(wait, Math.min(900, drawMs * 8)); // (on a slow machine painting the layers anew was most of a frame)
   let l = stillLayers.get(name); if (!l) { const cv = document.createElement('canvas'); stillLayers.set(name, l = { cv, c: cv.getContext('2d'), key: '' }); }
   key = stillCam + '|' + key; const main = ctx, now = performance.now(), keep = l.key !== key && l.cam === stillCam && l.key && l.cv.width === canvas.width && l.cv.height === canvas.height && now - l.at < wait;
   if (keep) { if (!stillTimer && lodOf(cam.scale) < 3) stillTimer = setTimeout(() => { stillTimer = 0; requestDraw(); }, Math.max(wait, 30)); }
@@ -1343,7 +1349,7 @@ function draw() {
     };
     setTimeout(step, 400);
   }
-  if (lod >= 2 && laterJobs.size && (lod < 5 || TownGround.whole) && runShare()) unfinished('later', ms => (cam.scale < TOWN_ZOOM || TownGround.whole) && runLater(ms)); // (the town view has its ground made first)
+  if (lod >= 2 && laterJobs.size && (lod < 5 || TownGround.whole) && (!mayPaint() || runShare())) unfinished('later', ms => (cam.scale < TOWN_ZOOM || TownGround.whole) && runLater(ms)); // (the town view has its ground made first)
   if (lod === 5) { // the town view has its own renderer
     safeDraw(TownView.draw, now); treeChunks.shown = 5; ctx.globalAlpha = 1; ctx.imageSmoothingEnabled = true;
     flushText(); if (SETTINGS.cityNames) safeDraw(drawCityNames, lod); if (SETTINGS.nationLabels) safeDraw(drawLabels);
@@ -1362,13 +1368,14 @@ function draw() {
     const N = world.size; ctx.imageSmoothingEnabled = false; ctx.globalAlpha = Math.min(1, tintAt(s) * SETTINGS.tint); ctx.drawImage(terrainCache.tint.cv, W / 2 - cam.x * s, H / 2 - cam.y * s, N * s, N * s); ctx.globalAlpha = 1; drawBorderPieces(s, bt);
   }
   ctx.imageSmoothingEnabled = true;
-  if (fine) safeDraw(RiverFlow.draw, lod, now); else drawRivers(lod, now); drawRoutes(lod, now);
+  if (fine) safeDraw(RiverFlow.draw, lod, now); else drawRivers(lod, now); if (lod < 2) drawRoutes(lod, now); // (from LOD 2 on the roads lie in one picture with the towns: laying them anew in every frame cost as much as all people)
+  const roads = '|' + Math.floor(performance.now() / 700);
   if (lod === 4) { // close-up: the town view's own people, armies and ships, small, with the shrunk towns and trees
-    safeDraw(TownMini.update, true); safeDraw(drawStill, 'yards', TownMini.version(), () => TownMini.draw('g')); safeDraw(RiverFlow.lap, 4, now);
+    safeDraw(TownMini.update, true); safeDraw(drawStill, 'yards', TownMini.version() + roads, () => { drawRoutes(lod, now); TownMini.draw('g'); }, 250); safeDraw(RiverFlow.lap, 4, now);
     safeDraw(TownLife.under, now);
     safeDraw(drawStill, 'tall', forestVer + '|' + SETTINGS.treeZoom + '|' + TownMini.version(), () => { safeDraw(drawForest, x0, x1, y0, y1, s, woodLod(s)); safeDraw(TownMini.draw, 'o'); safeDraw(drawForestFront, s, false); }, 100); safeDraw(TownLife.over, now); ctx.globalAlpha = 1; ctx.imageSmoothingEnabled = true;
   } else {
-    if (lod === 1) safeDraw(drawCities, lod, now); else { safeDraw(TownMini.update, false); safeDraw(drawStill, 'towns', TownMini.version() + (lod === 3 ? '|' + forestVer : ''), () => { TownMini.draw('m'); if (lod === 3) safeDraw(drawForestFront, s, true); }, lod === 3 ? 150 : 0); ctx.imageSmoothingEnabled = true; }
+    if (lod === 1) safeDraw(drawCities, lod, now); else { safeDraw(TownMini.update, false); safeDraw(drawStill, 'towns', TownMini.version() + roads + (lod === 3 ? '|' + forestVer : ''), () => { drawRoutes(lod, now); TownMini.draw('m'); if (lod === 3) safeDraw(drawForestFront, s, true); }, 250); ctx.imageSmoothingEnabled = true; }
     if (lod > 1) safeDraw(Bridges.far, now); if (lod === 3) { safeDraw(drawFarPontoons, s, W, H); safeDraw(TownLife.far, now); }
     const art = lod === 3; if (art) beginArt(s); // small things go through the pixel-art layer in the near view
     // Every object pass is guarded: a bug in one of them must never leave `ctx` pointing at the pixel-art layer (that froze
