@@ -277,7 +277,11 @@ const TownLife = (() => {
     tx += ((h2(a.id, i, 23) - 0.5) + (h2(i, ep, 24) - 0.5) * 0.8) * o.loose; ty += ((h2(a.id, i, 25) - 0.5) + (h2(i, ep, 26) - 0.5) * 0.8) * o.loose;
     if (!open(tx, ty)) { tx = spot[0]; ty = spot[1]; } // his place is inside a house or a wall: he stands beside it
     if (!m[k + 6]) { const J = joining.get(a), from = J && J.men.length && J.men.pop(); m[k] = from ? from.x : tx; m[k + 1] = from ? from.y : ty; // (a man of an army that joins this one walks over from where he is)
-      m[k + 2] = m[k + 3] = 0; m[k + 4] = h * 8; m[k + 5] = left ? 1 : 0; m[k + 6] = 1; return k; }
+      m[k + 2] = m[k + 3] = 0; m[k + 4] = h * 8; m[k + 5] = left ? 1 : 0; m[k + 6] = 1;
+      if (!from && w.come) { w.since0 ||= new Float64Array(MEN); w.since0[i] = now; if (w.lead) { const q = w.lead.spots[(h * w.lead.spots.length) | 0]; m[k] = q[0] + (g - 0.5) * 0.06; m[k + 1] = q[1]; if (w.lead.gate) m[k + 6] = 2; } } return k; }
+    if (m[k + 6] === 2) { // still on the training ground: out by its gate
+      const [X, Y] = w.lead.gate, dx = X + (h - 0.5) * 0.12 - m[k], dy = Y - m[k + 1], d = Math.hypot(dx, dy), l = Math.min(d, (1.7 + g * 0.8) * w.dt); if (d > 0) { m[k] += dx / d * l; m[k + 1] += dy / d * l; } if (w.dt) { m[k + 2] = d ? dx / d * l / w.dt : 0; m[k + 3] = d ? dy / d * l / w.dt : 0; } m[k + 4] = (m[k + 4] + l / 0.05) % 1024; if (Math.abs(dx) > 0.02) m[k + 5] = dx < 0 ? 1 : 0; if (d - l < 0.04) m[k + 6] = 1; return k;
+    }
     const f = o.w0 + (o.w1 - o.w0) * g, dt = w.dt, x0 = m[k], y0 = m[k + 1]; if (!dt) return k;
     if (floods.length && dryPart(x0, y0, tx, ty) < 1) { // a river lies between him and his place: he goes the way the army went, over the bridge
       const L = w.trail || (w.trail = column(a)); let n = -1, bd = 9; for (let q = 0; q < L.length; q++) { const d = (L[q][0] - x0) ** 2 + (L[q][1] - y0) ** 2; if (d < bd) { bd = d; n = q; } }
@@ -294,6 +298,25 @@ const TownLife = (() => {
     m[k + 4] = (m[k + 4] + Math.min(v / (0.045 + g * 0.015), dt * (6 + h * 3))) % 1024; // steps, never a blur of legs
     const vx = m[k + 2]; if (Math.abs(vx) > 0.25 && !o.hold) m[k + 5] = vx < 0 ? 1 : 0; else if (h2(i, ep, 27) < 0.5 || o.hold) m[k + 5] = left ? 1 : 0;
     return k;
+  }
+  // Where a newly raised army comes from: the training ground of its town (one that is finished in the picture), else the houses round the middle.
+  // pts: its way by the streets to where the corps began; spots: where its men step out one after another; gate: the way out of the training ground
+  function walled(x0, y0, x1, y1) { const n = Math.ceil(Math.hypot(x1 - x0, y1 - y0) * 8); for (let k = 0; k <= n && n && state.wallBlock; k++) if (state.wallBlock.has(Math.floor(y0 + (y1 - y0) * k / n) * world.size + Math.floor(x0 + (x1 - x0) * k / n))) return true; return false; }
+  function setOut(a) {
+    const c = a.home; if (!c || c.barracks || c.village || cam.scale < 6 || !state.cities.includes(c)) return null; view(); if (!seen(c.x, c.y, 8)) return null;
+    const p = TownPlan.peek(c), g = p && TownFolk.net(p); let e = g ? g.near(a.x * A, a.y * A, 300) : -1; if (e < 0) return null;
+    if (walled(g.pts[e][0] / A, g.pts[e][1] / A, a.x, a.y)) { // the nearest street lies behind a wall: the nearest one on this side of it
+      const L = []; g.pts.forEach((q, i) => { const d = Math.hypot(q[0] / A - a.x, q[1] / A - a.y); if (g.part[i] && d < 6) L.push([d, i]); }); const q = L.sort((q, r) => q[0] - r[0]).find(q => !walled(g.pts[q[1]][0] / A, g.pts[q[1]][1] / A, a.x, a.y)); if (q) e = q[1];
+    }
+    const far = S < TOWN_ZOOM, long = (L) => { let l = 0; for (let k = 1; k < L.length; k++) l += Math.hypot(L[k][0] - L[k - 1][0], L[k][1] - L[k - 1][1]); return l / A; };
+    const from = (n) => { const L = TownFolk.way(g, n, e); return L && L.length ? L : null; }, yards = [];
+    for (const i of p.items) { if (i.kind !== 'drill' && i.kind !== 'drillS') continue; const d = i.d / 2 + 3, o = { i, x: i.x - Math.sin(i.a) * d, y: i.y + Math.cos(i.a) * d }; o.n = g.near(o.x, o.y, 150); if (o.n < 0 || walled(o.x / A, o.y / A, g.pts[o.n][0] / A, g.pts[o.n][1] / A)) continue; if (!(far ? TownMini.shows(c, o.i, Homes.WHOLE, Homes.WHOLE) : TownGround.shows(o.i, Homes.WHOLE, Homes.WHOLE))) continue; const L = from(o.n); if (L) yards.push({ o, L, l: long(L) }); }
+    yards.sort((q, r) => q.l - r.l); const near = yards.filter(q => q.l < yards[0].l + 4), Y = near.length ? near[a.id % near.length] : null; let pts, spots = [], gate = null;
+    if (Y) { const { i } = Y.o, small = i.kind === 'drillS'; gate = [Y.o.x / A, Y.o.y / A]; pts = [gate, ...Y.L.map(q => [q[0] / A, q[1] / A])]; for (let q = 0; q < 24; q++) spots.push([(i.x + ((q % 6) - 2.5) * (small ? 4 : 7)) / A, (i.y + (((q / 6) | 0) - 1) * 6.6) / A]); }
+    else { const L = g.mid >= 0 && from(g.mid); if (!L) return null; pts = L.map(q => [q[0] / A, q[1] / A]); const [x, y] = L[0]; spots = g.homes.map(o => [o.x / A, o.y / A, Math.hypot(o.x - x, o.y - y)]).sort((q, r) => q[2] - r[2]).slice(0, 7).filter(q => q[2] < 130); if (!spots.length) spots = [pts[0]]; }
+    const N = world.size, [x0, y0] = pts[pts.length - 1]; // the last piece, from the last street to the place, never leads through a wall
+    if (walled(x0, y0, a.x, a.y)) { const L = landPath(world, state, { x: Math.floor(x0), y: Math.floor(y0) }, { x: Math.floor(a.x), y: Math.floor(a.y) }); if (!L || L.length > 30) return null; for (let k = 1; k < L.length - 1; k++) pts.push([L[k] % N + 0.5, Math.floor(L[k] / N) + 0.5]); }
+    return { pts, spots, gate };
   }
   // The places in the ranks. Every man keeps his weapon; shields and pikes stand in front. When the shape changes much, the men sort
   // themselves into the new rows by where they stand, so nobody crosses the whole army.
@@ -376,9 +399,9 @@ const TownLife = (() => {
     const pose = fight ? 2 : 0, all = [], stranded = a.mode === 'stranded'; if (stranded) ctx.globalAlpha = 0.6;
     const col0 = !line && !fight && !ring && !a.engines ? column(a) : null, deep = Math.ceil(total / 7) * D + Math.floor(total / 35) * 0.12 + (a.vtr > 220 ? 1.6 : 0.1), tail = col0 ? (col0.length - 1) * 0.1 : 0;
     // An army that leaves its town comes out of the gate man by man. Later its column always has room for all: where the way behind it is short they march closer.
-    if (w.out === undefined) w.out = state.year - a.born > 12; if (!w.out && (tail >= deep || (w.still = moving ? 0 : (w.still || 0) + w.dt) > 1.2)) w.out = true;
+    if (w.out === undefined) w.over = w.out = state.year - a.born > 12; if (!w.out && (tail >= deep || (w.still = moving ? 0 : (w.still || 0) + w.dt) > 1.2)) w.out = true; w.lead = armyLead(a); w.come = !w.over; if (w.out) w.over = true; // (come: whoever is new now steps out of the town)
     const snake = col0 && !(w.out && tail < Math.min(1.2, deep * 0.4)) ? col0 : null, close = w.close = (w.close || 1) + ((snake && w.out ? Math.min(1, tail / deep) : 1) - (w.close || 1)) * (w.close ? ease : 1);
-    const at2 = snake ? (lat, dep) => { const q = dep < 0 ? (w.out ? Math.min(-dep * close, tail) : -dep) : -dep, p = snake[clamp(Math.round(q * 10), 0, snake.length - 1)], o = q < 0 ? -q : 0; return q > tail + 0.15 ? null : [p[0] - p[3] * lat * p[4] + p[2] * o, p[1] + p[2] * lat * p[4] + p[3] * o]; } : (lat, dep) => [a.vx + nx * (lat + shift) + fx * (dep + ahead), a.vy + ny * (lat + shift) + fy * (dep + ahead)];
+    const at2 = snake ? (lat, dep) => { if (!w.out && dep > tail + 0.15) return null; const q = dep < 0 ? (w.out ? Math.min(-dep * close, tail) : -dep) : -dep, p = snake[clamp(Math.round(q * 10), 0, snake.length - 1)], o = q < 0 ? -q : 0; return q > tail + 0.15 ? null : [p[0] - p[3] * lat * p[4] + p[2] * o, p[1] + p[2] * lat * p[4] + p[3] * o]; } : (lat, dep) => [a.vx + nx * (lat + shift) + fx * (dep + ahead), a.vy + ny * (lat + shift) + fy * (dep + ahead)];
     const foot = fight ? { loose: 0.035, every: 900, w0: 4, w1: 10, far: 0.4, hold: true } : moving ? { loose: 0.07, every: 1500, w0: 2.4, w1: 6.5, far: 0.5 } : { loose: line ? 0.035 : 0.055, every: 5200, w0: 2.6, w1: 6, far: 0.5 }, ride = { ...foot, loose: foot.loose * 2, w0: 2.2, w1: 5 }, roll = { loose: 0, every: 9999, w0: 2, w1: 3, far: 0.4, hold: true };
     const add = (i, at, kind, hh, r, o) => { if (!at) { w.m[i * MF + 6] = 0; return; } let [x, y] = at; for (let q = 0; q < 14 && shut.some(k => inKeep(k, x, y)); q++) { x += (a.vx - x) * 0.14; y += (a.vy - y) * 0.14; } if (floods.length) { let p = 1; if (!snake) { const D = w.dry || (w.dry = new Float32Array(1000).fill(-1)); if (D[i] < 0 || (frameNo + i) % 5 === 0) D[i] = dryPart(a.vx, a.vy, x, y); p = D[i]; } /* (each man looks at the ground before him every fifth frame: for all of them in every frame it was half the cost of an army) */ if (p < 1) { const q = Math.max(0, p * (0.96 - hh * 0.3)); x = a.vx + (x - a.vx) * q; y = a.vy + (y - a.vy) * q; } } const k = walk(w, a, i, x, y, now, left, o); all.push([w.m[k], w.m[k + 1], kind, hh, r, k]); };
     for (let q = 0; q < total; q++) {
@@ -397,7 +420,7 @@ const TownLife = (() => {
       if (!seen(x, y, 0.5) || TownGround.wetness(x * A, y * A) > 0.5 || (floods.length && inStream(x, y))) continue;
       if (kind === 'cannon') { stand(cannon(head16(fx, fy)), x, y); if (fight) { const u = (now / 3800 + hh) % 1; if (u < 0.03) late.push(() => put(flash(), x + fx * 0.2, y + fy * 0.2, 7, left)); late.push(() => { smoke(x + fx * 0.22, y + fy * 0.22, 8, u * 2.4); shoot(x + fx * 0.2, y + fy * 0.2, x + fx * 3.4 + nx * (hh - 0.5), y + fy * 3.4 + ny * (hh - 0.5), 8, u * 6, 14, 3); if (u > 0.166 && u < 0.36) put(boom(Math.floor((u - 0.166) * 60), Math.floor(hh * 3)), x + fx * 3.4 + nx * (hh - 0.5), y + fy * 3.4 + ny * (hh - 0.5)); }); } continue; }
       const walks = Math.hypot(w.m[k + 2], w.m[k + 3]) > 0.045, step = Math.floor(w.m[k + 4]) & 1, blow = Math.floor(now / (170 + hh * 150) + hh * 9);
-      const pic1 = soldier(kind, col, fight ? 2 + (blow & 1 && h2(blow >> 2, r * 31 + (hh * 997 | 0), 30) < 0.75 ? 1 : 0) : walks ? step : 0), up = walks && step && !fight ? 1 : 0, flip = w.m[k + 5] > 0; stand(pic1, x, y, up, flip);
+      const pic1 = soldier(kind, col, fight ? 2 + (blow & 1 && h2(blow >> 2, r * 31 + (hh * 997 | 0), 30) < 0.75 ? 1 : 0) : walks ? step : 0), up = walks && step && !fight ? 1 : 0, flip = w.m[k + 5] > 0, al0 = w.since0 ? (now - w.since0[k / MF]) / 260 : 1; if (al0 < 1) ctx.globalAlpha = clamp(al0); stand(pic1, x, y, up, flip); if (al0 < 1) ctx.globalAlpha = stranded ? 0.6 : 1;
       if (fight && kind === 'gun') { const u = (now / 2600 + hh) % 1; if (u < 0.04) late.push(() => put(flash(), x + (left ? -0.18 : 0.18), y, 9, left)); if (u < 0.45) late.push(() => smoke(x + (left ? -0.26 : 0.26), y, 9, u * 2.2, puffs, 2)); }
       if (fight && kind === 'bow') { const u = (now / 1900 + hh) % 1; if (u < 0.6) late.push(() => shoot(x, y, x + fx * (1.4 + hh) + nx * (hh - 0.5) * 0.6, y + fy * (1.4 + hh) + ny * (hh - 0.5) * 0.6, 10, u / 0.6, 34)); }
     }
@@ -546,30 +569,39 @@ const TownLife = (() => {
     junk(f, r, hurt) { const v = (r(1, 1) * 3) | 0; if (v === 0) { const g = pt(f, 0, 0, 0), t = frame(g[0], g[1], f.a + (r(1, 2) - 0.5) * 0.5); box(t, -8, -3, 8, 2, 1, 8, MAT.stripes(0x8a6236, 0x6b4b2c, 3), 0x9b7443); for (const x of [-5, 5]) { const w = pt(t, x, 3.2, 5); for (let k = 0; k < 14; k++) dot(w[0] + Math.cos(k * 0.45) * 4, w[1], w[2] + Math.sin(k * 0.45) * 4, 0x4a3420); dot(w[0], w[1], w[2], 0x4a3420, 2); } } else if (v === 1) for (let q = 0; q < 4; q++) drum(f, -7 + q * 4.6, r(q, 2) - 0.5, 2, 2.1, 9, 0, r(q, 3) < hurt * 0.6 ? 3 : 7, (u, z) => ((z | 0) === 2 || (z | 0) === 5 ? 0x4a4a4e : 0x8a5a30), 0xb98f58); else for (let q = 0; q < 4; q++) { const z = q === 3 ? 5.5 : 0, x = q === 3 ? -1 : -6 + q * 5.4; if (q === 3 && hurt > 0.4) continue; box(f, x - 2.5, -2.5, x + 2.5, 2.5, z, z + 5.4, MAT.stripes(0x9b7443, 0x7a5a34, 2), 0xb98f58); } },
   };
   const work = (kind, k, v, hurt, snow, col) => solid('work' + kind + k + v + hurt + (snow ? 's' : '') + (col || ''), 50, 50, 25, 32, (x, y) => {
-    const f = Object.assign(frame(x, y, k * Math.PI / 4), { a: k * Math.PI / 4 }); WORKS[kind](f, (q, j) => h2(v * 53 + q, j, 17), hurt * 0.45);
+    const f = Object.assign(frame(x, y, k * Math.PI / 8), { a: k * Math.PI / 8 }); WORKS[kind](f, (q, j) => h2(v * 53 + q, j, 17), hurt * 0.45);
     if (col) { const p = pt(f, 4, -2, 0); line([p[0], p[1], 0], [p[0], p[1], 22], 0x4a3a2a); for (let j = 0; j < 5; j++) for (let q = 1; q < 8 - (j > 3 ? 2 : 0); q++) dot(p[0] + q, p[1], 22 - j, j === 2 ? 0xf0e8d4 : col); }
     if (snow) for (let q = 0; q < 26; q++) { const p = pt(f, (h2(v, q, 5) - 0.5) * 19, (h2(v, q, 6) - 0.5) * 7, 0.4); dot(p[0], p[1], p[2] + (q % 3) * 0.2, 0xf4f8fb, 2); }
   });
-  const works = new WeakMap(); // per barrier: what it is made of, and the worst it has been through
-  function barrier(v) {
-    let b = works.get(v); const N = world.size, i = v.y * N + v.x;
-    if (!b) {
-      const t = world.tiles[v.y][v.x], town = state.cities.some(c => Math.hypot(c.x - v.x, c.y - v.y) < 3 + Math.sqrt(c.size) * 0.6), stand = h2(v.x >> 2, v.y >> 2, 61), own = v.nation * 7;
-      const L = town ? ['junk', 'palisade', 'junk', 'gabion'] : t === T.FOREST ? (burntShare(i) > 0.4 ? ['palisade', 'bank', 'cheval', 'gabion', 'stakes'] : ['abatis', 'palisade', 'abatis', 'stakes']) : t >= T.MOUNTAIN ? ['stone', 'stone', 'cheval', 'gabion'] : t === T.DESERT || t === T.BEACH ? ['sand', 'gabion', 'sand', 'stakes'] : ['stakes', 'bank', 'cheval', 'palisade', 'gabion'];
-      b = { L, main: L[Math.floor(stand * L.length + own) % L.length], hurt: 0, burnt: burntShare(i), snow: t === T.SNOW, side: v.dy ? (v.dy > 0 ? 0 : 4) : v.dx > 0 ? 6 : 2 }; works.set(v, b);
+  // A line of field works (state.camps, kind 'line'): one course, piece close beside piece and all of one make, each turned the way the line runs
+  // there, with narrow openings to sally out through and where a road or a river crosses it. It is built from the middle outward and carried off from its ends.
+  const works = new WeakMap(), PIECE = 0.27, OPENING = 11; // per line: its pieces, what it is made of, and the worst each piece has been through
+  function layLine(v) {
+    const P = v.pts, n = P.length >> 1, list = [], N = world.size, mx = Math.floor(v.x), my = Math.floor(v.y), t = world.tiles[my][mx], town = state.cities.some(c => Math.hypot(c.x - v.x, c.y - v.y) < 3 + Math.sqrt(c.size) * 0.6), seed = Math.round(v.x * 131 + v.y * 977);
+    const L = town ? ['palisade', 'gabion', 'junk'] : t === T.FOREST ? (burntShare(my * N + mx) > 0.4 ? ['palisade', 'bank', 'cheval', 'stakes'] : ['abatis', 'palisade', 'stakes']) : t >= T.MOUNTAIN ? ['stone', 'stone', 'cheval'] : t === T.DESERT || t === T.BEACH ? ['sand', 'gabion', 'stakes'] : ['palisade', 'stakes', 'bank', 'cheval', 'gabion'], main = L[Math.floor(h2(seed, v.nation, 61) * L.length)];
+    let len = 0; const at = [0]; for (let k = 1; k < n; k++) at.push(len += Math.hypot(P[k * 2] - P[k * 2 - 2], P[k * 2 + 1] - P[k * 2 - 1])); const m = Math.floor(len / PIECE / 2);
+    for (let q = -m, k = 0; q <= m; q++) {
+      const u = Math.min(len - 0.001, Math.max(0, len / 2 + q * PIECE)); while (k < n - 2 && at[k + 1] < u) k++; const f = (u - at[k]) / Math.max(1e-6, at[k + 1] - at[k]), g = (i) => [P[i * 2], P[i * 2 + 1]], p = g(k), o = g(k + 1), x = p[0] + (o[0] - p[0]) * f, y = p[1] + (o[1] - p[1]) * f;
+      const b = g(Math.max(0, k - 1)), e = g(Math.min(n - 1, k + 2)); let a = Math.atan2(e[1] - b[1], e[0] - b[0]); if (-Math.sin(a) * v.nx + Math.cos(a) * v.ny < 0) a += Math.PI; // (its front to the enemy)
+      if ((q + m) % OPENING === OPENING >> 1) continue; list.push({ x, y, a, dir: ((Math.round(a / (Math.PI / 8)) % 16) + 16) % 16, kind: main, far: Math.abs(q), v: (h2(seed, q, 68) * 5) | 0, flag: (q + m) % OPENING === 0 && h2(seed, q, 9) < 0.6, store: h2(seed, q, 69) < 0.1 ? 1 + ((h2(seed, q, 70) * 4) | 0) : 0, hurt: 0, burnt: burntShare(Math.floor(y) * N + Math.floor(x)), snow: world.tiles[Math.floor(y)][Math.floor(x)] === T.SNOW, al: 0 });
     }
-    for (const f of state.fights) { const d = Math.hypot(f.x - v.x - 0.5, f.y - v.y - 0.5); if (d < 4) b.hurt = Math.max(b.hurt, clamp((state.year - f.start) / f.dur) * (1.25 - d / 5)); }
-    b.now = Math.max(b.hurt, burntShare(i) - b.burnt); // (only a fire that came after it was built harms it)
-     return b;
+    return { list, m, t: -1, year: -1 };
   }
-  function fieldwork(v, bits) { // four pieces along the border edge of the tile: a wavering line with gaps, longer the longer the troops are there
-    const b = barrier(v), sd = v.x * 131 + v.y, age = state.year - v.born, n = Math.min(4, 1 + age), hurt = b.now > 0.75 ? 2 : b.now > 0.3 ? 1 : 0;
-    for (let q = 0; q < n; q++) {
-      const o = (q * 2 + 1 + (sd & 1)) % 4, r = h2(sd, o, 62); if (r < 0.1 + b.now * 0.12) continue; // a gap to sally out through
-      const kind = r < 0.68 ? b.main : b.L[(h2(sd, o, 63) * b.L.length) | 0], u = (o + 0.5) / 4 - 0.5 + (h2(sd, o, 64) - 0.5) * 0.06, away = 0.3 + Math.sin((v.dx ? v.y : v.x) * 1.3 + u * 2.4 + v.nation) * 0.09 + (h2(sd, o, 65) - 0.5) * 0.07;
-      const turn = h2(sd, o, 66) < 0.16 ? (h2(sd, o, 67) < 0.5 ? 1 : 7) : 0, X = v.x + 0.5 + (v.dx ? v.dx * away : u), Y = v.y + 0.5 + (v.dy ? v.dy * away : u);
-      bits.push([work(kind, (b.side + turn) % 8, (h2(sd, o, 68) * 5) | 0, hurt, b.snow, age > 8 && o === 1 && h2(sd, 9) < 0.22 ? colOf(v.nation) : 0), X, Y]);
-      if (age > 5 && h2(sd, o, 69) < 0.2) bits.push([kind === 'stone' || kind === 'sand' ? stakes() : work('junk', 0, (h2(sd, o, 70) * 5) | 0, 0, b.snow, 0), X - v.dx * 0.32 + (v.dy ? 0.1 : 0), Y - v.dy * 0.32 + (v.dx ? 0.1 : 0)]); // stores kept behind it
+  function lineOf(v, now) { // the pieces that stand now; each comes and goes softly
+    let w = works.get(v); if (!w) works.set(v, w = layLine(v)); const dt = w.t < 0 || now - w.t > 1500 ? 9 : (now - w.t) / 1000, N = world.size; w.t = now;
+    if (w.year !== state.year) {
+      w.year = state.year; const reach = 1 + (state.year - v.born) * 0.7, left = v.end ? w.m * (1 - (state.year - v.end) / 10) : 1e9, near = state.fights.filter(f => Math.hypot(f.x - v.x, f.y - v.y) < 9), at = townMask(state).at;
+      for (const p of w.list) {
+        const i = Math.floor(p.y) * N + Math.floor(p.x); p.up = p.far <= reach && p.far <= left && !state.roadTiles.has(i) && !at.has(i) && !world.river[i] && !isWater(world, Math.floor(p.x), Math.floor(p.y));
+        for (const f of near) { const d = Math.hypot(f.x - p.x, f.y - p.y); if (d < 4) p.hurt = Math.max(p.hurt, clamp((state.year - f.start) / f.dur) * (1.25 - d / 5)); } p.now = Math.max(p.hurt, burntShare(i) - p.burnt); // (only a fire that came after it was built harms it)
+      }
+    }
+    for (const p of w.list) p.al = clamp(p.al + (p.up ? dt : -dt) * 2.5); return w.list.filter(p => p.al > 0);
+  }
+  function fieldwork(v, bits, now) {
+    for (const p of lineOf(v, now)) {
+      bits.push([work(p.kind, p.dir, p.v, p.now > 0.75 ? 2 : p.now > 0.3 ? 1 : 0, p.snow, p.flag && p.far < state.year - v.born - 4 ? colOf(v.nation) : 0), p.x, p.y, p.al]);
+      if (p.store && state.year - v.born > 8) bits.push([work('junk', p.dir, p.store, 0, p.snow, 0), p.x - v.nx * 0.34, p.y - v.ny * 0.34, p.al]); // stores kept behind it
     }
   }
   // Pontoon bridges of the armies: planks laid over a row of boats that lie along the stream. They grow from the bank the army came from.
@@ -592,10 +624,10 @@ const TownLife = (() => {
   }
   function camps(now) {
     const all = []; for (const v of (state.camps || new Map()).values()) if (state.nations[v.nation] === v.ref) all.push(v); for (const L of state.landings) all.push({ kind: 'camp', nation: L.nation, x: Math.floor(L.x), y: Math.floor(L.y), big: true, beach: true });
-    const line2 = []; for (const v of all) if (v.kind === 'barricade' && seen(v.x + 0.5, v.y + 0.5, 2)) fieldwork(v, line2);
-    line2.sort((p, q) => p[2] - q[2]); for (const [p, x, y] of line2) if (TownGround.wetness(x * A, y * A) < 0.5 && !TownGround.river(x * A, y * A, 0)) stand(p, x, y);
+    const line2 = []; for (const v of all) if (v.kind === 'line' && seen(v.x, v.y, 6)) fieldwork(v, line2, now);
+    line2.sort((p, q) => p[2] - q[2]); for (const [p, x, y, al] of line2) if (TownGround.wetness(x * A, y * A) < 0.5 && !TownGround.river(x * A, y * A, 0)) { ctx.globalAlpha = al; stand(p, x, y); } ctx.globalAlpha = 1;
     for (const v of all) {
-      if (v.kind === 'barricade' || !seen(v.x + 0.5, v.y + 0.5, 2)) continue; const col = colOf(v.nation), X = v.x + 0.5, Y = v.y + 0.5, sd = v.x * 131 + v.y;
+      if (v.kind !== 'camp' || !seen(v.x + 0.5, v.y + 0.5, 2)) continue; const col = colOf(v.nation), X = v.x + 0.5, Y = v.y + 0.5, sd = v.x * 131 + v.y;
       const bits = [[tent(col, 2), X, Y - 0.35]]; for (let k = 0; k < (v.big ? 9 : 5); k++) { const a = k / (v.big ? 9 : 5) * TAU + 0.4; bits.push([tent(col, k & 1), X + Math.cos(a) * 0.95, Y + Math.sin(a) * 0.7]); } if (v.big) bits.push([hut(), X + 0.1, Y - 0.95]); if (v.beach) for (let k = 0; k < 5; k++) bits.push([stakes(), X - 1.2 + k * 0.6, Y + 1.05]);
       for (let k = 0; k < 12; k++) { const m = roam(sd + k * 7, now, 1.3, 0.7); bits.push([soldier(['gun', 'pike', 'sword', 'bow'][k & 3], col, m.go ? Math.floor(now / 190) & 1 : 0), X + m.x, Y + 0.1 + m.y * 0.7]); } for (let k = 0; k < 3; k++) bits.push([beast('horse', 0), X + 0.6 + k * 0.12, Y + 0.45 + k * 0.1]); bits.push([HouseFire.flame(0, Math.floor(now / 62) + sd), X, Y + 0.2]);
       bits.sort((p, q) => p[2] - q[2]); for (const [p, x, y] of bits) if (TownGround.wetness(x * A, y * A) < 0.5 && !TownGround.river(x * A, y * A, 2) && (p.w < 34 || !builtTiles().has((y | 0) * world.size + (x | 0)))) stand(p, x, y); const u = (now / 2600) % 1; smoke(X, Y + 0.2, 14, u);
@@ -1130,5 +1162,5 @@ const TownLife = (() => {
   }
   function over(now) { view(); safeDraw(drawStood); stood = []; safeDraw(roofs, now); safeDraw((t) => HouseFire.over(t, tools), now); safeDraw(ships, now); safeDraw(garrisons, now); for (const f of late) f(); late = []; for (const f of late2) f(); late2 = []; ctx.globalAlpha = 1; safeDraw(fires, now); safeDraw(effects, now); if (S >= TOWN_ZOOM) safeDraw(birds, now); }
   function far(now) { view(); plans.length = 0; for (const c of state.cities) if (state.owner[c.y * world.size + c.x] >= 0 && seen(c.x, c.y, 18) && TownMini.get(c)) { const p = TownPlan.peek(c); if (p) plans.push(p); } safeDraw(ships, now); safeDraw((t) => { HouseFire.under(t, plans, { ...tools, stand: put }); HouseFire.over(t, tools, true); fires(t, true); }, now); ctx.globalAlpha = 1; ctx.imageSmoothingEnabled = true; } // LOD 3: ships only
-  return { under, over, far, get fleet() { return fleet; }, sails, pics, barrier };
+  return { under, over, far, get fleet() { return fleet; }, sails, pics, lineOf, setOut };
 })();
