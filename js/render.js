@@ -873,9 +873,14 @@ function drawFarPontoons(s, W, H) {
 // The tracks from the lanes of the fields to the village or the road (Farm.net)
 function farmTracks(s) {
   const W = canvas.width, H = canvas.height, X = (v) => (v / TOWN_ART - cam.x) * s + W / 2, Y = (v) => (v / TOWN_ART - cam.y) * s + H / 2;
-  for (const net of Farm.nets(cam.x - W / 2 / s, cam.y - H / 2 / s, cam.x + W / 2 / s, cam.y + H / 2 / s)) for (const d of net.ditches) { // the channels and ponds that feed the paddies
-    if (d.wear < 0.6) continue; const n = Math.ceil((d.pts.length - 1) * d.part); for (const [col, wide, more] of [['#6d5a3a', 0.125, 1.5], ['#4c8fb5', 0.08, 0]]) { ctx.strokeStyle = ctx.fillStyle = col; ctx.lineWidth = Math.max(more ? 1.6 : 1, s * wide); ctx.globalAlpha = d.wear; if (n > 0) { ctx.beginPath(); for (let k = 0; k <= n; k++) ctx.lineTo(X(d.pts[k][0]), Y(d.pts[k][1])); ctx.stroke(); } if (d.pond) for (const q of d.pond) { ctx.beginPath(); ctx.arc(X(q[0]), Y(q[1]), (q[2] * (0.3 + 0.7 * d.part) + more) / TOWN_ART * s, 0, 7); ctx.fill(); } }
+  // the canals, channels and ponds of the paddies: first all banks, then all beds, then all water, so that nothing lies between two that meet
+  const wet = []; for (const net of Farm.nets(cam.x - W / 2 / s, cam.y - H / 2 / s, cam.x + W / 2 / s, cam.y + H / 2 / s)) for (const d of net.ditches) if (d.wear > 0.3 && X(d.x1) > 0 && X(d.x0) < W && Y(d.y1) > 0 && Y(d.y0) < H) wet.push(d); ctx.lineCap = ctx.lineJoin = 'round';
+  for (let z = 0; z < 3; z++) for (const d of wet) {
+    if (z === 2 && (!d.lv || d.wear < 0.6)) continue; const fill = z === 2 ? 0.4 + d.lv * 0.15 : 1, more = z ? 0 : 1.3; ctx.strokeStyle = ctx.fillStyle = z === 2 ? '#4c8fb5' : z ? (d.lv ? '#6a583a' : '#a08a60') : d.lv ? '#6d5a3a' : '#8f7a50'; ctx.globalAlpha = Math.min(1, d.wear * 1.2);
+    if (d.pond) for (const q of d.pond) { ctx.beginPath(); ctx.arc(X(q[0]), Y(q[1]), (q[2] * fill + more) / TOWN_ART * s, 0, 7); ctx.fill(); }
+    else { ctx.lineWidth = Math.max(z ? 1 : 1.6, (5.2 * (0.35 + 0.65 * d.k) * fill + more * 2) / TOWN_ART * s); ctx.beginPath(); for (const q of d.pts) ctx.lineTo(X(q[0]), Y(q[1])); ctx.stroke(); }
   }
+  ctx.lineCap = 'butt'; ctx.lineJoin = 'miter';
   ctx.globalAlpha = 1; ctx.strokeStyle = '#ab9565'; ctx.lineWidth = Math.max(1, s * 0.075);
   for (const net of Farm.nets(cam.x - W / 2 / s, cam.y - H / 2 / s, cam.x + W / 2 / s, cam.y + H / 2 / s)) for (const l of net.links) { ctx.beginPath(); l.forEach((q, k) => { const x = (q[0] / TOWN_ART - cam.x) * s + W / 2, y = (q[1] / TOWN_ART - cam.y) * s + H / 2; if (k) ctx.lineTo(x, y); else ctx.moveTo(x, y); }); ctx.stroke(); }
 }
@@ -1359,7 +1364,7 @@ function draw() {
   ctx.imageSmoothingEnabled = true;
   if (fine) safeDraw(RiverFlow.draw, lod, now); else drawRivers(lod, now); drawRoutes(lod, now);
   if (lod === 4) { // close-up: the town view's own people, armies and ships, small, with the shrunk towns and trees
-    safeDraw(TownMini.update, true); safeDraw(drawStill, 'yards', TownMini.version(), () => TownMini.draw('g'));
+    safeDraw(TownMini.update, true); safeDraw(drawStill, 'yards', TownMini.version(), () => TownMini.draw('g')); safeDraw(RiverFlow.lap, 4, now);
     safeDraw(TownLife.under, now);
     safeDraw(drawStill, 'tall', forestVer + '|' + SETTINGS.treeZoom + '|' + TownMini.version(), () => { safeDraw(drawForest, x0, x1, y0, y1, s, woodLod(s)); safeDraw(TownMini.draw, 'o'); safeDraw(drawForestFront, s, false); }, 100); safeDraw(TownLife.over, now); ctx.globalAlpha = 1; ctx.imageSmoothingEnabled = true;
   } else {
