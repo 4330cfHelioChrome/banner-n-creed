@@ -411,10 +411,10 @@ const TownLife = (() => {
     for (const g of nearBy(x, y)) { const X = Math.floor((x * A - g.x0) / 4), Y = Math.floor((y * A - g.y0) / 4); if (X < 0 || Y < 0 || X >= g.w || Y >= g.h) continue; const t = g.m[Y * g.w + X]; if (t < 0) continue; spot[0] = (g.x0 + (t % g.w) * 4 + 2) / A; spot[1] = (g.y0 + ((t / g.w) | 0) * 4 + 2) / A; return false; } return true;
   }
   // Nobody walks through a house or a wall. `clear`: can one walk straight from one place to the other? (who stands inside something solid may come out of it)
-  let areas = new Map(), areaOf = null, areaN = 0; const NONE = [];
+  let areas = new Map(), areaOf = null, areaN = 0, areaK = -1, areaL = null; const NONE = []; // (areaK, areaL: the square asked for last: men look step by step)
   function nearBy(x, y) { // those of `blocked` that reach into this square of 8 x 8 tiles
-    if (areaOf !== blocked || areaN !== blocked.length) { areaOf = blocked; areaN = blocked.length; areas = new Map(); } if (!areaN) return NONE;
-    const X = x >> 3, Y = y >> 3, k = Y * 4096 + X; let L = areas.get(k); if (!L) areas.set(k, L = blocked.filter(g => g.x0 < (X + 1) * 8 * A && g.y0 < (Y + 1) * 8 * A && g.x0 + g.w * 4 > X * 8 * A && g.y0 + g.h * 4 > Y * 8 * A)); return L;
+    if (areaOf !== blocked || areaN !== blocked.length) { areaOf = blocked; areaN = blocked.length; areas = new Map(); areaK = -1; } if (!areaN) return NONE;
+    const X = x >> 3, Y = y >> 3, k = Y * 4096 + X; if (k === areaK) return areaL; let L = areas.get(k); if (!L) areas.set(k, L = blocked.filter(g => g.x0 < (X + 1) * 8 * A && g.y0 < (Y + 1) * 8 * A && g.x0 + g.w * 4 > X * 8 * A && g.y0 + g.h * 4 > Y * 8 * A)); areaK = k; return areaL = L;
   }
   const solidAt = (x, y) => { for (const g of nearBy(x, y)) { const X = Math.floor((x * A - g.x0) / 4), Y = Math.floor((y * A - g.y0) / 4); if (X >= 0 && Y >= 0 && X < g.w && Y < g.h && g.m[Y * g.w + X] >= 0) return true; } return false; };
   function clear(x0, y0, x1, y1) { const n = Math.ceil(Math.hypot(x1 - x0, y1 - y0) / 0.045); let out = !solidAt(x0, y0); for (let k = 1; k <= n; k++) { const s = solidAt(x0 + (x1 - x0) * k / n, y0 + (y1 - y0) * k / n); if (s && out) return false; if (!s) out = true; } return true; }
