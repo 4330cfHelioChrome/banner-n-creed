@@ -75,14 +75,13 @@ const TownGround = (() => {
       parts.set(p, g = new Map());
       const put = (x, y, m, need, id, e, it) => { for (let Y = Math.floor((y - m) / S); Y <= (y + m) / S; Y++) for (let X = Math.floor((x - m) / S); X <= (x + m) / S; X++) { const k = Y * 1024 + X; if (!g.has(k)) g.set(k, []); g.get(k).push([need, id, e, it]); } };
       for (const i of p.items) put(i.x, i.y - TownPlan.tall(i) / 2, i.big + TownPlan.tall(i) / 2 + 4, i.sub ? 1000 + i.sub : Math.max(i.k + 1, i.k > 0 && i.min ? i.min : 0), (i.x * 31 + i.y * 1009 + i.w * 7) | 0, -1, i);
-      for (const s of p.streets) s.wet = s.pts.some(q => river(q[0], q[1], 3)); // (does it cross a river?)
       for (const s of p.streets) put((s.pts[0][0] + s.pts[8][0]) / 2, (s.pts[0][1] + s.pts[8][1]) / 2, s.len / 2 + 12, s.k + 1, (s.pts[4][0] * 31 + s.pts[4][1] * 1009) | 0, s.e * 3, s);
       for (const l of p.lanes) put(l.pts[4][0], l.pts[4][1], l.len / 2 + 12, l.sub === undefined ? l.k + 1 : 1000 + l.sub, (l.pts[4][0] * 31 + l.pts[4][1] * 1009) | 0, -2, l);
       if (p.harbor) { // the whole port: piers, quay, what stands on them, and the breakwater
         const h = p.harbor, one = (x, y, m, q) => put(x, y, m, q.min, (x * 31 + y * 1009) | 0, -3, q); TownHarbor.pieces(h); for (const q of h.piers) one(q.x, q.y, q.l + 46, q); for (const q of h.quay) one(q.x, q.y, 66, q); for (const q of h.decor) one(q.x, q.y, 34, q); for (const q of h.slips) one(q.x + Math.cos(q.a) * q.l / 2, q.y + Math.sin(q.a) * q.l / 2, 75, q); if (h.mole) for (const q of h.mole.parts) one(q.x, q.y, 70, q);
       }
     }
-    let h = 1; const l = g.get(cy * 1024 + cx); if (l) for (const [, id, e, it] of l) { const v = e === -3 ? TownHarbor.grown(p.c, it) * 16 : e === -1 ? TownPlan.stage(p.c, it) : e === -2 ? TownPlan.laneShown(p.c, it) * 20 : Homes.street(p.c, it.k, it.pts[4][0], it.pts[4][1], laneLaid(p.c, e) > 0.05) * 20 + (it.wet && streetDeck(p.c, it) < 1 ? 50 : 0); if (v) h = Math.imul(h ^ id + v * 7919, 16777619) | 0; }
+    let h = 1; const l = g.get(cy * 1024 + cx); if (l) for (const [, id, e, it] of l) { const v = e === -3 ? TownHarbor.grown(p.c, it) * 16 : e === -1 ? TownPlan.stage(p.c, it) : e === -2 ? TownPlan.laneShown(p.c, it) * 20 : Homes.street(p.c, it.k, it.pts[4][0], it.pts[4][1], laneLaid(p.c, e) > 0.05) * 20; if (v) h = Math.imul(h ^ id + v * 7919, 16777619) | 0; }
     return h;
   }
   const outdated = (cx, cy) => Homes.now(() => signature(cx, cy)); // the signature a picture would have if it were painted now with all clocks right
@@ -150,7 +149,7 @@ const TownGround = (() => {
       if (anyMtn) { fld[o + 5] = mountainLight(tx, ty); fld[o + 6] = clamp((landHeight(tx, ty) - mtnLo) / (mtnHi - mtnLo)); } // the big shape of the mountains, the same as in the distant views
     }
     // rivers of the chunk: distance to the middle as a share of the width (0 = middle, 1 = bank)
-    let riv = null;
+    let riv = null, mouth = null;
     for (const c of riverCourses()) for (let k = 0; k < c.pts.length - 1; k++) {
       const p = c.pts[k], px = p[0] * A, py = p[1] * A; if (px < ox - 110 || py < oy - 110 || px > ox + S + 110 || py > oy + S + 110) continue;
       if (!riv) riv = new Float32Array(S * S).fill(9);
@@ -159,6 +158,11 @@ const TownGround = (() => {
         for (let y = Math.max(0, Math.floor(Y - e)); y <= Math.min(S - 1, Y + e); y++) for (let x = Math.max(0, Math.floor(X - e)); x <= Math.min(S - 1, X + e); x++) { const d = Math.hypot(x + 0.5 - X, y + 0.5 - Y) / rad; if (d < riv[y * S + x]) riv[y * S + x] = d; }
       }
     }
+    // the mouths of the rivers: how salty the water is (-1 = no mouth near), and there the river's water also out in the sea
+    let salt = null, calm = null; eachMouth((x, y, r, v, c) => {
+      const X = x * A - ox, Y = y * A - oy, rad = r * A, e = rad * 1.75; if (X < -e || Y < -e || X > S + e || Y > S + e) return; if (!salt) { salt = new Float32Array(S * S).fill(-1); mouth = new Float32Array(S * S).fill(9); calm = new Uint8Array(S * S); }
+      for (let y = Math.max(0, Math.floor(Y - e)); y <= Math.min(S - 1, Y + e); y++) for (let x = Math.max(0, Math.floor(X - e)); x <= Math.min(S - 1, X + e); x++) { const p = y * S + x, d = Math.hypot(x + 0.5 - X, y + 0.5 - Y) / rad; if (d < mouth[p]) { mouth[p] = d; salt[p] = v; if (c.pond) calm[p] = 2; } }
+    }); // calm: 1 = no surf there, 2 = a pool (no sandbank)
     // land and water, pixel by pixel
     const land = new Uint8Array(S * S), colorOf = (q) => { const X = clamp(ctw + (q % D) - 2, 0, N - 1), Y = clamp(cth + ((q / D) | 0) - 2, 0, N - 1); return WoodView.colour(Y * N + X); };
     const cc = new Uint32Array(D * D); for (let q = 0; q < D * D; q++) cc[q] = colorOf(q);
@@ -171,6 +175,13 @@ const TownGround = (() => {
         const f = (k) => fld[o + k] * a + fld[o + F + k] * b + fld[o2 + k] * c + fld[o2 + F + k] * d, by = (B[(y & 3) * 4 + (x & 3)] + 0.5) / 16, n1 = f(0), n2 = f(1), r = h2(wx, wy, sd);
         let w = 0;
         if (anyWet) w = anyLand ? wetness(wx + 0.5, wy + 0.5) + (n2 - 0.5) * 0.25 : 1;
+        const sal = salt && mouth[p] < 1.7 ? salt[p] : -1, md = sal < 0 ? 9 : Math.min(mouth[p], riv ? riv[p] : 9) + (n2 - 0.5) * 0.22;
+        if (sal >= 0 && (w > 0.5 || (riv && riv[p] + (n2 - 0.5) * 0.22 < 1))) { // brackish water: the river fades into the sea, with a haze of silt and banks of sand
+          if (w > 0.5) w = Math.max(w, md < 1 ? 1 : 0); const k = (1 - sal) * clamp((1.7 - md) / 0.7), out = Math.min(0.99, f(2) * 0.72 + (anyLand && w > 0.5 ? Math.max(0, 1 - (w - 0.5) * 3) * 0.32 : 0) + (n1 - 0.5) * 0.12), dep = out + (Math.max(1.5, 1 + 3.33 * Math.min(1.2, md)) / 7 - out) * k;
+          const soft = Math.min(1, sal * 6), q = clamp(Math.floor(dep * 7 + 0.5 + (by - 0.5) * soft), 0, 7), haze = clamp(Math.floor(sal * (1 - sal) * 4 * clamp((1.6 - md) / 0.9) * (0.45 + n1 * 0.7) * 4 + by - 0.3) / 4) * 0.42;
+          const bar = w > 0.5 && calm[p] !== 2 ? 1 - Math.abs(sal - 0.7) / 0.17 - Math.abs(md - 0.6) * 0.5 + (n1 - 0.5) * 2.4 + (n2 - 0.5) * 0.5 : 0, col = bar > 0.95 + by * 0.12 ? mix(SEA[6], 0xd8c79a, 0.38) : bar > 0.55 + by * 0.35 ? mix(SEA[5], 0xb8b890, 0.22) : mix(SEA[q], 0x74a08a, haze); // (a broken bar of sand lies before the mouth)
+          G[p] = pack(col, 1 + (r < 0.02 ? 0.12 : 0)); if (w <= 0.5) land[p] = 2; else calm[p] = md < 1.12 + n2 * 0.2 && k > 0.12 ? 1 : 0; continue;
+        }
         if (w > 0.5) { // sea and lakes: bands of depth
           const dep = Math.min(0.99, f(2) * 0.72 + (anyLand ? Math.max(0, 1 - (w - 0.5) * 3) * 0.32 : 0) + (n1 - 0.5) * 0.12), q = clamp(Math.floor(dep * 7 + by), 0, 7);
           G[p] = pack(SEA[q], 1 + (r < 0.015 ? 0.12 : 0) + (n2 > 0.72 ? 0.05 : 0)); continue;
@@ -189,10 +200,11 @@ const TownGround = (() => {
           let r2 = 1; if (t === T.MOUNTAIN) { const c0 = rock[clamp(Math.floor(f(6) * 15.99 + (by - 0.5) * 0.8), 0, 15)]; col = (0xff000000 | c0[2] << 16 | c0[1] << 8 | c0[0]) >>> 0; const k = footOf((wx + 0.5) / A, (wy + 0.5) / A, by); if (k > 0) { const z = (c) => c0[c] + (FOOT[c] - c0[c]) * k; col = (0xff000000 | z(2) << 16 | z(1) << 8 | z(0)) >>> 0; const g2 = h2(wx, wy >> 1, 9), w = 0.11 * k; if (g2 < 0.07) r2 = 1 + w; else if (g2 > 0.94) r2 = 1 - w; } }
           m = r2 + Math.floor((f(5) + (n2 - 0.5) * 3) / 6 + 0.5 + (by - 0.5) * 0.45) * 0.06 + (r < 0.006 ? -0.1 : 0);
         }
-        if (riv && riv[p] < 1.35) {
-          const d = riv[p] + (n2 - 0.5) * 0.22;
+        if ((riv && riv[p] < 1.35) || sal > 0) {
+          const d = (riv ? riv[p] : 9) + (n2 - 0.5) * 0.22;
           if (d < 1) { const q = d < 0.45 ? 2 : d < 0.75 ? 3 : 4; G[p] = pack(SEA[q], 1.02 + (r < 0.03 ? 0.14 : 0)); land[p] = 2; continue; }
-          if (d < 1.22) { col = 0xff5c84a0; m = 0.95 - (d < 1.08 ? 0.15 : 0); }
+          const flat = sal > 0 ? Math.min(d, md) : 9; if (flat < 1.1 + Math.min(sal * 2, clamp((0.6 - sal) * 5)) * (0.1 + n1 * 0.16) && (sal < 0.55 || d < 1.2)) { col = flat < 1.09 ? 0xff6f98ae : 0xff8db4c6; m = 0.94 + lv * 0.02 + (r < 0.06 ? -0.1 : 0); } // tidal flats: wet sand
+          else if (d < 1.22) { col = 0xff5c84a0; m = 0.95 - (d < 1.08 ? 0.15 : 0); }
         }
         const tw = anyTown ? f(3) + (n2 - 0.5) * 0.45 : 0;
         if (anyFarm) { const q = farm[((y / A | 0) + 2) * D + (x / A | 0) + 2], v = q ? Farm.pixel(q, wx, wy, r, n1, false) : 0; if (v) { G[p] = v; land[p] = 3; continue; } }
@@ -208,8 +220,7 @@ const TownGround = (() => {
     const dab = (wx, wy, col, b) => { const x = Math.floor(wx) - ox, y = Math.floor(wy) - oy; if (x >= 0 && y >= 0 && x < S && y < S && land[y * S + x]) G[y * S + x] = pack(col, b); };
     // country roads (`soon`: their pixels do not wait for a moment of their own when the picture changes, or wagons would drive over grass)
     let soon = null; if (ch.soon) ch.soon.fill(0); else ch.soon = new Uint8Array(S * S); { const l = ch.roads || (ch.roads = new Uint8Array(CH * CH)); for (let y = 0; y < CH; y++) for (let x = 0; x < CH; x++) l[y * CH + x] = cth + y < N && ctw + x < N && roadMark((cth + y) * N + ctw + x) ? 1 : 0; }
-    const raw = newDecks(ctw, cth, ctw + CH, cth + CH, plans).map(l => l.map(q => [q[0] * A, q[1] * A])); // bridges that are being built are drawn live (render.js): here is still water
-    const unlaid = (X, Y, w) => { const m = (w / 2 + 3) ** 2; for (const l of raw) for (const q of l) if ((q[0] - X) ** 2 + (q[1] - Y) ** 2 < m) return true; return false; };
+    const brook = new Uint8Array(S * S); // the channels of the fields: a road goes over them on planks. The bridges over the rivers are not in this picture (bridges.js), only the footbridges of field tracks
     const seg = (pts, w, col, stone, wear = 1, old = false) => { // a strip of road along a curve (art pixels): edge, surface, ruts or stones (stone = TownPlan.grade). Only earth has a darker edge: stones end where they end
       for (let pass = 0; pass < 2; pass++) for (let k = 0; k < pts.length - 1; k++) {
         const [ax, ay] = pts[k], [bx, by] = pts[k + 1], hw = w / 2 + (pass ? 0 : 1.4), x0 = Math.max(0, Math.floor(Math.min(ax, bx) - hw - ox)), x1 = Math.min(S - 1, Math.ceil(Math.max(ax, bx) + hw - ox)), y0 = Math.max(0, Math.floor(Math.min(ay, by) - hw - oy)), y1 = Math.min(S - 1, Math.ceil(Math.max(ay, by) + hw - oy));
@@ -218,9 +229,8 @@ const TownGround = (() => {
           const p = y * S + x; if (!land[p]) continue; if (soon) soon[p] = 1; const qx = x + ox + 0.5 - ax, qy = y + oy + 0.5 - ay, u = clamp((qx * dx + qy * dy) / l2), d = Math.hypot(qx - dx * u, qy - dy * u), sdv = (qx * dy - qy * dx) / l;
           const X = x + ox, Y = y + oy, r = h2(X, Y, 61); if (stone && !pass && land[p] !== 2) continue;
           if (d > hw + (stone ? (land[p] === 2 ? 0 : h2((X + (Math.floor(Y / 3) & 1) * 2) >> 2, Math.floor(Y / 3), 66) * 2.6 - 1.6) : (h2(X >> 1, Y >> 1, 62) - 0.6) * 2.4)) continue;
-          const deck = land[p] === 2; if (deck && wear < DECK_KEEP) continue; if (old && !deck && land[p] !== 1) continue; let b = 1; // (planks: all of them or none) // an old road: grass comes up between the ruts first, then in patches, and what is left turns pale
+          const deck = land[p] === 2; if (deck && (wear < DECK_KEEP || (w > 5 && !brook[p]))) continue; if (old && !deck && land[p] !== 1) continue; let b = 1; // (planks: all of them or none) // an old road: grass comes up between the ruts first, then in patches, and what is left turns pale
           if (wear < 1 && !deck) { if (h2(X >> 1, Y >> 1, 64) * 0.55 + h2(X >> 3, Y >> 3, 65) * 0.45 > wear * 1.15 + (Math.abs(Math.abs(sdv) - w * 0.27) < 1.3 ? 0.22 : -0.05) || (!pass && wear < 0.75)) continue; b = 0.35 + wear * 0.6; }
-          if (deck && raw.length && unlaid(X, Y, w)) continue;
           if (!pass) { G[p] = land[p] === 2 ? pack(0x4a3524, 1) : pack(col, 0.7); continue; }
           if (land[p] === 2) { G[p] = pack(0x8d6a44, (Math.floor((qx * dx + qy * dy) / l) % 3 === 0 ? 0.75 : 1)); continue; }
           if (stone === 1) { G[p] = pack(col, (r < 0.12 ? 1.13 : r > 0.9 ? 0.84 : 0.97 + h2(X >> 1, Y >> 1, 63) * 0.06) * (Math.abs(Math.abs(sdv) - w * 0.24) < 0.8 ? 0.94 : 1)); }
@@ -235,7 +245,7 @@ const TownGround = (() => {
       const lay = (qx, qy, r0) => { const e = r0 + 3, X0 = Math.max(0, Math.floor(qx - e - ox)), X1 = Math.min(S - 1, Math.ceil(qx + e - ox)), Y0 = Math.max(0, Math.floor(qy - e - oy)), Y1 = Math.min(S - 1, Math.ceil(qy + e - oy)); for (let y = Y0; y <= Y1; y++) for (let x = X0; x <= X1; x++) { const p = y * S + x; if (!land[p] || land[p] === 2) continue; const X = x + ox, Y = y + oy, D = Math.hypot(X + 0.5 - qx, Y + 0.5 - qy) + (h2(X >> 1, Y >> 1, 81) - 0.5) * 1.2, v = D < r0 ? 3 : D < r0 + 1.3 ? 2 : D < r0 + 2.6 ? 1 : 0; if (v > (bed.get(p) || 0)) bed.set(p, v); } }, bed = new Map();
       if (d.pond) { for (const [a, b, r] of d.pond) lay(a, b, r * (0.3 + 0.7 * d.part)); way.push(...d.pond); for (const [a, b, r] of d.pond) for (let q = 0; q < 8; q++) way.push([a + Math.cos(q * 0.785) * r * 0.8, b + Math.sin(q * 0.785) * r * 0.8]); }
       const n = (d.pts.length - 1) * d.part; for (let k = 0; k < n; k++) { const a = d.pts[k], b = d.pts[k + 1], m = Math.max(1, Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / 2)); for (let j = 0; j < m; j++) lay(a[0] + (b[0] - a[0]) * j / m, a[1] + (b[1] - a[1]) * j / m, 2.6); way.push(a); }
-      for (const [p, v] of bed) { const X = p % S + ox, Y = ((p / S) | 0) + oy, r = h2(X, Y, 61); if (d.wear < 1 && h2(X >> 1, Y >> 1, 64) * 0.55 + h2(X >> 3, Y >> 3, 65) * 0.45 > d.wear) continue; if (v === 3) { G[p] = d.wear < 0.6 ? pack(0x6f7a4a, 0.9 + r * 0.15) : pack(0x4c8fb5, 0.95 + (r < 0.05 ? 0.35 : 0)); if (d.wear > 0.6) land[p] = 2; } else G[p] = v === 2 ? pack(0x6d5a3a, 0.9 + r * 0.12) : pack(r < 0.5 ? 0x86a552 : 0x7a9a4a, 0.92 + r * 0.14); }
+      for (const [p, v] of bed) { const X = p % S + ox, Y = ((p / S) | 0) + oy, r = h2(X, Y, 61); if (d.wear < 1 && h2(X >> 1, Y >> 1, 64) * 0.55 + h2(X >> 3, Y >> 3, 65) * 0.45 > d.wear) continue; if (v === 3) { G[p] = d.wear < 0.6 ? pack(0x6f7a4a, 0.9 + r * 0.15) : pack(0x4c8fb5, 0.95 + (r < 0.05 ? 0.35 : 0)); if (d.wear > 0.6) { land[p] = 2; brook[p] = 1; } } else G[p] = v === 2 ? pack(0x6d5a3a, 0.9 + r * 0.12) : pack(r < 0.5 ? 0x86a552 : 0x7a9a4a, 0.92 + r * 0.14); }
     };
     const way = []; // points of the field tracks, so that nothing grows on them (beside the roads `verge` decides)
     if (anyFarm) for (const net of Farm.nets(ctw - 1, cth - 1, ctw + CH + 1, cth + CH + 1)) for (const d of net.ditches) if (d.x1 > ox - 8 && d.x0 < ox + S + 8 && d.y1 > oy - 8 && d.y0 < oy + S + 8) ditch(d); // the channels that bring the water to the paddies
@@ -287,7 +297,7 @@ const TownGround = (() => {
     // the finished picture: g = ground, o = what stands on it, with whose each pixel is and how high (morph.js)
     if (!ch.g) { ch.g = new Uint32Array(S * S); ch.o = { c: new Uint32Array(S * S), who: new Uint32Array(S * S), z: new Uint8Array(S * S) }; } Morph.spread(O, OW, OB, OB); OH = heights(O, OZ, OB, OB, OH);
     ch.g.set(G); for (const [to, from] of [[ch.o.c, O], [ch.o.who, OW], [ch.o.z, OH]]) for (let y = 0; y < S; y++) { const i = (y + 2) * OB + 2; to.set(from.subarray(i, i + S), y * S); }
-    ch.surf = anyWet && anyLand ? surf(land, ch.surf) : null;
+    ch.surf = anyWet && anyLand ? surf(land, calm) : null;
     ch.wet = anyWet;
   }
   // How high above the ground each pixel of the standing things is (0 = nothing there): what is drawn later can tell whether it is behind them
@@ -417,6 +427,13 @@ const TownGround = (() => {
         if (kind) spots.push([kind, s, x, y]);
       }
     }
+    for (const c of riverCourses()) { // reeds along the brackish water
+      if (!c.tail || c.pond) continue; const n = c.pts.length - 1, e = c.pts[n]; if (Math.abs(e[0] * A - ox - S / 2) > S || Math.abs(e[1] * A - oy - S / 2) > S) continue;
+      for (let k = 0; k < 44; k++) {
+        const u = Math.max(0, n - 0.3 - h2(k, n, 171) * 2.4), a = routePoint(c.pts, u), b = routePoint(c.pts, Math.min(n, u + 0.2)), l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1, j = Math.min(n - 1, u | 0), g = ((c.wd[j] + (c.wd[j + 1] - c.wd[j]) * (u - j)) / 2 * 1.1 * A + 1 + h2(k, n, 172) * 9) * (k & 1 ? 1 : -1), x = a[0] * A - (b[1] - a[1]) / l * g, y = a[1] * A + (b[0] - a[0]) / l * g, i = Math.floor(y / A) * N + Math.floor(x / A), t = WoodView.landAt(i);
+        if (x < ox - 20 || x > ox + S + 20 || y < oy - 4 || y > oy + S + 20 || x < 8 || y < 12 || x > N * A - 8 || y > N * A - 4 || t <= T.SHALLOW || t >= T.MOUNTAIN || h2(k, n, 173) > (t === T.DESERT ? 0.3 : 0.75) || wetness(x, y) > 0.4 || river(x, y, -1) || built.has(i) || (roadside(x / A, y / A) && RV.d * A < RV.half + 6)) continue; spots.push(['reed', k * 97 + n, x, y]);
+      }
+    }
     spots.sort((a, b) => a[3] - b[3]); aim(); let nr = 0;
     for (const [kind, s, x, y] of spots) { if ((++nr & 31) === 0) { yield; aim(); } let ok = true; for (const p of plans) if ((p.harbor && TownHarbor.near(p, x, y)) || (p.c.castle && TownCastle.close(p.c, x, y, 24)) || (p.mid && Math.abs(x - p.mid[0]) < p.mid[2] && Math.abs(y - p.mid[1]) < p.mid[3]) || (p.plaza && Math.abs(x - p.plaza.x) < 36 && Math.abs(y - p.plaza.y) < 28)) { ok = false; break; } if (!ok || way.some(q => Math.abs(q[0] - x) < 9 && Math.abs(q[1] - y) < 9)) continue; Pix3D.own(Morph.owner(x, y)); const sp = Flora.put(kind, s, x, y); if (sp.h > 8) fillShadow(ovalAt(x + sp.shadow * 0.8, y - 1, sp.shadow, sp.shadow * 0.45), ox, oy); }
   }
@@ -424,16 +441,16 @@ const TownGround = (() => {
   const snowNear = (x, y) => near(x, y, t => t === T.SNOW), hotNear = (x, y) => near(x, y, t => t === T.DESERT);
 
   // Surf: four pictures of foam rolling up the shore (distance to land in pixels, 10 at most)
-  function surf(land) {
+  function surf(land, calm) { // (calm: the mouth of a river, where no surf breaks; the river itself is no shore either)
     const D = new Uint8Array(S * S).fill(99), q = []; let any = false;
-    for (let p = 0; p < S * S; p++) if (land[p]) D[p] = 0;
+    for (let p = 0; p < S * S; p++) if (land[p] && land[p] !== 2) D[p] = 0;
     for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) { const p = y * S + x; if (x) D[p] = Math.min(D[p], D[p - 1] + 1); if (y) D[p] = Math.min(D[p], D[p - S] + 1); }
     for (let y = S - 1; y >= 0; y--) for (let x = S - 1; x >= 0; x--) { const p = y * S + x; if (x < S - 1) D[p] = Math.min(D[p], D[p + 1] + 1); if (y < S - 1) D[p] = Math.min(D[p], D[p + S] + 1); if (D[p] > 0 && D[p] < 14) any = true; }
     if (!any) return null;
     const out = [];
     for (let fr = 0; fr < 4; fr++) {
       const buf = new Uint32Array(S * S);
-      for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) { const p = y * S + x, d = D[p]; if (d < 1 || d > 13) continue; const wob = h2(x >> 3, y >> 3, 91) * 4, r = (d + fr * 2 + wob) % 8; if (d <= 1 || (r < 1.4 && h2(x, y, fr) < 0.85 - d * 0.045)) buf[p] = d <= 1 ? 0xf0fbf6ee : 0xd0f4ecdc; }
+      for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) { const p = y * S + x, d = D[p]; if (d < 1 || d > 13 || land[p] || (calm && calm[p] === 1)) continue; const wob = h2(x >> 3, y >> 3, 91) * 4, r = (d + fr * 2 + wob) % 8; if (d <= 1 || (r < 1.4 && h2(x, y, fr) < 0.85 - d * 0.045)) buf[p] = d <= 1 ? 0xf0fbf6ee : 0xd0f4ecdc; }
       const cv = document.createElement('canvas'); cv.width = cv.height = S; cv.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(buf.buffer), S, S), 0, 0); out.push(cv);
     }
     return out;
