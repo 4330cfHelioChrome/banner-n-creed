@@ -270,7 +270,7 @@ const TownPlan = (() => {
   let roadYear = -1, roadState = null, roadsAt = null; // which roads run over a town's ground (looked up once a year)
   function roadsOf(c) {
     if (roadYear !== state.year || roadState !== state) { roadYear = state.year; roadState = state; roadsAt = new Map(); for (const r of roadLines()) if (!r.old && !(r.a && !state.routes.includes(r))) for (const t of r.path) { let l = roadsAt.get(t); if (!l) roadsAt.set(t, l = []); if (!l.includes(r)) l.push(r); } }
-    const out = new Set(), sub = suburb(c); for (const t of sub ? c.footprint.concat([...sub.set.keys()]) : c.footprint) { const l = roadsAt.get(t); if (l) for (const r of l) if (!r.rural || c.village) out.add(r); } return out;
+    const out = new Set(), sub = suburb(c); for (const t of sub ? c.footprint.concat([...sub.set.keys()]) : c.footprint) { const l = roadsAt.get(t); if (l) for (const r of l) if (!r.rural || r.gate || c.village) out.add(r); } return out;
   }
   function planKey(c) {
     let touch = 0; const sub = suburb(c), here = new Set(c.footprint); if (sub) for (const t of sub.set.keys()) here.add(t);
@@ -371,6 +371,21 @@ const TownPlan = (() => {
     for (const r of roadsOf(c)) { // country roads keep their way through the town
       const cv = routeCurve(r); for (let k = 0; k < cv.length - 1; k++) { if (!idx.has(r.path[k]) && !sub.has(r.path[k])) continue; for (let j = 0; j < 8; j++) { const q = routePoint(cv, k + j / 8); disc(q[0] * A, q[1] * A, 7, ROAD); } }
     }
+    // Every gate that no country road passes is joined to the nearest street: on the inside, and in an open castle on the outside too. (Outside the town
+    // render.js `gateWays` does it; a small castle has its own ways, see `yardWays`)
+    const gateLanes = []; if (c.castle && !c.fort) {
+      const g = TownCastle.geo(c), segs = c.castle.segs, roads = [...roadsOf(c)].filter(r => !r.gate), through = new Set(); for (const r of roads) for (const t of r.path) through.add(t);
+      const points = []; for (const s of streets) for (const q of [0, 2, 4, 6, 8]) points.push([s.pts[q][0], s.pts[q][1], s.k >= c.size ? 900 : s.main ? 0 : 25, s]);
+      for (const r of roads) { const cv = routeCurve(r); for (let k = 0; k < cv.length; k++) if (idx.has(r.path[k]) && !wallT.has(r.path[k])) points.push([cv[k][0] * A, cv[k][1] * A, 0, null]); }
+      const lines = []; segs.forEach((s, k) => { for (const j of g.nb[k]) if (j > k) lines.push([g.P[k], g.P[j]]); });
+      const clear = (pts) => pts.every(p => !TownGround.wet(p[0], p[1]) && !TownGround.river(p[0], p[1], 4) && lines.every(([a, b]) => { const dx = b[0] - a[0], dy = b[1] - a[1], u = clamp(((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / (dx * dx + dy * dy || 1)); return Math.hypot(p[0] - a[0] - dx * u, p[1] - a[1] - dy * u) > 17; }));
+      const lay = (pts, seg) => { let len = 0; for (let k = 1; k < 9; k++) len += Math.hypot(pts[k][0] - pts[k - 1][0], pts[k][1] - pts[k - 1][1]); gateLanes.push({ pts, len, w: 9, k: 0, sd: 300 + gateLanes.length, gate: seg }); for (let k = 0; k < 8; k++) for (let j = 0; j < 6; j++) disc(pts[k][0] + (pts[k + 1][0] - pts[k][0]) * j / 6, pts[k][1] + (pts[k + 1][1] - pts[k][1]) * j / 6, 6, ROAD); };
+      for (let k = 0; k < segs.length; k++) if (segs[k].type === 'gate' && !through.has(segs[k].i)) for (const d of c.castle.open ? [-1, 1] : [-1]) {
+        yield; const [x, y] = g.P[k], nx = g.out[k][0] * d, ny = g.out[k][1] * d, ex = x + nx * 34, ey = y + ny * 34, near = points.map(p => [Math.hypot(p[0] - ex, p[1] - ey), p]).filter(q => q[0] < 330 && (q[1][0] - x) * nx + (q[1][1] - y) * ny > 30).sort((a, b) => a[0] + a[1][2] - b[0] - b[1][2]).slice(0, 40);
+        for (const [far, t] of near) { const b = far * 0.35, pts = Array.from({ length: 9 }, (_, q) => { const u = q / 8, v = 1 - u; return [ex * v * v + 2 * (ex + nx * b) * u * v + t[0] * u * u, ey * v * v + 2 * (ey + ny * b) * u * v + t[1] * u * u]; }); if (!clear(pts)) continue;
+          lay(Array.from({ length: 9 }, (_, q) => [x + nx * 34 * q / 8, y + ny * 34 * q / 8]), segs[k]); if (far > 2) lay(pts, segs[k]); if (t[3]) t[3].gate = true; break; }
+      }
+    }
     // does a turned rectangle fit? (allow = highest cell value it may cover)
     const PROBE = [[0, 0], [-0.6, -0.6], [0.6, 0.6], [0.6, -0.6], [-0.6, 0.6]], cells = []; let top = 0; // the cells of the last fit, and the last of the tiles under it to be built
     const fits = (x, y, a, w, d, allow) => {
@@ -388,8 +403,8 @@ const TownPlan = (() => {
     };
     // a big building may close back lanes: they are given up when every part of the town can still be reached without them
     const closeLanes = (x, y, w, d, mains = false, force = false) => { // the building's middle and size (it stands straight)
-      const hw = w / 2 + 5, hd = d / 2 + 5, hit = streets.filter(s => (mains || !s.main) && !s.closed && s.pts.some((p, i) => { const q = s.pts[Math.min(8, i + 1)]; for (let j = 0; j < 3; j++) if (Math.abs(p[0] + (q[0] - p[0]) * j / 3 - x) < hw && Math.abs(p[1] + (q[1] - p[1]) * j / 3 - y) < hd) return true; return false; }));
-      if (!hit.length) return true;
+      const hw = w / 2 + 5, hd = d / 2 + 5, hit = streets.filter(s => (mains || !s.main || s.gate) && !s.closed && s.pts.some((p, i) => { const q = s.pts[Math.min(8, i + 1)]; for (let j = 0; j < 3; j++) if (Math.abs(p[0] + (q[0] - p[0]) * j / 3 - x) < hw && Math.abs(p[1] + (q[1] - p[1]) * j / 3 - y) < hd) return true; return false; }));
+      if (!hit.length) return true; if (!force && hit.some(s => s.gate)) return false; // (a way from a gate ends there)
       const from = new Int32Array(n).map((_, i) => i), root = (i) => { while (from[i] !== i) i = from[i] = from[from[i]]; return i; };
       for (const s of streets) if (!s.closed && !hit.includes(s)) from[root(s.a)] = root(s.b); if (!force && hit.some(s => root(s.a) !== root(s.b))) return false;
       for (const s of hit) s.closed = true; return true;
@@ -426,7 +441,7 @@ const TownPlan = (() => {
     if (c.fort) want.splice(0, want.length, ['barracks', 110], [env === 'desert' ? 'mosque' : 'church', 90], ['stable', 100], ['drillS', 95], ['granary', 110], ['smithy', 90], ['well', 50], ['brewery', 110], ['stable', 120], ['barracks', 120], ['garden', 100]);
     const yardWays = []; if (c.fort && mid) { // the ways of a small castle: round the keep, and one to every gate
       const rx = MODELS.keep[0] / 2 + 13, ry = MODELS.keep[1] / 2 + 13, lay = (pts, sd) => { let len = 0; for (let k = 1; k < pts.length; k++) len += Math.hypot(pts[k][0] - pts[k - 1][0], pts[k][1] - pts[k - 1][1]); yardWays.push({ pts, len, w: 8, k: 0, sd }); for (let k = 0; k < 8; k++) for (let j = 0; j < 4; j++) disc(pts[k][0] + (pts[k + 1][0] - pts[k][0]) * j / 4, pts[k][1] + (pts[k + 1][1] - pts[k][1]) * j / 4, 5, STREET); };
-      const on = (an) => [mid[0] + Math.cos(an) * rx, mid[1] + 2 + Math.sin(an) * ry], gates = (c.castle ? c.castle.segs : []).filter(g => g.type === 'gate').map(g => [(g.x + 0.5) * A, (g.y + 0.5) * A]), look = (h2(seed, 41) * 5) | 0, front = [mid[0], mid[1] + ry + 3];
+      const on = (an) => [mid[0] + Math.cos(an) * rx, mid[1] + 2 + Math.sin(an) * ry], doors = c.castle.segs.map((g, k) => [g, TownCastle.geo(c).out[k]]).filter(q => q[0].type === 'gate').map(([g, o]) => [(g.x + 0.5) * A, (g.y + 0.5) * A, o]), gates = doors.map(([x, y, o]) => [x - o[0] * 28, y - o[1] * 28]) /* straight in, then they turn */, look = (h2(seed, 41) * 5) | 0, front = [mid[0], mid[1] + ry + 3];
       const bend = (a, b, k) => { const dx = b[0] - a[0], dy = b[1] - a[1]; lay(Array.from({ length: 9 }, (_, q) => { const u = q / 8, s = Math.sin(u * Math.PI) * k; return [a[0] + dx * u - dy * s, a[1] + dy * u + dx * s]; }), 4 + yardWays.length); };
       const past = (a, k) => { // from a gate to the yard before the keep, round the keep where it is in the way
         const sd = a[0] < mid[0] ? -1 : 1, w = [mid[0] + sd * (rx + 1), mid[1] + 4]; if (a[1] < mid[1] + ry - 6) { bend(a, w, k); bend(w, front, -sd * 0.25); } else bend(a, front, k); };
@@ -435,7 +450,7 @@ const TownPlan = (() => {
       else if (look === 2) for (const g of gates) past(g, 0); // straight to the yard
       else if (look === 3) gates.forEach((g, q) => past(g, (h2(seed, q, 42) < 0.5 ? -1 : 1) * (0.16 + h2(seed, q, 43) * 0.14))); // winding ways
       else { const sd = h2(seed, 44) < 0.5 ? -1 : 1, w = [mid[0] + sd * (rx + 1), mid[1] + 4]; for (const g of gates) { const far = Math.sign(g[0] - mid[0]) === -sd && Math.abs(g[1] - mid[1]) < ry + 20; if (far) past(g, 0.08); else bend(g, w, (h2(seed, g[0] | 0, 45) - 0.5) * 0.3); } bend(w, front, -sd * 0.3); } // one street past the keep
-      const root = yardWays.length; if (look > 1) for (let q = 0, m = 0; q < 24 && m < 2 + (h2(seed, 46) * 2 | 0); q++) { // alleys to the quarters of the garrison
+      const root = yardWays.length; doors.forEach((d, q) => lay(Array.from({ length: 9 }, (_, k) => [d[0] + (gates[q][0] - d[0]) * k / 8, d[1] + (gates[q][1] - d[1]) * k / 8]), 90 + q)); if (look > 1) for (let q = 0, m = 0; q < 24 && m < 2 + (h2(seed, 46) * 2 | 0); q++) { // alleys to the quarters of the garrison
         const from = yardWays[(h2(seed, q, 47) * root) | 0]; if (!from) break; const p = from.pts[2 + ((h2(seed, q, 48) * 5) | 0)], an = h2(seed, q, 49) * 6.283, r = 45 + h2(seed, q, 50) * 45, e = [p[0] + Math.cos(an) * r, p[1] + Math.sin(an) * r]; let ok = true; for (let u = 0.1; u <= 1.25 && ok; u += 0.1) { const x = p[0] + (e[0] - p[0]) * u, y = p[1] + (e[1] - p[1]) * u; ok = tileK(x, y) !== undefined && !(Math.abs(x - mid[0]) < rx - 2 && Math.abs(y - mid[1]) < ry - 2); } if (ok) { bend(p, e, (h2(seed, q, 51) - 0.5) * 0.3); m++; }
       }
     }
@@ -495,7 +510,7 @@ const TownPlan = (() => {
       }
     }
     yield; const lanes = sub.size ? suburbPlan(c, sub, { N, seed, e, env, disc, fits, take, items, put, house }) : []; yield;
-    lanes.push(...yardWays); if (c.fort) for (const i of items) { i.k = 0; i.min = 0; }
+    lanes.push(...yardWays, ...gateLanes); if (c.fort) for (const i of items) { i.k = 0; i.min = 0; }
     items.sort((a, b) => a.y - b.y);
     // walks through the streets for the townsfolk: each is a chain of street pieces
     const adj = new Map(); for (const s of streets) if (!s.closed) { for (const [p, q] of [[s.a, s.b], [s.b, s.a]]) { if (!adj.has(p)) adj.set(p, []); adj.get(p).push([s, q]); } }
@@ -539,7 +554,7 @@ const TownPlan = (() => {
     const walks = ways.filter(w => w.pts.length > 3).map((w, q) => { let len = 0; for (let k = 1; k < w.pts.length; k++) len += Math.hypot(w.pts[k][0] - w.pts[k - 1][0], w.pts[k][1] - w.pts[k - 1][1]); return { pts: w.pts, len, k: w.k || 0, sd: q * 5 + (seed & 31) }; });
     return { c, env, e, seed, lanes, P, streets: [], items, plaza: null, mid: null, door: door && [[P[0][0] / A, P[0][1] / A], [(P[0][0] + door[0]) / 2 / A, (P[0][1] + door[1]) / 2 / A], [door[0] / A, door[1] / A]], walks, occ: o.occ, gw: o.gw, gh: o.gh, ox: o.ox, oy: o.oy, harbor: null, pave: o.pave, dirt: o.dirt, box: o.box };
   }
-  const laneShown = (c, l) => (l.sub === undefined || c.gone !== undefined ? Homes.street(c, l.sub === undefined ? l.k : 0, l.pts[4][0], l.pts[4][1]) : l.sub <= level(c) ? 1 : 0); // how well kept it is, 0 = not there
+  const laneShown = (c, l) => (l.gate && c.gone === undefined && !TownCastle.stage(c, l.gate) ? 0 : l.sub === undefined || c.gone !== undefined ? Homes.street(c, l.sub === undefined ? l.k : 0, l.pts[4][0], l.pts[4][1]) : l.sub <= level(c) ? 1 : 0); // how well kept it is, 0 = not there
   // The suburbs: cottages with gardens strung along the roads from the gates, a few back lanes, an inn and a mill, thinner with every step from
   // the wall. Everything carries `sub`, the level (see `level`) from which it stands.
   function suburbPlan(c, sub, { N, seed, e, env, disc, fits, take, items, put, house }) {
@@ -549,7 +564,6 @@ const TownPlan = (() => {
     for (const r of roadsOf(c)) { const cv = routeCurve(r); let run = null; for (let u = 0; u < cv.length - 1; u += 0.125) { const q = routePoint(cv, u), x = q[0] * A, y = q[1] * A; if (at(x, y) === undefined) { run = null; continue; } if (!run) ways.push(run = { pts: [], w: 12 }); run.pts.push([x, y]); } }
     const lane = (x, y, a, len, s) => { const pts = [], b = (h2(x | 0, y | 0, seed) - 0.5) * 0.9; for (let k = 0; k <= 8; k++) { pts.push([x, y]); x += Math.cos(a) * len / 8; y += Math.sin(a) * len / 8; a += b / 8; } if (pts.slice(1).some(p => at(p[0], p[1]) === undefined || TownGround.river(p[0], p[1], 8) || TownGround.wet(p[0], p[1]))) return; const l = { pts, len, w: 6, sub: s, sd: lanes.length }; lanes.push(l); ways.push(l); };
     for (const w of ways.slice()) for (let k = 8, q = 0; k < w.pts.length - 6; k += 11 + (h2(k, q, seed + 3) * 9 | 0), q++) { const p = w.pts[k], n = w.pts[k + 1], a = Math.atan2(n[1] - p[1], n[0] - p[0]) + (h2(k, q, seed + 4) < 0.5 ? 1 : -1) * (1.2 + h2(k, q, seed + 5) * 0.7); lane(p[0], p[1], a, 60 + h2(k, q, seed + 6) * 90, need(at(p[0], p[1]), h2(k, q, seed + 7))); }
-    TownCastle.geo(c).P.forEach((p, k) => { const g = c.castle.segs[k], o = TownCastle.geo(c).out[k]; if (g.type === 'gate' && !state.roadTiles.has(g.i)) lane(p[0] + o[0] * 40, p[1] + o[1] * 40, Math.atan2(o[1], o[0]), 130, 1); }); // a gate without a road has a track
     for (const l of lanes) for (let k = 0; k < 8; k++) for (let j = 0; j < 4; j++) disc(l.pts[k][0] + (l.pts[k + 1][0] - l.pts[k][0]) * j / 4, l.pts[k][1] + (l.pts[k + 1][1] - l.pts[k][1]) * j / 4, 4, STREET);
     // the few bigger buildings, a little back from a road
     const big = [['inn', 2], ['stable', 3], [env === 'desert' ? 'well' : 'windmill', 3], ['smithy', 4], ['well', 2], [env === 'desert' ? 'mosque' : 'church', 6]].filter(b => MODELS[b[0]]);
