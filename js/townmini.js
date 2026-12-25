@@ -28,7 +28,7 @@ const TownMini = (() => {
   let BO = new Uint32Array(0), BZ = new Float32Array(0), BW = new Uint32Array(0); // (its own buffers: others paint while a town waits for the next frame)
   const R = 32;
   function* bake(c) { // a town piece by piece
-    yield* TownPlan.need(c); const clock = Homes.yearOf(c), sig = sign(c), p = TownPlan.peek(c), f = A / R, N = world.size, n = state.nations[state.owner[c.y * N + c.x]], na = { col: n ? TownGround.hexOf(n.color) : 0x888888 }, list = p.items.filter(i => TownPlan.shown(c, i));
+    yield* TownPlan.need(c); if (c.castle) TownCastle.visit(c); const clock = Homes.yearOf(c), sig = sign(c), p = TownPlan.peek(c), f = A / R, N = world.size, n = state.nations[state.owner[c.y * N + c.x]], na = { col: n ? TownGround.hexOf(n.color) : 0x888888 }, list = p.items.filter(i => TownPlan.shown(c, i));
     let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9; const grow = (x, y, a, up = a) => { x0 = Math.min(x0, x - a); x1 = Math.max(x1, x + a); y0 = Math.min(y0, y - up); y1 = Math.max(y1, y + a); };
     for (let k = 0; k < c.size && k < c.footprint.length; k++) { const t = c.footprint[k]; grow((t % N + 0.5) * A, (((t / N) | 0) + 0.5) * A, 42); }
     for (const i of list) grow(i.x, i.y, i.big * 0.7 + 4, Math.max(i.big * 0.7 + i.h + 26, TownPlan.tall(i))); if (c.castle) for (const q of TownCastle.geo(c).P) grow(q[0], q[1], 34, 100);
