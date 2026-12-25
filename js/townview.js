@@ -17,7 +17,7 @@ const TownView = (() => {
     const wait = TownGround.whole ? 0 : 200; drawStill('ground', TownGround.version(), () => TownGround.draw('g', now), wait);
     safeDraw(RiverFlow.draw, 5, now); TownGround.draw('surf', now);
     const N = world.size, x = -cam.x * s + canvas.width / 2, y = -cam.y * s + canvas.height / 2;
-    ctx.globalAlpha = Math.min(1, 0.07 * SETTINGS.tint); ctx.drawImage(terrainCache.tint.cv, x, y, N * s, N * s); ctx.globalAlpha = 1;
+    ctx.globalAlpha = Math.min(1, 0.07 * SETTINGS.tint); ctx.imageSmoothingEnabled = true; /* (no hard squares on the water of a mouth) */ ctx.drawImage(terrainCache.tint.cv, x, y, N * s, N * s); ctx.globalAlpha = 1; ctx.imageSmoothingEnabled = false;
     borders(s);
     safeDraw(TownLife.under, now);
     drawStill('tall', TownGround.version(), () => TownGround.draw('o', now), wait);
