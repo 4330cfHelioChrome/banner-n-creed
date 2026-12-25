@@ -1,0 +1,49 @@
+// ---------- Sketch: a map drawn by the player (js/mapdraw.js) turned into the fields a world is made of ----------
+// A sketch is a Uint8Array of SKETCH_SIZE x SKETCH_SIZE cells, each one of SKETCH (0 = sea). It never sets terrain itself: it bends the height, moisture and
+// temperature that generateMap (map.js) makes from the seed toward what was drawn. So coasts fray, beaches, shallow water, rivers, ores and woods
+// come by themselves, and the climate (forest.js) goes on from the same fields. The same seed and sketch always give the same world. No DOM here.
+const SKETCH_SIZE = 128;
+const SKETCH = { SEA: 0, LAND: 1, GRASS: 2, FOREST: 3, DESERT: 4, SNOW: 5, MOUNTAIN: 6 }; // LAND = land whose kind is left to nature
+const SKETCH_KINDS = 7;
+// As text for the address bar and for saves: runs of equal cells, a capital letter for the kind and the length in base 36 ("A2sB1k...")
+function encodeSketch(sk) {
+  let out = ''; for (let i = 0; i < sk.length;) { let n = 1; while (i + n < sk.length && sk[i + n] === sk[i]) n++; out += String.fromCharCode(65 + sk[i]) + (n > 1 ? n.toString(36) : ''); i += n; } return out;
+}
+function decodeSketch(text) { // null if it is none
+  if (typeof text !== 'string' || !/^([A-G][0-9a-z]{0,4})+$/.test(text)) return null; const sk = new Uint8Array(SKETCH_SIZE * SKETCH_SIZE); let at = 0;
+  for (const run of text.match(/[A-G][0-9a-z]*/g)) { const n = run.length > 1 ? parseInt(run.slice(1), 36) : 1; if (at + n > sk.length) return null; sk.fill(run.charCodeAt(0) - 65, at, at + n); at += n; }
+  return at === sk.length ? sk : null;
+}
+const sketchLand = (sk) => { let n = 0; for (const v of sk) if (v !== SKETCH.SEA) n++; return n / sk.length; }; // share of land
+const SKETCH_MIN_LAND = 0.02; // less land than this holds no nations
+function sketchHash(sk) { let h = 2166136261; for (const v of sk) h = Math.imul(h ^ v, 16777619); return h >>> 1; }
+// What a world looks like as a sketch (to go on drawing from it)
+function sketchOf(world) {
+  const S = SKETCH_SIZE, k = world.size / S, sk = new Uint8Array(S * S), of = { [T.DEEP]: 0, [T.SHALLOW]: 0, [T.BEACH]: 2, [T.PLAIN]: 2, [T.FOREST]: 3, [T.DESERT]: 4, [T.SNOW]: 5, [T.MOUNTAIN]: 6 };
+  for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) sk[y * S + x] = of[world.tiles[Math.floor((y + 0.5) * k)][Math.floor((x + 0.5) * k)]] ?? 2; return sk;
+}
+// The fields: at(x, y, h0, m0, t0) bends what the seed gives for a tile (h0 = its height noise 0-1, t0 = without the cold of high ground) and returns [height, moisture, temperature]
+function sketchFields(sk, size, noise) {
+  const S = SKETCH_SIZE, k = S / size, mix = (a, b, u) => a + (b - a) * u;
+  const blur = (src, r) => { // box blur in both directions; beyond the edge the map goes on as it ends
+    const row = (a, step, line) => { const out = new Float32Array(S * S); for (let l = 0; l < S; l++) { const o = l * line; let sum = 0; for (let j = -r; j <= r; j++) sum += a[o + clamp(j, 0, S - 1) * step]; for (let i = 0; i < S; i++) { out[o + i * step] = sum / (2 * r + 1); sum += a[o + Math.min(S - 1, i + r + 1) * step] - a[o + Math.max(0, i - r) * step]; } } return out; };
+    return row(row(src, 1, S), S, 1);
+  };
+  const share = (kind) => { const a = new Float32Array(S * S); let any = false; for (let i = 0; i < a.length; i++) if (sk[i] === kind) { a[i] = 1; any = true; } return any ? blur(blur(a, 1), 1) : null; };
+  const kinds = []; for (let v = 1; v < SKETCH_KINDS; v++) kinds[v] = share(v); const solid = Float32Array.from(sk, v => (v ? 1 : 0)), near = blur(blur(solid, 1), 1), wide = blur(blur(solid, 7), 7);
+  const read = (a, x, y) => { const X = clamp(x, 0, S - 1.001), Y = clamp(y, 0, S - 1.001), i = Math.floor(X), j = Math.floor(Y), u = X - i, v = Y - j, o = j * S + i; return mix(mix(a[o], a[o + 1], u), mix(a[o + S], a[o + S + 1], u), v); };
+  const w = new Float32Array(SKETCH_KINDS), out = [0, 0, 0];
+  return (x, y, h0, m0, t0) => {
+    // lines wander off the drawn ones by a few tiles, so that a stroke of the brush becomes a coast
+    const f = 0.045 * 256 / size, wx = (fbm(noise, x * f + 71, y * f + 13, 4) - 0.5) * 9, wy = (fbm(noise, x * f + 17, y * f + 97, 4) - 0.5) * 9, X = (x + 0.5) * k - 0.5 + wx, Y = (y + 0.5) * k - 0.5 + wy;
+    const l = read(near, X, Y), far = read(wide, X, Y), n = h0 - 0.5;
+    if (l < 0.5) { out[0] = clamp(0.43 - (0.5 - l) * 0.08 - Math.max(0, 0.5 - far) * 0.22 + n * 0.05, 0.05, 0.4295); out[1] = m0; out[2] = t0; return out; } // the sea, deeper farther out
+    let sum = 0; for (let v = 1; v < SKETCH_KINDS; v++) sum += w[v] = kinds[v] ? read(kinds[v], X + wx, Y + wy) ** 2 : 0; /* (kinds of land mingle more than a coast frays) */ for (let v = 1; v < SKETCH_KINDS; v++) w[v] /= sum || 1;
+    const up = 0.43 + (l - 0.5) * 0.24, low = Math.min(0.7, up + 0.02 + (far * 0.5 + n) * 0.12), free = Math.min(up + 0.05 + Math.max(0, n - 0.01) * 1.5, 0.98), high = Math.min(up + 0.1 + clamp(0.17 + n * 0.5, 0.15, 0.4), 0.98); // plains, land left to nature, mountains
+    const hill = w[SKETCH.MOUNTAIN], h = l < 0.62 ? up : mix(mix(low, free, w[SKETCH.LAND]), high, clamp(hill * 1.6 - 0.3));
+    const wet = w[SKETCH.LAND] * m0 + w[SKETCH.GRASS] * clamp(0.47 + (m0 - 0.5) * 0.2, 0.43, 0.515) + w[SKETCH.FOREST] * Math.max(0.54, 0.6 + (m0 - 0.5) * 0.5) + w[SKETCH.DESERT] * Math.min(0.4, 0.34 + (m0 - 0.5) * 0.3) + w[SKETCH.SNOW] * mix(0.5, m0, 0.6) + hill * m0;
+    const mild = Math.max(0.36, t0); // whoever draws a wood in the far north gets a wood
+    const warm = w[SKETCH.LAND] * clamp(t0 - Math.max(0, h - 0.6) * 0.8) + (w[SKETCH.GRASS] + w[SKETCH.FOREST] + hill) * mild + w[SKETCH.DESERT] * Math.max(0.64, t0) + w[SKETCH.SNOW] * Math.min(0.18, t0);
+    out[0] = Math.max(h, 0.4305); out[1] = wet; out[2] = warm; return out;
+  };
+}
