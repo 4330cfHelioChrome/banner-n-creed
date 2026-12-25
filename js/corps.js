@@ -318,15 +318,34 @@ function openSpot(world, state, nation, x, y) {
 // The way round is preferred; where it is too long the army stops at the bank and lays a pontoon bridge (state.pontoons: river tile ->
 // { nation, start, ready, used, links }), which is taken up again some years after the last army has used it.
 const PONTOON_YEARS = 8, PONTOON_KEEP = 25, PONTOON_COST = 14; // years to lay one, years it stays unused, how many tiles of detour it is worth
+// Building a bridge takes years, and nobody crosses before it is finished. `state.spans` (missing in old saves: all that is there is finished) holds for every
+// river tile that a road or a town bridges { from, v, ready, seen }: v of the work was done in the year `from`, all of it will be in the year `ready`.
+// Settlers begin the bridge on their way themselves: a pontoon with `real: true`, which has the same fields. An army that comes to an unfinished one lends a hand (`hasten`).
+const BRIDGE_YEARS = 80;
+const bridgeAt = (state, i) => { const s = state.spans && state.spans.get(i); if (s) return s; const p = state.pontoons && state.pontoons.get(i); return p && p.real ? p : undefined; };
+const bridgeShare = (state, s) => (s.ready <= state.year ? 1 : s.v + (1 - s.v) * (state.year - s.from) / Math.max(1, s.ready - s.from)); // how much of it is built (0-1)
+const bridgeShut = (state, i) => { const s = bridgeAt(state, i); return !s || s.ready > state.year; };
+function hasten(state, s, years) { if (s.ready <= state.year + years) return; s.v = bridgeShare(state, s); s.from = state.year; s.ready = state.year + years; }
+const beyond = (c, k) => c.parents.indexOf(c.footprint[k], k + 1); // the first place in the footprint of a town that is reached over its k-th tile (-1: none)
 function rebuildBridges(world, state) {
+  const old = !state.spans, spans = state.spans || (state.spans = new Map());
+  const open = (i) => {
+    let s = spans.get(i); if (!s) { const p = state.pontoons && state.pontoons.get(i); spans.set(i, s = old ? { from: 0, v: 1, ready: 0 } : p && p.real ? { from: p.from, v: p.v, ready: p.ready } : { from: state.year, v: 0, ready: state.year + BRIDGE_YEARS }); }
+    s.seen = state.year; return s.ready <= state.year;
+  };
   const { size } = state, river = world.river, roads = state.roadTiles || new Map(), out = state.bridgeTiles = new Map(), towns = new Set();
   const add = (i, j) => { const l = out.get(i); if (!l) out.set(i, [j]); else if (!l.includes(j)) l.push(j); };
   for (const c of state.cities) {
-    let own = null;
-    for (let k = 0; k < c.size && k < c.footprint.length; k++) { const i = c.footprint[k]; if (!river[i]) continue; own = own || new Set(c.footprint.slice(0, c.size)); for (const d of [1, -1, size, -size]) if (own.has(i + d)) add(i, i + d); }
+    let own = null; // a river tile of a town is a bridge when the town goes on beyond it (`beyond`): it leads from the tile it grew from to those that grow from it
+    for (let k = 1; k < c.size && k < c.footprint.length; k++) {
+      const i = c.footprint[k], far = river[i] ? beyond(c, k) : -1; if (far < 0 || !open(i)) continue; own = own || new Set(c.footprint.slice(0, c.size)); const side = (j) => [1, -1, size, -size].includes(j - i);
+      if (!side(c.parents[k])) { for (const d of [1, -1, size, -size]) if (own.has(i + d)) add(i, i + d); continue; } // (two towns that have merged)
+      add(i, c.parents[k]); for (let j = k + 1; j < c.footprint.length; j++) if (c.parents[j] === i && (j < c.size || j === far) && side(c.footprint[j])) add(i, c.footprint[j]);
+    }
   }
-  for (const i of roads.keys()) if (river[i]) for (const [dx, dy] of DIRS8) { const j = i + dy * size + dx; if (roads.has(j)) add(i, j); }
+  for (const i of roads.keys()) if (river[i]) for (const [dx, dy] of DIRS8) { const j = i + dy * size + dx; if (roads.has(j) && open(i)) add(i, j); }
   for (const [i, p] of state.pontoons || []) if (p.ready <= state.year) for (const j of p.links) add(i, j);
+  for (const [i, s] of spans) if (state.year - s.seen > 5) spans.delete(i); // (no road and no street goes there any more)
 }
 // May an army step from tile `from` to the neighbour tile `to`, as far as rivers go? (Whoever stands in a river without a bridge may get out.)
 function crossOk(world, state, from, to) {
@@ -350,7 +369,10 @@ function awaitBridge(world, state, c, r, i) {
   if (Math.hypot(hx + 0.5 - c.x, hy + 0.5 - c.y) > 0.06) return 2;
   const all = state.pontoons || (state.pontoons = new Map());
   const lay = (t, links) => {
-    const p = all.get(t); if (!p) { all.set(t, { nation: c.nation, start: state.year, ready: state.year + PONTOON_YEARS, used: state.year, links }); return; }
+    const s = state.spans && state.spans.get(t); if (s && s.ready > state.year) { if (!c.settlers) hasten(state, s, PONTOON_YEARS); return; } // a bridge is being built there
+    const p = all.get(t); if (p && p.real) { p.used = state.year; if (p.ready > state.year && !c.settlers) hasten(state, p, PONTOON_YEARS); }
+    if (!p && c.settlers) { all.set(t, { nation: c.nation, start: state.year, from: state.year, v: 0, ready: state.year + BRIDGE_YEARS, used: state.year, links, real: true }); return; }
+    if (!p) { all.set(t, { nation: c.nation, start: state.year, ready: state.year + PONTOON_YEARS, used: state.year, links }); return; }
     const more = links.filter(j => !p.links.includes(j)); if (more.length) { p.links.push(...more); p.ready = Math.max(p.ready, state.year + 4); }
   };
   if (river[here]) lay(here, [next]);
@@ -360,6 +382,7 @@ function awaitBridge(world, state, c, r, i) {
 function stepPontoons(world, state) {
   const all = state.pontoons, { size } = state; if (!all || !all.size) return;
   for (const c of state.corps) for (let y = Math.floor(c.y) - 2; y <= c.y + 2; y++) for (let x = Math.floor(c.x) - 2; x <= c.x + 2; x++) { const p = all.get(y * size + x); if (p) p.used = state.year; }
+  for (const t of state.treks || []) { const k = Math.round(t.i); for (let q = k - 2; q <= k + 2; q++) { const p = all.get(t.path[q]); if (p) p.used = state.year; } }
   for (const [i, p] of all) if (state.year - p.used > PONTOON_KEEP) all.delete(i);
 }
 // Is the straight way from (x0, y0) to (x1, y1) free of water, rivers (a bridge is walked from tile to tile, never cut across) and castle walls?
