@@ -13,7 +13,7 @@ const ENGINE_COST = 450;       // one siege engine (scaled by the price level)
 const CORPS_MEET = 7;         // free enemy corps closer than this fight (nearest pairs first); they close up to FIGHT_GAP while the battle runs
 const FIGHT_GAP = 2.6;
 const LINE_GAP = 3, LINE_GAP_MAX = 7; // corps of one battle line stand 3-7 tiles apart along the border
-const PLAIN_HUNGER = 0.2;      // on plains and beaches the hunger/supply losses are only this share (mountains, snow, desert, forest stay harsh)
+const SAFE_TOLL = 0.02;        // on plains and beaches, in towns and villages only this share of the hunger losses, and none by the ground (mountains, snow, desert, forest stay harsh)
 const SUPPLY_DECAY = 0.012;   // a beachhead camp's supply (1 = full) drops this much a year: a full camp lasts about 80 years
 const SUPPLY_MAX = 2.5;        // supply cap: a full camp lasts about 200 years
 const SUPPLY_RANGE = 14;      // a landing ship refills the supply of every own camp within this many tiles of where it lands
@@ -637,6 +637,11 @@ function closeBarracks(world, state, b, real, why) {
   if (b.troops >= 60) logEvent(state, `The beachhead camp of ${n.name} closes (${why}) and its soldiers disband`);
 }
 
+// An army that lays down its arms or breaks up: its men walk off and are gone (nobody falls)
+function scatter(world, state, c) {
+  let to = null; for (let k = 0; k < 16 && !to; k++) { const a = (k * 5 + c.id) % 16 / 16 * 6.283, x = c.x + Math.cos(a) * 1.6, y = c.y + Math.sin(a) * 1.6, i = Math.floor(y) * world.size + Math.floor(x); if (x > 1 && y > 1 && x < world.size - 1 && y < world.size - 1 && !isWater(world, Math.floor(x), Math.floor(y)) && !world.river[i] && !(state.wallBlock && state.wallBlock.has(i))) to = [x, y]; }
+  if (to) addFade(state, c, to[0], to[1], 3000, false); else addFade(state, c, c.x, c.y, 2600, true);
+}
 // The nearest land tile (within 14 tiles, no water) that a stranded corps can get to and from which the nation's home field reaches it again
 function retreatTile(world, state, c, fld) {
   const { size } = state, sx = Math.floor(c.x), sy = Math.floor(c.y), seen = new Set([sy * size + sx]);
@@ -746,7 +751,7 @@ function stepCorps(world, state, edges) {
   stepPontoons(world, state); rebuildBridges(world, state);
 
   // 1. Remove corps of fallen nations (slots are reused, so compare the nation object itself)
-  for (const c of corps) if (nations[c.nation] !== c.ref || c.ref.tiles === 0) { addFade(state, c, c.x, c.y, 2600, true); c.dead = true; } // its nation is gone: the army breaks up where it stands
+  for (const c of corps) if (nations[c.nation] !== c.ref || c.ref.tiles === 0) { scatter(world, state, c); c.dead = true; } // its nation is gone: the army breaks up where it stands
   state.corps = state.corps.filter(c => !c.dead);
 
   // Beachhead camps work as temporary cities for the rest of this function (they are taken out of state.byNation again at its end)
@@ -841,6 +846,7 @@ function stepCorps(world, state, edges) {
   // 3. Ground, supply and march. Harsh ground kills soldiers and slows the march; an army far from friendly land
   // starves; an army that cannot reach friendly land at all is stranded and starves or surrenders. When a war is over
   // (or its front is gone) corps walk home over friendly land and rejoin their city.
+  const homes = new Set(); for (const q of state.cities) for (let k = 0; k < q.size && k < q.footprint.length; k++) homes.add(q.footprint[k]); for (const v of state.villages || []) for (const t of v.ground) homes.add(t);
   for (const c of state.corps) {
     if (c.fight) { // the two lines close up to fighting distance (the soldiers wear down as the battle goes on, see the fights above)
       const o = c.fight.a === c ? c.fight.b : c.fight.a, d = Math.hypot(c.x - o.x, c.y - o.y);
@@ -857,8 +863,8 @@ function stepCorps(world, state, edges) {
     if (c.mode === 'stranded') { retreat = retreatTile(world, state, c, fld); extra = retreat ? 0.05 * MARCH_TOLL : 0.12; }
     else if (fld.foreign[idx] > 3) extra = 0.04 * MARCH_TOLL;       // deep in foreign land: no supplies
     else if (fld.foreign[idx] > 0) extra = 0.006 * MARCH_TOLL;
-    const tt = world.tiles[Math.floor(c.y)][Math.floor(c.x)];
-    rate += tt === T.PLAIN || tt === T.BEACH ? extra * PLAIN_HUNGER : extra; // open flat country: food is easy to find, far fewer die
+    const tt = world.tiles[Math.floor(c.y)][Math.floor(c.x)], safe = tt === T.PLAIN || tt === T.BEACH || homes.has(idx); // open flat country, towns and villages: hardly anybody dies there
+    rate = safe ? extra * SAFE_TOLL : rate + extra;
     c.troops *= 1 - Math.min(0.5, rate);
     if (c.mode === 'stranded') {
       const there = owner[idx];
@@ -872,7 +878,7 @@ function stepCorps(world, state, edges) {
           for (const q of state.byNation.get(there) || []) { const d = Math.hypot(q.x - c.x, q.y - c.y); if (d < nd) { nd = d; near = q; } }
           if (near) near.army += c.troops * 0.5;
         }
-        addFade(state, c, c.x, c.y, 3200, true); c.dead = true;
+        if (safe || (there >= 0 && there !== c.nation)) scatter(world, state, c); else addFade(state, c, c.x, c.y, 3200, true); c.dead = true;
       }
       if (retreat) { // walk toward it (bridges and rivers as for any march)
         if (!c.rt || c.rt[0] !== retreat[0] || c.rt[1] !== retreat[1]) { c.rt = retreat; c.route = null; }
@@ -882,7 +888,7 @@ function stepCorps(world, state, edges) {
       }
       continue;
     }
-    if (c.troops < 8) { addFade(state, c, c.x, c.y, 2400, true); c.dead = true; continue; } // wiped out on the march (hunger, cold, desert): they fall where they are
+    if (c.troops < 8) { if (safe) scatter(world, state, c); else addFade(state, c, c.x, c.y, 2400, true); c.dead = true; continue; } // wiped out on the march (hunger, cold, desert): they fall where they are
     if (c.mode === 'transfer') { // troops moving between two cities of their own nation: they join the garrison of the city they reach
       const dest = c.dest;
       if (!dest || !state.cities.includes(dest) || owner[dest.y * size + dest.x] !== c.nation || c.tfld.dist[idx] < 0) c.mode = 'home';
@@ -915,7 +921,7 @@ function stepCorps(world, state, edges) {
       else if ((c.caught = (c.caught || 0) + 1) >= 3) { // no way out: it lays down its arms
         const there = owner[Math.floor(c.y) * size + Math.floor(c.x)];
         if (there >= 0 && there !== c.nation && c.troops >= 150) logEvent(state, `A stranded army of ${nations[c.nation].name} surrenders to ${nations[there].name}`);
-        addFade(state, c, c.x, c.y, 3200, true); c.dead = true;
+        scatter(world, state, c); c.dead = true;
       }
       continue;
     }
