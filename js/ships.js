@@ -623,11 +623,11 @@ function stepShips(world, state) {
     for (const n of nations) {
       const p = ports.get(n.id), cost = spend(state, SETTLER_COST, n.id);
       if (n.rebel || !p || n.gold < cost * 3 || n.tiles < 150 || colonizing.has(n.id) || rnd() > 0.006) continue;
-      const idle = (c) => ships.find(s => s.kind === 'war' && s.nation === n.id && s.city === c && !s.path && !s.battle && !s.dead && !s.adrift && !s.retiring && !s.transfer && !s.invasion && !s.station && !s.escortOf && Math.hypot(s.x - c.dock.x, s.y - c.dock.y) <= 3), from = p.filter(idle); if (!from.length) continue; // a ship that lies in port takes the settlers on board
+      const idle = (c) => ships.find(s => s.kind === 'war' && s.nation === n.id && s.city === c && !s.path && !s.battle && !s.dead && !s.adrift && !s.retiring && !s.transfer && !s.invasion && !s.station && !s.escortOf && Math.hypot(s.x - c.dock.x, s.y - c.dock.y) <= 3), from = p.filter(c => c.pop >= SEND_POP && idle(c)); if (!from.length) continue; // a ship that lies in port takes the settlers on board
       const site = (rnd() < 0.5 ? findPortSite(world, state, from, n) : null) || findColonySite(world, state, from);
       const home = site && from.find(c => c.dock === site.from), sh = home && idle(home); if (!sh) continue;
       const way = seaPath(world, { x: sh.x, y: sh.y }, { x: site.path[site.path.length - 1] % size, y: (site.path[site.path.length - 1] / size) | 0 }); if (!way || way.length < 2) continue;
-      n.gold -= cost; home.army += sh.troops || 0; sh.troops = 0; sh.hunt = null; sh.mission = { target: site.target }; sh.path = way; sh.i = 0; sh.wait = 0;
+      n.gold -= cost; home.pop -= 260; home.army += sh.troops || 0; sh.troops = 0; sh.hunt = null; sh.mission = { target: site.target }; sh.path = way; sh.i = 0; sh.wait = 0;
       logEvent(state, site.port ? `${n.name} sends builders to found a new port city` : `${n.name} sends a fleet with settlers toward unclaimed land`);
     }
     // Invasions and reinforcements: in a war idle war ships that carry soldiers sail to the enemy coast and land them (this is how island
