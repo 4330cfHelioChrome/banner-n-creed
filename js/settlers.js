@@ -18,7 +18,8 @@ const Settlers = (() => {
     const live = new Set(state.treks || []); for (const t of live) if (!trains.some(e => e.t === t)) trains.push({ t, out: edge(t), id: seed = (seed + 37) % 9973, d: t.i > 1.5 ? t.i : 0, v: 0, gone: 0, al: 1 });
     trains = trains.filter(e => {
       const n = e.t.path.length - 1, on = live.has(e.t); if (!on && !e.t.city) { e.al -= dt * 0.8; return e.al > 0; }
-      const to = on ? e.t.i : n + LENGTH, want = clamp((to - e.d) * 1.6, -3, 3); e.v += (want - e.v) * Math.min(1, dt * 2.5); e.d += e.v * dt; e.gone += Math.min(Math.abs(e.v), 0.45 / Math.max(1, playRate())) * dt; return on || e.d < n + LENGTH - 0.05;
+      let to = on ? e.t.i : n + LENGTH; if (e.t.road && !e.t.back) for (const d of roadDecks(e.t.road)) if (d.a > e.d + 0.05 && d.a < to + 0.5 && deckDone(d, true) < 0.1) to = Math.min(to, Math.max(e.d, d.a - 0.3)); // (they wait on the bank until the first boards reach over the river)
+      const want = clamp((to - e.d) * 1.6, -3, 3); e.v += (want - e.v) * Math.min(1, dt * 2.5); e.d += e.v * dt; e.gone += Math.min(Math.abs(e.v), 0.45 / Math.max(1, playRate())) * dt; return on || e.d < n + LENGTH - 0.05;
     });
   }
   // A place u tiles along the way
