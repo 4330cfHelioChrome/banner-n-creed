@@ -585,14 +585,14 @@ let wayTiles = null, vergeOf = new Map();
 const landNow = () => ({ year: state.year, lines: roadLines().map(r => ({ ...r })), housed: housedTiles(), ways: null, verges: new Map() });
 function waysAt() {
   const then = WoodView.then; if (then) return then.ways ||= waysOf(then.lines);
-  const lines = roadLines(); return wayTiles ||= waysOf(lines);
+  const lines = roadLines(); if (!wayTiles) noteDecks(lines); return wayTiles ||= waysOf(lines);
 }
 function waysOf(lines) {
   const out = new Map();
   for (const r of lines) for (let k = 0; k < r.path.length; k++) { if (!roadShown(r, k)) continue; let l = out.get(r.path[k]); if (!l) out.set(r.path[k], l = []); l.push(r, k); }
   return out;
 }
-function roadMark(i) { const l = waysAt().get(i); if (!l) return 0; let h = 3; for (let q = 0; q < l.length; q += 2) h = Math.imul(h ^ (l[q].path[l[q + 1] + 1] || 5), 16777619) + fadeOf(l[q]) * 10 + (l[q].old ? 20 : 0) | 0; return h; }
+function roadMark(i) { const l = waysAt().get(i); if (!l) return 0; let h = 3; for (let q = 0; q < l.length; q += 2) h = Math.imul(h ^ (l[q].path[l[q + 1] + 1] || 5), 16777619) + fadeOf(l[q]) * 10 + (l[q].old ? 20 : 0) + deckNear(l[q], l[q + 1]) * 40 | 0; return h; }
 // The nearest road to a place (tiles) within about a tile: true when there is one, RV.d = distance to its middle (tiles), RV.w = how trodden, RV.half = half its width (art pixels)
 const RV = { d: 0, w: 0, half: 0 };
 function roadside(x, y) {
@@ -769,6 +769,23 @@ function roadShown(r, k) {
   if (r.old) { roadDecks(r); const m = bridgeDecks.get(r); return k >= m.from && k <= m.to; }
   return roadDone(r) || (roadTileLaid(r, k) && !roadDecks(r).some(d => k > d.a - 0.5 && k < d.b + 0.5 && !deckLaid(r, d)));
 }
+// A new bridge is built over DECK_YEARS years, though the road over it is laid at once: first the piles and a narrow footway (so that nobody ever wades), then the beams,
+// then the planks from both banks. deckAt: river tile in the middle of a bridge -> the year it was laid (missing: it has always been there); render-only
+const DECK_YEARS = 64, deckAt = new Map(); let deckSeen = new Set(), deckState = null, deckYear = 0;
+const deckTile = (r, d) => r.path[Math.max(0, Math.min(r.path.length - 1, Math.round((d.a + d.b) / 2)))];
+function noteDecks(lines) { // once a year: which bridges are new?
+  const all = deckState !== state || state.year - deckYear > 60 || state.year < deckYear, now = new Set(); if (all) deckAt.clear();
+  for (const r of lines) for (const d of roadDecks(r)) { if (!r.old && !roadDone(r) && !deckLaid(r, d)) continue; const t = deckTile(r, d); now.add(t); if (!all && !r.old && !deckSeen.has(t)) deckAt.set(t, state.year); }
+  for (const [t, y] of deckAt) if (!now.has(t) || state.year - y > 200) deckAt.delete(t); deckSeen = now; deckState = state; deckYear = state.year;
+}
+const deckStep = (y) => Math.max(0, Math.min(4, Math.floor((WoodView.year - y) / DECK_YEARS * 4))); // 0-3: being built, 4: finished
+const deckStage = (r, d) => { const y = deckAt.size ? deckAt.get(deckTile(r, d)) : undefined; return y === undefined ? 4 : deckStep(y); };
+const deckNear = (r, k) => { if (!deckAt.size || r.old) return 0; for (const d of roadDecks(r)) if (k > d.a - 1.5 && k < d.b + 1.5) return 4 - deckStage(r, d); return 0; };
+// the same for the streets of a town, by the year their tile was settled (homes.js)
+const streetDeck = (c, s) => { const m = c.gone === undefined && c.homes && c.homes.get(c.footprint[s.k]); return !m || m[1] !== HOME_UP || m[2] < 0.6 ? 4 : Math.max(0, Math.min(4, Math.floor((Homes.yearOf(c) - m[0]) / DECK_YEARS * 4))); };
+function newDecks(x0, y0, x1, y1) { // the bridges of the roads that are being built in this part of the map (tiles)
+  const out = []; if (deckAt.size) for (const r of roadLines()) if (!r.old) for (const d of roadDecks(r)) { const st = deckStage(r, d), [x, y] = d.pts[0]; if (st < 4 && x > x0 - 2 && x < x1 + 2 && y > y0 - 2 && y < y1 + 2 && (roadDone(r) || deckLaid(r, d))) out.push({ pts: d.pts, st }); } return out;
+}
 // How far the drawn water reaches from the middle of a river tile along each arm of a pontoon bridge: [[dx, dy, tiles]], render-only
 const pontoonArms = new WeakMap();
 function armsOf(i, p) {
@@ -789,7 +806,12 @@ function drawRoadBridges(lod) {
   for (const r of roadLines()) for (const d of fadeOf(r) < DECK_KEEP ? [] : roadDecks(r)) {
     if (!r.old && !roadDone(r) && !deckLaid(r, d)) continue; // not built yet
     const X = (d.pts[0][0] - cam.x) * s + W / 2, Y = (d.pts[0][1] - cam.y) * s + H / 2; if (X < -s * 3 || Y < -s * 3 || X > W + s * 3 || Y > H + s * 3) continue;
-    ctx.beginPath(); d.pts.forEach((q, k) => { const x = (q[0] - cam.x) * s + W / 2, y = (q[1] - cam.y) * s + H / 2; if (k) ctx.lineTo(x, y); else ctx.moveTo(x, y); });
+    const st = r.old ? 4 : deckStage(r, d), way = (a, b) => { ctx.beginPath(); for (let k = a; k <= b; k++) { const q = d.pts[k], x = (q[0] - cam.x) * s + W / 2, y = (q[1] - cam.y) * s + H / 2; if (k > a) ctx.lineTo(x, y); else ctx.moveTo(x, y); } }, n = d.pts.length - 1;
+    if (st < 3) { // piles and a footway, then the planks from both banks
+      way(0, n); if (s >= 12) { ctx.strokeStyle = '#5a4028'; ctx.lineWidth = wide; ctx.setLineDash([Math.max(1, s / 30), s / 7]); ctx.stroke(); ctx.setLineDash([]); } ctx.strokeStyle = '#a48a5e'; ctx.lineWidth = Math.max(1, wide * 0.36); ctx.stroke();
+      if (st === 2) for (const [a, b] of [[0, Math.floor(n * 0.3)], [Math.ceil(n * 0.7), n]]) if (b > a) { way(a, b); ctx.lineWidth = wide; ctx.stroke(); } continue;
+    }
+    way(0, n);
     ctx.strokeStyle = '#6f5a3c'; ctx.lineWidth = wide + Math.max(1, s * 0.045); ctx.stroke(); ctx.strokeStyle = '#a48a5e'; ctx.lineWidth = wide; ctx.stroke();
     if (s >= 20) { ctx.strokeStyle = 'rgba(90,70,44,0.45)'; ctx.setLineDash([Math.max(1, s / 26), s / 13]); ctx.stroke(); ctx.setLineDash([]); } // the planks
   }
@@ -864,14 +886,14 @@ function drawCaravans(lod, now) { if (lod >= 2) { Traffic.far(lod, now); Settler
 // Armies that landed from the sea camp on the beachhead
 function drawLandings(lod, now) {
   if (!state.landings.length) return;
-  const W = canvas.width, H = canvas.height, s = cam.scale;
+  const W = canvas.width, H = canvas.height, s = cam.scale; const camps = lod > 2 ? TownLife.encamped(now) : [];
   for (const L of state.landings) {
     const x = (L.x - cam.x) * s + W / 2, y = (L.y - cam.y) * s + H / 2;
     if (x < -s * 2 || y < -s * 2 || x > W + s * 2 || y > H + s * 2) continue;
     const col = state.nations[L.nation].color;
     if (lod < 3) { ctx.fillStyle = '#000'; ctx.fillRect(x - 2, y - 2, 6, 6); ctx.fillStyle = col; ctx.fillRect(x - 1, y - 1, 4, 4); continue; }
     if (s >= 16 && artOn) for (let k = 0; k < 3; k++) drawSprite(spriteCanvas('tent', col), x + s * (0.2 + k * 0.28) - 4.5 * PX, y + s * (0.5 + (k % 2) * 0.25) - 6 * PX, PX); // pixel tents
-    else { ctx.fillStyle = '#d9d2c0'; for (let k = 0; k < 3; k++) tri(x + s * (0.2 + k * 0.28), y + s * (0.3 + (k % 2) * 0.25), s * 0.16, s * 0.2); }
+    else { const e = camps.find(q => q.v.beach && q.v.x === Math.floor(L.x) && q.v.y === Math.floor(L.y)); ctx.fillStyle = '#d9d2c0'; for (let k = 0; k < 3; k++) { const t = e ? TownLife.raised(e, now, k * 2) : 1; if (t > 0) tri(x + s * (0.2 + k * 0.28), y + s * (0.5 - 0.2 * t + (k % 2) * 0.25), s * 0.16, s * 0.2 * t); } }
     ctx.fillStyle = '#4b3320'; ctx.fillRect(x + s * 0.45, y - s * 0.1, Math.max(PX, s * 0.04), s * 0.4); ctx.fillStyle = col; ctx.fillRect(x + s * 0.5, y - s * 0.1, s * 0.25, s * 0.15);
   }
 }
@@ -1992,13 +2014,12 @@ function drawCamps(lod, now) {
     if (p.kind === 'stakes' || p.kind === 'palisade' || p.kind === 'cheval') { ctx.lineWidth = Math.max(PX, s * 0.04); ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x - w * 0.8, y + u * 0.8 - s * 0.1); ctx.stroke(); }
     ctx.globalAlpha = 1;
   }
-  for (const v of camps.values()) {
-    const px = (v.x - cam.x) * s + W / 2, py = (v.y - cam.y) * s + H / 2;
+  for (const e of TownLife.encamped(now)) {
+    const v = e.v; if (v.beach) continue; const px = (v.x - cam.x) * s + W / 2, py = (v.y - cam.y) * s + H / 2;
     if (px < -s * 2 || py < -s * 2 || px > W + s * 2 || py > H + s * 2) continue;
     const nat = state.nations[v.nation];
     if (nat !== v.ref) continue;
-    const t = clamp((state.year - v.born + 1) / 2, 0.35, 1), h = hash(v.x * 131 + v.y * 7);
-    if (v.kind === 'line') continue; // (above)
+    const up = (k) => TownLife.raised(e, now, k), h = hash(v.x * 131 + v.y * 7); let t = up(0); // (pitched one after the other: how high it stands, 0-1)
     const col = nat.color;
     const tent = (cx, by, w, k) => { // a tent
       if (fine && artOn) { drawSprite(spriteCanvas('tent', col), cx - 4.5 * PX, by - 6 * PX, PX); return; } // pixel tent
@@ -2006,14 +2027,14 @@ function drawCamps(lod, now) {
       ctx.fillStyle = 'rgba(255,255,255,0.35)'; ctx.beginPath(); ctx.moveTo(cx - w * 0.12, by); ctx.lineTo(cx, by - w * 0.8 * t); ctx.lineTo(cx + w * 0.12, by); ctx.closePath(); ctx.fill();
       ctx.fillStyle = '#1d1a17'; ctx.fillRect(cx - w * 0.07, by - w * 0.28 * t, w * 0.14, w * 0.28 * t);
     };
-    tent(px + s * 0.22, py + s * 0.62, s * 0.34, 0); tent(px + s * 0.62, py + s * 0.7, s * 0.3, 1);
+    tent(px + s * 0.22, py + s * 0.62, s * 0.34, 0); t = up(2); tent(px + s * 0.62, py + s * 0.7, s * 0.3, 1); t = up(5);
     if (v.big && fine && artOn) drawSprite(spriteCanvas('hut'), px + s * 0.5, py + s * 0.24, PX); // pixel barracks hut
     else if (v.big) { // a barracks hut with a roof
       const bx = px + s * 0.5, by = py + s * 0.3;
       ctx.fillStyle = '#7a5a3a'; ctx.fillRect(bx, by, s * 0.42 * t, s * 0.22 * t);
-      ctx.fillStyle = '#4b3320'; ctx.fillRect(bx - s * 0.03, by - s * 0.07 * t, s * 0.48 * t, s * 0.09 * t);
+      if (t > 0.7) ctx.fillStyle = '#4b3320', ctx.fillRect(bx - s * 0.03, by - s * 0.07 * t, s * 0.48 * t, s * 0.09 * t);
     }
-    ctx.fillStyle = '#4b3320'; ctx.fillRect(px + s * 0.08, py + s * 0.12, Math.max(PX, s * 0.03), s * 0.32 * t); // flagpole
+    ctx.fillStyle = '#4b3320'; ctx.fillRect(px + s * 0.08, py + s * (0.12 + 0.32 * (1 - t)), Math.max(PX, s * 0.03), s * 0.32 * t); if (t < 0.9) continue; // flagpole
     if (nat.canvas && artOn) { const fw = Math.max(3, Math.round(s * 0.2 * t / PX)), fh = Math.max(2, Math.round(s * 0.13 * t / PX)); drawSprite({ cv: flagPixels(nat.canvas, fw, fh), w: fw, h: fh }, px + s * 0.1, py + s * 0.12, PX); }
     else if (nat.canvas) ctx.drawImage(nat.canvas, px + s * 0.1, py + s * 0.12, s * 0.2 * t, s * 0.13 * t); else { ctx.fillStyle = col; ctx.fillRect(px + s * 0.1, py + s * 0.12, s * 0.2 * t, s * 0.13 * t); }
     if (fine) { // campfire and a spear rack
