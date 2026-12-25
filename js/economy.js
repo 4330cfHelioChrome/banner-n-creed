@@ -118,7 +118,7 @@ const ROAD_PACE = 2;
 const roadDone = (r) => r.laid === undefined || r.laid >= r.path.length;
 const roadWay = (r) => r.way || (r.rural ? 1 : 0);
 function roadEnds(r) { // where they are at work on an unfinished road: [path position, direction]; settlers tread their way themselves
-  if (roadDone(r) || r.trod) return []; const n = r.path.length, l = Math.floor(r.laid), way = roadWay(r);
+  if (roadDone(r) || r.trod || r.held) return []; const n = r.path.length, l = Math.floor(r.laid), way = roadWay(r);
   return (way ? [way > 0 ? [l - 0.7, 1] : [n - l - 0.3, -1]] : [[Math.ceil(l / 2) - 0.3, 1], [n - 1 - Math.floor(l / 2) + 0.3, -1]]).filter(e => e[0] >= 0 && e[0] <= n - 1);
 }
 function roadTileLaid(r, k) {
@@ -127,13 +127,20 @@ function roadTileLaid(r, k) {
   return k < Math.ceil(l / 2) || k >= n - Math.floor(l / 2);
 }
 const ROAD_WAIT = 25; // years an unfinished road waits for peace and trade between its cities before it is given up
-function layRoads(state) {
+// The work goes on by `pace` tiles, but not beyond a river: the river tiles are laid (work on the bridge begins), and the next tile waits until the bridge is
+// finished (`r.held`: the road builders wait). A road of an old save that is laid from both ends waits with its last tile.
+function layOn(world, state, r, pace) {
+  const n = r.path.length, way = roadWay(r), at = (q) => r.path[way < 0 ? n - 1 - q : q], shut = (t) => world.river[t] && bridgeShut(state, t); let to = Math.min(n, r.laid + pace);
+  if (!way) { if (to >= n && r.path.some(shut)) to = Math.max(r.laid, n - 1); } else for (let q = Math.max(1, Math.floor(r.laid)); q < to; q++) if (!world.river[at(q)] && shut(at(q - 1))) { to = q; break; }
+  r.laid = to; r.held = !!way && to > 0 && to < n && shut(at(Math.floor(to) - 1));
+}
+function layRoads(world, state) {
   const { owner, size } = state, off = [];
   for (const r of state.routes) {
     if (roadDone(r)) continue;
     const oa = owner[r.a.y * size + r.a.x], ob = owner[r.b.y * size + r.b.x];
     if (oa < 0 || ob < 0 || (oa !== ob && (!state.trades.has(pairKey(oa, ob)) || state.wars.has(pairKey(oa, ob))))) { r.wait = (r.wait || 0) + 1; if (r.wait > ROAD_WAIT) off.push(r); continue; } // nobody builds a road that nobody would use
-    r.laid = Math.min(r.path.length, r.laid + ROAD_PACE);
+    layOn(world, state, r, ROAD_PACE);
     if (!roadDone(r)) continue;
     const na = oa, nb = ob; r.first = true; // (its first caravan sets out at once)
     if (na !== nb && state.nations[na] && state.nations[nb]) logEvent(state, `A road now links ${r.a.name} (${state.nations[na].name}) and ${r.b.name} (${state.nations[nb].name})`);
@@ -194,7 +201,7 @@ function stepRoadAge(world, state) {
     if (r.wear < ROAD_GONE) { gone.push(r); continue; }
     if (r.next) {
       const nx = r.next; if (!r.active && r.wear < 0.7) { leaveTrace(state, nx, new Set(r.path)); r.next = null; continue; } // trade has stopped: the work is given up
-      nx.laid = Math.min(nx.path.length, nx.laid + ROAD_PACE);
+      layOn(world, state, nx, ROAD_PACE);
       if (roadDone(nx) && (!r.caravan || r.caravan.i === 0)) { // done: everybody takes the new way (a caravan at its next start)
         leaveTrace(state, r, new Set(nx.path)); r.path = nx.path; r.laid = r.path.length; r.next = null; r.age = 0; if (r.caravan) r.caravan.idx = r.caravan.dir > 0 ? 0 : r.path.length - 1;
       }
@@ -215,7 +222,7 @@ function stepCaravans(world, state) {
   const { owner, size } = state, rnd = Math.random;
   // a road whose city is gone (destroyed, merged) is dropped, and its caravan with it (it would trade with a city that no longer exists)
   state.routes = state.routes.filter(r => { const ok = state.cities.includes(r.a) && state.cities.includes(r.b); if (!ok) { if (r.caravan) r.caravan.dead = true; leaveTrace(state, r); } return ok; });
-  layRoads(state);
+  layRoads(world, state);
   rebuildRoadTiles(state);
   for (const r of state.routes) {
     const na = owner[r.a.y * size + r.a.x], nb = owner[r.b.y * size + r.b.x];
