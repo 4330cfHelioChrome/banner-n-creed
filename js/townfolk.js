@@ -235,7 +235,7 @@ const TownFolk = (() => {
   }
   // Builders at the houses that are going up, being done up or taken down
   function builders(c, g, now, stand, seen, small) {
-    for (const s of g.sites) { if (!seen(s.x / A, s.y / A, 0.5) || !(small ? TownMini.shows(c, s.i, Homes.SITE, Homes.DOWN) : TownGround.shows(s.i, Homes.SITE, Homes.DOWN))) continue; const n = s.i.t === 'lm' ? 4 : 2; heard((s.i.k + Math.floor(now / 9000)) % 5 === 0 ? 'saw' : 'build', s.x / A, s.y / A); for (let k = 0; k < n; k++) { const h = h2(s.i.k * 97 + (s.i.x | 0), k, 61), on = Math.floor(now / 9000 + h * 7) % 4 !== 0; stand(figure((h * 160) | 0, 0, on ? (Math.floor(now / (300 + h * 120) + k) % 2 ? 5 : 6) : 4, '', 'man'), (s.x + (h - 0.5) * s.i.w * 1.1) / A, (s.y + 2 + k) / A, 0, h2(k, s.i.k, 62) < 0.5); } }
+    for (const s of g.sites) { if (!seen(s.x / A, s.y / A, 0.5) || !(small ? TownMini.works(c, s.i) : TownGround.works(s.i))) continue; const n = s.i.t === 'lm' ? 4 : 2; heard((s.i.k + Math.floor(now / 9000)) % 5 === 0 ? 'saw' : 'build', s.x / A, s.y / A); for (let k = 0; k < n; k++) { const h = h2(s.i.k * 97 + (s.i.x | 0), k, 61), on = Math.floor(now / 9000 + h * 7) % 4 !== 0; stand(figure((h * 160) | 0, 0, on ? (Math.floor(now / (300 + h * 120) + k) % 2 ? 5 : 6) : 4, '', 'man'), (s.x + (h - 0.5) * s.i.w * 1.1) / A, (s.y + 2 + k) / A, 0, h2(k, s.i.k, 62) < 0.5); } }
   }
   // Whoever is out of doors when a place is given up does not vanish with it: they turn their back on it and walk away over the land
   const seenTowns = new Map(), strays = [];
