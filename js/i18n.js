@@ -4,6 +4,7 @@ const RES_TERMS = ['None', 'Fish', 'Timber', 'Grain', 'Cattle', 'Iron', 'Gold', 
 function withTerms(dict, words) { RES_TERMS.forEach((k, i) => { dict['r_' + k] = words[i]; }); return dict; }
 const I18N = {
   en: withTerms({
+    drawMap: 'Draw map', drawMapTitle: 'Draw a map and make a world of it', drawTitle: 'Draw a map', drawSize: 'Brush size', drawFill: 'Fill', drawUndo: 'Undo', drawClear: 'Clear', drawWorld: 'Copy this world', drawMake: 'Create world', drawNote: 'Coasts, rivers, ores and woods come by themselves. On “Any land” nature decides what grows.', drawFew: 'Draw a little more land.', d_land: 'Any land', d_grass: 'Grassland', d_forest: 'Forest', d_desert: 'Desert', d_snow: 'Snow', d_mountain: 'Mountains', d_sea: 'Sea',
     seedPh: 'Seed (number or text)', generate: 'Generate', random: 'Random', pause: 'Pause', resume: 'Resume', save: 'Save', load: 'Load', speed: 'Speed',
     saveTitle: 'Download the world as a file', loadTitle: 'Open a saved world', settingsBtn: 'Settings',
     nations: 'Nations', tilesHead: '(tiles)', selected: 'Selected', eventLog: 'Event log',
@@ -29,6 +30,7 @@ const I18N = {
     homeNearest: 'home (the nearest own city)', cutOff: 'cut off, no way home', sortie: 'sortie against the besiegers', frontNear: 'front near {c}', vs: 'vs {n}',
   }, ['None', 'Fish', 'Timber', 'Grain', 'Cattle', 'Iron', 'Gold', 'Spice', 'Crafts', 'Trade']),
   ko: withTerms({
+    drawMap: '지도 그리기', drawMapTitle: '지도를 그려 세계 만들기', drawTitle: '지도 그리기', drawSize: '붓 크기', drawFill: '채우기', drawUndo: '되돌리기', drawClear: '지우기', drawWorld: '지금 세계 가져오기', drawMake: '세계 만들기', drawNote: '해안선, 강, 광물, 숲은 저절로 생긴다. “땅”으로 그린 곳은 자연이 지형을 정한다.', drawFew: '땅을 조금 더 그려야 한다.', d_land: '땅', d_grass: '초원', d_forest: '숲', d_desert: '사막', d_snow: '눈', d_mountain: '산', d_sea: '바다',
     seedPh: '시드 (숫자 또는 글자)', generate: '생성', random: '랜덤', pause: '일시정지', resume: '재개', save: '저장', load: '불러오기', speed: '속도',
     saveTitle: '월드를 파일로 내려받기', loadTitle: '저장된 월드 열기', settingsBtn: '설정',
     nations: '나라', tilesHead: '(타일)', selected: '선택', eventLog: '사건 기록',
@@ -54,6 +56,7 @@ const I18N = {
     homeNearest: '귀환 (가장 가까운 자국 도시)', cutOff: '고립됨, 돌아갈 길 없음', sortie: '포위군에 맞선 출격', frontNear: '{c} 근처 전선', vs: '상대: {n}',
   }, ['없음', '생선', '목재', '곡물', '가축', '철', '금', '향신료', '수공업', '무역']),
   es: withTerms({
+    drawMap: 'Dibujar mapa', drawMapTitle: 'Dibuja un mapa y crea un mundo con él', drawTitle: 'Dibujar un mapa', drawSize: 'Tamaño del pincel', drawFill: 'Rellenar', drawUndo: 'Deshacer', drawClear: 'Borrar', drawWorld: 'Copiar este mundo', drawMake: 'Crear mundo', drawNote: 'Las costas, los ríos, los minerales y los bosques surgen solos. En «Tierra libre» decide la naturaleza.', drawFew: 'Dibuja un poco más de tierra.', d_land: 'Tierra libre', d_grass: 'Pradera', d_forest: 'Bosque', d_desert: 'Desierto', d_snow: 'Nieve', d_mountain: 'Montañas', d_sea: 'Mar',
     seedPh: 'Semilla (número o texto)', generate: 'Generar', random: 'Aleatorio', pause: 'Pausa', resume: 'Continuar', save: 'Guardar', load: 'Cargar', speed: 'Velocidad',
     saveTitle: 'Descargar el mundo como archivo', loadTitle: 'Abrir un mundo guardado', settingsBtn: 'Ajustes',
     nations: 'Naciones', tilesHead: '(casillas)', selected: 'Selección', eventLog: 'Registro de eventos',
@@ -79,6 +82,7 @@ const I18N = {
     homeNearest: 'a casa (la ciudad propia más cercana)', cutOff: 'aislado, sin camino a casa', sortie: 'salida contra los sitiadores', frontNear: 'frente cerca de {c}', vs: 'contra {n}',
   }, ['Ninguno', 'Pescado', 'Madera', 'Grano', 'Ganado', 'Hierro', 'Oro', 'Especias', 'Artesanía', 'Comercio']),
   ja: withTerms({
+    drawMap: '地図を描く', drawMapTitle: '地図を描いて世界を作る', drawTitle: '地図を描く', drawSize: 'ブラシの大きさ', drawFill: '塗りつぶし', drawUndo: '元に戻す', drawClear: '消去', drawWorld: '今の世界を写す', drawMake: '世界を作る', drawNote: '海岸、川、鉱石、森は自然にできる。「陸地」は地形が自然に決まる。', drawFew: 'もう少し陸地が必要です。', d_land: '陸地', d_grass: '草原', d_forest: '森', d_desert: '砂漠', d_snow: '雪', d_mountain: '山', d_sea: '海',
     seedPh: 'シード(数字または文字)', generate: '生成', random: 'ランダム', pause: '一時停止', resume: '再開', save: '保存', load: '読み込み', speed: '速度',
     saveTitle: 'ワールドをファイルとしてダウンロード', loadTitle: '保存したワールドを開く', settingsBtn: '設定',
     nations: '国家', tilesHead: '(タイル)', selected: '選択中', eventLog: 'イベントログ',
@@ -104,6 +108,7 @@ const I18N = {
     homeNearest: '帰還中(最寄りの自国都市)', cutOff: '孤立、帰る道なし', sortie: '包囲軍への出撃', frontNear: '{c}付近の前線', vs: '対 {n}',
   }, ['なし', '魚', '木材', '穀物', '家畜', '鉄', '金', '香辛料', '工芸', '交易']),
   fr: withTerms({
+    drawMap: 'Dessiner', drawMapTitle: 'Dessiner une carte et en faire un monde', drawTitle: 'Dessiner une carte', drawSize: 'Taille du pinceau', drawFill: 'Remplir', drawUndo: 'Annuler', drawClear: 'Effacer', drawWorld: 'Copier ce monde', drawMake: 'Créer le monde', drawNote: 'Côtes, rivières, minerais et forêts viennent d’eux-mêmes. Sur « Terre libre », la nature décide.', drawFew: 'Dessinez un peu plus de terre.', d_land: 'Terre libre', d_grass: 'Prairie', d_forest: 'Forêt', d_desert: 'Désert', d_snow: 'Neige', d_mountain: 'Montagnes', d_sea: 'Mer',
     seedPh: 'Graine (nombre ou texte)', generate: 'Générer', random: 'Aléatoire', pause: 'Pause', resume: 'Reprendre', save: 'Enregistrer', load: 'Charger', speed: 'Vitesse',
     saveTitle: 'Télécharger le monde dans un fichier', loadTitle: 'Ouvrir un monde enregistré', settingsBtn: 'Paramètres',
     nations: 'Nations', tilesHead: '(cases)', selected: 'Sélection', eventLog: 'Journal des événements',
@@ -129,6 +134,7 @@ const I18N = {
     homeNearest: 'retour (sa ville la plus proche)', cutOff: 'coupée, sans chemin de retour', sortie: 'sortie contre les assiégeants', frontNear: 'front près de {c}', vs: 'contre {n}',
   }, ['Aucune', 'Poisson', 'Bois', 'Céréales', 'Bétail', 'Fer', 'Or', 'Épices', 'Artisanat', 'Commerce']),
   de: withTerms({
+    drawMap: 'Karte malen', drawMapTitle: 'Eine Karte malen und daraus eine Welt machen', drawTitle: 'Eine Karte malen', drawSize: 'Pinselgröße', drawFill: 'Füllen', drawUndo: 'Rückgängig', drawClear: 'Leeren', drawWorld: 'Diese Welt übernehmen', drawMake: 'Welt erschaffen', drawNote: 'Küsten, Flüsse, Erze und Wälder entstehen von selbst. Bei „Land“ entscheidet die Natur.', drawFew: 'Etwas mehr Land malen.', d_land: 'Land', d_grass: 'Grasland', d_forest: 'Wald', d_desert: 'Wüste', d_snow: 'Schnee', d_mountain: 'Berge', d_sea: 'Meer',
     seedPh: 'Seed (Zahl oder Text)', generate: 'Erzeugen', random: 'Zufällig', pause: 'Pause', resume: 'Weiter', save: 'Speichern', load: 'Laden', speed: 'Tempo',
     saveTitle: 'Die Welt als Datei herunterladen', loadTitle: 'Eine gespeicherte Welt öffnen', settingsBtn: 'Einstellungen',
     nations: 'Nationen', tilesHead: '(Felder)', selected: 'Auswahl', eventLog: 'Ereignisprotokoll',
@@ -154,6 +160,7 @@ const I18N = {
     homeNearest: 'heimwärts (nächste eigene Stadt)', cutOff: 'abgeschnitten, kein Heimweg', sortie: 'Ausfall gegen die Belagerer', frontNear: 'Front bei {c}', vs: 'gegen {n}',
   }, ['Keine', 'Fisch', 'Holz', 'Getreide', 'Vieh', 'Eisen', 'Gold', 'Gewürze', 'Handwerk', 'Handel']),
   pt: withTerms({
+    drawMap: 'Desenhar mapa', drawMapTitle: 'Desenhe um mapa e crie um mundo com ele', drawTitle: 'Desenhar um mapa', drawSize: 'Tamanho do pincel', drawFill: 'Preencher', drawUndo: 'Desfazer', drawClear: 'Limpar', drawWorld: 'Copiar este mundo', drawMake: 'Criar mundo', drawNote: 'Costas, rios, minérios e florestas surgem sozinhos. Em “Terra livre” a natureza decide.', drawFew: 'Desenhe um pouco mais de terra.', d_land: 'Terra livre', d_grass: 'Campo', d_forest: 'Floresta', d_desert: 'Deserto', d_snow: 'Neve', d_mountain: 'Montanhas', d_sea: 'Mar',
     seedPh: 'Semente (número ou texto)', generate: 'Gerar', random: 'Aleatório', pause: 'Pausar', resume: 'Continuar', save: 'Salvar', load: 'Carregar', speed: 'Velocidade',
     saveTitle: 'Baixar o mundo como arquivo', loadTitle: 'Abrir um mundo salvo', settingsBtn: 'Configurações',
     nations: 'Nações', tilesHead: '(casas)', selected: 'Seleção', eventLog: 'Registro de eventos',
@@ -179,6 +186,7 @@ const I18N = {
     homeNearest: 'para casa (a cidade própria mais próxima)', cutOff: 'isolado, sem caminho de volta', sortie: 'investida contra os sitiantes', frontNear: 'frente perto de {c}', vs: 'contra {n}',
   }, ['Nenhum', 'Peixe', 'Madeira', 'Grãos', 'Gado', 'Ferro', 'Ouro', 'Especiarias', 'Artesanato', 'Comércio']),
   zh: withTerms({
+    drawMap: '绘制地图', drawMapTitle: '画一张地图并生成世界', drawTitle: '绘制地图', drawSize: '画笔大小', drawFill: '填充', drawUndo: '撤销', drawClear: '清空', drawWorld: '复制当前世界', drawMake: '创建世界', drawNote: '海岸、河流、矿产和森林会自动生成。“陆地”的地形由自然决定。', drawFew: '请再多画一些陆地。', d_land: '陆地', d_grass: '草原', d_forest: '森林', d_desert: '沙漠', d_snow: '雪地', d_mountain: '山地', d_sea: '海洋',
     seedPh: '种子(数字或文字)', generate: '生成', random: '随机', pause: '暂停', resume: '继续', save: '保存', load: '读取', speed: '速度',
     saveTitle: '将世界下载为文件', loadTitle: '打开已保存的世界', settingsBtn: '设置',
     nations: '国家', tilesHead: '(格)', selected: '已选择', eventLog: '事件记录',
