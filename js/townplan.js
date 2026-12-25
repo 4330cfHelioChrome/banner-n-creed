@@ -341,11 +341,18 @@ const TownPlan = (() => {
     x0--; y0--; x1 += 2; y1 += 2;
     const gw = (x1 - x0) * A / Q, gh = (y1 - y0) * A / Q, occ = new Uint8Array(gw * gh), ox = x0 * A, oy = y0 * A, idx = new Map(fp.map((t, k) => [t, k]));
     const wallT = new Set(c.castle && !c.fort ? c.castle.segs.map(g => g.i) : []);
+    // The edge of the town does not follow the tiles: corners are cut round, and it winds a little (else the houses stand in rows along the squares of the map)
+    const inside = (x, y) => { const t = y * N + x; return idx.has(t) || sub.has(t); };
+    const ragged = c.fort ? () => false : (wx, wy) => {
+      const tx = Math.floor(wx / A), ty = Math.floor(wy / A), u = wx / A - tx, v = wy / A - ty, sx = u < 0.5 ? -1 : 1, sy = v < 0.5 ? -1 : 1, a = !inside(tx + sx, ty), b = !inside(tx, ty + sy), du = u < 0.5 ? u : 1 - u, dv = v < 0.5 ? v : 1 - v;
+      if (!a && !b || state.roadTiles.has(ty * N + tx)) return false; const n = 0.13 + 0.13 * Math.sin(wx / 37 + seed) * Math.cos(wy / 41 + seed * 0.7); // (0-0.26 tiles)
+      return (a && du < n) || (b && dv < n) || (a && b && du < 0.5 && dv < 0.5 && Math.hypot(0.5 - du, 0.5 - dv) > 0.5 - n * 0.4);
+    };
     // ground that cannot be built on: water, rivers, castle walls and everything outside the footprint
     for (let gy = 0; gy < gh; gy++) { if ((gy & 15) === 15) yield; for (let gx = 0; gx < gw; gx++) {
       const wx = ox + gx * Q + 1, wy = oy + gy * Q + 1, t = ((wy / A) | 0) * N + ((wx / A) | 0);
       if ((!idx.has(t) && !sub.has(t)) || wallT.has(t) || (gx % 4 === 0 && gy % 4 === 0 ? false : occ[(gy - gy % 4) * gw + gx - gx % 4] === BLOCK)) { occ[gy * gw + gx] = BLOCK; continue; }
-      if ((gx % 4 === 0 && gy % 4 === 0 && TownGround.wet(wx + 3, wy + 3)) || TownGround.river(wx, wy, 5)) occ[gy * gw + gx] = BLOCK;
+      if ((gx % 4 === 0 && gy % 4 === 0 && (TownGround.wet(wx + 3, wy + 3) || ragged(wx + 3, wy + 3))) || TownGround.river(wx, wy, 5)) occ[gy * gw + gx] = BLOCK;
     } }
     if (c.fort && c.castle) { // a small castle has no ground to spare: its yard reaches right up to the walls as they are drawn (more is kept free behind the front wall, which hides what stands close to it)
       const { P: W, nb, out } = TownCastle.geo(c); for (let gy = 0; gy < gh; gy++) { if ((gy & 15) === 15) yield; for (let gx = 0; gx < gw; gx++) {
