@@ -104,7 +104,7 @@ const TownMini = (() => {
     if (!job && best && (now >= waitTill || (urgent && now >= soonTill))) { // the year it is painted for: the present, in the town view the one its pictures show
       const run = work(best, key(best)), year = (cam.scale >= TOWN_ZOOM && Homes.known(best)) || WoodView.year, c = best; job = { c, key: key(c), run: { next: () => Homes.as(c, year, () => run.next()) }, cost: 0, state, world };
     }
-    let done = false; if (job && (ms || missing || mayPaint())) {
+    let done = false; if (job && (ms || missing || framePaint())) {
       const limit = ms || share(paintTime() * (missing ? 0.9 : 0.6), missing > 0); try { let r; do r = job.run.next(); while (!r.done && performance.now() - now < limit); if (r.done) { done = true; r.value.used = r.value.big = stamp; r.value.c = job.c; if (r.value.turn) r.value.turn.next.c = job.c; pics.set(job.key, r.value); appear(r.value); } } catch (e) { done = true; pics.set(job.key, { bad: true, sig: NaN, at: now, used: stamp }); // (tried again after a while)
         console.error('town picture', e); }
       job.cost += performance.now() - now; if (!ms) spent(now);
