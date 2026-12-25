@@ -265,7 +265,7 @@ function stepRevolts(state) {
 // through it in their own time (stages in homes.js). `c.homes`: tile -> [year, what, how far gone it was then (0 whole - 1 nothing left), burnt].
 // Towns and villages that are given up go on as ruins in `state.remains` (the same objects, `gone` = the year): nobody lives there, nothing reads
 // them but the pictures. All of this is written for the pictures only, and without random numbers: no outcome depends on it.
-const HOME_UP = 1, HOME_LEFT = 2, HOME_BURNT = 3, UP_YEARS = 150, LEFT_YEARS = 460, HOME_WAIT = 60, REMAINS_MAX = 110;
+const HOME_UP = 1, HOME_LEFT = 2, HOME_BURNT = 3, UP_YEARS = 150, LEFT_YEARS = 460, HOME_WAIT = 60, REMAINS_MAX = 160, REMAINS_KEEP = 260; // (REMAINS_KEEP: the pictures lag behind, by a century and more on a slow machine: a ruin that was dropped as soon as nothing was left of it vanished from them)
 function homeWear(m, year) { // how far gone a tile is
   const age = Math.max(0, year - m[0]); return m[1] === HOME_UP ? Math.max(0, m[2] - age / UP_YEARS) : m[1] === HOME_LEFT ? Math.min(1, m[2] + age / LEFT_YEARS) : m[2];
 }
@@ -306,5 +306,5 @@ function stepHomes(state) {
   for (const c of state.remains) if (c.castle) { // the walls fall piece by piece: the people round about fetch the stones
     const age = state.year - c.gone; c.castle.siege = null; for (const g of c.castle.segs) if (g.on) { const r = ((hash(g.i) >>> 0) % 1000) / 1000, q = 1 - (age - 25 - r * 60) / 110; if (q < 1) g.hp = Math.min(g.hp, Math.max(0, g.max * q)); if (age > 175 + r * 70) g.on = false; }
   }
-  state.remains = state.remains.filter(c => state.year - c.gone < LEFT_YEARS + 20);
+  state.remains = state.remains.filter(c => state.year - c.gone < LEFT_YEARS + REMAINS_KEEP);
 }
