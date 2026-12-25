@@ -264,5 +264,8 @@ const TownCastle = (() => {
     });
   }
   const close = (c, x, y, r) => { const g = geo(c); for (let k = 0; k < g.P.length; k++) if (stage(c, c.castle.segs[k]) && Math.hypot(g.P[k][0] - x + g.out[k][0] * 11, g.P[k][1] - y + g.out[k][1] * 11) < r) return true; return false; }; // on the wall or in its ditch
-  return { draw, moat, geo, close, stage, H, TH };
+  // Notes in a picture how far each piece of the wall is in it (`open`, as for the houses): the garrison waits until its wall is finished there too
+  const spot = (c, k) => { const p = geo(c).P[k]; return { x: p[0], y: p[1] }; };
+  function note(c, open) { c.castle.segs.forEach((s, k) => { const q = spot(c, k); open.set(q.x + '|' + q.y, stage(c, s)); }); }
+  return { draw, moat, geo, close, stage, spot, note, H, TH };
 })();
