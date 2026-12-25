@@ -178,13 +178,14 @@ function walkHome(world, state, c, fld, budget) {
 // fades them out instead of removing them in one frame. Never read by the simulation.
 // fell = the troops died where they stood (battle, hunger, surrender): they collapse on the spot, even if they were marching
 // (the drawn position can lag behind the real one, which used to look like a march home).
-function addFade(state, c, tx, ty, dur, fell, to) { // to: where the men go (`city`: they come home, `into`: the army they join)
+function addFade(state, c, tx, ty, dur, fell, to) { // to: where the men go (`city`: they come home, `into`: the army they join, `off`: they lay down their arms and go to the nearest town or village)
   if (!state.fades) state.fades = [];
   if (state.fades.length > 80) state.fades.shift();
   const x = c.vx ?? c.x, y = c.vy ?? c.y;
   let fx = c.vfx ?? c.fx ?? 1, fy = c.vfy ?? c.fy ?? 0;
   if (!fx && !fy) fx = 1;
-  state.fades.push({ x, y, tx: fell ? x : tx, ty: fell ? y : ty, fell: !!fell, nation: c.nation, troops: c.troops, fx, fy, t0: playNow(), dur: dur || 2400, id: c.id, ...to });
+  if (c.engines && (fell || (to && to.off))) leaveEngines(state, c);
+  state.fades.push({ x, y, corps: c, tx: fell ? x : tx, ty: fell ? y : ty, fell: !!fell, nation: c.nation, troops: c.troops, fx, fy, t0: playNow(), dur: dur || 2400, id: c.id, ...to });
 }
 
 // Soldiers of a nation that are out in the field
@@ -521,7 +522,20 @@ function giveEngines(state, c) {
   if (k < 1) return;
   n.gold -= price * k;
   const ram = Math.ceil(k * 0.4), cat = Math.ceil((k - ram) * 0.7);
-  c.engines = { ram, cat, bal: Math.max(0, k - ram - cat) };
+  c.engines = { ram, cat, bal: Math.max(0, k - ram - cat) }; c.crew = c.troops; c.train = 0;
+}
+// Engines need hands: as an army melts away on the march (`crew` = its men when it got them) it has to leave one after the other behind, and a beaten army leaves
+// them all. They stand about for a while (`state.leavings`: { id, kind, x, y, year, nation }, only a picture) and fall to pieces
+const ENGINE_KINDS = ['cat', 'ram', 'bal'], LEAVING_YEARS = 150;
+function leaveEngines(state, c, keep = 0) {
+  if (!c.engines) return; const e = c.engines; let n = 0; for (const t of ENGINE_KINDS) n += e[t] || 0;
+  for (; n > keep; n--) { let k = ENGINE_KINDS[0]; for (const t of ENGINE_KINDS) if ((e[t] || 0) > (e[k] || 0)) k = t; e[k]--; leaveEngine(state, c, k); }
+  if (!keep) c.engines = null;
+}
+function leaveEngine(state, c, kind, burnt = false) { (state.leavings ||= []).push({ id: c.id, kind, x: c.x, y: c.y, fx: c.fx || 1, fy: c.fy || 0, year: state.year, nation: c.nation, burnt }); }
+function thinEngines(state, c) {
+  const n = ENGINE_KINDS.reduce((s, t) => s + (c.engines[t] || 0), 0); if (!n) return; if (!c.crew) c.crew = Math.max(c.troops, c.peak || 0); // (saves from before)
+  const all = c.train || (c.train = n), share = c.troops / c.crew, keep = share < 0.3 ? 0 : Math.ceil(all * share - 0.2); if (keep < n) leaveEngines(state, c, Math.max(0, keep));
 }
 
 function sendCorps(world, state, city, enemy, sector, troops) {
@@ -659,14 +673,14 @@ function closeBarracks(world, state, b, real, why) {
       return;
     }
   }
-  addFade(state, { x: b.x + 0.5, y: b.y + 0.5, nation: b.nation, troops: b.troops, id: -b.born }, b.x + 0.5, b.y + 0.5, 3000);
+  addFade(state, { x: b.x + 0.5, y: b.y + 0.5, nation: b.nation, troops: b.troops, id: -b.born }, b.x + 0.5, b.y + 0.5, 3000, false, { off: true });
   if (b.troops >= 60) logEvent(state, `The beachhead camp of ${n.name} closes (${why}) and its soldiers disband`);
 }
 
 // An army that lays down its arms or breaks up: its men walk off and are gone (nobody falls)
 function scatter(world, state, c) {
   let to = null; for (let k = 0; k < 16 && !to; k++) { const a = (k * 5 + c.id) % 16 / 16 * 6.283, x = c.x + Math.cos(a) * 1.6, y = c.y + Math.sin(a) * 1.6, i = Math.floor(y) * world.size + Math.floor(x); if (x > 1 && y > 1 && x < world.size - 1 && y < world.size - 1 && !isWater(world, Math.floor(x), Math.floor(y)) && !world.river[i] && !(state.wallBlock && state.wallBlock.has(i))) to = [x, y]; }
-  if (to) addFade(state, c, to[0], to[1], 3000, false); else addFade(state, c, c.x, c.y, 2600, true);
+  if (to) addFade(state, c, to[0], to[1], 3000, false, { off: true }); else addFade(state, c, c.x, c.y, 2600, true);
 }
 // The nearest land tile (within 14 tiles, no water) that a stranded corps can get to and from which the nation's home field reaches it again
 function retreatTile(world, state, c, fld) {
@@ -891,7 +905,7 @@ function stepCorps(world, state, edges) {
     else if (fld.foreign[idx] > 0) extra = 0.006 * MARCH_TOLL;
     const tt = world.tiles[Math.floor(c.y)][Math.floor(c.x)], safe = tt === T.PLAIN || tt === T.BEACH || homes[idx] === 1; // open flat country, towns and villages: hardly anybody dies there
     rate = safe ? extra * SAFE_TOLL : rate + extra;
-    c.troops *= 1 - Math.min(0.5, rate);
+    c.troops *= 1 - Math.min(0.5, rate); if (c.engines) thinEngines(state, c);
     if (c.mode === 'stranded') {
       const there = owner[idx];
       const cutOff = !retreat && there >= 0 && there !== c.nation && state.year - c.since >= 1; // no ground to fall back to, standing in enemy or third-party land: it gives up at once instead of standing and starving
@@ -975,7 +989,7 @@ function stepCorps(world, state, edges) {
     if (p < 1) continue;
     const w = f.winner, l = f.loser;
     w.fight = null; l.fight = null; f.over = true;
-    if (f.left > 0) { l.mode = 'home'; l.hroute = null; l.front = undefined; l.engines = null; } else { l.dead = true; addFade(state, l, l.x, l.y, 3000, true); }
+    if (f.left > 0) { l.mode = 'home'; l.hroute = null; l.front = undefined; leaveEngines(state, l); } else { l.dead = true; addFade(state, l, l.x, l.y, 3000, true); }
     w.troops = Math.max(1, w.troops);
     if (f.a0 + f.b0 >= 200) logEvent(state, `Battle near ${nearestCityName(state, f.x, f.y)}: ${nations[w.nation].name} defeats ${nations[l.nation].name} (${Math.round(f.a0 + f.b0 - w.troops - (f.left || 0))} soldiers fall)${tacticNote(w === f.a ? f.ta : f.tb)}`);
     pushEffect(state, f.x, f.y, 'fallen'); pushEffect(state, f.x, f.y, 'boom');
@@ -1019,12 +1033,14 @@ function stepCorps(world, state, edges) {
       if (Math.hypot(a.tx - b.tx, a.ty - b.ty) > SECTOR) continue;
       const [k, l] = b.troops > a.troops ? [b, a] : [a, b]; // the bigger one stays where it is, the smaller one joins it (nobody jumps)
       addFade(state, l, k.x, k.y, 1400, false, { into: k }); k.troops += l.troops; l.dead = true;
-      if (l.engines) { k.engines = k.engines || { ram: 0, cat: 0, bal: 0 }; for (const t of ['ram', 'cat', 'bal']) k.engines[t] += l.engines[t] || 0; }
+      if (l.engines) { k.engines = k.engines || { ram: 0, cat: 0, bal: 0 }; for (const t of ENGINE_KINDS) k.engines[t] += l.engines[t] || 0; }
+      if (k.engines) { k.crew = k.troops; k.train = 0; }
       if (l === a) break;
     }
   }
   state.corps = state.corps.filter(c => !c.dead);
   state.armies = state.corps; // the renderer draws the corps themselves
+  if (state.leavings && state.leavings.length) state.leavings = state.leavings.filter(l => state.year - l.year < LEAVING_YEARS).slice(-60);
   for (const b of state.landings) { const l = state.byNation.get(b.nation), k = l ? l.indexOf(b) : -1; if (k >= 0) l.splice(k, 1); }
 }
 
