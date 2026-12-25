@@ -396,7 +396,7 @@ const paintTime = () => (stillFor > 3 ? (cam.scale >= TOWN_ZOOM ? (TownGround.wh
 // so they cannot add up to a long frame when all of them have something to do
 // Is something on the screen without a picture, or is the camera moving? Else painting only brings up to date what is there, and that has to rest
 // three times as long as it worked (less when the pictures fall far behind, or nobody would see anything being built): the world changes all the time, so there is always something to do, and it once took 30-40% of all time
-const REST = () => (cam.scale < 1.6 ? (TownMini.missing ? 4 : 8) : WoodView.age > 6000 ? 0.4 : WoodView.age > 3000 ? 0.8 : 3), hungry = () => stillFor < 4 || fineGround.world !== world || (cam.scale < 1.6 ? false /* (nothing that is painted shows there: it is only made ready for whoever zooms in) */ : cam.scale >= TOWN_ZOOM ? !TownGround.whole : !!TownMini.missing || !!treeChunks.missing);
+const REST = () => (cam.scale < 1.6 ? (TownMini.missing ? 4 : 8) : WoodView.age > 6000 ? 0.4 : WoodView.age > 3000 ? 0.8 : 3), hungry = () => zooming || fineGround.world !== world || (cam.scale < 1.6 ? false /* (nothing that is painted shows there: it is only made ready for whoever zooms in) */ : cam.scale >= TOWN_ZOOM ? !TownGround.whole : !!TownMini.missing || !!treeChunks.missing);
 let paintUsed = 0; const share = (ms, first) => { const all = paintTime(); return Math.max(first ? all * 0.6 : 1.2, Math.min(ms, all - paintUsed - (!first && cam.scale < TOWN_ZOOM && TownMini.missing ? all * 0.6 : 0))); }, // (towns that have no picture yet come first)
   spent = (t0) => { const t = performance.now(); paintUsed += t - t0; rested(t - t0); };
 // `mayPaint`: is it time to go on with bringing up to date? Asked by all of them, in the frame and between the frames, so they share one rest
@@ -496,7 +496,7 @@ function drawForestFront(s, tint) {
   }
   if (!L.length) return; const to = ctx, cut = (v) => Math.round(v); let c = to; // (whole screen pixels: no seams between neighbouring tiles)
   if (tint) { if (!frontCv) frontCv = document.createElement('canvas'); if (frontCv.width !== W || frontCv.height !== H) { frontCv.width = W; frontCv.height = H; } c = frontCv.getContext('2d'); c.globalCompositeOperation = 'source-over'; c.globalAlpha = 1; c.clearRect(0, 0, W, H); }
-  c.imageSmoothingQuality = 'medium'; for (const [cv, u, v, x, y, , , R] of L) { c.imageSmoothingEnabled = s !== R && s < R * 1.6; const a = cut(x), b = cut(y); c.drawImage(cv, u, v, R, R, a, b, cut(x + s) - a, cut(y + s) - b); } c.imageSmoothingEnabled = false;
+  c.imageSmoothingQuality = s > L[0][7] * 0.55 ? 'low' : 'medium'; for (const [cv, u, v, x, y, , , R] of L) { c.imageSmoothingEnabled = s !== R && s < R * 1.6; const a = cut(x), b = cut(y); c.drawImage(cv, u, v, R, R, a, b, cut(x + s) - a, cut(y + s) - b); } c.imageSmoothingEnabled = false;
   if (tint) { c.globalCompositeOperation = 'source-atop'; c.globalAlpha = Math.min(1, tintAt(s) * SETTINGS.tint); const T1 = terrainCache.tint.cv, k = T1.width / N; for (const [, , , x, y, tx, ty] of L) { const a = cut(x), b = cut(y); c.drawImage(T1, tx * k, ty * k, k, k, a, b, cut(x + s) - a, cut(y + s) - b); } c.globalAlpha = 1; c.globalCompositeOperation = 'source-over'; for (const [, , , x, y] of L) { const a = cut(x), b = cut(y), w = cut(x + s) - a, h = cut(y + s) - b; to.drawImage(frontCv, a, b, w, h, a, b, w, h); } }
 }
 function forestTurns(here, t0, dim) { // every tree on its way from the old picture into the new one
@@ -1120,21 +1120,35 @@ function drawBorderPieces(bs, bt) {
     if (b[k + 1] === 0) ctx.fillRect(px + bs - bt, py, bt, bs); else ctx.fillRect(px, py + bs - bt, bs, bt);
   }
 }
-// Layers that stand still (ground, woods, towns): as long as the camera and the content are the same they are painted once into a
-// picture of the size of the screen, which is then only copied. While the camera moves they are drawn straight to the screen.
-const stillLayers = new Map(); let stillCam = '', stillFor = 0;
+// Layers that stand still (ground, woods, towns) are painted once into a picture of the size of the screen, which is then only copied. When the map is
+// dragged the picture is moved along and only the strips that come into view are painted (before, everything was painted anew in every frame of a drag:
+// more than half of the time in a wood). Only while one zooms are they drawn straight to the screen.
+const stillLayers = new Map(); let stillCam = '', stillFor = 0, stillScale = 0, zooming = true, stillSpare = null;
 function stillFrame() { // once per frame, before the layers
-  const k = [cam.x, cam.y, cam.scale, canvas.width, canvas.height].join(); stillFor = k === stillCam ? stillFor + 1 : 0; stillCam = k;
+  const k = [cam.x, cam.y, cam.scale, canvas.width, canvas.height].join(); stillFor = k === stillCam ? stillFor + 1 : 0; stillCam = k; zooming = cam.scale !== stillScale; stillScale = cam.scale;
 }
 let stillTimer = 0;
-function drawStill(name, key, paint, wait = 0) { // wait: ms a picture is kept at least when only its content changed
-  if (stillFor < 1) { paint(); return; } if (wait && drawMs > 20) wait = Math.max(wait, Math.min(900, drawMs * 8)); // (on a slow machine painting the layers anew was most of a frame)
+// wait: ms a picture is kept at least when only its content changed. parts (if the layer can tell which parts of it changed): { now(): a counter, paint(since): paints
+// what changed after that count }
+function drawStill(name, key, paint, wait = 0, parts = null) {
+  if (zooming) { paint(); return; } if (wait && drawMs > 20) wait = Math.max(wait, Math.min(900, drawMs * 8)); // (on a slow machine painting the layers anew was most of a frame)
   let l = stillLayers.get(name); if (!l) { const cv = document.createElement('canvas'); stillLayers.set(name, l = { cv, c: cv.getContext('2d'), key: '' }); }
-  key = stillCam + '|' + key; const main = ctx, now = performance.now(), keep = l.key !== key && l.cam === stillCam && l.key && l.cv.width === canvas.width && l.cv.height === canvas.height && now - l.at < wait;
-  if (keep) { if (!stillTimer && lodOf(cam.scale) < 3) stillTimer = setTimeout(() => { stillTimer = 0; requestDraw(); }, Math.max(wait, 30)); }
-  else if (l.key !== key) {
-    if (l.cv.width !== canvas.width || l.cv.height !== canvas.height) { l.cv.width = canvas.width; l.cv.height = canvas.height; } else l.c.clearRect(0, 0, canvas.width, canvas.height);
-    l.key = ''; l.c.setTransform(1, 0, 0, 1, 0, 0); l.c.globalAlpha = 1; ctx = l.c; try { paint(); } finally { ctx = main; } l.key = key; l.cam = stillCam; l.at = now;
+  const W = canvas.width, H = canvas.height, s = cam.scale, main = ctx, now = performance.now(); if (stillFor < 1) wait = Math.max(wait, 250);
+  const into = (fn, x, y, w, h) => { const c = l.c; c.save(); c.setTransform(1, 0, 0, 1, 0, 0); c.globalAlpha = 1; if (w) { c.beginPath(); c.rect(x, y, w, h); c.clip(); } ctx = c; try { fn(); } finally { ctx = main; c.restore(); } };
+  let dx = 0, dy = 0, ok = l.key !== '' && l.state === state && l.s === s && l.cv.width === W && l.cv.height === H;
+  if (ok) { const a = (l.x - cam.x) * s, b = (l.y - cam.y) * s; dx = Math.round(a); dy = Math.round(b); ok = Math.abs(a - dx) < 0.03 && Math.abs(b - dy) < 0.03 && Math.abs(dx) < W * 0.8 && Math.abs(dy) < H * 0.8; }
+  const late = ok && l.key !== key, all = !ok || (late && !parts && now - l.at >= wait);
+  if (all) {
+    if (l.cv.width !== W || l.cv.height !== H) { l.cv.width = W; l.cv.height = H; } else l.c.clearRect(0, 0, W, H);
+    l.key = ''; const mark = parts && parts.now(); into(paint); l.key = key; l.x = cam.x; l.y = cam.y; l.s = s; l.state = state; l.at = now; l.mark = mark;
+  } else {
+    if (dx || dy) {
+      if (!stillSpare) { const cv = document.createElement('canvas'); stillSpare = { cv, c: cv.getContext('2d') }; } const q = stillSpare; if (q.cv.width !== W || q.cv.height !== H) { q.cv.width = W; q.cv.height = H; } else q.c.clearRect(0, 0, W, H);
+      q.c.drawImage(l.cv, dx, dy); stillSpare = { cv: l.cv, c: l.c }; l.cv = q.cv; l.c = q.c; l.x -= dx / s; l.y -= dy / s; // (reckoned from the picture, not from the camera: no error adds up)
+      if (dx) into(paint, dx > 0 ? 0 : W + dx, 0, Math.abs(dx), H); if (dy) into(paint, dx > 0 ? dx : 0, dy > 0 ? 0 : H + dy, W - Math.abs(dx), Math.abs(dy));
+    }
+    if (late && parts && now - l.at >= Math.min(wait, 200)) { const mark = parts.now(); into(() => parts.paint(l.mark)); l.mark = mark; l.key = key; l.at = now; }
+    else if (late && !stillTimer && lodOf(s) < 3) stillTimer = setTimeout(() => { stillTimer = 0; requestDraw(); }, Math.max(wait, 30));
   }
   const sm = ctx.imageSmoothingEnabled; ctx.imageSmoothingEnabled = false; ctx.drawImage(l.cv, 0, 0); ctx.imageSmoothingEnabled = sm;
 }
