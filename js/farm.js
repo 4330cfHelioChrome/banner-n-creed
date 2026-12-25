@@ -98,7 +98,7 @@ const Farm = (() => {
 
   // Fields that are being cleared or have been given up cover only part of their tiles, in ragged patches: is this spot still (or already) field?
   // (every field goes by the tile its middle lies on: the tiles under it are not all at the same point, and it would be cut along their edges)
-  const share = (b, i, j) => { const t = forFarms.get(b.mid[j * 12 + i]); return t ? t.q : 0; };
+  let ahead = 0; const share = (b, i, j) => { const t = forFarms.get(b.mid[j * 12 + i]); return !t ? 0 : !ahead ? t.q : t.m && t.m[1] === HOME_LEFT ? (ahead === 2 ? 0 : t.q) : Math.max(5, t.q); }; // (for canals: they are dug before the fields are laid, and 2 = as it will be when those given up are gone)
   const bare = (q, x, y) => { q = q < 0 ? undefined : q; return q === undefined || q > 15 ? 0 : (h2(x >> 3, y >> 3, 65) * 0.55 + h2(x >> 1, y >> 1, 64) * 0.45) * 16 - q; }; // > 0: grass, just below: weeds
   const own = (x, y) => forFarms.get(Math.floor(y / A) * world.size + Math.floor(x / A));
   // Where in the farmland is this point? Fills `P` and returns true when a field, a lane or a canal is there
@@ -136,10 +136,7 @@ const Farm = (() => {
   function pixel(f, x, y, r, n1, far) {
     if (!at(f, x, y)) return 0; const gone = bare(P.s, x, y); if (P.b.kind === PASTURE && !P.way && !P.yard && !far && P.s > 7 && P.a > 0) { const e = penEdge(f); if (e > 2 && e < 4) { const l = P.up ? iv0(P.v) : iv0(P.u); return pack(((l % 9) + 9) % 9 < 2 ? 0x6b4b2c : 0xa9875a, 1); } } if (gone > 0) return 0; if (gone > -3 && gone) return pack(r < 0.5 ? 0x8aa650 : r < 0.8 ? 0x9aa858 : 0x9a9458, 0.94 + r * 0.1);
     const b = P.b, iu = Math.floor(P.u), iv = Math.floor(P.v);
-    if (P.way === 2) { // canal: banks, water, a plank here and there
-      const e = Math.min(P.g, WAY - P.g); if (far) return pack(0x6fa3bd, 1); if (((iu % 170) + 170) % 170 < 7 || P.cross) return pack(iu & 1 ? 0x9b7443 : 0xb08a55, 1);
-      return e < 1 ? pack(0x86a552, 0.9 + r * 0.12) : e < 2.2 ? pack(0x6d5a3a, 0.95) : pack(0x4c8fb5, 0.95 + (r < 0.05 ? 0.35 : 0) + (P.g < 4 ? -0.1 : 0));
-    }
+    if (P.way === 2) return pack(r < 0.5 ? 0x86a552 : 0x7a9a4a, 0.9 + r * 0.14); // the strip of grass in which a canal lies (its water: `waters`)
     if (P.way) { const w = P.way === 1 ? WAY : LANE, e = Math.min(P.g, w - P.g); if (far) return pack(P.way === 1 ? 0xb9a573 : 0x93a862, 1); return e < 1 + r * 0.9 ? grass(n1, r) : pack(0xb79f6e, Math.abs(P.g - w / 2) < 0.8 && P.way === 1 ? 1.06 : 0.92 + r * 0.1); }
     if (P.yard) { const e = P.gate ? 9 : Math.min(P.yp, P.yq, YW - P.yp, YH - P.yq); return e < 2 + n1 * 5 ? grass(n1, r) : pack(0xbaa06d, 0.94 + r * 0.1 + (n1 - 0.5) * 0.1); }
     const e = Math.min(P.a, P.w - P.a, P.d, P.h - P.d), id = h2(P.i, P.j, b.sd);
@@ -238,10 +235,10 @@ const Farm = (() => {
   }
   // The lanes of one stretch of farmland, worked out piece by piece (up to 500 ms in all). `netsIn` gives those that are there and has the others made
   function netKey(rg) { if (rg.kb === forBuilt && rg.kf === forFarms && rg.kn === rg.f.city.size) return rg.key; const N = world.size, f = rg.f, c = f.city, [x0, y0, x1, y1] = area(rg);
-    let key = rg.tiles.length * 7919 + c.size | 0; for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) { const i = y * N + x; if (forBuilt.has(i)) key = Math.imul(key ^ i, 16777619) | 0; const g = forFarms.get(i); if (g && g.seed === f.seed) key = Math.imul(key ^ i, 1540483477) + 1 | 0; }
+    let key = rg.tiles.length * 7919 + c.size | 0; for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) { const i = y * N + x; if (forBuilt.has(i)) key = Math.imul(key ^ i, 16777619) | 0; const g = forFarms.get(i); if (g && g.seed === f.seed) key = Math.imul(key ^ i, 1540483477) + (g.m && g.m[1] === HOME_LEFT ? 7 : 1) | 0; }
     rg.kb = forBuilt; rg.kf = forFarms; rg.kn = c.size; return rg.key = key; }
   const area = (rg) => { const N = world.size, c = rg.f.city; return [Math.max(1, Math.min(rg.x0, c.x) - 2), Math.max(1, Math.min(rg.y0, c.y) - 2), Math.min(N - 1, Math.max(rg.x1, c.x) + 3), Math.min(N - 1, Math.max(rg.y1, c.y) + 3)]; };
-  const netOk = (rg) => { const n = nets.get(rg.f.seed); return !!n && n.world === world && (performance.now() - n.at < 45000 || n.key === netKey(rg)); }; // (houses go up somewhere every year: not made again each time)
+  const netOk = (rg) => { const n = nets.get(rg.f.seed); return !!n && n.world === world && (performance.now() - n.at < (rg.f.wet ? 12000 : 45000) || n.key === netKey(rg)); }; // (houses go up somewhere every year: not made again each time)
   const running = new Map(); // begun ones are gone on with, whoever asks
   function* net(rg) {
     if (netOk(rg)) return; const id = rg.f.seed; let j = running.get(id); if (!j || j.world !== world) running.set(id, j = { world, run: makeNet(rg) }); // (always finished, though the land has changed meanwhile)
@@ -275,45 +272,108 @@ const Farm = (() => {
       if (!ends.length) { let b = -1; for (let i = 0; i < w * h; i++) if (lane[i] && D[i] < 1e8 && (b < 0 || D[i] > D[b])) b = i; if (b >= 0) ends.push(b); }
       ends.sort((a, b) => D[a] - D[b]); for (const s of ends) { const l = []; for (let i = s, g = 0; i >= 0 && g < 4000; i = from[i], g++) l.push(i); if (l.length > 4) { const p = soft(l).filter((_, k) => k % 3 === 0 || k === l.length - 1); ways.push(p.reverse().map(q => [q[0] / A, q[1] / A])); } } }
     let hs = links.length; for (const l of links) for (const i of [l[0], l[l.length >> 1], l[l.length - 1]]) hs = Math.imul(hs ^ i, 16777619) + 5 | 0;
-    const out = { key, world, at: performance.now(), links: links.filter(l => l.length > 1).map(soft), ways, lost, groups, box: [x0, y0, x1, y1] }; const lanes = hs, dug = f.wet ? yield* makeDitches(rg, forBuilt0, forFarms0) : null; // (its number changes while a channel is being dug or silts up)
-    Object.defineProperties(out, { ditches: { get: () => (dug ? showDitches(dug) : NONE) }, h: { get: () => { let q = lanes; for (const d of out.ditches) q = Math.imul(q ^ (d.id + d.part * 64 + d.wear * 4096), 16777619) + 3 | 0; return q; } } }); nets.set(f.seed, out);
+    const out = { key, world, at: performance.now(), links: links.filter(l => l.length > 1).map(soft), ways, lost, groups, box: [x0, y0, x1, y1] }; const lanes = hs, dug = f.wet ? yield* makeDitches(rg, forBuilt0, forFarms0, links.map(l => l.map(pt))) : null;
+    out.h = lanes; out.dug = dug; Object.defineProperty(out, 'ditches', { get: () => { const r = dug && (fresh(), regions.get(f.seed)); return r ? waters(r, dug) : NONE; } }); nets.set(f.seed, out);
   }
   // ---- where the water of the paddies comes from ----
-  // Every canal between the paddies is joined by a channel to the nearest river or lake; where there is none near, a pond is dug to feed it.
-  // `ditches` remembers them: a new one is dug bit by bit from the water on (`part`), one no longer needed silts up (`wear`).
-  const NONE = [], ditches = new Map(), DIG = 90, SILT = 120, REACH = 95; let ditchWorld = null;
-  function showDitches(dug) { if (dug.year !== state.year) { dug.year = state.year; dug.list = []; for (const [k, d] of dug.all) { d.wear = d.left === null ? 1 : Math.ceil(Math.max(0, 1 - (state.year - d.left) / SILT) * 8) / 8; d.part = Math.min(1, Math.ceil(Math.max(0, state.year - d.since) / DIG * 8) / 8); if (d.wear <= 0) dug.all.delete(k); else if (d.part > 0) dug.list.push(d); } } return dug.list; }
-  function* makeDitches(rg, built, farms) {
+  // One net of water for the farmland of a town: canals between the rows of paddies (`canalRuns`), channels that join them to the nearest river or
+  // lake (`makeDitches`), and ponds where there is none within reach. `ditches` remembers the channels and ponds: a new one is dug bit by bit from the
+  // water on (`part`), one no longer needed silts up (`wear`). Water is only where it can really come from: `waters` follows it from the rivers,
+  // lakes and ponds along everything that touches; what is cut off dries up over the years, what is joined again fills (`lv` 0-4).
+  const NONE = [], ditches = new Map(), DIG = 90, SILT = 120, REACH = 95, FILL = 40, DRY = 100, TOUCH = 6; let ditchWorld = null;
+  const isBuilt = (built, x, y) => { const t = Math.floor(y / A) * world.size + Math.floor(x / A); return built.has(t) && !state.roadTiles.has(t); };
+  const inWater = (x, y) => { const X = Math.floor(x / A), Y = Math.floor(y / A), t = world.tiles[Y]?.[X]; return t !== undefined && (t <= T.SHALLOW ? world.waterSize[world.waterComp[Y * world.size + X]] < MIN_SEA : TownGround.river(x, y, -2)); }; // (nobody waters rice from the sea)
+  // The canals as they are now: rows of points [x, y, how wide 0-1], with the planks that lie over them. A road does not cut a canal: it runs on underneath
+  function canalRuns(rg, how = 1) { ahead = how; try { return runsOf(rg); } finally { ahead = 0; } }
+  function runsOf(rg) {
+    const f = rg.f, out = []; if (!f.wet) return out; const ax = axis(f.seed); let u0 = 1e9, u1 = -1e9, v0 = 1e9, v1 = -1e9;
+    for (const x of [rg.x0 * A, (rg.x1 + 1) * A]) for (const y of [rg.y0 * A, (rg.y1 + 1) * A]) { const u = x * ax.c + y * ax.s, v = -x * ax.s + y * ax.c; u0 = Math.min(u0, u - 16); u1 = Math.max(u1, u + 16); v0 = Math.min(v0, v - 18); v1 = Math.max(v1, v + 18); }
+    u0 = Math.floor(u0 / 8) * 8;
+    for (let r = Math.floor(v0 / BH); r <= Math.ceil(v1 / BH); r++) {
+      if (r & 1) continue; const v = r * BH + WAY / 2, s0 = shift(f, r), s1 = shift(f, r - 1); let run = null, gap = [];
+      const end = () => { if (run && run.pts.length > 5) { const p = run.pts; for (let z = 0; z < 4; z++) { const w = p.map(a => a[2]); p.forEach((a, k) => { a[2] = (w[Math.max(0, k - 1)] + 2 * w[k] + w[Math.min(p.length - 1, k + 1)]) / 4; }); } out.push(run); } run = null; gap = []; };
+      for (let u = u0; u <= u1; u += 8) {
+        const up = side(f, r - 1, u, PH - 2), dn = side(f, r, u, 2), q = up || dn ? Math.max(up ? sideQ(f, r - 1, u, PH - 2) : 0, dn ? sideQ(f, r, u, 2) : 0) : 0, m = toMap(f.seed, u, v);
+        if (q <= 0) { if (run) { gap.push([m[0], m[1], run.pts[run.pts.length - 1][2]]); const i = Math.floor(m[1] / A) * world.size + Math.floor(m[0] / A), t = world.tiles[(i / world.size) | 0]?.[i % world.size]; if (gap.length > 11 || t !== T.PLAIN || world.river[i] || isBuilt(forBuilt, m[0], m[1])) end(); } continue; }
+        if (!run) run = { r, u, pts: [], planks: [] }; if (gap.length) { run.pts.push(...gap); gap = []; } run.pts.push([m[0], m[1], Math.min(1, q / 8)]);
+        const plank = (o, d, w) => { const a = ((o % d) + d) % d; for (const e of [w - a, w - a + d]) if (e >= 0 && e < 8) { const a0 = toMap(f.seed, u + e, v), b0 = toMap(f.seed, u + e + 4, v), l = Math.hypot(b0[0] - a0[0], b0[1] - a0[1]) || 1; run.planks.push([a0[0], a0[1], (b0[0] - a0[0]) / l, (b0[1] - a0[1]) / l]); } }; // (where a lane meets the canal, and now and then between)
+        plank(u, 170, 3.5); if (dn) plank(u + s0, BW, 3); if (up) plank(u + s1, BW, 3);
+      } end();
+    }
+    return out;
+  }
+  // The nearest point of a row of points: [distance, x, y]
+  function nearestOn(p, x, y) { let b = [1e9, x, y]; for (let k = 0; k < Math.max(1, p.length - 1); k++) { const a = p[k], c = p[k + 1] || a, dx = c[0] - a[0], dy = c[1] - a[1], t = Math.max(0, Math.min(1, ((x - a[0]) * dx + (y - a[1]) * dy) / (dx * dx + dy * dy || 1))), X = a[0] + dx * t, Y = a[1] + dy * t, d = Math.hypot(X - x, Y - y); if (d < b[0]) b = [d, X, Y]; } return b; }
+  const boxOf = (p, m) => { let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9; for (const q of p) { x0 = Math.min(x0, q[0]); y0 = Math.min(y0, q[1]); x1 = Math.max(x1, q[0]); y1 = Math.max(y1, q[1]); } return { x0: x0 - m, y0: y0 - m, x1: x1 + m, y1: y1 + m }; };
+  const meets = (a, b) => a.x0 < b.x1 && b.x0 < a.x1 && a.y0 < b.y1 && b.y0 < a.y1;
+  const touching = (a, b) => { if (!meets(a, b)) return false; if (a.pond || b.pond) { const p = a.pond || b.pond, o = a.pond ? b : a; return !o.pond && o.pts.some(q => p.some(c => Math.hypot(q[0] - c[0], q[1] - c[1]) < c[2] + 2)); } return a.pts.some(q => nearestOn(b.pts, q[0], q[1])[0] < TOUCH) || b.pts.some(q => nearestOn(a.pts, q[0], q[1])[0] < TOUCH); };
+  // All water of one stretch of farmland as it is to be painted (worked out anew once a year, at most every 1.2 s): {pts, lv, wear, mouth, pond, planks, h}
+  function waters(rg, dug) {
+    const year = state.year, t0 = performance.now(); if (dug.list && (dug.year === year || t0 - dug.at < 1200) && dug.of === forBuilt) return dug.list; dug.year = year; dug.at = t0; dug.of = forBuilt; const list = [];
+    for (const [k, d] of dug.all) {
+      d.wear = d.left === null ? 1 : Math.ceil(Math.max(0, 1 - (year - d.left) / SILT) * 8) / 8; d.part = Math.min(1, Math.ceil(Math.max(0, year - d.since) / DIG * 16) / 16); if (d.wear <= 0) { dug.all.delete(k); continue; } if (d.part <= 0) continue;
+      if (d.pond) { if (!isBuilt(forBuilt, d.pond[0][0], d.pond[0][1])) { const g = 0.3 + 0.7 * d.part, pond = d.pond.map(q => [q[0], q[1], q[2] * g]); list.push({ pts: [d.pts[0]], pond, spring: d.wear > 0.6, wear: d.wear, keys: ['p' + d.id], ...boxOf(pond, 24) }); } continue; }
+      if (!d.wet) d.wet = d.pts.map(q => inWater(q[0], q[1])); const n = Math.ceil((d.pts.length - 1) * d.part); let i0 = -1; // houses that were built over it cut it in two
+      for (let i = 0; i <= n + 1; i++) { const on = i <= n && !isBuilt(forBuilt, d.pts[i][0], d.pts[i][1]); if (on && i0 < 0) i0 = i; if (on || i0 < 0) continue; if (i - i0 > 1) { const pts = d.pts.slice(i0, i), wet = d.wet.slice(i0, i), keys = []; for (let q = i0; q < i; q += 6) keys.push('d' + d.id + ':' + ((q / 6) | 0)); list.push({ d, pts, mouth: wet.lastIndexOf(true), spring: d.wear > 0.6 && wet.includes(true), wear: d.wear, dug: true, keys, ...boxOf(pts, 8) }); } i0 = -1; }
+    }
+    for (const c of canalRuns(rg)) { const keys = []; for (let q = 0; q < c.pts.length; q += 6) keys.push('c' + c.r + ':' + Math.floor((c.u + q * 8) / 48)); list.push({ pts: c.pts, planks: c.planks, wear: 1, keys, spring: false, ...boxOf(c.pts, 8) }); }
+    const todo = list.filter(o => o.spring); for (const o of todo) o.wet = true; for (let q = 0; q < todo.length; q++) for (const o of list) if (!o.wet && o.wear > 0.6 && touching(todo[q], o)) { o.wet = true; todo.push(o); }
+    const lv = dug.lv, level = (e) => { const k = Math.floor(Math.max(0, year - e[1]) / FILL * 4); return e[0] ? Math.min(4, k + 1) : Math.max(0, 3 - k); };
+    // Nobody digs where no water comes: a canal or channel shows from the moment water reaches it. One that has been cut off lies dry, and is overgrown in the end
+    const all = list.splice(0); dug.hid = 0; for (const o of all) {
+      const known = o.keys.filter(k => lv.has(k)); if (!o.wet) { if (!known.length) { dug.hid++; if (o.d && o.d.left === null) o.d.since = year; continue; } const m = lv.get(known[known.length >> 1]), age = m[0] ? 0 : year - m[1] - FILL - DRY; /* (m[0]: had water until now) */ if (age > 0) { o.wear = Math.min(o.wear, Math.ceil((1 - age / SILT) * 8) / 8); if (o.wear <= 0) { for (const k of known) lv.delete(k); continue; } } } list.push(o);
+      for (const k of o.keys) { const e = lv.get(k); if (!e) lv.set(k, [!!o.wet, dug.fresh || o.dug || o.pond || !o.wet ? -1e6 : year]); else if (e[0] !== !!o.wet) { const l = level(e); lv.set(k, [!!o.wet, year - (o.wet ? Math.max(0, l - 1) : 3 - Math.min(3, l)) * FILL / 4]); } }
+      o.lv = level(lv.get(o.keys[o.keys.length >> 1])); if (o.dug) o.planks = lanesOver(rg, o.pts); let w = 0; for (const q of o.pts) w += q[2] ?? 1; o.k = w / o.pts.length;
+      const z = o.pts[o.pts.length - 1]; o.h = Math.imul((o.pts.length * 31 + o.lv) * 9 + o.wear * 8 ^ Math.round(w * 4), 16777619) ^ Math.imul(Math.round(o.pts[0][0]) * 8191 + Math.round(z[1]), 1540483477) ^ (o.pond ? Math.round(o.pond[0][2] * 2) : 0) | 0;
+    }
+    if (lv.size > 4000) lv.clear(); dug.fresh = false; return dug.list = list;
+  }
+  function lanesOver(rg, pts) { // planks where a channel crosses a lane of the fields
+    const out = []; let a = null, n = 0, last = null; for (let k = 0; k < pts.length - 1; k++) for (let j = 0; j < 3; j++) { const x = pts[k][0] + (pts[k + 1][0] - pts[k][0]) * j / 3, y = pts[k][1] + (pts[k + 1][1] - pts[k][1]) * j / 3, g = near(Math.floor(x / A), Math.floor(y / A)), on = g && at(g, x, y) && (P.way === 1 || P.way === 3) && P.s > 0; if (on) { if (!a) { a = [x, y]; n = 0; } n++; last = [x, y]; } else if (a) { if (n < 9) { const l = Math.hypot(pts[k + 1][0] - pts[k][0], pts[k + 1][1] - pts[k][1]) || 1; out.push([(a[0] + last[0]) / 2, (a[1] + last[1]) / 2, (pts[k + 1][0] - pts[k][0]) / l, (pts[k + 1][1] - pts[k][1]) / l]); } a = null; } } return out;
+  }
+  function* makeDitches(rg, built, farms, links) {
     if (ditchWorld !== world) { ditchWorld = world; ditches.clear(); } const N = world.size, f = rg.f, M = 6, x0 = Math.max(1, rg.x0 - M), y0 = Math.max(1, rg.y0 - M), x1 = Math.min(N - 1, rg.x1 + M + 1), y1 = Math.min(N - 1, rg.y1 + M + 1), K = A / CELL, w = (x1 - x0) * K, h = (y1 - y0) * K, X0 = x0 * A, Y0 = y0 * A;
     const cost = new Float32Array(w * h).fill(-1), canal = new Uint8Array(w * h), D = new Float32Array(w * h).fill(1e9), from = new Int32Array(w * h).fill(-1), heap = new MinHeap(), cell = (x, y) => { const X = Math.floor((x - X0) / CELL), Y = Math.floor((y - Y0) / CELL); return X >= 0 && Y >= 0 && X < w && Y < h ? Y * w + X : -1; }, start = (i) => { D[i] = 0; from[i] = -1; heap.push(0, i); };
-    let dug = ditches.get(f.seed); const first = !dug; if (first) ditches.set(f.seed, dug = { all: new Map(), year: -1, list: [] });
+    let dug = ditches.get(f.seed); const first = !dug; if (first) ditches.set(f.seed, dug = { all: new Map(), year: -1, at: -1e9, list: null, lv: new Map(), fresh: true });
     for (let y = 0; y < h; y++) { if ((y & 3) === 3) yield; for (let x = 0; x < w; x++) {
-      const i = y * w + x, px = X0 + x * CELL + 4, py = Y0 + y * CELL + 4, tx = Math.floor(px / A), ty = Math.floor(py / A), t = ty * N + tx, T0 = world.tiles[ty][tx]; if (T0 <= T.SHALLOW) { if (world.waterSize[world.waterComp[t]] < MIN_SEA) { cost[i] = 0.2; start(i); } continue; } // (nobody waters rice from the sea)
+      const i = y * w + x, px = X0 + x * CELL + 4, py = Y0 + y * CELL + 4, tx = Math.floor(px / A), ty = Math.floor(py / A), t = ty * N + tx, T0 = world.tiles[ty][tx]; if (T0 <= T.SHALLOW) { if (inWater(px, py)) { cost[i] = 0.2; start(i); } continue; }
       if (TownGround.river(px, py, -2)) { cost[i] = 0.2; start(i); continue; } if (built.has(t) && !state.roadTiles.has(t)) continue; if (T0 === T.MOUNTAIN || T0 === T.SNOW) continue;
-      const g = farms.get(t) || near(tx, ty), on = g && at(g, px, py); if (on && g.seed === f.seed && P.way === 2) { canal[i] = 1; cost[i] = 0.1; continue; } cost[i] = on ? (P.yard ? 40 : P.way ? 1.6 : 6) : state.roadTiles.has(t) ? 2.5 : T0 === T.FOREST ? 1.6 : 1;
+      const g = farms.get(t) || near(tx, ty), on = g && at(g, px, py); cost[i] = on ? (P.yard ? 40 : P.way ? 2.5 : 6) : state.roadTiles.has(t) ? 2.5 : T0 === T.FOREST ? 1.6 : 1;
     } }
-    for (const d of dug.all.values()) if (d.left === null) { for (const q of d.pts) { const i = cell(q[0], q[1]); if (i >= 0 && cost[i] > 0.3) cost[i] = 0.3; } if (d.pond) { const i = cell(d.pond[0][0], d.pond[0][1]); if (i >= 0 && cost[i] > 0 && !canal[i]) start(i); } } // (what is there is used again)
+    for (const l of links) for (const q of l) { const i = cell(q[0], q[1]); if (i >= 0 && cost[i] >= 1) cost[i] = Math.max(cost[i], 2.5); } // (no pond on a track of the fields)
+    const runs = canalRuns(regions.get(f.seed) || rg, 2).map(c => { const cells = []; c.pts.forEach((q, k) => { const i = cell(q[0], q[1]); if (i >= 0 && cells[cells.length - 1] !== i) { cells.push(i); if (cost[i] !== 0.2) { canal[i] = 1; cost[i] = 0.1; } } }); return { pts: c.pts, cells }; }); yield;
+    for (const d of dug.all.values()) if (d.left === null) { for (const q of d.pts) { const i = cell(q[0], q[1]); if (i >= 0 && cost[i] > 0.3) cost[i] = 0.3; } if (d.pond && !isBuilt(built, d.pond[0][0], d.pond[0][1])) { const i = cell(d.pond[0][0], d.pond[0][1]); if (i >= 0 && cost[i] > 0 && !canal[i]) start(i); } } // (what is there is used again)
     const spread = function* () { let nr = 0; while (heap.size) { if ((++nr & 1023) === 0) yield; const i = heap.pop(), d = D[i], x = i % w, y = (i / w) | 0; if (d > REACH) continue; for (const [dx, dy] of DIRS8) { const X = x + dx, Y = y + dy, j = Y * w + X; if (X < 0 || Y < 0 || X >= w || Y >= h || cost[j] < 0) continue; const v = d + (cost[i] + cost[j]) / 2 * (dx && dy ? 1.414 : 1); if (v < D[j] - 1e-4) { D[j] = v; from[j] = i; heap.push(v, j); } } } };
-    yield* spread(); const seen = new Uint8Array(w * h), tied = new Uint8Array(w * h), now = new Set(), pt = (i) => [X0 + (i % w) * CELL + 4, Y0 + ((i / w) | 0) * CELL + 4], since = first ? -1e6 : state.year;
-    const add = (id, make) => { now.add(id); const o = dug.all.get(id); if (o) { if (o.left !== null) { o.left = null; o.since = state.year - DIG * 0.6; } return; } const d = make(), l = d.pts.concat((d.pond || []).map(q => [q[0], q[1]])), xs = l.map(q => q[0]), ys = l.map(q => q[1]); dug.all.set(id, Object.assign(d, { id, since, left: null, part: 0, wear: 1, x0: Math.min(...xs) - 30, x1: Math.max(...xs) + 30, y0: Math.min(...ys) - 30, y1: Math.max(...ys) + 30 })); };
+    yield* spread(); const tied = new Uint8Array(w * h), now = new Set(), pt = (i) => [X0 + (i % w) * CELL + 4, Y0 + ((i / w) | 0) * CELL + 4], since = first ? -1e6 : state.year;
+    const add = (id, make) => { now.add(id); let o = dug.all.get(id); if (o) { if (o.left !== null) { o.left = null; o.since = state.year - DIG * 0.6; } return o; } o = Object.assign(make(), { id, left: null, part: 0, wear: 1 }); o.since = since; const old = [...dug.all.values()].filter(d => !d.pond && d.wear > 0.6 && d.part >= 1); if (o.base && old.length && o.base.filter(q => old.some(d => nearestOn(d.pts, q[0], q[1])[0] < 12)).length > o.base.length * 0.7) o.since = -1e6; /* (it runs in the bed of an old one) */ dug.all.set(id, o); return o; };
     const name = (a, b) => { const p = pt(a), q = pt(b); return (Math.imul(Math.floor(p[0] / 32) * 8191 + Math.floor(p[1] / 32), 31) ^ (Math.floor(q[0] / 32) * 8191 + Math.floor(q[1] / 32))) | 0; }; let dry = 0;
-    for (let s = 0; s < w * h; s++) {
-      if (!canal[s] || seen[s]) continue; const q = [s]; seen[s] = 1; for (let k = 0; k < q.length; k++) { const x = q[k] % w, y = (q[k] / w) | 0; for (const [dx, dy] of DIRS8) { const X = x + dx, Y = y + dy, j = Y * w + X; if (X >= 0 && Y >= 0 && X < w && Y < h && canal[j] && !seen[j]) { seen[j] = 1; q.push(j); } } } if (q.length < 4) continue;
+    // The bed of a channel: its ends are led to the middle of what it joins (a canal, another channel, a pond), so that the water runs through without a gap
+    const soft = (p, n) => { for (let z = 0; z < n; z++) p = p.map((a, k) => { if (k === 0 || k === p.length - 1) return a; const q = [(p[k - 1][0] + 2 * a[0] + p[k + 1][0]) / 4, (p[k - 1][1] + 2 * a[1] + p[k + 1][1]) / 4], i = cell(q[0], q[1]); return i < 0 || cost[i] < 0 ? a : q; }); return p; };
+    const fit = (d, l) => {
+      const p = d.base.slice(), join = (e, others) => { let b = null; for (const o of others) { const n = nearestOn(o, e[0], e[1]); if (n[0] < 48 && (!b || n[0] < b[0])) b = n; } return b; }, canals = runs.map(r => r.pts), done = [...now].map(id => dug.all.get(id)).filter(o => o !== d && !o.pond).map(o => o.pts), pond = [...now].map(id => dug.all.get(id)).find(o => o.pond && Math.hypot(o.pond[0][0] - p[0][0], o.pond[0][1] - p[0][1]) < 24);
+      const a = pond ? [1, pond.pond[0][0], pond.pond[0][1]] : inWater(p[0][0], p[0][1]) ? null : join(p[0], canals.concat(done)), b = join(p[p.length - 1], canals);
+      if (a) { if (Math.hypot(a[1] - p[0][0], a[2] - p[0][1]) < 12 && p.length > 2) p[0] = [a[1], a[2]]; else p.unshift([a[1], a[2]]); } if (b) { if (b[0] < 12 && p.length > 2) p[p.length - 1] = [b[1], b[2]]; else p.push([b[1], b[2]]); }
+      const q = []; p.forEach((e, k) => { const g = q[q.length - 1]; if (g) { const m = Math.floor(Math.hypot(e[0] - g[0], e[1] - g[1]) / 9); for (let z = 1; z < m; z++) q.push([g[0] + (e[0] - g[0]) * z / m, g[1] + (e[1] - g[1]) * z / m]); } q.push(e); }); d.pts = soft(q, 3); d.wet = null;
+    };
+    for (const run0 of runs.slice().sort((a, b) => Math.min(...a.cells.map(i => D[i])) - Math.min(...b.cells.map(i => D[i])))) {
+      const q = run0.cells, s = q[0]; if (q.length < 4) continue; yield;
       const best = () => { let b = q[0]; for (const i of q) if (D[i] < D[b]) b = i; return b; }; let b = best();
       if (D[b] > REACH) { // no water within reach: a pond close by
-        let site = -1, sv = 1e9; for (let z = 0; z < 260; z++) { const c = q[(h2(z, s, 82) * q.length) | 0], x = (c % w) + Math.round((h2(z, s, 83) - 0.5) * 26), y = ((c / w) | 0) + Math.round((h2(z, s, 84) - 0.5) * 26), v = Math.hypot(x - c % w, y - ((c / w) | 0)); if (v >= sv || x < 5 || y < 4 || x >= w - 5 || y >= h - 4) continue; let ok = true; for (let a = -4; a <= 4 && ok; a++) for (let e = -3; e <= 3; e++) { const g = cost[(y + e) * w + x + a]; if (g !== 1 && g !== Math.fround(1.6)) { ok = false; break; } } if (ok) { sv = v; site = y * w + x; } }
+        let site = -1, sv = 1e9; for (let z = 0; z < 420; z++) { const c = q[(h2(z, s, 82) * q.length) | 0], x = (c % w) + Math.round((h2(z, s, 83) - 0.5) * 34), y = ((c / w) | 0) + Math.round((h2(z, s, 84) - 0.5) * 34), v = Math.hypot(x - c % w, y - ((c / w) | 0)); if (v >= sv || x < 5 || y < 4 || x >= w - 5 || y >= h - 4) continue; let ok = true, on = 0; for (let a = -4; a <= 4 && ok; a++) for (let e = -3; e <= 3; e++) { const g = cost[(y + e) * w + x + a]; if (g === 6) on = 12; /* (rather beside the fields than on them) */ else if (g !== 1 && g !== Math.fround(1.6)) { ok = false; break; } } if (ok && v + on < sv) { sv = v + on; site = y * w + x; } }
         if (site < 0) { dry++; continue; } const m = pt(site); add(name(site, site) ^ 0x5a5a, () => ({ pts: [m], pond: [[m[0], m[1], 15], [m[0] - 9, m[1] + 2, 12], [m[0] + 10, m[1] - 3, 11 + h2(site, 1) * 3], [m[0] + 4, m[1] + 6, 12]] })); start(site); yield* spread(); b = best(); if (D[b] > REACH) { dry++; continue; }
-      } else { let i = b; for (let g = 0; from[i] >= 0 && g < 4000; g++) i = from[i]; const m = pt(i); for (const [id, d] of dug.all) if (d.pond && Math.hypot(d.pond[0][0] - m[0], d.pond[0][1] - m[1]) < 9) now.add(id); }
-      let run = null, last = -1; const end = () => { if (run && run.length > 1) { const l = run.reverse(); add(name(l[0], l[l.length - 1]), () => { let p = l.map(pt); for (let z = 0; z < 4; z++) p = p.map((a, k) => (k === 0 || k === p.length - 1 ? a : [(p[k - 1][0] + 2 * a[0] + p[k + 1][0]) / 4, (p[k - 1][1] + 2 * a[1] + p[k + 1][1]) / 4])); return { pts: p }; }); } run = null; };
+      } else { let i = b; for (let g = 0; from[i] >= 0 && g < 4000; g++) i = from[i]; const m = pt(i); for (const [id, d] of dug.all) if (d.pond && d.left === null && Math.hypot(d.pond[0][0] - m[0], d.pond[0][1] - m[1]) < 9) now.add(id); }
+      let run = null, last = -1; const made = [], end = () => { if (run && run.length > 1) made.push(run.reverse()); run = null; };
       for (let i = b, g = 0; i >= 0 && g < 4000; g++) { if (!canal[i]) { if (!run) run = last >= 0 ? [last] : []; run.push(i); if (tied[i]) break; tied[i] = 1; } else if (run) { run.push(i); end(); } last = i; i = from[i]; } end();
+      for (const l of made.reverse()) { const d = add(name(l[0], l[l.length - 1]), () => ({ base: soft(l.map(pt), 8) })) ; fit(d, l); }
     }
-    for (const [id, d] of dug.all) if (!now.has(id) && d.left === null) d.left = state.year; dug.year = -1; dug.dry = dry; return dug;
+    for (const [id, d] of dug.all) if (!now.has(id) && d.left === null) d.left = state.year; dug.year = -1; dug.at = -1e9; dug.dry = dry; return dug;
   }
   // the nets of all farmland that reaches into this rectangle (tiles)
   function* regionsIn(x0, y0, x1, y1) { fresh(); for (const r of regions.values()) if (r.x1 >= x0 - 2 && r.x0 <= x1 + 2 && r.y1 >= y0 - 2 && r.y0 <= y1 + 2) yield r; }
   function ready(rg) { if (!netOk(rg)) later('net' + rg.f.seed, () => net(rg)); const n = nets.get(rg.f.seed); return n && n.world === world ? n : null; } // (else the lanes of last year, or null)
   function netsIn(x0, y0, x1, y1) { const out = []; for (const r of regionsIn(x0, y0, x1, y1)) { const n = ready(r); if (n) out.push(n); } return out; }
+  const waterSig = (x0, y0, x1, y1) => { let q = 0; const b = { x0: x0 * A, y0: y0 * A, x1: x1 * A, y1: y1 * A }; for (const n of netsIn(x0, y0, x1, y1)) for (const o of n.ditches) if (meets(o, b)) q = Math.imul(q ^ o.h, 16777619) + 3 | 0; return q; }; // changes with the water in these tiles
   const NOWAYS = []; function cartWays(v) { fresh(); const r = regions.get(TownPlan.seedOf(TownPlan.hamlet(v))); return r && r.f.city.village === v ? ready(r)?.ways || NOWAYS : NOWAYS; }
   const WORKED = new Set(['paddy', 'strip', 'garden', 'orchard', 'spice']), worked = (x, y) => WORKED.has(kindAt(x, y)) && !TownGround.river(x, y, 4); // is there something to be done for a farm hand?
-  return { worked, fresh, idle, sig, pixel, near, kindAt, covers, objects, nets: netsIn, cartWays };
+  return { worked, fresh, idle, sig, pixel, near, kindAt, covers, objects, nets: netsIn, waterSig, cartWays };
 })();
