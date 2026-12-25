@@ -527,6 +527,10 @@ const TownPlan = (() => {
     lanes.push(...yardWays, ...gateLanes); if (c.fort) for (const i of items) { i.k = 0; i.min = 0; }
     items.sort((a, b) => a.y - b.y);
     // walks through the streets for the townsfolk: each is a chain of street pieces
+    { // no street ends over the river: a way that goes nowhere from there is given up
+      const onRoad = new Set(); for (const r of roadsOf(c)) for (const t of r.path) onRoad.add(t); const over = (k) => TownGround.river(P[k][0], P[k][1], 0) && !onRoad.has(fp[k]);
+      for (let again = true; again;) { again = false; const deg = new Map(), open = streets.filter(s => !s.closed); for (const s of open) for (const k of [s.a, s.b]) deg.set(k, (deg.get(k) || 0) + 1); for (const s of open) if ((deg.get(s.a) === 1 && over(s.a)) || (deg.get(s.b) === 1 && over(s.b))) { s.closed = true; again = true; } }
+    }
     const adj = new Map(); for (const s of streets) if (!s.closed) { for (const [p, q] of [[s.a, s.b], [s.b, s.a]]) { if (!adj.has(p)) adj.set(p, []); adj.get(p).push([s, q]); } }
     const walks = [];
     for (let q = 0; q < 150; q++) {
