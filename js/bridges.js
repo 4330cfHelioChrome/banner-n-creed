@@ -36,12 +36,12 @@ const Bridges = (() => {
   const recs = new Map(); let last = -1e9, of = null, known = '';
   function gather(plans) { // [{ pts, w, v, make }] of all that stand or are being built in view
     const X = canvas.width / 2 / cam.scale + 3, Y = canvas.height / 2 / cam.scale + 3, near = (q) => Math.abs(q[0] - cam.x) < X && Math.abs(q[1] - cam.y) < Y, out = [];
-    eachRoadDeck((r, d) => { if (!near(d.pts[0])) return; const v = deckDone(d, !r.old), o = { pts: d.pts, w: r.rural ? 8.5 : 11, v, make: roadMake(r, d) }; out.push(o); d.book.w = o.w; d.book.make = o.make; });
+    eachRoadDeck((r, d) => { if (!near(d.pts[0])) return; const v = deckDone(d, !r.old, r.old), o = { pts: d.pts, w: r.rural ? 8.5 : 11, v, make: roadMake(r, d), side: d.side }; out.push(o); d.book.w = o.w; d.book.make = o.make; });
     for (const p of plans) for (const d of streetDecks(p)) {
-      if (!near(d.pts[0])) continue; const s = d.s, v = d.lane ? TownPlan.laneShown(p.c, s) : Homes.street(p.c, s.k, s.pts[4][0], s.pts[4][1], laneLaid(p.c, s.e * 3) > 0.05); if (!v || v < DECK_KEEP) continue;
-      out.push({ pts: d.pts, w: s.w, v: deckDone(d, d.lane ? v < 0.9 && p.c.gone === undefined : streetNew(p.c, s)), make: streetMake(p, s), street: true });
+      if (!near(d.pts[0])) continue; const s = d.s, v = streetSeen(p, d); if (v < DECK_KEEP) continue;
+      out.push({ pts: d.pts, w: s.w, v: streetPart(p, d, streetDone(p, d, v)), make: streetMake(p, s), street: true, side: d.side, book: d.book });
     }
-    for (const e of deckBook.values()) if (e.w && e.y < state.year && playNow() - e.t < DECK_MS + DECK_STAY && near(e.pts[0]) && !decksOver(e.pts, out)) out.push({ pts: e.pts, w: e.w, v: Math.min(1, (playNow() - e.t) / DECK_MS), make: e.make }); // (built not long ago, and its road is given up already)
+    for (const e of deckBook.values()) if (e.w && e.v >= 1 && e.y < state.year && playNow() - e.seen < DECK_STAY && near(e.pts[0]) && !decksOver(e.pts, out)) out.push({ pts: e.pts, w: e.w, v: 1, make: e.make }); // (built not long ago, and its road is given up already)
     return [out, near];
   }
   const middle = (r) => r.pts[r.pts.length >> 1];
@@ -62,6 +62,7 @@ const Bridges = (() => {
     }
     const key = [...recs.keys()].join(); if (key !== known) { known = key; const all = [...recs.values()]; for (const r of all) r.by = []; for (let i = 0; i < all.length; i++) for (let j = 0; j < i; j++) if (Math.abs(all[i].pts[0][0] - all[j].pts[0][0]) < 4 && Math.abs(all[i].pts[0][1] - all[j].pts[0][1]) < 4 && meet(all[i], all[j])) { all[i].by.push(all[j]); all[j].by.push(all[i]); } for (const r of all) { const end = r.street && !r.fall && inner(r) && stub(r); if (end === r.end) continue; if (!end && r.end) { r.s0 = now; r.s1 = r.stub ? 0 : clamp(1 - (now - r.e0) / FALL_MS); } else if (end && r.end === undefined) r.stub = true; r.end = end; r.e0 = now; if (!end) r.stub = false; } } // (one that has stood is taken apart, it does not vanish)
     for (const r of recs.values()) if (r.end && !r.stub) { r.v = Math.min(r.v, 1 - (now - r.e0) / FALL_MS); if (r.v <= 0) r.stub = true; } else if (r.s0 !== undefined && !r.end) { const u = r.s1 + (now - r.s0) / DECK_MS; if (u < 1) r.v = Math.min(r.v, u); else r.s0 = undefined; }
+    for (const r of recs.values()) { if (r.v >= 1) r.side = undefined; if (r.book) { r.book.shown = r.stub ? 0 : r.v; r.book.at = now; } } // (what the picture shows of it: before that nobody crosses, see deckOpen)
     const seen = new Set(); for (const r of recs.values()) { // bridges that touch are of one make
       if (seen.has(r)) continue; const l = [r]; seen.add(r); for (let k = 0; k < l.length; k++) for (const o of l[k].by) if (!seen.has(o)) { seen.add(o); l.push(o); }
       let top = 0; for (const o of l) if (o.v >= 1 || l.length === 1) top = Math.max(top, RANK.indexOf(o.own));
@@ -101,12 +102,12 @@ const Bridges = (() => {
     const a = 15, m = Math.abs(((((l - len / 2) % a) + a + a / 2) % a) - a / 2); return k > 1 && m < 5.4 - (k === 2 ? 2 : 0) ? 0xd0301c0c : pack(deck, (Math.floor(l) % 5 === 0 || k === 3 ? 0.62 : 0.76)); // arches
   }
   function paint(r, q) {
-    const v = q / STEPS, me = shape(r), hw = me.hw, len = me.len, [boards, piles, beams, planks] = deckWork(v), there = (l, u) => u > 0 && Math.min(l, len - l) <= u * (len / 2 + 1), by = v < 1 ? r.by.filter(o => o.v >= 1 && !o.stub) : r.by.filter(o => o.v >= 1 && !o.fall && !o.stub), others = by.map(shape), H = MAKES[r.make][3];
+    const v = q / STEPS, me = shape(r), hw = me.hw, len = me.len, [boards, piles, beams, planks] = deckWork(v), one = r.side !== undefined, there = (l, u) => u > 0 && (one ? (r.side ? len - l : l) <= u * (len + 1) : Math.min(l, len - l) <= u * (len / 2 + 1)), by = v < 1 ? r.by.filter(o => o.v >= 1 && !o.stub) : r.by.filter(o => o.v >= 1 && !o.fall && !o.stub), others = by.map(shape), H = MAKES[r.make][3];
     let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9; for (const [x, y] of me.p) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); } const M = Math.ceil(hw) + 8; x0 = Math.floor(x0) - M; y0 = Math.floor(y0) - M; const W = Math.ceil(x1) + M - x0, HH = Math.ceil(y1) + M + 4 - y0, c = new Uint32Array(W * HH), L = new Float32Array(W * HH).fill(-1), tq = r.was ? clamp((playNow() - r.t0) / CHANGE_MS) : 1;
     const union = (X, Y) => { let d = dist(me, X, Y); const l = F.l, s = F.s, mine = d; let less = 1e9; for (const o of others) { const e = dist(o, X, Y); less = Math.min(less, e); if (e > 1e8) continue; if (d > 1e8) { d = e; continue; } const h = Math.max(JOIN - Math.abs(d - e), 0) / JOIN; d = Math.min(d, e) - h * h * JOIN * 0.25; } F.l = l; F.s = s; F.d = d; F.own = mine < 1e8 && mine <= less; return F; };
     for (let y = 0; y < HH; y++) for (let x = 0; x < W; x++) {
       const X = x + x0, Y = y + y0, f = union(X + 0.5, Y + 0.5); if (!f.own || f.d > 1.4) continue; const { d, l, s } = f, e = Math.floor(l), i = y * W + x; let p = 0;
-      if (there(l, planks)) { p = top(there(l, tq) || !r.was ? r.make : r.was, X, Y, l, s, d); L[i] = l; }
+      if (there(l, planks)) { p = top(Math.min(l, len - l) <= tq * (len / 2 + 1) || !r.was ? r.make : r.was, X, Y, l, s, d); L[i] = l; }
       else if (Math.abs(s) < 2.3 && d < 0 && there(l, boards)) p = pack(0xa98452, e % 9 === 0 ? 0.7 : 0.95 + h2((e / 9) | 0, 1, 33) * 0.12); // a footway of a few boards
       else if (d < 0 && there(l, beams) && (Math.abs(d + 1.6) < 1 || e % 12 === 6)) p = pack(e % 12 === 6 ? 0x6b4b2c : 0xb08a55);
       else if (d < 0 && Math.abs(s) < 3.4 && there(l, boards)) p = 0x50201408;
@@ -122,7 +123,7 @@ const Bridges = (() => {
     const s = cam.scale, W = canvas.width, H = canvas.height, wide = Math.min(8, Math.max(1.5, s * 0.17)), hex = (v) => '#' + v.toString(16).padStart(6, '0'), plans = TownPlan.all().filter(c => Math.abs(c.x - cam.x) < 18 + W / 2 / s && Math.abs(c.y - cam.y) < 18 + H / 2 / s && (s >= 5 || !c.village)).map(TownPlan.peek).filter(Boolean); ctx.save(); ctx.lineCap = 'butt';
     for (const r of step(plans, now).values()) {
       if (r.stub) continue; const { pts } = r, n = pts.length - 1, w = Math.max(1, wide * r.w / 11), [edge, deck] = tone(r.was && now - r.t0 < CHANGE_MS / 2 ? r.was : r.make).map(hex);
-      const part = (q, col, wd) => { if (q <= 0) return; ctx.strokeStyle = col; ctx.lineWidth = wd; const N = Math.min(8, n); for (const e of q >= 1 ? [0] : [0, 1]) { ctx.beginPath(); for (let k = 0; k <= N; k++) { const u = k / N * (q >= 1 ? n : q * n / 2), f = e ? n - u : u, a = Math.min(n - 1, f | 0), t = f - a; ctx.lineTo((pts[a][0] + (pts[a + 1][0] - pts[a][0]) * t - cam.x) * s + W / 2, (pts[a][1] + (pts[a + 1][1] - pts[a][1]) * t - cam.y) * s + H / 2); } ctx.stroke(); } };
+      const part = (q, col, wd) => { if (q <= 0) return; ctx.strokeStyle = col; ctx.lineWidth = wd; const N = Math.min(8, n); const one = r.side !== undefined; for (const e of q >= 1 ? [0] : one ? [r.side] : [0, 1]) { ctx.beginPath(); for (let k = 0; k <= N; k++) { const u = k / N * (q >= 1 ? n : q * n / (one ? 1 : 2)), f = e ? n - u : u, a = Math.min(n - 1, f | 0), t = f - a; ctx.lineTo((pts[a][0] + (pts[a + 1][0] - pts[a][0]) * t - cam.x) * s + W / 2, (pts[a][1] + (pts[a + 1][1] - pts[a][1]) * t - cam.y) * s + H / 2); } ctx.stroke(); } };
       const [boards, piles, beams, planks] = deckWork(clamp(r.v)); if (planks < 1) { ctx.setLineDash([Math.max(1, s / 24), s / 6]); part(piles, '#4a3524', w + 1.5); ctx.setLineDash([]); part(beams, edge, w * 0.8); part(boards, '#a48a5e', Math.max(1, w * 0.36)); } if (s >= 6) part(planks, edge, w + Math.max(1, s * 0.045)); part(planks, deck, w);
     }
     ctx.restore();
@@ -134,8 +135,8 @@ const Bridges = (() => {
       if (r.stub) continue; const q = Math.floor(clamp(r.v) * STEPS), key = q + r.make + (r.was ? r.was + Math.floor((now - r.t0) / CHANGE_MS * 40) : '') + '|' + r.w + r.by.map(o => (o.v >= 1 && !o.fall && !o.stub ? o.id : '')).join();
       if ((!r.pic || r.key !== key) && (performance.now() - t0 < 9 || !r.pic && performance.now() - t0 < 30)) { r.pic = paint(r, q); r.key = key; }
       if (r.pic) ctx.drawImage(r.pic.cv, Math.round(CX + r.pic.x * s), Math.round(CY + r.pic.y * s), Math.ceil(r.pic.cv.width * Q), Math.ceil(r.pic.cv.height * Q));
-      if (r.v >= 1 && !r.was) continue; const w = deckWork(r.v), u = r.was ? (now - r.t0) / CHANGE_MS : w[3] > 0 ? w[3] : w[2] > 0 ? w[2] : w[1], n = r.pts.length - 1, mid = middle(r); heard(w[2] > 0 && w[2] < 1 ? 'saw' : 'build', mid[0], mid[1]); // the carpenters work from both banks toward the middle
-      for (const e of [0, 1]) for (const k of [0, 1]) { const f = clamp(u * 0.5 - 0.04 - k * 0.1, 0, 0.48) * n, at = e ? n - f : f, a = r.pts[Math.min(n, at | 0)], b = r.pts[Math.min(n, (at | 0) + 1)], t = at - (at | 0); stand(worker(Math.floor(now / 290 + k + e * 0.5) & 1), a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t + 0.02, 1, e === 1); }
+      if ((r.v >= 1 && !r.was) || r.v <= 0) continue; const w = deckWork(r.v), u = r.was ? (now - r.t0) / CHANGE_MS : w[3] > 0 ? w[3] : w[2] > 0 ? w[2] : w[1], n = r.pts.length - 1, mid = middle(r); heard(w[2] > 0 && w[2] < 1 ? 'saw' : 'build', mid[0], mid[1]); // the carpenters work toward the other bank; when it is rebuilt or taken apart, from both banks
+      const one = r.side !== undefined; for (const e of one ? [r.side] : [0, 1]) for (const k of one ? [0, 1, 2] : [0, 1]) { const f = clamp(one ? u - 0.05 - k * 0.12 : u * 0.5 - 0.04 - k * 0.1, 0, one ? 0.95 : 0.48) * n, at = e ? n - f : f, a = r.pts[Math.min(n, at | 0)], b = r.pts[Math.min(n, (at | 0) + 1)], t = at - (at | 0); stand(worker(Math.floor(now / 290 + k + e * 0.5) & 1), a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t + 0.02, 1, e === 1); }
     }
     ctx.imageSmoothingEnabled = false;
   }
