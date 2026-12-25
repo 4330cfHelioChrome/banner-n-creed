@@ -82,7 +82,7 @@ const TownGround = (() => {
         const h = p.harbor, one = (x, y, m, q) => put(x, y, m, q.min, (x * 31 + y * 1009) | 0, -3, q); TownHarbor.pieces(h); for (const q of h.piers) one(q.x, q.y, q.l + 46, q); for (const q of h.quay) one(q.x, q.y, 66, q); for (const q of h.decor) one(q.x, q.y, 34, q); for (const q of h.slips) one(q.x + Math.cos(q.a) * q.l / 2, q.y + Math.sin(q.a) * q.l / 2, 75, q); if (h.mole) for (const q of h.mole.parts) one(q.x, q.y, 70, q);
       }
     }
-    let h = 1; const l = g.get(cy * 1024 + cx); if (l) for (const [, id, e, it] of l) { const v = e === -3 ? TownHarbor.grown(p.c, it) * 16 : e === -1 ? TownPlan.stage(p.c, it) : e === -2 ? TownPlan.laneShown(p.c, it) * 20 : Homes.street(p.c, it.k, it.pts[4][0], it.pts[4][1], laneLaid(p.c, e) > 0.05) * 20 + (it.wet ? streetDeck(p.c, it) * 50 : 0); if (v) h = Math.imul(h ^ id + v * 7919, 16777619) | 0; }
+    let h = 1; const l = g.get(cy * 1024 + cx); if (l) for (const [, id, e, it] of l) { const v = e === -3 ? TownHarbor.grown(p.c, it) * 16 : e === -1 ? TownPlan.stage(p.c, it) : e === -2 ? TownPlan.laneShown(p.c, it) * 20 : Homes.street(p.c, it.k, it.pts[4][0], it.pts[4][1], laneLaid(p.c, e) > 0.05) * 20 + (it.wet && streetDeck(p.c, it) < 1 ? 50 : 0); if (v) h = Math.imul(h ^ id + v * 7919, 16777619) | 0; }
     return h;
   }
   const outdated = (cx, cy) => Homes.now(() => signature(cx, cy)); // the signature a picture would have if it were painted now with all clocks right
@@ -208,12 +208,8 @@ const TownGround = (() => {
     const dab = (wx, wy, col, b) => { const x = Math.floor(wx) - ox, y = Math.floor(wy) - oy; if (x >= 0 && y >= 0 && x < S && y < S && land[y * S + x]) G[y * S + x] = pack(col, b); };
     // country roads (`soon`: their pixels do not wait for a moment of their own when the picture changes, or wagons would drive over grass)
     let soon = null; if (ch.soon) ch.soon.fill(0); else ch.soon = new Uint8Array(S * S); { const l = ch.roads || (ch.roads = new Uint8Array(CH * CH)); for (let y = 0; y < CH; y++) for (let x = 0; x < CH; x++) l[y * CH + x] = cth + y < N && ctw + x < N && roadMark((cth + y) * N + ctw + x) ? 1 : 0; }
-    const raw = newDecks(ctw, cth, ctw + CH, cth + CH).map(d => ({ st: d.st, pts: d.pts.map(q => [q[0] * A, q[1] * A]) })); // bridges that are being built (render.js)
-    for (const p of plans) if (p.c.gone === undefined) for (const s of p.streets) { const [mx, my] = s.pts[4]; if (!s.wet || mx < ox - 60 || my < oy - 60 || mx > ox + S + 60 || my > oy + S + 60) continue; const st = streetDeck(p.c, s); if (st > 3) continue; const l = []; for (let k = 0; k < 8; k++) for (let j = 0; j < 1; j += 0.1) { const x = s.pts[k][0] + (s.pts[k + 1][0] - s.pts[k][0]) * j, y = s.pts[k][1] + (s.pts[k + 1][1] - s.pts[k][1]) * j; if (TownGround.river(x, y, 2)) l.push([x, y]); } if (l.length > 1) raw.push({ st, pts: l }); }
-    const unlaid = (X, Y, sdv, w, along2) => { // is this spot of a bridge still open water?
-      let b = null, bd = 100, bq = 0; for (const d of raw) for (let q = 0; q < d.pts.length; q++) { const e = (d.pts[q][0] - X) ** 2 + (d.pts[q][1] - Y) ** 2; if (e < bd) { bd = e; b = d; bq = q; } } if (!b) return false;
-      const side = Math.abs(sdv), u = bq / (b.pts.length - 1 || 1), e = Math.floor(along2); if (side < 2.2) return false; if (side > w / 2 - 2 && ((e % 12) + 12) % 12 < 3) return false; if (b.st > 0 && Math.abs(side - w / 2 + 1.5) < 0.9) return false; if (b.st === 2) return Math.min(u, 1 - u) > 0.3; return b.st < 2 || h2(Math.floor(e / 3), 7, 91) < 0.25;
-    };
+    const raw = newDecks(ctw, cth, ctw + CH, cth + CH, plans).map(l => l.map(q => [q[0] * A, q[1] * A])); // bridges that are being built are drawn live (render.js): here is still water
+    const unlaid = (X, Y, w) => { const m = (w / 2 + 3) ** 2; for (const l of raw) for (const q of l) if ((q[0] - X) ** 2 + (q[1] - Y) ** 2 < m) return true; return false; };
     const seg = (pts, w, col, stone, wear = 1, old = false) => { // a strip of road along a curve (art pixels): edge, surface, ruts or stones (stone = TownPlan.grade). Only earth has a darker edge: stones end where they end
       for (let pass = 0; pass < 2; pass++) for (let k = 0; k < pts.length - 1; k++) {
         const [ax, ay] = pts[k], [bx, by] = pts[k + 1], hw = w / 2 + (pass ? 0 : 1.4), x0 = Math.max(0, Math.floor(Math.min(ax, bx) - hw - ox)), x1 = Math.min(S - 1, Math.ceil(Math.max(ax, bx) + hw - ox)), y0 = Math.max(0, Math.floor(Math.min(ay, by) - hw - oy)), y1 = Math.min(S - 1, Math.ceil(Math.max(ay, by) + hw - oy));
@@ -224,7 +220,7 @@ const TownGround = (() => {
           if (d > hw + (stone ? (land[p] === 2 ? 0 : h2((X + (Math.floor(Y / 3) & 1) * 2) >> 2, Math.floor(Y / 3), 66) * 2.6 - 1.6) : (h2(X >> 1, Y >> 1, 62) - 0.6) * 2.4)) continue;
           const deck = land[p] === 2; if (deck && wear < DECK_KEEP) continue; if (old && !deck && land[p] !== 1) continue; let b = 1; // (planks: all of them or none) // an old road: grass comes up between the ruts first, then in patches, and what is left turns pale
           if (wear < 1 && !deck) { if (h2(X >> 1, Y >> 1, 64) * 0.55 + h2(X >> 3, Y >> 3, 65) * 0.45 > wear * 1.15 + (Math.abs(Math.abs(sdv) - w * 0.27) < 1.3 ? 0.22 : -0.05) || (!pass && wear < 0.75)) continue; b = 0.35 + wear * 0.6; }
-          if (deck && raw.length && ((!pass && unlaid(X, Y, 0.1 + w, w, 6)) || (pass && unlaid(X, Y, sdv, w, (qx * dx + qy * dy) / l)))) continue;
+          if (deck && raw.length && unlaid(X, Y, w)) continue;
           if (!pass) { G[p] = land[p] === 2 ? pack(0x4a3524, 1) : pack(col, 0.7); continue; }
           if (land[p] === 2) { G[p] = pack(0x8d6a44, (Math.floor((qx * dx + qy * dy) / l) % 3 === 0 ? 0.75 : 1)); continue; }
           if (stone === 1) { G[p] = pack(col, (r < 0.12 ? 1.13 : r > 0.9 ? 0.84 : 0.97 + h2(X >> 1, Y >> 1, 63) * 0.06) * (Math.abs(Math.abs(sdv) - w * 0.24) < 0.8 ? 0.94 : 1)); }
@@ -276,13 +272,13 @@ const TownGround = (() => {
         const m = it.big + 12; if (it.x < ox - m || it.x > ox + S + m || it.y < oy - m || it.y > oy + S + m + TownPlan.tall(it)) continue;
         const st = TownPlan.stage(c, it), s1 = st & 15; if (!s1) continue; if (it.t !== 'prop') open.set(it.x + '|' + it.y, s1);
         if (it.h > 5) { if (s1 !== Homes.WEEDS) castBox(it.x, it.y, it.a, it.w * 0.94, it.d * 0.94, s1 !== 1 && s1 !== Homes.WORN && s1 !== Homes.SCAFFOLD ? 5 : Math.min(30, it.h * 0.75), ox, oy); } else if (it.t === 'prop' && it.v < 0.55) fillShadow(ovalAt(it.x + 4, it.y, 7, 3), ox, oy);
-        Pix3D.own(Morph.owner(it.x, it.y, s1 === Homes.BURNT)); TownPlan.drawItem(p, it, c, na, st);
+        Pix3D.own(Morph.owner(it.x, it.y, s1 === Homes.BURNT, Homes.busy(s1))); TownPlan.drawItem(p, it, c, na, st);
       }
       if (p.harbor) TownHarbor.draw(p, ox, oy, S);
       if (c.castle) { TownCastle.draw(p, ox, oy, S, castBox, na); TownCastle.note(c, open); }
     }
     for (const t of anyFarm ? Farm.objects(ox - 40, oy - 40, ox + S + 40, oy + S + 60) : []) { // farmsteads, orchards, avenues, hay
-      Pix3D.own(Morph.owner(t.x, t.y)); if (t.it) { const c = t.f.city, p = TownPlan.get(c), it = Object.assign({ x: t.x, y: t.y }, t.it); castBox(t.x, t.y, it.a, it.w, it.d, [1, Homes.WORN, Homes.SCAFFOLD].includes(t.st & 15) ? 14 : 4, ox, oy); TownPlan.drawItem(p, it, { size: 1 }, null, t.st); }
+      Pix3D.own(Morph.owner(t.x, t.y, false, !!t.it && Homes.busy(t.st & 15))); if (t.it) { const c = t.f.city, p = TownPlan.get(c), it = Object.assign({ x: t.x, y: t.y }, t.it); castBox(t.x, t.y, it.a, it.w, it.d, [1, Homes.WORN, Homes.SCAFFOLD].includes(t.st & 15) ? 14 : 4, ox, oy); TownPlan.drawItem(p, it, { size: 1 }, null, t.st); }
       else { const sp = Flora.put(t.kind, t.sd, t.x, t.y); if (sp.h > 8) fillShadow(ovalAt(t.x + sp.shadow * 0.8, t.y - 1, sp.shadow, sp.shadow * 0.45), ox, oy); }
     }
     yield; aim(); yield* wild(ctw, cth, plans, farms, ox, oy, dab, way, aim); yield;
