@@ -41,5 +41,30 @@ const RiverFlow = (() => {
     const d = lod === 5 ? 2 : 1; // a piece of a streak is as long as the step to the next one
     for (let k = 0; k < out.length; k++) { ctx.fillStyle = TINT[k]; const o = out[k]; for (let i = 0; i < o.length; i += 3) { const x = Math.round(ox + o[i] * q), y = Math.round(oy + o[i + 1] * q); ctx.fillRect(x, y, Math.max(1, Math.round(ox + (o[i] + (o[i + 2] ? d : 1)) * q) - x), Math.max(1, Math.round(oy + (o[i + 1] + (o[i + 2] === 1 ? 1 : d)) * q) - y)); } }
   }
-  return { draw };
+  // ---- the ditch round a castle: still water, it only laps ----
+  // Short crests of light swell and sink along the ditch, each at its own place and moment, sway a little to and fro and never run anywhere; at the
+  // banks the water comes and goes. The places come from TownCastle.moat (looked at anew every 2 s for the castles on the screen).
+  const rings = new WeakMap(), SOFT = ['#5d9dc4', '#3c7ba6', '#1d5478', '#a9d3e6'];
+  function ringOf(c, p) { // points about 5 art pixels apart: place and the direction of the ditch
+    const o = rings.get(c), t = performance.now(); if (o && t - o.at < 2000) return o.pts; const pts = []; let last = null, n = 0;
+    TownCastle.moat(p, (x, y) => { if (last && Math.hypot(x - last[0], y - last[1]) < 5) return; const l = last ? Math.hypot(x - last[0], y - last[1]) : 99; last = [x, y, l < 12 ? (x - last[0]) / l : 1, l < 12 ? (y - last[1]) / l : 0, n++]; pts.push(last); });
+    rings.set(c, { at: t, pts }); return pts;
+  }
+  function lap(lod, now) {
+    const s = cam.scale, A = TOWN_ART, q = s / A, W = canvas.width, H = canvas.height, ox = W / 2 - cam.x * s, oy = H / 2 - cam.y * s, h2 = Pix3D.h2, dot = Math.max(1, Math.round(q));
+    for (const c of TownPlan.towns()) {
+      if (!c.castle) continue; const r = (c.castle.R + 5) * s, cx = ox + c.x * s, cy = oy + c.y * s; if (cx < -r || cy < -r || cx > W + r || cy > H + r) continue; const p = TownPlan.peek(c); if (!p) continue;
+      for (const [x, y, dx, dy, id] of ringOf(c, p)) {
+        const X0 = ox + x * q, Y0 = oy + y * q; if (X0 < -20 || Y0 < -20 || X0 > W + 20 || Y0 > H + 20) continue;
+        for (let k = 0; k < 2; k++) {
+          const g = h2(id, k, 311 + (c.x & 63)), T = 2300 + g * 2100, u = now / T + h2(id, k, 312), turn = Math.floor(u), v = Math.sin((u - turn) * Math.PI), e = h2(id * 2 + k, turn, 313); if (e < 0.42) continue; // (not every time)
+          const edge = e > 0.86, side = edge ? (h2(id, turn, 314) < 0.5 ? -4.6 : 4.6) + (v - 0.5) * 0.8 : (h2(id * 2 + k, turn, 315) - 0.5) * 7, len = edge ? 3 : 2 + Math.floor(h2(id * 2 + k, turn, 316) * 4), sway = Math.sin(now / 1300 + id * 0.7) * 1.1, along = (h2(id * 2 + k, turn, 317) - 0.5) * 5 + sway;
+          ctx.fillStyle = edge ? SOFT[3] : SOFT[e < 0.56 ? 2 : e < 0.7 ? 1 : 0]; ctx.globalAlpha = v * (edge ? 0.5 : 0.75);
+          for (let j = 0; j < len; j++) { const a = along + j - len / 2, b = side + (j === 0 || j === len - 1 ? 0.6 : 0), px = x + dx * a - dy * b, py = y + dy * a + dx * b; if (lod === 5 && !TownGround.watery(px / A, py / A)) continue; ctx.fillRect(Math.round(ox + Math.floor(px) * q), Math.round(oy + Math.floor(py) * q), dot, dot); }
+        }
+      }
+    }
+    ctx.globalAlpha = 1;
+  }
+  return { draw, lap };
 })();
