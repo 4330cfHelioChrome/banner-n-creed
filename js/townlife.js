@@ -55,7 +55,7 @@ const TownLife = (() => {
       let any = false; const sx = Math.max(3, p.w / 5), sy = Math.max(3, p.h / 6); for (let v = p.h - 2; v > 0 && !any; v -= sy) for (let u = sx / 2; u < p.w; u += sx) if (hid(x0 + u, y0 + v)) { any = true; break; }
       if (!any) { put(p, x, y, z, flip); continue; }
       if (ghost) { ctx.globalAlpha = al * SHINE; put(p, x, y, z, flip); ctx.globalAlpha = al; }
-      const X = Math.round(CX + x * S - (flip ? p.w - p.ax : p.ax) * Q), Y = Math.round(CY + y * S - (p.ay + z) * Q), cv = flip ? mirror(p) : p.cv, kx = Math.ceil(p.w * Q) / p.w, ky = Math.ceil(p.h * Q) / p.h, H2 = Q < 0.7 ? 4 : 2, W2 = Q < 0.7 ? (p.w > 40 ? 6 : 7) : p.w > 40 ? 3 : 2;
+      const X = Math.round(CX + x * S - (flip ? p.w - p.ax : p.ax) * Q), Y = Math.round(CY + y * S - (p.ay + z) * Q), cv = flip ? mirror(p) : p.cv, kx = Math.ceil(p.w * Q) / p.w, ky = Math.ceil(p.h * Q) / p.h, H2 = Q < 0.7 ? 4 : 2, W2 = Q < 0.7 ? (p.w > 40 ? 6 : p.w > 16 ? 7 : p.w) : p.w > 40 || Q < 1.4 ? 3 : 2; // (every strip is a picture of its own to draw: at 2 px a crowd among houses took 1300 of them a frame)
       const flush = (u0, u1, a, b) => { if (a < 0) return; const dx = Math.round(X + u0 * kx), dy = Math.round(Y + a * ky); ctx.drawImage(cv, u0, a, u1 - u0, b - a, dx, dy, Math.max(1, Math.round(X + u1 * kx) - dx), Math.max(1, Math.round(Y + b * ky) - dy)); };
       let u0 = 0, a0 = -1, b0 = -1; // strips side by side that show the same rows are drawn as one
       for (let u = 0; u < p.w; u += W2) {
@@ -268,7 +268,7 @@ const TownLife = (() => {
     for (const a of state.corps) {
       if (!inView(a)) continue; list.push(a); vis += Math.min(500, Math.sqrt(a.vtr) * 12);
     }
-    crowd = Math.ceil(Math.min(1, (S < TOWN_ZOOM ? 1800 : 2800) / Math.max(1, vis)) * 8) / 8; // in steps, so that ranks do not reform with every nudge of the camera
+    crowd = Math.ceil(Math.min(1, (S < TOWN_ZOOM ? 1800 : 2800) * [1, 0.5, 0.25][drawLoad] / Math.max(1, vis)) * 8) / 8; // in steps, so that ranks do not reform with every nudge of the camera
     seeks = 2.5; shines = true; for (const a of list.sort((p, q) => p.vy - q.vy)) army(a, now, jobs); shines = false;
     return jobs;
   }
@@ -421,22 +421,31 @@ const TownLife = (() => {
   // How far (0-1) from an army to a place before a castle wall is in the way
   function wallPart(x0, y0, x1, y1) { const G = blocked.filter(g => g.walls); if (!G.length) return 1; const n = Math.ceil(Math.hypot(x1 - x0, y1 - y0) / 0.08); let out = false; for (let k = 0; k <= n; k++) { const x = (x0 + (x1 - x0) * k / n) * A, y = (y0 + (y1 - y0) * k / n) * A; let on = false; for (const g of G) { const X = Math.floor((x - g.x0) / 4), Y = Math.floor((y - g.y0) / 4); if (X >= 0 && Y >= 0 && X < g.w && Y < g.h && g.walls[Y * g.w + X]) on = true; } if (on && out) return Math.max(0, k - 1) / n; if (!on) out = true; } return 1; }
   // The way round (A* over cells of 4 px, pulled straight), or null. most = how many cells may be looked at, room = tiles round the two places
+  const seekRoom = { n: 0, cost: null, from: null, mark: null, sol: null, run: 0 }; // (working space of all searches: `mark` / `sol` tell which search wrote a cell)
   function seek(x0, y0, x1, y1, most, room) {
     const bx = Math.floor(Math.min(x0, x1) - room), by = Math.floor(Math.min(y0, y1) - room), w = Math.ceil(Math.max(x0, x1) + room - bx) * 16, h = Math.ceil(Math.max(y0, y1) + room - by) * 16, cell = (x, y) => Math.floor((y - by) * 16) * w + Math.floor((x - bx) * 16), E = cell(x1, y1), S0 = cell(x0, y0), ex = E % w, ey = (E / w) | 0;
-    const cost = new Float32Array(w * h).fill(Infinity), from = new Int32Array(w * h).fill(-1), sol = new Uint8Array(w * h), H = new MinHeap(), at = (i) => [bx + (i % w + 0.5) / 16, by + (((i / w) | 0) + 0.5) / 16], hard = (i) => { if (!sol[i]) { const [x, y] = at(i); sol[i] = solidAt(x, y) ? 2 : 1; } return sol[i] === 2; };
-    cost[S0] = 0; H.push(0, S0); let left = most, ok = S0 === E;
+    const R = seekRoom, n = w * h; if (R.n < n || R.run > 1e9) { R.n = n; R.cost = new Float32Array(n); R.from = new Int32Array(n); R.mark = new Int32Array(n); R.run = 0; R.sol = new Int32Array(n); }
+    const { cost, from, mark, sol } = R, run = R.run += 2, H = new MinHeap(), at = (i) => [bx + (i % w + 0.5) / 16, by + (((i / w) | 0) + 0.5) / 16], hard = (i) => { if (sol[i] < run) sol[i] = solidAt(bx + (i % w + 0.5) / 16, by + (((i / w) | 0) + 0.5) / 16) ? run + 1 : run; return sol[i] > run; };
+    cost[S0] = 0; from[S0] = -1; mark[S0] = run; H.push(0, S0); let left = most, ok = S0 === E;
     while (H.size && left-- > 0) {
       const i = H.pop(); if (i === E) { ok = true; break; } const x = i % w, y = (i / w) | 0, in0 = hard(i);
-      for (const [dx, dy] of DIRS8) { const X = x + dx, Y = y + dy, j = Y * w + X; if (X < 0 || Y < 0 || X >= w || Y >= h || (!in0 && (hard(j) || (dx && dy && (hard(y * w + X) || hard(Y * w + x)))))) continue; const c = cost[i] + (dx && dy ? 1.414 : 1) * (in0 ? 4 : 1); if (c < cost[j] - 1e-3) { cost[j] = c; from[j] = i; H.push(c + Math.hypot(X - ex, Y - ey) * (most > 5000 ? 1.6 : 1.2), j); } }
+      for (let d = 0; d < 8; d++) { const dx = DX8[d], dy = DY8[d], X = x + dx, Y = y + dy, j = Y * w + X; if (X < 0 || Y < 0 || X >= w || Y >= h) continue; const c = cost[i] + (dx && dy ? 1.414 : 1) * (in0 ? 4 : 1); if (mark[j] === run && c >= cost[j] - 1e-3) continue; if (!in0 && (hard(j) || (dx && dy && (hard(y * w + X) || hard(Y * w + x))))) continue; cost[j] = c; from[j] = i; mark[j] = run; H.push(c + Math.hypot(X - ex, Y - ey) * (most > 5000 ? 1.6 : 1.2), j); }
     }
     if (!ok) return null; const raw = [[x1, y1]]; for (let i = from[E]; i >= 0 && i !== S0; i = from[i]) raw.push(at(i)); raw.reverse();
     const out = []; let p = [x0, y0]; for (let k = 0; k < raw.length;) { let e = k; for (let q = Math.min(raw.length - 1, k + 48); q > k; q -= 3) if (clear(p[0], p[1], raw[q][0], raw[q][1])) { e = q; break; } out.push(p = raw[e]); k = e + 1; } return out;
   }
   // Where a man has to go next on his way to (tx, ty) when something solid lies before him: the next corner of his way round, or null (he waits). e = what he remembers
   let seeks = 0; // milliseconds left for searching in this frame
+  // Men who go the same way ask for it one after the other: a way that was found (or not found) for one serves all who start and end close by
+  const found = new Map();
+  function wayFor(x, y, tx, ty, far, now) {
+    const key = Math.round(x * 2) + ',' + Math.round(y * 2) + ',' + Math.round(tx * 3) + ',' + Math.round(ty * 3) + (far ? 'f' : ''), r = found.get(key);
+    if (r && r.of === state && now >= r.at && now - r.at < (r.L ? 4000 : 900)) { if (!r.L) return null; const n = r.L.length, p = r.L[n - 2] || [x, y]; if (clear(x, y, r.L[0][0], r.L[0][1]) && clear(p[0], p[1], tx, ty)) return r.L.slice(0, n - 1).concat([[tx, ty]]); }
+    const L = seek(x, y, tx, ty, far ? 20000 : 2500, far ? 9 : 2.5); if (found.size > 500) found.clear(); found.set(key, { L, at: now, of: state }); return L;
+  }
   function corner(e, x, y, tx, ty, now) {
     if (!e.L && now < (e.till || 0)) return null;
-    if (!e.L || now > e.till || Math.hypot(e.tx - tx, e.ty - ty) > 0.5) { if (seeks > 0) { const t0 = performance.now(), d = Math.hypot(tx - x, ty - y), far = e.bad > 1; e.L = seek(x, y, tx, ty, far ? 20000 : 2500, far ? 9 : 2.5); seeks -= performance.now() - t0; e.k = 0; e.seen = 0; e.tx = tx; e.ty = ty; e.till = now + (e.L ? 4000 + d * 600 : 350 * (1 + (e.bad || 0))); if (e.L) e.bad = 0; else { e.bad = (e.bad || 0) + 1; return null; } } else if (!e.L) return null; }
+    if (!e.L || now > e.till || Math.hypot(e.tx - tx, e.ty - ty) > 0.5) { if (seeks > 0) { const t0 = performance.now(), d = Math.hypot(tx - x, ty - y), far = e.bad > 1; e.L = wayFor(x, y, tx, ty, far, now); seeks -= performance.now() - t0; e.k = 0; e.seen = 0; e.tx = tx; e.ty = ty; e.till = now + (e.L ? 4000 + d * 600 : 350 * (1 + (e.bad || 0))); if (e.L) e.bad = 0; else { e.bad = (e.bad || 0) + 1; return null; } } else if (!e.L) return null; }
     const near = Math.hypot(e.L[e.k][0] - x, e.L[e.k][1] - y) < 0.12; if (now < e.seen && !near) return e.L[e.k]; e.seen = now + 130 + (x * 640 & 63); while (e.k + 1 < e.L.length && clear(x, y, e.L[e.k + 1][0], e.L[e.k + 1][1])) e.k++; const q = e.L[e.k]; if (!clear(x, y, q[0], q[1])) { e.L = null; e.till = now + 60; return null; } return q;
   }
   // One step of a man that would end in or behind something solid ends before it, and he slides along it
