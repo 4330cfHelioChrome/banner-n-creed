@@ -269,7 +269,7 @@ const TownLife = (() => {
       if (!inView(a)) continue; list.push(a); vis += Math.min(500, Math.sqrt(a.vtr) * 12);
     }
     crowd = Math.ceil(Math.min(1, (S < TOWN_ZOOM ? 1800 : 2800) / Math.max(1, vis)) * 8) / 8; // in steps, so that ranks do not reform with every nudge of the camera
-    shines = true; for (const a of list.sort((p, q) => p.vy - q.vy)) army(a, now, jobs); shines = false;
+    seeks = 2.5; shines = true; for (const a of list.sort((p, q) => p.vy - q.vy)) army(a, now, jobs); shines = false;
     return jobs;
   }
   // Every man walks by himself: his place in the ranks is only where he wants to be. He follows it like a weight on a spring, some men
@@ -286,22 +286,29 @@ const TownLife = (() => {
     if (!open(tx, ty)) { tx = spot[0]; ty = spot[1]; } // his place is inside a house or a wall: he stands beside it
     if (!m[k + 6]) { const J = joining.get(a), from = J && J.men.length && J.men.pop(); m[k] = from ? from.x : tx; m[k + 1] = from ? from.y : ty; // (a man of an army that joins this one walks over from where he is)
       m[k + 2] = m[k + 3] = 0; m[k + 4] = h * 8; m[k + 5] = left ? 1 : 0; m[k + 6] = 1;
-      if (!from && w.come) { w.since0 ||= new Float64Array(MEN); w.since0[i] = now; if (w.lead) { const q = w.lead.spots[(h * w.lead.spots.length) | 0]; m[k] = q[0] + (g - 0.5) * 0.06; m[k + 1] = q[1]; if (w.lead.gate) m[k + 6] = 2; } } return k; }
+      if (w.back && w.since0[i] > now - 60) return k; if (!from && w.come) { w.since0 ||= new Float64Array(MEN); w.since0[i] = now; if (w.lead) { const q = w.lead.spots[(h * w.lead.spots.length) | 0]; m[k] = q[0] + (g - 0.5) * 0.06; m[k + 1] = q[1]; if (w.lead.gate) m[k + 6] = 2; } } return k; }
     if (m[k + 6] === 2) { // still on the training ground: out by its gate
       const [X, Y] = w.lead.gate, dx = X + (h - 0.5) * 0.12 - m[k], dy = Y - m[k + 1], d = Math.hypot(dx, dy), l = Math.min(d, (1.7 + g * 0.8) * w.dt); if (d > 0) { m[k] += dx / d * l; m[k + 1] += dy / d * l; } if (w.dt) { m[k + 2] = d ? dx / d * l / w.dt : 0; m[k + 3] = d ? dy / d * l / w.dt : 0; } m[k + 4] = (m[k + 4] + l / 0.05) % 1024; if (Math.abs(dx) > 0.02) m[k + 5] = dx < 0 ? 1 : 0; if (d - l < 0.04) m[k + 6] = 1; return k;
     }
-    const f = o.w0 + (o.w1 - o.w0) * g, dt = w.dt, x0 = m[k], y0 = m[k + 1]; if (!dt) return k;
+    const f = o.w0 + (o.w1 - o.w0) * g, dt = w.dt, x0 = m[k], y0 = m[k + 1]; if (!dt) return k; let round = false;
     if (floods.length && dryPart(x0, y0, tx, ty) < 1) { // a river lies between him and his place: he goes the way the army went, over the bridge
       const L = w.trail || (w.trail = column(a)); let n = -1, bd = 9; for (let q = 0; q < L.length; q++) { const d = (L[q][0] - x0) ** 2 + (L[q][1] - y0) ** 2; if (d < bd) { bd = d; n = q; } }
       if (n < 0 || (n === 0 && bd > 0.04)) { if (Math.hypot(tx - x0, ty - y0) > 7) m[k + 6] = 0; return k; }
       const v = (1.7 + g * 0.8 + Math.max(0, n * 0.1 - 1) * 1.6) * dt, on = bd < 0.12, p = L[on ? Math.max(0, n - 2 - Math.floor(v * 10)) : n], side = (h - 0.5) * 0.2; let X = p[0] - p[3] * side, Y = p[1] + p[2] * side; const l = Math.hypot(X - x0, Y - y0) || 1, c = Math.min(1, v / l); X = x0 + (X - x0) * c; Y = y0 + (Y - y0) * c;
-      if (!open(X, Y)) { X = spot[0]; Y = spot[1]; } m[k] = X; m[k + 1] = Y; m[k + 2] = (X - x0) / dt; m[k + 3] = (Y - y0) / dt; m[k + 4] = (m[k + 4] + Math.min(Math.hypot(X - x0, Y - y0) / 0.05, dt * (6 + h * 3))) % 1024; if (Math.abs(X - x0) > 0.1 * dt) m[k + 5] = X < x0 ? 1 : 0; return k;
+      if (slideBy(x0, y0, X, Y)) { X = slid[0]; Y = slid[1]; } m[k] = X; m[k + 1] = Y; m[k + 2] = (X - x0) / dt; m[k + 3] = (Y - y0) / dt; m[k + 4] = (m[k + 4] + Math.min(Math.hypot(X - x0, Y - y0) / 0.05, dt * (6 + h * 3))) % 1024; if (Math.abs(X - x0) > 0.1 * dt) m[k + 5] = X < x0 ? 1 : 0; return k;
+    }
+    if (w.solid) { // a house or a wall lies between him and his place: he goes round it
+      if (solidAt(x0, y0)) { if (!open(x0, y0)) { tx = spot[0]; ty = spot[1]; round = true; } }
+      else if (!clear(x0, y0, tx, ty)) {
+        round = true; const E = (w.by ||= new Map()).get(i) || {}; w.by.set(i, E); const q = corner(E, x0, y0, tx, ty, now);
+        if (q) { tx = q[0]; ty = q[1]; } else { if (E.bad > 4) { E.bad = 0; m[k + 6] = 0; (w.since0 ||= new Float64Array(MEN))[i] = now; w.back = true; return k; } tx = x0; ty = y0; } // (no way at all: he turns up with the others again)
+      }
     }
     const e = Math.exp(-f * dt); let sx = 0, sy = 0; // critically damped spring, exact for any frame time
     for (let j = 0; j < 2; j++) { const t = j ? ty : tx, d = m[k + j] - t, q = (m[k + 2 + j] + f * d) * dt; m[k + 2 + j] = (m[k + 2 + j] - f * q) * e; const z = t + (d + q) * e; if (j) sy = z - y0; else sx = z - x0; }
     // of his own he goes no faster than a man can run; the march of the whole army is added to that, less a bit of lag
-    const lag = Math.hypot(x0 - tx, y0 - ty), pull = clamp(lag / (o.far * (0.6 + h)) - 0.35), rx = sx - w.dx * pull, ry = sy - w.dy * pull, r = Math.hypot(rx, ry), max = (1.5 + g * 0.9 + Math.max(0, lag - 1.5) * 1.5) * dt, c = r > max ? max / r : 1;
-    m[k] = x0 + w.dx * pull + rx * c; m[k + 1] = y0 + w.dy * pull + ry * c; if (!open(m[k], m[k + 1])) { const q = Math.hypot(spot[0] - m[k], spot[1] - m[k + 1]) < 0.16 ? 1 : Math.min(1, dt * 7); m[k] += (spot[0] - m[k]) * q; m[k + 1] += (spot[1] - m[k + 1]) * q; } if (floods.length && flooded(m[k], m[k + 1]) && !flooded(x0, y0)) { m[k] = x0; m[k + 1] = y0; m[k + 2] = m[k + 3] = 0; } /* (nobody is pushed off the bank) */ const v = Math.hypot(m[k] - x0, m[k + 1] - y0);
+    const lag = Math.hypot(x0 - tx, y0 - ty), pull = round ? 0 : clamp(lag / (o.far * (0.6 + h)) - 0.35), rx = sx - w.dx * pull, ry = sy - w.dy * pull, r = Math.hypot(rx, ry), max = (1.5 + g * 0.9 + Math.max(0, lag - 1.5) * 1.5) * dt, c = r > max ? max / r : 1;
+    m[k] = x0 + w.dx * pull + rx * c; m[k + 1] = y0 + w.dy * pull + ry * c; if (w.solid && slideBy(x0, y0, m[k], m[k + 1])) { m[k] = slid[0]; m[k + 1] = slid[1]; m[k + 2] = (m[k] - x0) / dt; m[k + 3] = (m[k + 1] - y0) / dt; } if (!open(m[k], m[k + 1])) { const q = Math.hypot(spot[0] - m[k], spot[1] - m[k + 1]) < 0.16 ? 1 : Math.min(1, dt * 7); m[k] += (spot[0] - m[k]) * q; m[k + 1] += (spot[1] - m[k + 1]) * q; } if (floods.length && flooded(m[k], m[k + 1]) && !flooded(x0, y0)) { m[k] = x0; m[k + 1] = y0; m[k + 2] = m[k + 3] = 0; } /* (nobody is pushed off the bank) */ const v = Math.hypot(m[k] - x0, m[k + 1] - y0);
     if (c < 1) { m[k + 2] = (m[k] - x0) / dt; m[k + 3] = (m[k + 1] - y0) / dt; }
     m[k + 4] = (m[k + 4] + Math.min(v / (0.045 + g * 0.015), dt * (6 + h * 3))) % 1024; // steps, never a blur of legs
     const vx = m[k + 2]; if (Math.abs(vx) > 0.25 && !o.hold) m[k + 5] = vx < 0 ? 1 : 0; else if (h2(i, ep, 27) < 0.5 || o.hold) m[k + 5] = left ? 1 : 0;
@@ -352,15 +359,16 @@ const TownLife = (() => {
     const had = grounds.get(c); if (had && had.year === state.year && had.size === c.size) return had;
     const p = TownPlan.peek(c); if (!p) return had || null; const cs = c.castle, key = p.rev + '|' + (c.homes && c.homes.size ? Math.floor(state.year / 24) : 0) + '|' + c.size + '|' + TownPlan.level(c) + '|' + (cs ? cs.segs.reduce((a, s) => { const g = TownCastle.left(c, s); return a + (g.on && g.hp > 0 ? g.i % 9973 : 0); }, 0) : 0); let g = had; if (g && g.key === key) { g.year = state.year; return g; }
     let [x0, y0, x1, y1] = p.box; const P = cs ? TownCastle.geo(c).P : []; for (const q of P) { x0 = Math.min(x0, q[0] - A); y0 = Math.min(y0, q[1] - A); x1 = Math.max(x1, q[0] + A); y1 = Math.max(y1, q[1] + A); }
-    x0 = Math.floor(x0 / 4) * 4; y0 = Math.floor(y0 / 4) * 4; const w = Math.ceil((x1 - x0) / 4), h = Math.ceil((y1 - y0) / 4), m = new Int32Array(w * h).fill(-1), full = [];
+    x0 = Math.floor(x0 / 4) * 4; y0 = Math.floor(y0 / 4) * 4; const w = Math.ceil((x1 - x0) / 4), h = Math.ceil((y1 - y0) / 4), m = new Int32Array(w * h).fill(-1), full = [], walls = cs ? new Uint8Array(w * h) : null;
     const set = (X, Y) => { if (X >= 0 && Y >= 0 && X < w && Y < h && m[Y * w + X] === -1) { m[Y * w + X] = -2; full.push(Y * w + X); } };
     for (const i of p.items) {
       const st = i.t === 'prop' ? 0 : TownPlan.stage(c, i) & 15; if (!st || st === Homes.WEEDS) continue; const cs2 = Math.cos(i.a), sn = Math.sin(i.a), hw = i.w / 2 + 2, hd = i.d / 2 + 2, r = Math.hypot(hw, hd);
       for (let Y = Math.floor((i.y - r - y0) / 4); Y <= (i.y + r - y0) / 4; Y++) for (let X = Math.floor((i.x - r - x0) / 4); X <= (i.x + r - x0) / 4; X++) { const px = x0 + X * 4 + 2 - i.x, py = y0 + Y * 4 + 2 - i.y; if (Math.abs(px * cs2 + py * sn) <= hw && Math.abs(-px * sn + py * cs2) <= hd) set(X, Y); }
     }
-    if (cs) cs.segs.forEach((s, k) => { s = TownCastle.left(c, s); if (!s.on || s.hp <= 0 || s.type === 'gate') return; const nb = TownCastle.geo(c).nb[k], r = s.type === 'tower' ? 15 : 10; for (const n of nb.concat(k)) for (let u = 0; u <= 0.5; u += 0.08) { const wx = P[k][0] + (P[n][0] - P[k][0]) * u, wy = P[k][1] + (P[n][1] - P[k][1]) * u, q = u < 0.2 ? r : 10; for (let Y = Math.floor((wy - q - y0) / 4); Y <= (wy + q - y0) / 4; Y++) for (let X = Math.floor((wx - q - x0) / 4); X <= (wx + q - x0) / 4; X++) if (Math.hypot(x0 + X * 4 + 2 - wx, y0 + Y * 4 + 2 - wy) <= q) set(X, Y); } });
+    if (cs) cs.segs.forEach((s, k) => { s = TownCastle.left(c, s); if (!s.on || s.hp <= 0 || s.type === 'gate') return; const nb = TownCastle.geo(c).nb[k], r = s.type === 'tower' ? 15 : 10; for (const n of nb.concat(k)) for (let u = 0; u <= 0.5; u += 0.08) { const wx = P[k][0] + (P[n][0] - P[k][0]) * u, wy = P[k][1] + (P[n][1] - P[k][1]) * u, q = u < 0.2 ? r : 10; for (let Y = Math.floor((wy - q - y0) / 4); Y <= (wy + q - y0) / 4; Y++) for (let X = Math.floor((wx - q - x0) / 4); X <= (wx + q - x0) / 4; X++) if (Math.hypot(x0 + X * 4 + 2 - wx, y0 + Y * 4 + 2 - wy) <= q && X >= 0 && Y >= 0 && X < w && Y < h) { set(X, Y); walls[Y * w + X] = 1; } } });
+    if (cs) TownCastle.moat(p, (wx, wy, r) => { for (let Y = Math.floor((wy - r - y0) / 4); Y <= (wy + r - y0) / 4; Y++) for (let X = Math.floor((wx - r - x0) / 4); X <= (wx + r - x0) / 4; X++) if (Math.hypot(x0 + X * 4 + 2 - wx, y0 + Y * 4 + 2 - wy) <= r + 1) set(X, Y); }); // nor in the moat
     spread(m, w, full);
-    grounds.set(c, g = { m, w, h, x0, y0, key, year: state.year, size: c.size }); return g;
+    grounds.set(c, g = { m, w, h, walls, x0, y0, key, year: state.year, size: c.size }); return g;
   }
   function spread(m, w, full) { // the open ground (-1) spreads into the solid cells (-2), ring by ring: each gets its nearest open cell
     let ring = []; const DD = [1, -1, w, -w];
@@ -388,7 +396,42 @@ const TownLife = (() => {
   function dryPart(x0, y0, x1, y1) { const n = Math.ceil(Math.hypot(x1 - x0, y1 - y0) / 0.07); let was = flooded(x0, y0); for (let k = 1; k <= n; k++) { const now = flooded(x0 + (x1 - x0) * k / n, y0 + (y1 - y0) * k / n); if (now && !was) return (k - 1) / n; was = now; } return 1; }
   const spot = [0, 0];
   function open(x, y) { // is this place (tiles) solid? then the nearest open one is in `spot`
-    for (const g of blocked) { const X = Math.floor((x * A - g.x0) / 4), Y = Math.floor((y * A - g.y0) / 4); if (X < 0 || Y < 0 || X >= g.w || Y >= g.h) continue; const t = g.m[Y * g.w + X]; if (t < 0) continue; spot[0] = (g.x0 + (t % g.w) * 4 + 2) / A; spot[1] = (g.y0 + ((t / g.w) | 0) * 4 + 2) / A; return false; } return true;
+    for (const g of nearBy(x, y)) { const X = Math.floor((x * A - g.x0) / 4), Y = Math.floor((y * A - g.y0) / 4); if (X < 0 || Y < 0 || X >= g.w || Y >= g.h) continue; const t = g.m[Y * g.w + X]; if (t < 0) continue; spot[0] = (g.x0 + (t % g.w) * 4 + 2) / A; spot[1] = (g.y0 + ((t / g.w) | 0) * 4 + 2) / A; return false; } return true;
+  }
+  // Nobody walks through a house or a wall. `clear`: can one walk straight from one place to the other? (who stands inside something solid may come out of it)
+  let areas = new Map(), areaOf = null, areaN = 0; const NONE = [];
+  function nearBy(x, y) { // those of `blocked` that reach into this square of 8 x 8 tiles
+    if (areaOf !== blocked || areaN !== blocked.length) { areaOf = blocked; areaN = blocked.length; areas = new Map(); } if (!areaN) return NONE;
+    const X = x >> 3, Y = y >> 3, k = Y * 4096 + X; let L = areas.get(k); if (!L) areas.set(k, L = blocked.filter(g => g.x0 < (X + 1) * 8 * A && g.y0 < (Y + 1) * 8 * A && g.x0 + g.w * 4 > X * 8 * A && g.y0 + g.h * 4 > Y * 8 * A)); return L;
+  }
+  const solidAt = (x, y) => { for (const g of nearBy(x, y)) { const X = Math.floor((x * A - g.x0) / 4), Y = Math.floor((y * A - g.y0) / 4); if (X >= 0 && Y >= 0 && X < g.w && Y < g.h && g.m[Y * g.w + X] >= 0) return true; } return false; };
+  function clear(x0, y0, x1, y1) { const n = Math.ceil(Math.hypot(x1 - x0, y1 - y0) / 0.045); let out = !solidAt(x0, y0); for (let k = 1; k <= n; k++) { const s = solidAt(x0 + (x1 - x0) * k / n, y0 + (y1 - y0) * k / n); if (s && out) return false; if (!s) out = true; } return true; }
+  // How far (0-1) from an army to a place before a castle wall is in the way
+  function wallPart(x0, y0, x1, y1) { const G = blocked.filter(g => g.walls); if (!G.length) return 1; const n = Math.ceil(Math.hypot(x1 - x0, y1 - y0) / 0.08); let out = false; for (let k = 0; k <= n; k++) { const x = (x0 + (x1 - x0) * k / n) * A, y = (y0 + (y1 - y0) * k / n) * A; let on = false; for (const g of G) { const X = Math.floor((x - g.x0) / 4), Y = Math.floor((y - g.y0) / 4); if (X >= 0 && Y >= 0 && X < g.w && Y < g.h && g.walls[Y * g.w + X]) on = true; } if (on && out) return Math.max(0, k - 1) / n; if (!on) out = true; } return 1; }
+  // The way round (A* over cells of 4 px, pulled straight), or null. most = how many cells may be looked at, room = tiles round the two places
+  function seek(x0, y0, x1, y1, most, room) {
+    const bx = Math.floor(Math.min(x0, x1) - room), by = Math.floor(Math.min(y0, y1) - room), w = Math.ceil(Math.max(x0, x1) + room - bx) * 16, h = Math.ceil(Math.max(y0, y1) + room - by) * 16, cell = (x, y) => Math.floor((y - by) * 16) * w + Math.floor((x - bx) * 16), E = cell(x1, y1), S0 = cell(x0, y0), ex = E % w, ey = (E / w) | 0;
+    const cost = new Float32Array(w * h).fill(Infinity), from = new Int32Array(w * h).fill(-1), sol = new Uint8Array(w * h), H = new MinHeap(), at = (i) => [bx + (i % w + 0.5) / 16, by + (((i / w) | 0) + 0.5) / 16], hard = (i) => { if (!sol[i]) { const [x, y] = at(i); sol[i] = solidAt(x, y) ? 2 : 1; } return sol[i] === 2; };
+    cost[S0] = 0; H.push(0, S0); let left = most, ok = S0 === E;
+    while (H.size && left-- > 0) {
+      const i = H.pop(); if (i === E) { ok = true; break; } const x = i % w, y = (i / w) | 0, in0 = hard(i);
+      for (const [dx, dy] of DIRS8) { const X = x + dx, Y = y + dy, j = Y * w + X; if (X < 0 || Y < 0 || X >= w || Y >= h || (!in0 && (hard(j) || (dx && dy && (hard(y * w + X) || hard(Y * w + x)))))) continue; const c = cost[i] + (dx && dy ? 1.414 : 1) * (in0 ? 4 : 1); if (c < cost[j] - 1e-3) { cost[j] = c; from[j] = i; H.push(c + Math.hypot(X - ex, Y - ey) * (most > 5000 ? 1.6 : 1.2), j); } }
+    }
+    if (!ok) return null; const raw = [[x1, y1]]; for (let i = from[E]; i >= 0 && i !== S0; i = from[i]) raw.push(at(i)); raw.reverse();
+    const out = []; let p = [x0, y0]; for (let k = 0; k < raw.length;) { let e = k; for (let q = Math.min(raw.length - 1, k + 48); q > k; q -= 3) if (clear(p[0], p[1], raw[q][0], raw[q][1])) { e = q; break; } out.push(p = raw[e]); k = e + 1; } return out;
+  }
+  // Where a man has to go next on his way to (tx, ty) when something solid lies before him: the next corner of his way round, or null (he waits). e = what he remembers
+  let seeks = 0; // milliseconds left for searching in this frame
+  function corner(e, x, y, tx, ty, now) {
+    if (!e.L && now < (e.till || 0)) return null;
+    if (!e.L || now > e.till || Math.hypot(e.tx - tx, e.ty - ty) > 0.5) { if (seeks > 0) { const t0 = performance.now(), d = Math.hypot(tx - x, ty - y), far = e.bad > 1; e.L = seek(x, y, tx, ty, far ? 20000 : 2500, far ? 9 : 2.5); seeks -= performance.now() - t0; e.k = 0; e.seen = 0; e.tx = tx; e.ty = ty; e.till = now + (e.L ? 4000 + d * 600 : 350 * (1 + (e.bad || 0))); if (e.L) e.bad = 0; else { e.bad = (e.bad || 0) + 1; return null; } } else if (!e.L) return null; }
+    const near = Math.hypot(e.L[e.k][0] - x, e.L[e.k][1] - y) < 0.12; if (now < e.seen && !near) return e.L[e.k]; e.seen = now + 130 + (x * 640 & 63); while (e.k + 1 < e.L.length && clear(x, y, e.L[e.k + 1][0], e.L[e.k + 1][1])) e.k++; const q = e.L[e.k]; if (!clear(x, y, q[0], q[1])) { e.L = null; e.till = now + 60; return null; } return q;
+  }
+  // One step of a man that would end in or behind something solid ends before it, and he slides along it
+  const slid = [0, 0];
+  function slideBy(x0, y0, x, y) {
+    slid[0] = x; slid[1] = y; if (clear(x0, y0, x, y) && (!solidAt(x, y) || solidAt(x0, y0))) return false; const n = Math.ceil(Math.hypot(x - x0, y - y0) / 0.03); let X = x0, Y = y0;
+    for (let k = 1; k <= n; k++) { const a = (x - x0) / n, b = (y - y0) / n; if (!solidAt(X + a, Y + b)) { X += a; Y += b; } else if (!solidAt(X + a, Y)) X += a; else if (!solidAt(X, Y + b)) Y += b; else break; } slid[0] = X; slid[1] = Y; return true;
   }
   const around = (x, y, r) => { blocked = TownPlan.all().filter(q => Math.hypot(q.x - x, q.y - y) < r + (q.castle ? q.castle.R : 5)).map(solidGround).filter(Boolean); }; // the towns that `open` asks from now on
   const castlesNear = (a, r) => state.cities.filter(q => q.castle && q.castle.progress >= q.castle.segs.length * 0.6 && Math.hypot(q.x + 0.5 - a.vx, q.y + 0.5 - a.vy) < q.castle.R + r);
@@ -402,7 +445,7 @@ const TownLife = (() => {
     const form = corpsForm(state, a), tac = fight ? (fight.a === a ? fight.ta : fight.tb) : '', wing = a.id & 1 ? 1 : -1, ring = form === 'square' || form === 'circle'; let pr = fight ? clamp((state.year - fight.start) / fight.dur) : 0; pr = w.pr = fight && w.fight === fight ? w.pr + (pr - w.pr) * (1 - Math.exp(-w.dt / 0.6)) : pr; w.fight = fight;
     const rout = fight && fight.loser === a ? clamp((pr - 0.8) / 0.2) * 0.5 : 0;
     const slots = ranks(w, a, total, form === 'column' ? 7 : Math.max(4, Math.min(Math.round(width / G), Math.ceil(total / (form === 'wall' ? 6 : 3)))), mixr, Math.atan2(fy, fx)), cols = w.cols, gl = line || fight ? Math.min(G * 1.6, width / cols) : G; if (fight) fallenField(fight, a, cols * gl, now); losses(w, a, slots, total);
-    blocked = TownPlan.all().filter(q => Math.hypot(q.x - a.vx, q.y - a.vy) < 9 + (q.castle ? q.castle.R : 5)).map(solidGround).filter(Boolean); floods = floodsNear(a.vx, a.vy, 11); blocked.push(...floods); w.trail = null;
+    blocked = TownPlan.all().filter(q => Math.hypot(q.x - a.vx, q.y - a.vy) < 9 + (q.castle ? q.castle.R : 5)).map(solidGround).filter(Boolean); floods = floodsNear(a.vx, a.vy, 11); w.solid = blocked.length > 0; w.walls = blocked.some(g => g.walls); blocked.push(...floods); w.trail = null;
     const near = castlesNear(a, 9), shut = near.filter(q => state.owner[q.y * world.size + q.x] !== a.nation).map(keep).filter(k => !inKeep(k, a.vx, a.vy));
     const pose = fight ? 2 : 0, all = [], stranded = a.mode === 'stranded'; if (stranded) ctx.globalAlpha = 0.6;
     const col0 = !line && !fight && !ring && !a.engines ? column(a) : null, deep = Math.ceil(total / 7) * D + Math.floor(total / 35) * 0.12 + (a.vtr > 220 ? 1.6 : 0.1), tail = col0 ? (col0.length - 1) * 0.1 : 0;
@@ -411,7 +454,7 @@ const TownLife = (() => {
     const snake = col0 && !(w.out && tail < Math.min(1.2, deep * 0.4)) ? col0 : null, close = w.close = (w.close || 1) + ((snake && w.out ? Math.min(1, tail / deep) : 1) - (w.close || 1)) * (w.close ? ease : 1);
     const at2 = snake ? (lat, dep) => { if (!w.out && dep > tail + 0.15) return null; const q = dep < 0 ? (w.out ? Math.min(-dep * close, tail) : -dep) : -dep, p = snake[clamp(Math.round(q * 10), 0, snake.length - 1)], o = q < 0 ? -q : 0; return q > tail + 0.15 ? null : [p[0] - p[3] * lat * p[4] + p[2] * o, p[1] + p[2] * lat * p[4] + p[3] * o]; } : (lat, dep) => [a.vx + nx * (lat + shift) + fx * (dep + ahead), a.vy + ny * (lat + shift) + fy * (dep + ahead)];
     const foot = fight ? { loose: 0.035, every: 900, w0: 4, w1: 10, far: 0.4, hold: true } : moving ? { loose: 0.07, every: 1500, w0: 2.4, w1: 6.5, far: 0.5 } : { loose: line ? 0.035 : 0.055, every: 5200, w0: 2.6, w1: 6, far: 0.5 }, ride = { ...foot, loose: foot.loose * 2, w0: 2.2, w1: 5 }, roll = { loose: 0, every: 9999, w0: 2, w1: 3, far: 0.4, hold: true };
-    const add = (i, at, kind, hh, r, o) => { if (!at) { w.m[i * MF + 6] = 0; return; } let [x, y] = at; for (let q = 0; q < 14 && shut.some(k => inKeep(k, x, y)); q++) { x += (a.vx - x) * 0.14; y += (a.vy - y) * 0.14; } if (floods.length) { let p = 1; if (!snake) { const D = w.dry || (w.dry = new Float32Array(1000).fill(-1)); if (D[i] < 0 || (frameNo + i) % 5 === 0) D[i] = dryPart(a.vx, a.vy, x, y); p = D[i]; } /* (each man looks at the ground before him every fifth frame: for all of them in every frame it was half the cost of an army) */ if (p < 1) { const q = Math.max(0, p * (0.96 - hh * 0.3)); x = a.vx + (x - a.vx) * q; y = a.vy + (y - a.vy) * q; } } const k = walk(w, a, i, x, y, now, left, o); all.push([w.m[k], w.m[k + 1], kind, hh, r, k]); };
+    const add = (i, at, kind, hh, r, o) => { if (!at) { w.m[i * MF + 6] = 0; return; } let [x, y] = at; for (let q = 0; q < 14 && shut.some(k => inKeep(k, x, y)); q++) { x += (a.vx - x) * 0.14; y += (a.vy - y) * 0.14; } if (floods.length || w.walls) { let p = 1; if (!snake) { const D = w.dry || (w.dry = new Float32Array(1000).fill(-1)); if (D[i] < 0 || (frameNo + i) % 5 === 0) D[i] = Math.min(floods.length ? dryPart(a.vx, a.vy, x, y) : 1, w.walls ? wallPart(a.vx, a.vy, x, y) : 1); p = D[i]; } /* (each man looks at the ground before him every fifth frame: for all of them in every frame it was half the cost of an army) */ if (p < 1) { const q = Math.max(0, p * (0.96 - hh * 0.3)); x = a.vx + (x - a.vx) * q; y = a.vy + (y - a.vy) * q; } } const k = walk(w, a, i, x, y, now, left, o); all.push([w.m[k], w.m[k + 1], kind, hh, r, k]); };
     for (let q = 0; q < total; q++) {
       const [r, c, kind] = slots[q], hh = h2(a.id, q), h3 = h2(a.id, q, 2), beat = Math.floor(now / (450 + h3 * 900) + hh * 20), rush = fight && r < 3 ? (h2(q, beat, 28) - 0.45) * 0.2 : 0; // each man steps in and back at his own moments
       if (ring && total > 30) { const o = ringPlace(form, q, total, G * 1.15); add(q, at2(o[0], o[1] - (fight ? 0.35 : 0) + rush - rout), r < 1 ? 'pike' : kind, hh, r, foot); continue; }
@@ -471,7 +514,8 @@ const TownLife = (() => {
   function parked(a, k, key, x, y, L, now) {
     let P = parks.get(a); if (!P) parks.set(a, P = {}); let e = P[key]; const way = L && L.length > 4 ? L[Math.min(L.length - 1, 14 + k * 9)] : null, wet = (X, Y) => TownGround.wetness(X * A, Y * A) > 0.3 || flooded(X, Y);
     if (way) { x = way[0]; y = way[1]; } else { const q = floods.length ? dryPart(a.vx, a.vy, x, y) : 1; if (q < 1) { x = a.vx + (x - a.vx) * q * 0.85; y = a.vy + (y - a.vy) * q * 0.85; } for (let n = 0; n < 8 && wet(x, y); n++) { x += (a.vx - x) * 0.25; y += (a.vy - y) * 0.25; } }
-    if (!e || now - e.t > 1500) P[key] = e = { x, y, t: now }; const f = 1 - Math.exp(-Math.min(0.6, (now - e.t) / 1000) * 3.5); e.t = now; e.x += (x - e.x) * f; e.y += (y - e.y) * f;
+    if (!e || now - e.t > 1500) P[key] = e = { x, y, t: now }; const f = 1 - Math.exp(-Math.min(0.6, (now - e.t) / 1000) * 3.5); e.t = now; for (let n = 0; n < 8 && solidAt(x, y); n++) { x += (a.vx - x) * 0.25; y += (a.vy - y) * 0.25; }
+    if (!clear(e.x, e.y, x, y)) { const q = corner(e.by ||= {}, e.x, e.y, x, y, now); if (q) { x = q[0]; y = q[1]; } else { x = e.x; y = e.y; } } const X0 = e.x, Y0 = e.y; e.x += (x - e.x) * f; e.y += (y - e.y) * f; if (slideBy(X0, Y0, e.x, e.y)) { e.x = slid[0]; e.y = slid[1]; }
     if (floods.length && flooded(e.x, e.y)) { if (way && !flooded(x, y)) { e.x = x; e.y = y; } else if (!open(e.x, e.y)) { e.x = spot[0]; e.y = spot[1]; } }
     return e;
   }
@@ -489,7 +533,7 @@ const TownLife = (() => {
     if (g) { tx = g[0] / A; ty = g[1] / A; } else { tx = a.vx + a.vfx * 5; ty = a.vy + a.vfy * 5; } const dx = tx - a.vx, dy = ty - a.vy, l = Math.hypot(dx, dy) || 1, ux = dx / l, uy = dy / l, hd = head16(ux, uy);
     const L = !c && walkers.get(a).go ? column(a) : null;
     list.forEach((key, k) => { const t = key.replace(/\d$/, ''), M = made.get(key), done = M.end ? 1 - clamp((now - M.end) / 2000) : clamp((now - M.t0) / MAKE), st = Math.floor(done * 4), lat = (k - (list.length - 1) / 2) * 0.95, near = c && (t === 'ram' || t === 'tower') ? Math.max(0.6, l - 0.62) : 0.9, { x, y } = parked(a, k, key, a.vx - uy * lat * (near > 1 ? 0.6 : 1) + ux * near, a.vy + ux * lat * (near > 1 ? 0.6 : 1) + uy * near, L, now), u = (now / 3400 + h2(a.id, k)) % 1; if (!seen(x, y, 2)) return;
-      stand(engine(t, hd, st < 4 ? 0 : t === 'ram' ? (Math.sin(now / 260 + k) > 0 ? 1 : 0) : t === 'tower' ? 0 : u < 0.3 ? 1 : 0, st), x, y); if (st < 4) heard('build', x, y); for (let q = 0; q < 5; q++) stand(soldier(st < 4 ? 'axe' : ['axe', 'shield', 'sword'][q % 3], colOf(a.nation), Math.floor(now / 200 + q) & 1), x - ux * 0.4 + (h2(q, k) - 0.5) * 0.5, y - uy * 0.4 + (h2(q, k, 2) - 0.5) * 0.4, 0, ux < 0);
+      stand(engine(t, hd, st < 4 ? 0 : t === 'ram' ? (Math.sin(now / 260 + k) > 0 ? 1 : 0) : t === 'tower' ? 0 : u < 0.3 ? 1 : 0, st), x, y); if (st < 4) heard('build', x, y); for (let q = 0; q < 5; q++) { let X = x - ux * 0.4 + (h2(q, k) - 0.5) * 0.5, Y = y - uy * 0.4 + (h2(q, k, 2) - 0.5) * 0.4; if (!clear(x, y, X, Y)) { X = x + (h2(q, k) - 0.5) * 0.3; Y = y + (h2(q, k, 2) - 0.5) * 0.2; } stand(soldier(st < 4 ? 'axe' : ['axe', 'shield', 'sword'][q % 3], colOf(a.nation), Math.floor(now / 200 + q) & 1), X, Y, 0, ux < 0); }
       if (st > 3) late.push(() => { if (c && (t === 'cat' || t === 'bal')) { shoot(x, y, tx + (h2(k, 9) - 0.5) * 1.2, ty, t === 'cat' ? 40 : 12, u * 3, t === 'cat' ? 90 : 24, t === 'cat' ? 6 : 0); if (t === 'cat' && u > 0.333 && u < 0.52) put(boom(Math.floor((u - 0.333) * 70), k % 3), tx + (h2(k, 9) - 0.5) * 1.2, ty, 14); } });
     });
   }
@@ -523,6 +567,9 @@ const TownLife = (() => {
       if (a0 >= 0) for (const o of pickd) { const L = TownFolk.way(net, a0, o.n); if (L) (ends ||= []).push(L.map(q => [q[0] / A, q[1] / A]).concat([[o.x / A, o.y / A]])); }
     }
     if (!ends) ends = [0, 1, 2, 3].map(q => [[f.tx + (h2(f.id, q, 38) - 0.5) * 1.6, f.ty + (h2(f.id, q, 39) - 0.5) * 1.6]]);
+    { // into the town through a gate or a breach, and round its houses
+      around(hx, hy, 14); blocked.push(...floodsNear(hx, hy, 14)); const known = new Map(); ends = ends.map(E => { const out = []; let p = [hx, hy]; E.forEach((q, k) => { if (k < E.length - 1 || E.length === 1) { if (!open(q[0], q[1])) q = spot.slice(); if (!clear(p[0], p[1], q[0], q[1])) { const key = p + '|' + q; let L = known.get(key); if (L === undefined) known.set(key, L = seek(p[0], p[1], q[0], q[1], 30000, 9)); if (L) out.push(...L.slice(0, -1)); } } out.push(p = q); }); return out; });
+    }
     const legs = new Map(); floods = floodsNear(hx, hy, 12); blocked = floods;
     for (let i = 0; i < n; i++) {
       const [x, y, kind] = g.men[i], path = [[x, y]]; let off = (h2(f.id, i, 40) - 0.5) * 0.22;
@@ -534,13 +581,16 @@ const TownLife = (() => {
   }
   function homegoers(now) {
     for (let q = homing.length - 1; q >= 0; q--) {
-      const g = homing[q], dt = clamp((now - g.t) / 1000, 0, 0.6); if (now - g.t > 1500) { homing.splice(q, 1); continue; } g.t = now; shines = true;
-      if (g.into) { const a = g.into, way = armyWay(a) || []; floods = floodsNear(a.vx, a.vy, 9); for (const m of g.men) { let X = a.vx + m.u * 1.2, Y = a.vy + m.w * 1.2; if (floods.length && dryPart(m.x, m.y, X, Y) < 1) { let k = way.length - 1; while (k >= 0 && dryPart(m.x, m.y, way[k][0], way[k][1]) < 1) k -= 4; if (k >= 0) [X, Y] = way[k]; else { m.al = (m.al ?? 1) - dt * 1.5; X = m.x; Y = m.y; } } /* (water between them: round it, the way the army went) */ const dx = X - m.x, dy = Y - m.y, d = Math.hypot(dx, dy), l = Math.min(d, (PACE + Math.max(0, d - 1.5) * 1.5) * m.v * dt); if (d > 0) { m.x += dx / d * l; m.y += dy / d * l; } m.st += l; m.d = d; m.dx = dx; } g.men = g.men.filter(m => (m.d > 0.25 || m.al < 1) && !(m.al <= 0)); if (a.dead) g.men.length = 0; }
+      const g = homing[q], dt = clamp((now - g.t) / 1000, 0, 0.6); if (now - g.t > 1500) { homing.splice(q, 1); continue; } g.t = now; shines = true; if (q === homing.length - 1) seeks = Math.max(seeks, 1.5);
+      { let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9; for (const m of g.men) { x0 = Math.min(x0, m.x); y0 = Math.min(y0, m.y); x1 = Math.max(x1, m.x); y1 = Math.max(y1, m.y); } if (g.men.length) { const x = (x0 + x1) / 2, y = (y0 + y1) / 2, r = Math.hypot(x1 - x0, y1 - y0) / 2 + 7; around(x, y, r); if (!g.into) blocked.push(...floodsNear(x, y, r)); } }
+      if (g.into) { const a = g.into, way = armyWay(a) || []; floods = floodsNear(a.vx, a.vy, 9); for (const m of g.men) { let X = a.vx + m.u * 1.2, Y = a.vy + m.w * 1.2; if (floods.length && dryPart(m.x, m.y, X, Y) < 1) { let k = way.length - 1; while (k >= 0 && dryPart(m.x, m.y, way[k][0], way[k][1]) < 1) k -= 4; if (k >= 0) [X, Y] = way[k]; else { m.al = (m.al ?? 1) - dt * 1.5; X = m.x; Y = m.y; } } /* (water between them: round it, the way the army went) */ if (!open(X, Y)) { X = spot[0]; Y = spot[1]; } const d = Math.hypot(X - m.x, Y - m.y); if (!clear(m.x, m.y, X, Y)) { const c = corner(m.by ||= {}, m.x, m.y, X, Y, now); if (c) [X, Y] = c; else { X = m.x; Y = m.y; if (m.by.bad > 4) m.al = (m.al ?? 1) - dt * 1.5; } } /* (round houses and walls) */ const dx = X - m.x, dy = Y - m.y, e = Math.hypot(dx, dy), l = Math.min(e, (PACE + Math.max(0, d - 1.5) * 1.5) * m.v * dt); if (e > 0) { m.x += dx / e * l; m.y += dy / e * l; } m.st += l; m.d = d; m.dx = dx; } g.men = g.men.filter(m => (m.d > 0.25 || m.al < 1) && !(m.al <= 0)); if (a.dead) g.men.length = 0; }
       else {
         g.v += (PACE - g.v) * (1 - Math.exp(-dt / 0.9));
         for (const m of g.men) {
           let l = g.v * m.v * dt; const last = m.path.length - 1; m.st += l;
-          while (l > 0 && m.k <= last) { let [X, Y] = m.path[m.k]; if (m.k > 1 && m.k < last) { const [a, b] = m.path[m.k - 1], e = Math.hypot(X - a, Y - b) || 1; if (Math.abs(m.x - m.path[0][0]) + Math.abs(m.y - m.path[0][1]) > 0.5) { X -= (Y - b) / e * m.off * 0.4; Y += (X - a) / e * m.off * 0.4; } } const dx = X - m.x, dy = Y - m.y, d = Math.hypot(dx, dy); if (Math.abs(dx) > 0.01) m.dx = dx; if (d <= l) { m.x = X; m.y = Y; l -= d; m.k++; } else { m.x += dx / d * l; m.y += dy / d * l; l = 0; } }
+          while (l > 0 && m.k <= last) { let [X, Y] = m.path[m.k]; if (m.k > 1 && m.k < last) { const [a, b] = m.path[m.k - 1], e = Math.hypot(X - a, Y - b); if (e > 0.01 && Math.abs(m.x - m.path[0][0]) + Math.abs(m.y - m.path[0][1]) > 0.5) { X -= (Y - b) / e * m.off * 0.4; Y += (X - a) / e * m.off * 0.4; if (solidAt(X, Y)) [X, Y] = m.path[m.k]; } }
+            let by = false; if (!(m.sure === m.k && now < m.till) && (m.k < last || last < 3 ? !clear(m.x, m.y, X, Y) : wallPart(m.x, m.y, X, Y) < 1)) { if (solidAt(X, Y) && m.k < last && !solidAt(m.x, m.y)) { m.k++; continue; } const c = corner(m.by ||= {}, m.x, m.y, X, Y, now); if (!c) { if (m.by.bad > 4) m.lost = true; break; } [X, Y] = c; by = true; } else if (m.sure !== m.k || now >= m.till) { m.sure = m.k; m.till = now + 700; } // (a house or a wall before him: round it)
+            const dx = X - m.x, dy = Y - m.y, d = Math.hypot(dx, dy); if (Math.abs(dx) > 0.01) m.dx = dx; if (d <= l) { m.x = X; m.y = Y; l -= d; if (!by) m.k++; else if (d < 1e-3) break; } else { m.x += dx / d * l; m.y += dy / d * l; l = 0; } }
           if (m.k > last) m.al -= dt * 5; else if (m.lost || TownGround.wetness(m.x * A, m.y * A) > 0.6 && !onBridge(m.x, m.y, 0.3) && !TownGround.river(m.x * A, m.y * A, 6)) { m.lost = true; m.al -= dt * 4; } else if (m.k === last) { const e = m.path[last]; m.al = clamp(Math.hypot(e[0] - m.x, e[1] - m.y) * 5, 0.25, 1); }
         }
         g.men = g.men.filter(m => m.al > 0);
@@ -558,7 +608,7 @@ const TownLife = (() => {
     state.fades = state.fades.filter(f => now - f.t0 < f.dur); if (lastMen.size > 60) for (const [id, g] of lastMen) if (now - g.t > 3000) lastMen.delete(id);
     for (const f of state.fades) {
       let g = goers.get(f); if (g === undefined) { g = lastMen.get(f.id) || null; if (g && now - g.t > 1500) g = null; if (g) { g = { men: g.men.map(q => [g.m[q[5]], g.m[q[5] + 1], q[2]]), way: g.way, x: g.x, y: g.y, v: g.v }; lastMen.delete(f.id); if (!f.fell) dismiss(f, g, now); } goers.set(f, g); } // (seen last just now: his men go on from where they are)
-      if (f.fell) { drop(f, g, now); continue; } if (g) continue;
+      if (f.fell) { drop(f, g, now); continue; } if (g || f.tx !== f.x || f.ty !== f.y) continue; // (who was not in the picture when he left is not drawn on his way)
       if (!seen(f.x, f.y, 3) && !seen(f.tx, f.ty, 3)) continue; const t = (now - f.t0) / f.dur, col = colOf(f.nation), go = !f.fell && (f.tx !== f.x || f.ty !== f.y), n = clamp(Math.round(Math.sqrt(f.troops) * 4), 6, 150);
       for (let k = 0; k < n; k++) { const h = h2(f.id, k); if (go) { const u = clamp(t * 1.5 - k / n * 0.5), al = 1 - clamp((u - 0.75) * 4); if (al <= 0) continue; ctx.globalAlpha = al; stand(soldier(k ? ['pike', 'shield', 'gun', 'bow'][(k >> 3) & 3] : 'banner', col, Math.floor(now / 180 + h * 5) & 1), f.x + (f.tx - f.x) * u + ((k % 6) - 2.5) * 0.1, f.y + (f.ty - f.y) * u + (h - 0.5) * 0.3, 0, f.tx < f.x); } else { ctx.globalAlpha = 1 - clamp((t - 0.65) / 0.35); put(soldier(k % 11 ? ['pike', 'shield'][k & 1] : 'horse', col, t < h * 0.3 ? 3 : 4), f.x + (h - 0.5) * 1.8, f.y + (h2(f.id, k, 2) - 0.5) * 1.2, 0, k & 1); } }
       ctx.globalAlpha = 1;
