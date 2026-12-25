@@ -2894,18 +2894,47 @@ function drawArmies(lod, now) {
 
 // Troops that leave the map: soldiers walk into their city one by one and vanish at the gate; troops that fell, starved or
 // surrendered fade out where they stood. Render-only (state.fades is never read by the simulation).
+// Men who come home to a walled town fade inside of its walls. The way in from (x, y): middles of tiles through a gate, a breach or a gap where the wall is not up
+// yet, to the first ground inside; empty when he is in already, null when there is no wall or no way in.
+function gateWay(c, x, y) {
+  const cs = c && c.castle; if (!cs || !cs.segs.some(g => g.on && g.hp > 0)) return null;
+  const N = world.size, inside = castleInside(c), wall = state.wallBlock || new Set(), S = Math.floor(y) * N + Math.floor(x); if (inside.has(S)) return [];
+  const r = Math.max(cs.R + 6, Math.abs(x - c.x) + 3, Math.abs(y - c.y) + 3), cost = new Map([[S, 0]]), from = new Map(), H = new MinHeap(), done = new Set(); H.push(0, S);
+  while (H.size) {
+    const i = H.pop(); if (done.has(i)) continue; done.add(i); if (inside.has(i)) { const L = []; for (let j = i; j !== S; j = from.get(j)) L.push([j % N + 0.5, Math.floor(j / N) + 0.5]); return L.reverse(); }
+    const a = i % N, b = (i / N) | 0;
+    for (let d = 0; d < 8; d++) {
+      const dx = DX8[d], dy = DY8[d], X = a + dx, Y = b + dy, j = Y * N + X; if (X < 0 || Y < 0 || X >= N || Y >= N || Math.abs(X - c.x) > r || Math.abs(Y - c.y) > r || done.has(j) || wall.has(j) || isWater(world, X, Y)) continue;
+      if (dx && dy && (wall.has(b * N + X) || wall.has(Y * N + a))) continue; if (!crossOk(world, state, i, j)) continue; const e = cost.get(i) + (dx && dy ? 1.414 : 1); if (cost.has(j) && cost.get(j) <= e) continue; cost.set(j, e); from.set(j, i); H.push(e, j);
+    }
+  }
+  return null;
+}
+// The same for the distant views: the whole way from where the army was to a house inside, with its length up to each point
+const homeLines = new WeakMap();
+function homeLine(f) {
+  let L = homeLines.get(f); if (L !== undefined) return L; L = null; const way = f.city && !f.fell ? gateWay(f.city, f.x, f.y) : null;
+  if (way) {
+    const pts = [[f.x, f.y], ...way], [x, y] = pts[pts.length - 1], c = f.city, N = world.size, inside = castleInside(c); let b = null, bd = 1e9; // (a house a few steps on)
+    c.footprint.forEach((t, k) => { if (k >= c.size || !inside.has(t)) return; const d = Math.abs(Math.hypot(t % N + 0.5 - x, Math.floor(t / N) + 0.5 - y) - 1.5); if (d < bd && !wallBetween(state, x, y, t % N + 0.5, Math.floor(t / N) + 0.5)) { bd = d; b = [t % N + 0.5, Math.floor(t / N) + 0.5]; } });
+    if (b) pts.push(b); let len = 0; for (let k = 0; k < pts.length; k++) { if (k) len += Math.hypot(pts[k][0] - pts[k - 1][0], pts[k][1] - pts[k - 1][1]); pts[k][2] = len; }
+    if (len > 0.01) { L = pts; f.dur = Math.max(f.dur, len * 600); }
+  }
+  homeLines.set(f, L); return L;
+}
+function alongLine(L, u) { const l = L[L.length - 1][2] * u; let k = 1; while (k < L.length - 1 && L[k][2] < l) k++; const a = L[k - 1], b = L[k], q = b[2] > a[2] ? (l - a[2]) / (b[2] - a[2]) : 1; return [a[0] + (b[0] - a[0]) * q, a[1] + (b[1] - a[1]) * q, b[0] - a[0], b[1] - a[1]]; }
 function drawFades(lod, now) {
   const fades = state.fades;
   if (!fades || !fades.length || !lod) return;
   const W = canvas.width, H = canvas.height, s = cam.scale;
   state.fades = fades.filter(f => now - f.t0 < f.dur);
   for (const f of state.fades) {
-    const t = (now - f.t0) / f.dur, col = state.nations[f.nation] ? state.nations[f.nation].color : '#888';
-    const moving = !f.fell && (f.tx !== f.x || f.ty !== f.y);
+    const line = homeLine(f), t = (now - f.t0) / f.dur, col = state.nations[f.nation] ? state.nations[f.nation].color : '#888';
+    const moving = !f.fell && (line || f.tx !== f.x || f.ty !== f.y);
     if (lod <= 2) {
-      const px = (f.x + (f.tx - f.x) * t - cam.x) * s + W / 2, py = (f.y + (f.ty - f.y) * t - cam.y) * s + H / 2, d = armyMark(f.troops, s) * 0.8;
+      const at = line ? alongLine(line, Math.min(1, t * 1.1)) : [f.x + (f.tx - f.x) * t, f.y + (f.ty - f.y) * t], px = (at[0] - cam.x) * s + W / 2, py = (at[1] - cam.y) * s + H / 2, d = armyMark(f.troops, s) * 0.8;
       if (px < -s || py < -s || px > W + s || py > H + s) continue;
-      if (moving) { ctx.globalAlpha = 1 - t; ctx.fillStyle = col; ctx.fillRect(px - d / 2, py - d / 2, d, d); }
+      if (moving) { ctx.globalAlpha = line ? 1 - clamp((t - 0.88) / 0.12, 0, 1) : 1 - t; ctx.fillStyle = col; ctx.fillRect(px - d / 2, py - d / 2, d, d); }
       else { ctx.globalAlpha = 1 - clamp((t - 0.6) / 0.4, 0, 1); ctx.fillStyle = t < 0.12 ? col : '#7a1a1a'; ctx.fillRect(px - d / 2, py - d / 2, d, d * (t < 0.12 ? 1 : 0.45)); } // the fallen: the dot turns dark red and flattens
       ctx.globalAlpha = 1;
       continue;
@@ -2917,7 +2946,9 @@ function drawFades(lod, now) {
       const hh = hash(h0 + k), row = Math.floor(k / cols), c2 = k % cols, inRow = Math.min(cols, count - row * cols);
       const pix = fine && artOn, lat = (c2 - (inRow - 1) / 2) * (pix ? pixGap(nx, ny) : rankGap(s)), depth = -row * (pix ? pixGap(fx, fy) : rankGap(s));
       let a, ox, oy, fall = -1; // each soldier has its own moment to vanish: the front rows go first, the rest follow
-      if (moving) {
+      if (line) { // through the gate, one row after the other, and into the houses
+        const u = clamp((t - (k / count) * 0.4) / 0.6, 0, 1); [ox, oy] = alongLine(line, u); a = 1 - clamp((u - 0.94) / 0.06, 0, 1);
+      } else if (moving) {
         const delay = (k / count) * 0.45, u = clamp((t - delay * 0.5) / 0.55, 0, 1); // walk toward the gate
         ox = f.x + (f.tx - f.x) * u; oy = f.y + (f.ty - f.y) * u;
         a = 1 - clamp((t - 0.3 - delay) / 0.25, 0, 1);
@@ -2926,7 +2957,7 @@ function drawFades(lod, now) {
         a = 1 - clamp((t - 0.62 - ((hh >> 3) & 3) / 30) / 0.38, 0, 1);
       }
       if (a <= 0) continue;
-      const x = (ox - cam.x) * s + W / 2 + (nx * lat + fx * depth) * s, y = (oy - cam.y) * s + H / 2 + (ny * lat + fy * depth) * s;
+      const row1 = line ? 0 : 1, side = line ? ((hh & 7) - 3.5) * 0.05 : 0, x = (ox - cam.x + side) * s + W / 2 + (nx * lat + fx * depth) * s * row1, y = (oy - cam.y + side * 0.6) * s + H / 2 + (ny * lat + fy * depth) * s * row1; // (on the way through a gate they go in a column)
       if (x < -s || y < -s || x > W + s || y > H + s) continue;
       ctx.globalAlpha = a;
       if (fall >= 0) {
