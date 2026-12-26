@@ -1,7 +1,8 @@
 // ---------- Traffic: all wheels on the country roads (render-only, LOD 2-5) ----------
 // The simulation only says which road has a caravan (`route.caravan`) and which village sells its harvest; where the wagons are drawn is worked
 // out here: each one drives its way in real seconds, faster at a higher game speed and in the distant views (`haste`), but never in jumps. A wagon keeps the way
-// it set out on until it has arrived, keeps to the right, waits behind another one, goes into the town (fades) and comes out again after a rest.
+// it set out on until it has arrived, keeps to the right, goes into the town (fades) and comes out again after a rest. Where ways run together or cross
+// the wagons look along their ways and go one after the other (`turns`).
 // `rigs` = where every wagon stands now, the carts inside the towns too (townfolk.js): people step out of their way (`avoid`).
 const Traffic = (() => {
   const { h2 } = Pix3D, KEEP = 0.022, PASS = 0.078, LEFT = 0.105, RIGHT = 0.175; // tiles: how far a wagon keeps from the middle of the road, by itself and when another one comes the other way; how far people keep from its middle (its driver walks on the right)
@@ -12,8 +13,10 @@ const Traffic = (() => {
   const LEGS = 0.45; // tiles a second at most that legs and wheels are seen to turn (faster they would only flicker)
   let sources = new Map(), idle = new WeakSet(), forState = null, last = 0, looked = 0, rigs = [], fresh = [], grid = new Map(), list = [];
   // ---- ways ----
-  function measure(p) { const acc = [0]; for (let k = 1; k < p.length; k++) acc.push(acc[k - 1] + Math.hypot(p[k][0] - p[k - 1][0], p[k][1] - p[k - 1][1])); return { p, acc, L: acc[acc.length - 1], off: 0 }; }
-  const middle = (p) => { const w = measure(p), n = p.length; w.side = p.map((_, k) => { const a = p[Math.max(0, k - 2)], b = p[Math.min(n - 1, k + 2)], dx = b[0] - a[0], dy = b[1] - a[1], l = Math.hypot(dx, dy) || 1; return [-dy / l, dx / l]; }); w.off = KEEP; return w; }; // a way along the middle of a road; the wagon drives `off` to the right of it
+  const sides = (p) => p.map((_, k) => { const a = p[Math.max(0, k - 2)], b = p[Math.min(p.length - 1, k + 2)], dx = b[0] - a[0], dy = b[1] - a[1], l = Math.hypot(dx, dy) || 1; return [-dy / l, dx / l]; }); // to the right of the way
+  function measure(p) { // `off` = how far to the right of the way the wagon drives now, `base` = when nobody comes the other way
+     const acc = [0]; for (let k = 1; k < p.length; k++) acc.push(acc[k - 1] + Math.hypot(p[k][0] - p[k - 1][0], p[k][1] - p[k - 1][1])); return { p, acc, L: acc[acc.length - 1], off: 0, base: 0, side: sides(p) }; }
+  const middle = (p) => { const w = measure(p); w.off = w.base = KEEP; return w; }; // a way along the middle of a road
   function lane(pts, back, off = 0) { // a road (points per tile), one way or the other, a little to the right
     const n = pts.length - 1, mid = []; for (let u = 0; u <= n + 1e-6; u += 0.25) { const q = routePoint(pts, back ? n - u : u), l = mid[mid.length - 1]; if (!l || Math.hypot(q[0] - l[0], q[1] - l[1]) > 0.02) mid.push(q); }
     return mid.map((q, k) => { const a = mid[Math.max(0, k - 1)], b = mid[Math.min(mid.length - 1, k + 1)], dx = b[0] - a[0], dy = b[1] - a[1], l = Math.hypot(dx, dy) || 1; return [q[0] - dy / l * off, q[1] + dx / l * off]; });
@@ -42,7 +45,7 @@ const Traffic = (() => {
   function follow(m) { // has the road been given another way meanwhile? Where the two are one he takes it, else he drives the old one to its end
     const q = m.way(m.back); if (!q || q === m.raw || q.length < 2 || m.until || m.last || (m.route && !roadShown(m.route.path))) return; const w = m.field ? loop(q) : middle(lane(q, m.back)); let bs = 0, bd = 9; for (let k = 0; k < w.p.length; k++) { const d = Math.hypot(w.p[k][0] - m.x, w.p[k][1] - m.y); if (d < bd && (!m.field || Math.abs(w.acc[k] - m.s) < 3)) { bd = d; bs = w.acc[k]; } } m.raw = q; if (bd < 0.16) { w.off = m.w.off; m.w = w; m.s = Math.max(0.01, bs); }
   }
-  function add(src, o) { const m = Object.assign({ src, id: (dice() * 1000) | 0, k: 0, back: dice() < 0.5, field: false, al: 0, v: 0, gone: 0, until: 0, pace: 0.19, stuck: 0 }, o); if (!newWay(m)) return null; src.list.push(m); return m; }
+  function add(src, o) { const m = Object.assign({ src, out: false, id: (dice() * 1000) | 0, k: 0, back: dice() < 0.5, field: false, al: 0, v: 0, gone: 0, until: 0, pace: 0.19, stuck: 0 }, o); if (!newWay(m)) return null; src.list.push(m); return m; }
   function found(key, x0, y0, x1, y1, make) { let s = sources.get(key); if (!s) { s = { list: [] }; sources.set(key, s); make(s); } s.live = looked; s.x0 = Math.min(x0, x1) - 6; s.x1 = Math.max(x0, x1) + 6; s.y0 = Math.min(y0, y1) - 6; s.y1 = Math.max(y0, y1) + 6; return s; }
   const fords = (w) => { for (let u = 0; u <= w.length - 1; u += 0.15) { const q = routePoint(w, u); if (inStream(q[0], q[1])) return true; } return false; }; // does a lane of the fields run through a river, without a bridge?
   function look(near) { // which roads and villages have wagons (looked up twice a second)
@@ -67,32 +70,78 @@ const Traffic = (() => {
     if (now === last) return; const dt = Math.min(0.6, Math.max(0, (now - last) / 1000)) /* after a slow frame they come late, but do not leap */, W = canvas.width / 2 / cam.scale, H = canvas.height / 2 / cam.scale, x0 = cam.x - W, x1 = cam.x + W, y0 = cam.y - H, y1 = cam.y + H, hs = haste(), near = (a, b, c, d) => a < x1 && c > x0 && b < y1 && d > y0, close = cam.scale >= 16; last = now;
     if (forState !== state) { forState = state; sources = new Map(); looked = 0; fresh = []; } rigs = fresh; fresh = []; grid.clear(); for (const r of rigs) { const k = (r.fy | 0) * 512 + (r.fx | 0); const l = grid.get(k); if (l) l.push(r); else grid.set(k, [r]); }
     if (now > (sources.next || 0)) { sources.next = now + 500; look(near); } list = [];
+    turns(now, near);
     for (const [key, src] of sources) {
       const live = src.live === looked; if (looked !== src.seen) { src.seen = looked; for (const m of src.list) if (m.x !== undefined) follow(m); } if (!near(src.x0, src.y0, src.x1, src.y1)) { if (!live) sources.delete(key); continue; }
       for (const m of src.list) {
         if (m.wait > now) continue; if (!live && !m.until && m.x !== undefined && !m.field) hurry(m); else if (live) m.last = false;
-        if (m.until) { if (now < m.until) continue; m.until = 0; if (!live) { m.dead = true; continue; } if (m.stopped) { m.cargo = m.goods(false); m.load = 1; m.stopped = false; m.v = 0; } else { if (!m.field) m.back = !m.back; if (!newWay(m)) { m.dead = true; continue; } } }
-        if (!m.field) { let meets = false; if (m.x !== undefined && m.hx !== undefined) for (const r of rigs) { if (r.o === m) continue; const dx = r.fx - m.x, dy = r.fy - m.y; if (dx * dx + dy * dy < 1.4 + m.v * m.v * 4 && r.hx * m.hx + r.hy * m.hy < -0.2) { meets = true; break; } } m.w.off += ((meets ? PASS : KEEP) - m.w.off) * Math.min(1, dt * (1.6 + m.v * 2)); } const f = place(m.w, m.s + 0.02), g = place(m.w, m.s - 0.02), l = Math.hypot(f[0] - g[0], f[1] - g[1]) || 1; m.hx = (f[0] - g[0]) / l; m.hy = (f[1] - g[1]) / l; m.x = f[0]; m.y = f[1];
-        const stop = m.field && m.s < m.w.stop ? m.w.stop : m.w.L, wait = close && (m.yield > now || blocked(m, f[0], f[1], m.hx, m.hy, now)) || unbuilt(m), want = wait ? 0 : Math.min(m.pace * hs * (m.last ? 1.7 : 1), m.pace * 0.3 + (stop - m.s) * 1.4); m.v += (want - m.v) * Math.min(1, dt * (want < m.v ? 6 : 2.5)); const d = m.v * dt; m.s = Math.min(stop, m.s + d); m.gone += Math.min(d, dt * LEGS / Math.max(1, playRate()));
+        if (m.until) { if (now < m.until) continue; m.until = 0; if (!live) { m.dead = true; continue; } if (m.stopped) { m.cargo = m.goods(false); m.load = 1; m.stopped = false; m.v = 0; } else { if (!m.field) m.back = !m.back; if (!newWay(m)) { m.dead = true; continue; } m.out = false; } }
+        m.w.off += (m.w.base + (m.meets ? PASS - KEEP : 0) - m.w.off) * Math.min(1, dt * (1.6 + m.v * 2)); const f = place(m.w, m.s + 0.02), g = place(m.w, m.s - 0.02), l = Math.hypot(f[0] - g[0], f[1] - g[1]) || 1; m.hx = (f[0] - g[0]) / l; m.hy = (f[1] - g[1]) / l; m.x = f[0]; m.y = f[1]; if (!m.out) { m.v = 0; m.al = 0; continue; } // (no room for it yet)
+        const stop = m.field && m.s < m.w.stop ? m.w.stop : m.w.L, wait = close && m.yield > now || unbuilt(m), want = wait ? 0 : Math.min(m.pace * hs * (m.last ? 1.7 : 1), m.pace * 0.3 + (stop - m.s) * 1.4, m.free * 2.2); m.v += (want - m.v) * Math.min(1, dt * (want < m.v ? 6 : 2.5)); const d = Math.min(m.v * dt, m.free); m.s = Math.min(stop, m.s + d); m.gone += Math.min(d, dt * LEGS / Math.max(1, playRate()));
         if (m.s >= stop - 0.02) { m.until = now + (stop < m.w.L ? 5000 + dice() * 3000 : 5000 + dice() * 9000) / Math.max(1, hs / 3); m.stopped = stop < m.w.L; if (m.stopped) { m.at = now; m.v = 0; } }
         const ends = Math.min(1, Math.max(0, Math.min(m.s, m.w.L - m.s) - 0.05) * 1.7); m.al = Math.min(ends, m.al + dt * Math.max(0.9, m.v * 1.5));
       }
       if (src.list.some(m => m.dead)) src.list = src.list.filter(m => !m.dead); if (!live && !src.list.length) { sources.delete(key); continue; }
-      for (const m of src.list) if ((!m.until || m.stopped) && m.al > 0 && !(m.wait > now) && near(m.x - 1, m.y - 1, m.x + 1, m.y + 1)) list.push(m);
+      for (const m of src.list) if (m.out && (!m.until || m.stopped) && m.al > 0 && !(m.wait > now) && near(m.x - 1, m.y - 1, m.x + 1, m.y + 1)) list.push(m);
+    }
+  }
+  // ---- one after the other ----
+  // Every wagon looks along its own way (`AHEAD`) and compares it with the ways of the others: points every `STEP` tiles from its end to where it will be.
+  // Where the two touch only one can go: who is there first (`first`, it stays so until they are clear of each other). The other one's `free` = how far
+  // he can go. Those who come the other way are no hindrance as both move over (`meets`). Who comes out of a town waits until there is room (`out`).
+  // The carts inside the towns (townfolk.js) take their turns like the others: `join(o, path, s, v)` every frame (art pixels), `free` and `out` tell how it goes on
+  let guests = new Map(), coming = new Map(); const known = new WeakMap();
+  function join(o, path, s, v) {
+    let g = known.get(o); if (!g) { g = { o, id: o.id, out: false, free: 0, guest: true }; known.set(o, g); } if (g.path !== path) { g.path = path; g.w = measure(path.map(q => [q[0] / TOWN_ART, q[1] / TOWN_ART])); g.w.fixed = true; }
+    g.cargo = o.cargo; g.s = s / TOWN_ART; g.v = v / TOWN_ART; coming.set(o, g); return g;
+  }
+  const guarded = (m) => m.k === 0 && !m.field && m.src.list.length > 1; // the first wagon of a train: a guard walks before it
+  const STEP = 0.1, AHEAD = 1.7, WIDE = 0.145, WIDE2 = 0.12, GAP = 0.13; const NONE = new Map(); let firsts = new Map();
+  function trackOf(w) { // its middle and side at every step, from one tile before its start on
+    if (w.at) return w.at; const n = Math.ceil((w.L + 3.2) / STEP), q = w.at = new Float32Array(n * 4), off = w.off; w.off = 0; for (let k = 0; k < n; k++) { const s = k * STEP - 1, a = place(w, s); w.off = 1; const b = place(w, s); w.off = 0; q[k * 4] = a[0]; q[k * 4 + 1] = a[1]; q[k * 4 + 2] = b[0] - a[0]; q[k * 4 + 3] = b[1] - a[1]; } w.off = off; return q;
+  }
+  function touch(a, b, ea, eb) { // [first step of a that touches b's body, of b that touches a's body, of a that touches b's way, of b that touches a's way]
+    const p = a.w.at, q = b.w.at, R = [1e9, 1e9, 1e9, 1e9]; let opp = false;
+    for (let i = a.i0; i <= ea; i++) for (let j = b.i0; j <= eb; j++) {
+      const I = i * 4, J = j * 4, dx = p[I] - q[J], dy = p[I + 1] - q[J + 1]; if (dx > 0.32 || dx < -0.32 || dy > 0.32 || dy < -0.32) continue;
+      const c = p[I + 2] * q[J + 2] + p[I + 3] * q[J + 3], o = c < -0.4; if (o) opp = true; const u = o && !a.w.fixed ? Math.max(a.w.off, a.w.base + PASS - KEEP) : a.w.off, v = o && !b.w.fixed ? Math.max(b.w.off, b.w.base + PASS - KEEP) : b.w.off, W = !o ? WIDE : a.w.fixed || b.w.fixed ? 0.112 : WIDE2; // (town carts keep to the right by themselves)
+      const x = dx + p[I + 2] * u - q[J + 2] * v, y = dy + p[I + 3] * u - q[J + 3] * v; if (x * x + y * y > W * W) continue;
+      if (j <= b.i1 && i < R[0]) R[0] = i; if (i <= a.i1 && j < R[1]) R[1] = j; if (i < R[2]) R[2] = i; if (j < R[3]) R[3] = j;
+    }
+    R.opp = opp; return R;
+  }
+  function turns(now, near) {
+    const all = [], cells = new Map(), key = (x, y) => (y >> 1) * 4096 + (x >> 1);
+    const enter = (m) => {
+      m.free = 9; m.meets = false; m.by = null; if (m.wait > now || (m.until && !m.stopped) || m.dead) return;
+      trackOf(m.w); m.i1 = Math.floor((m.s + 1.06 + (guarded(m) ? 0.2 : 0)) / STEP); m.i0 = Math.max(0, Math.floor((m.s + 1 - Wagons.length(m.cargo)) / STEP)); m.i2 = Math.min(m.i1 + AHEAD / STEP, (m.w.at.length >> 2) - 1); m.px = m.w.at[m.i1 * 4]; m.py = m.w.at[m.i1 * 4 + 1];
+      const k = key(m.px, m.py), l = cells.get(k); if (l) l.push(m); else cells.set(k, [m]); all.push(m);
+    };
+    for (const src of sources.values()) if (near(src.x0, src.y0, src.x1, src.y1)) src.list.forEach(enter);
+    guests = coming; coming = new Map(); for (const g of guests.values()) enter(g);
+    const old = firsts; firsts = new Map(); let n = 0; for (const m of all) m.n = n++;
+    const beside = function* (m) { for (let b = -2; b <= 2; b++) for (let a = -2; a <= 2; a++) { const l = cells.get(((m.py >> 1) + b) * 4096 + (m.px >> 1) + a); if (l) for (const o of l) if (o !== m && Math.hypot(o.px - m.px, o.py - m.py) < 4) yield o; } };
+    for (const m of all) if (!m.out) { // it shows itself only where nobody is; the first ones on a road look for a free piece of it
+      let room = true; for (const o of beside(m)) if (o.out) { const R = touch(m, o, Math.min(m.i2, m.i1 + 2), Math.min(o.i2, o.i1 + 5)); if (R[2] < 1e9) { room = false; break; } }
+      if (room) m.out = true; else if (m.s > 0.6 && !m.guest) { m.s += 0.7; if (m.s > (m.field ? m.w.stop : m.w.L) - 0.7) m.s = 0.01; }
+    }
+    for (const a of all) if (a.out) for (const b of beside(a)) if (b.out && b.n > a.n) {
+      const R = touch(a, b, a.i2, b.i2); if (R.opp) a.meets = b.meets = true; if (R[2] > 1e8) continue;
+      const A = R[0] < 1e9, B = R[1] < 1e9; let e = (old.get(a) || NONE).get(b);
+      if (!e) { const da = (R[2] - a.i1) / Math.max(0.05, a.v), db = (R[3] - b.i1) / Math.max(0.05, b.v); e = { a: da === db ? a.n < b.n : da < db, t: 0 }; }
+      if (A !== B) e.a = B; // one stands in the way of the other: it has to go first
+      const lead = e.a ? a : b; if (lead.v < 0.02 && !A && !B) { e.t = e.t || now; if (now - e.t > 1200) { e.a = !e.a; e.t = 0; } } else e.t = 0; // the first one does not get on: the other one then
+      const F = e.a ? b : a, G = e.a ? a : b, at = e.a ? R[3] : R[2], free = Math.max(0, at * STEP - 1 - F.s - GAP - (guarded(F) ? 0.2 : 0)); if (!(F.pass > now)) { if (free < F.free) { F.free = free; F.by = G; } }
+      let l = firsts.get(a); if (!l) firsts.set(a, l = new Map()); l.set(b, e);
+    }
+    for (const m of all) { // caught in each other (all of a ring wait): one of them has to squeeze past
+      if (!m.by || m.v > 0.02 || m.free > 0.02) { m.shut = 0; continue; } m.shut = m.shut || now; if (now - m.shut < 4000) continue; let o = m.by, k = 0; while (o && o !== m && k++ < 8) o = o.free < 0.02 ? o.by : null; if (o === m) { m.pass = now + 2500; m.shut = 0; Traffic.squeezed++; }
     }
   }
   // ---- giving way ----
   // A wagon tells where it is: front, end, its owner; left/right = how much room its sides need
   const rig = (o, f, b, left = LEFT, right = RIGHT) => { const dx = f[0] - b[0], dy = f[1] - b[1], l = Math.hypot(dx, dy) || 0.01; fresh.push({ o, lead: o.w ? 0.36 + o.v * 0.3 : 0.36, fx: f[0], fy: f[1], bx: b[0], by: b[1], hx: dx / l, hy: dy / l, l, left, right }); };
   function* around(x, y) { for (let b = -1; b <= 1; b++) for (let a = -1; a <= 1; a++) { const l = grid.get(((y | 0) + b) * 512 + (x | 0) + a); if (l) yield* l; } }
-  function blocked(o, x, y, hx, hy, now) { // is another wagon right in front? After a long wait they squeeze past each other
-    if (o.pass > now) return false; let on = false;
-    for (const r of around(x, y)) {
-      if (r.o === o) continue; const same = r.hx * hx + r.hy * hy; let near = 9; for (let k = 0; k <= 4; k++) { const dx = r.bx + (r.fx - r.bx) * k / 4 - x, dy = r.by + (r.fy - r.by) * k / 4 - y, a = dx * hx + dy * hy, b = Math.abs(-dx * hy + dy * hx); if (a > 0 && a < 0.24 + (o.w ? o.v * 0.25 : 0) && b < 0.1) near = Math.min(near, a); }
-      if (near < 9 && (same > 0.3 || o.id < r.o.id || near < 0.12)) { on = true; break; }
-    }
-    if (!on) { o.stuck = 0; return false; } if (!o.stuck) o.stuck = now; if (now - o.stuck > 1800) { o.pass = now + 5000; o.stuck = 0; } return true;
-  }
   // How far somebody at (x, y) steps aside for the wagons there: [dx, dy] in tiles, or null. `keep` remembers the side he took
   // (and 1 as the third when he cannot get clear of them, squeezed between two)
   const hit = (x, y) => { for (const r of around(x, y)) { const dx = x - r.bx, dy = y - r.by, a = dx * r.hx + dy * r.hy, b = Math.abs(-dx * r.hy + dy * r.hx); if (a > 0 && a < r.l && b < 0.08) return true; } return false; };
@@ -119,5 +168,5 @@ const Traffic = (() => {
     }
     ctx.globalAlpha = 1;
   }
-  return { step, far, rig, avoid, giveWay, roadShown, blocked, place, get list() { return list; }, get rigs() { return rigs; }, get fresh() { return fresh; } };
+  return { squeezed: 0, step, far, guarded, rig, avoid, giveWay, roadShown, join, place, get list() { return list; }, get rigs() { return rigs; }, get fresh() { return fresh; } };
 })();
