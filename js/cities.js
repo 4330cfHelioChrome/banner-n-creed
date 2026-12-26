@@ -301,6 +301,16 @@ function dryCentre(world, x, y) {
   return best || [x, y];
 }
 
+// What a place is built of (STYLES in townplan.js): the country it was founded in decides, once and for all. A town that spreads over two kinds of
+// country, or whose woods and deserts come and go, was judged anew with every new plan, and stood half in the old and half in the new style
+function landStyle(world, x, y, ground, port) {
+  const N = world.size, n = new Array(8).fill(0); let all = 0;
+  for (let dy = -7; dy <= 7; dy++) for (let dx = -7; dx <= 7; dx++) { const X = x + dx, Y = y + dy; if (X >= 0 && Y >= 0 && X < N && Y < N) n[world.tiles[Y][X]]++; }
+  for (const i of ground.slice(0, 40)) n[world.tiles[(i / N) | 0][i % N]] += 2; // (the ground under its houses counts most)
+  for (let t = 0; t < 8; t++) if (t > T.SHALLOW) all += n[t]; all = Math.max(1, all);
+  if (n[T.SNOW] > all * 0.3) return 'snow'; if (n[T.DESERT] > all * 0.35) return 'desert'; if (n[T.MOUNTAIN] + n[T.SNOW] > all * 0.2) return 'mountain';
+  if (port || n[T.DEEP] + n[T.SHALLOW] > 60) return 'coast'; return n[T.FOREST] > all * 0.4 ? 'forest' : 'plain';
+}
 function addCity(world, state, x, y, level) {
   [x, y] = dryCentre(world, x, y);
   // Never stack a second city on top of an existing one
@@ -313,7 +323,7 @@ function addCity(world, state, x, y, level) {
     pop: level >= 3 ? 3800 : 260, army: 0, gold: 200, income: 0, capital: false,
     stock: new Array(8).fill(0), prod: new Array(8).fill(0), ruins: new Map(), damage: 0, camp: level >= 3 ? undefined : state.year, // camp: since when its first people have lived in tents (for the pictures)
   };
-  city.army = city.pop * 0.02;
+  city.army = city.pop * 0.02; city.landStyle = landStyle(world, x, y, city.footprint, city.dock);
   city.resCount = countResources(world, x, y);
   buildStreets(world, city); // the street plan comes first: it decides which buildings stand where
   city.lakeDock = city.dock ? null : findLakeDock(world, x, y); // a lake harbor: fishing boats only
