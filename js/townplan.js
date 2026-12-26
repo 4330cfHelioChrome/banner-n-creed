@@ -36,7 +36,10 @@ const TownPlan = (() => {
     for (let x = x0; x < x1 - 1; x += st) { box(f, x, y0, x + 2.6, y0 + 1.8, z, z + h, col, mul(col, 1.1)); box(f, x, y1 - 1.8, x + 2.6, y1, z, z + h, col, mul(col, 1.1)); }
     for (let y = y0 + st; y < y1 - 2; y += st) { box(f, x0, y, x0 + 1.8, y + 2.6, z, z + h, col, mul(col, 1.1)); box(f, x1 - 1.8, y, x1, y + 2.6, z, z + h, col, mul(col, 1.1)); }
   };
-  const chimney = (f, x, y, z0, z1, col = 0x8d5b48) => box(f, x - 1.4, y - 1.4, x + 1.4, y + 1.4, z0, z1, MAT.wall({ k: 'brick', base: col, trim: col, w: 3, noWin: 1 }), 0x2b2320);
+  const chimney = (f, x, y, z0, z1, col = 0x8d5b48) => {
+    const b = Pix3D.mode(), tex = MAT.wall({ k: 'brick', base: col, trim: col, w: 3, noWin: 1 }); if (b && b.plan) return; // (in a ruin the stack often stands alone, down to the hearth)
+    if (b) { if (b.stack > 3) Pix3D.whole(() => { const h = Math.min(z1, b.stack); box(f, x - 1.4, y - 1.4, x + 1.4, y + 1.4, 0, h, tex, 0x2b2320); box(f, x - 2.4, y - 1.2, x + 2.4, y + 2.6, 0, 2.6, mul(col, 0.85), 0x3a2e28); }); } else box(f, x - 1.4, y - 1.4, x + 1.4, y + 1.4, z0, z1, tex, 0x2b2320);
+  };
   const pole = (f, x, y, z0, z1, col) => { // a flag pole with a flag
     const a = pt(f, x, y, z0), b = pt(f, x, y, z1); line(a, b, 0x4b3a2a);
     for (let j = 0; j < 4; j++) for (let k = 1; k < 7; k++) dot(b[0] + k, b[1], b[2] - j - (k > 3 ? 1 : 0), j === 1 || j === 2 ? mul(col, 1.15) : col);
@@ -45,9 +48,14 @@ const TownPlan = (() => {
 
   // Houses: 14 shapes x wall kinds x colours x roofs x 1-4 storeys. b = {w, d, sh: shape, r: 5 random numbers, fl}
   const SHAPES = 14;
+  // The colour of its walls: the paint of the place, or what the walls are made of
+  function wallColour(b, e) {
+    const r = b.r, k = e.walls[(r[0] * e.walls.length) | 0]; let base = e.baseC[(r[1] * e.baseC.length) | 0];
+    if (k === 'log' || k === 'plank') { if (((base >> 8) & 255) > 150) base = 0x94693f; } else if (k === 'brick') base = r[3] < 0.5 ? 0xb06a4c : 0xc08a60; else if (((base >> 8) & 255) < 115 && k !== 'stone') base = 0xe6d8b8; return base;
+  }
   function house(f, b, e, fl) {
     const r = b.r, hw = b.w / 2, hd = b.d / 2, k = e.walls[(r[0] * e.walls.length) | 0], sd = b.sd, fh = 8;
-    let base = e.baseC[(r[1] * e.baseC.length) | 0]; if (k === 'log' || k === 'plank') { if (((base >> 8) & 255) > 150) base = 0x94693f; } else if (k === 'brick') base = r[3] < 0.5 ? 0xb06a4c : 0xc08a60; else if (((base >> 8) & 255) < 115 && k !== 'stone') base = 0xe6d8b8;
+    const base = wallColour(b, e);
     const trim = e.trimC[(r[2] * e.trimC.length) | 0], flat = e.rk === 'flat', shape = flat ? (b.sh % 4 === 3 ? 12 : 7) : b.sh === 7 || b.sh === 12 ? 0 : b.sh;
     const shut = [0x4c7a5a, 0x3f648c, 0x9a3e34, 0xb08a3c][(r[4] * 4) | 0], wt = (w, door, o) => W(Object.assign({ k, base, trim, w, fh, door, seed: sd, shut, dcol: [0x5a3a22, 0x2f5747, 0x7a2f28, 0x35507a][(r[3] * 4) | 0] }, o));
     const thatch = fl === 1 && r[3] < e.thatch, roof = thatch ? R('thatch', 0xc7a44f, sd) : roofOf(e, r[4], sd), gb = W({ k: k === 'stone' || k === 'sand' ? k : k === 'timber' ? 'timber' : 'plank', base: k === 'log' ? base : mul(base, 0.95), trim, w: b.d, noWin: 1, seed: sd });
@@ -631,24 +639,27 @@ const TownPlan = (() => {
   // Is this spot (art pixels) covered by a street or a building of the plan? (trees and animals keep off)
   function taken(p, x, y) { const gx = ((x - p.ox) / Q) | 0, gy = ((y - p.oy) / Q) | 0; if (x < p.ox || y < p.oy || gx >= p.gw || gy >= p.gh) return 0; const v = p.occ[gy * p.gw + gx]; return v === BLOCK ? 0 : v; }
 
+  const floors = (city, it) => Math.max(1, Math.min(3, 1 + (city.size > 9 && it.dist < 4.6 ? 1 : 0) + (city.size > 34 && it.dist < 2.8 && it.r[2] > 0.45 ? 1 : 0) - (it.dist > 2.2 && it.r[3] < 0.4 ? 1 : 0)));
+  const NOBODY = { col: 0x9a9080 }; // (a place that belongs to nobody any more flies a faded flag)
   // Draw one item in the stage of its life it is in (homes.js; 1 = whole)
   function drawItem(p, it, city, nat, st = 1) {
     const f = frame(it.x, it.y, it.a), e = p.e, s = st & 15, g = st >> 7, burnt = s === Homes.BURNT; if (!s) return;
     if (it.t === 'house' && s !== Homes.BARE && s !== Homes.SPARS) it = Homes.look(it, (st >> 4) & 7);
-    if ((it.t === 'house' || it.t === 'lm') && s > 2) {
-      const big = it.t === 'lm', w = big ? it.w * 0.9 : it.w, d = big ? it.d * 0.9 : it.d, h = big ? Math.min(20, it.h * 0.6) : 9, sd = big ? it.k * 7 + it.w : it.sd, base = big ? e.stoneC : e.baseC[(it.r[1] * e.baseC.length) | 0];
-      if (s === Homes.BARE || s === Homes.SPARS) { Homes[s === Homes.BARE ? 'bare' : 'spars'](f, w, d, h, sd, (st >> 4) & 7, g, base, Homes.fate(it.x, it.y)); return; }
+    if ((it.t === 'house' || it.t === 'lm') && s > 1) { // (S: the building itself, so that what is left of it, or begun of it, has its shape)
+      const big = it.t === 'lm', w = big ? it.w * 0.9 : it.w, d = big ? it.d * 0.9 : it.d, h = big ? Math.min(20, it.h * 0.6) : 9, sd = big ? it.k * 7 + it.w : it.sd, base = big ? e.stoneC : wallColour(it, e), fl = big ? 1 : floors(city, it), kind = Homes.fate(it.x, it.y);
+      const S = { f, w, d, big, h: big ? MODELS[it.kind][3] : fl * 8 + 6, draw: big ? () => MODELS[it.kind][4](f, e, nat || NOBODY) : () => house(f, it, e, fl) };
+      if (burnt) { Homes.ruin(f, w, d, sd, base, S); return; }
+      if (s === Homes.BARE || s === Homes.SPARS) { Homes[s === Homes.BARE ? 'bare' : 'spars'](f, w, d, h, sd, (st >> 4) & 7, g, base, kind, S); return; }
       if (s === Homes.POLES) { drawItem(p, it, city, nat, g ? Homes.WORN | (g - 1) << 7 : 1); Homes.poles(f, w, d, big ? h : 8, sd, g); return; }
-      if (s === Homes.WORN || s === Homes.SCAFFOLD) { drawItem(p, it, city, nat, 1); if (s === Homes.WORN) { if (!Homes.taken(f, it.w, it.d, it.h + 20, sd, s, g, base, Homes.fate(it.x, it.y))) Homes.age(f, it.w, it.d, it.h + 20, sd, g); } else Homes.scaffold(f, w, d, big ? h : 8, g); }
-      else if ((s === Homes.FALLEN || s === Homes.HEAP || s === Homes.WEEDS) && Homes.taken(f, w, d, h, sd, s, g, base, Homes.fate(it.x, it.y))) return;
-      else (s === Homes.FALLEN ? Homes.fallen : s === Homes.HEAP ? Homes.heap : s === Homes.WEEDS ? (F, W1, D, S1) => Homes.weeds(F, W1, D, S1, 0.7, g) : s === Homes.SITE ? Homes.site : s === Homes.DOWN ? Homes.torn : (F, W1, D, S1) => Homes.beams(F, W1, D, h, S1, g, base))(f, w, d, sd, ...(s === Homes.SITE ? [g] : [base, g])); return;
+      if (s === Homes.WORN || s === Homes.SCAFFOLD) { drawItem(p, it, city, nat, 1); if (s === Homes.WORN) { if (!Homes.taken(f, it.w, it.d, it.h + 20, sd, s, g, base, kind, S)) Homes.age(f, it.w, it.d, it.h + 20, sd, g); } else Homes.scaffold(f, w, d, big ? h : 8, g); return; }
+      if ((s === Homes.FALLEN || s === Homes.HEAP || s === Homes.WEEDS) && Homes.taken(f, w, d, h, sd, s, g, base, kind, S)) return;
+      if (s === Homes.WEEDS) Homes.weeds(f, w, d, sd, 0.7, g, S); else if (s === Homes.SITE) Homes.site(f, w, d, sd, g, S); else if (s === Homes.FRAME) Homes.beams(f, w, d, sd, g, base, S); else (s === Homes.FALLEN ? Homes.fallen : s === Homes.HEAP ? Homes.heap : Homes.torn)(f, w, d, sd, base, g, S); return;
     }
     if (s === Homes.SITE) { if (it.t === 'plot') Homes.patch(f, it, g); else youngProp(p, it, g, f); return; }
     if (it.t === 'plot' && s > 2) { if (!Homes.garden(f, it, g, Homes.fate(it.x, it.y))) Homes.weeds(f, it.w, it.d, it.sd, 0.8 + g * 0.3, g); return; }
     if (it.t === 'house') {
-      const fl = Math.max(1, Math.min(3, 1 + (city.size > 9 && it.dist < 4.6 ? 1 : 0) + (city.size > 34 && it.dist < 2.8 && it.r[2] > 0.45 ? 1 : 0) - (it.dist > 2.2 && it.r[3] < 0.4 ? 1 : 0)));
-      if (burnt) ruin(f, it.w, it.d, it.sd); else house(f, it, e, fl);
-    } else if (it.t === 'lm') { if (burnt) ruin(f, it.w * 0.9, it.d * 0.9, it.k + 3); else MODELS[it.kind][4](f, e, nat); }
+      house(f, it, e, floors(city, it));
+    } else if (it.t === 'lm') MODELS[it.kind][4](f, e, nat || NOBODY);
     else if (it.t === 'plot') {
       const v = it.v, g = [0x6d4f30, 0x6d4f30, 0x7aa850, 0x5f4429, 0x8a7a50][v];
       box(f, -it.w / 2, -it.d / 2, it.w / 2, it.d / 2, 0, 0.3, null, (u, w) => (v === 2 ? (h2(u | 0, w | 0, it.sd) < 0.12 ? [0xe06a6a, 0xf0d060, 0xffffff, 0xb070c0][(u + w * 3) & 3] : g) : (w | 0) % 3 === 0 ? (h2(u | 0, w | 0, it.sd) < 0.65 ? [0x5f9a3e, 0x86b04a, 0, 0x4f8a4a, 0xc0a040][v] : g) : g));
@@ -670,18 +681,6 @@ const TownPlan = (() => {
     else if (v < 0.75) box(f, -2, -2, 1, 1, 0, 1 + g * 0.7, MAT.stripes(0x9b7443, 0x805c33), 0xb98f58);
     else if (v < 0.83) { line([x - 5, y, 0], [x - 5, y, 7], 0x6b4b2c); if (g > 0) line([x + 5, y, 0], [x + 5, y, 7], 0x6b4b2c); if (g > 2) line([x - 5, y, 7], [x + 5, y, 7], 0xe0d8c8); }
     else if (v < 0.9) drum(f, 0, 0, 1.5 + g * 0.4, 1.5 + g * 0.4, 8, 0, 1 + g * 0.8, MAT.roof('thatch', 0xd6b65c), 0xe0c46c); else drum(f, 0, 0, 1.4, 1.4, 7, 0, 0.8 + g * 0.6, 0x8a5a30, 0x3d2b1c);
-  }
-  function ruin(f, w, d, sd) { // burnt out: the shell of the house with soot above its holes, ash and rubble inside, a few thin charred rafters
-    const r = (q, k) => h2(sd, q, k), pick = (r(1, 1) * 4) | 0, base = [0x9a8c78, 0xb9a684, 0x94604c, 0x7a5a3e][pick], hw = w / 2, hd = d / 2, wall = MAT.wall({ k: ['stone', 'plaster', 'brick', 'log'][pick], base, trim: mul(base, 0.75), w, noWin: 1, seed: sd });
-    const sooty = (top) => (u, v) => { const c = wall(u, v), t = v / top; return mul(c, t > 0.75 ? 0.62 : t > 0.45 && h2(u | 0, v | 0, sd) < 0.4 ? 0.72 : 0.92); };
-    box(f, -hw, -hd, hw, hd, 0, 0.4, null, (u, v) => { const g = h2(u | 0, v | 0, sd), m = h2(u / 3 | 0, v / 3 | 0, sd + 1); return m < 0.34 ? (g < 0.5 ? 0x6a5f52 : 0x5c5247) : m < 0.6 ? (g < 0.4 ? 0x83786a : 0x756a5d) : g < 0.15 ? 0xa1978a : 0x5f5346; });
-    // walls in short lengths of uneven height: high at the corners, broken down in between
-    const run = (x0, y0, x1, y1, id, low) => { const l = Math.hypot(x1 - x0, y1 - y0), m = Math.max(2, Math.round(l / 2.2)), gap = 0.25 + r(id, 5) * 0.5; for (let q = 0; q < m; q++) { const u = (q + 0.5) / m, c = Math.abs(u - gap) * 2, h = Math.max(1, (2 + Math.min(1, c) * 9 + (r(id * 20 + q, 6) - 0.5) * 3) * low); if (h < 2.2 && r(id * 20 + q, 7) < 0.5) continue; const a = q / m, b = (q + 1) / m, X0 = x0 + (x1 - x0) * a, X1 = x0 + (x1 - x0) * b, Y0 = y0 + (y1 - y0) * a, Y1 = y0 + (y1 - y0) * b, g = x0 === x1 ? 0.7 : 0, k = x0 === x1 ? 0 : 0.7; box(f, X0 - g, Y0 - k, X1 + g, Y1 + k, 0, h, sooty(h), mul(base, 1.08)); } };
-    run(-hw + 0.7, -hd + 0.7, hw - 0.7, -hd + 0.7, 1, 1); run(-hw + 0.7, -hd, -hw + 0.7, hd, 2, 0.85); run(hw - 0.7, -hd, hw - 0.7, hd, 3, 0.85); run(-hw + 0.7, hd - 0.7, hw - 0.7, hd - 0.7, 4, 0.5);
-    if (r(2, 1) < 0.55) { const x = (r(2, 2) - 0.5) * w * 0.5; box(f, x - 1.6, -hd + 0.6, x + 1.6, -hd + 3.4, 0, 15 + r(2, 3) * 4, MAT.wall({ k: 'brick', base: 0x8a6250, trim: 0x8a6250, w: 4, noWin: 1, seed: sd }), 0x4a3c34); } // the chimney still stands
-    for (let q = 0; q < 2 + (r(3, 1) * 2 | 0); q++) { const x = -hw + 2.5 + r(q, 7) * (w - 5); line(pt(f, x, -hd + 1.5, 6 + r(q, 8) * 3), pt(f, x + (r(q, 9) - 0.5) * 6, hd * (0.1 + r(q, 10) * 0.5), 1), q & 1 ? 0x4a3a2e : 0x5a4636); } // fallen rafters
-    for (let q = 0; q < 7; q++) { const x = (r(q, 11) - 0.5) * (w + 3), y = (r(q, 12) - 0.5) * (d + 3), z = 0.8 + r(q, 13); box(f, x - z, y - z * 0.7, x + z, y + z * 0.7, 0, 0.8 + r(q, 14) * 1.6, mul(base, 0.8), mul(base, 1.05)); }
-    if (r(4, 1) < 0.5) for (let q = 0; q < 5; q++) { const c = pt(f, (r(q, 15) - 0.5) * w, hd - 1 + r(q, 16) * 2, 0.6); dot(c[0], c[1], c[2], q & 1 ? 0x6f9a4a : 0x86b456, 1); } // weeds take over
   }
   // Farmland: fields on the open land around the villages, and a belt of them round every town.
   // Tile -> { ind (what is grown), seed, wet, city, m, q }. m = [year, what, how far gone then] as for the houses (realm.js: HOME_UP cleared for
