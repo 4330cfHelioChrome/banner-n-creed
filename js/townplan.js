@@ -618,12 +618,12 @@ const TownPlan = (() => {
   // Suburbs outside the walls grow and shrink with the people of the city: 0 (none) to 6
   const levels = new WeakMap();
   // (n = the level, up / off = since when each one is being built or given up, as far as it was seen here; at = when it changed last)
-  const NOLEVEL = { n: 0, up: [], off: [], at: -1e9 };
+  const NOLEVEL = { n: 0, up: [], off: [], was: [], at: -1e9 };
   function levelOf(c) { return Homes.levelOf(c) || levelNow(c); } // (the pictures of a town keep the level of their moment)
   function levelNow(c) {
     if (!c.castle || c.castle.open || c.fort) return NOLEVEL; const l = levels.get(c), v = c.castle.progress < c.castle.segs.length * 0.9 ? 0 : clamp((c.pop - 40000) / 25000, 1, 6); if (l && (v ? l.n && Math.abs(v - l.n - 0.5) < 0.8 : !l.n)) return l; const n = Math.floor(v);
-    if (!l) { const m = { n, up: [], off: [], at: -1e9 }; levels.set(c, m); return m; } if (n === l.n) return l;
-    for (let s = l.n + 1; s <= n; s++) { l.up[s] = state.year + (s - l.n - 1) * 14; l.off[s] = undefined; } for (let s = n + 1; s <= l.n; s++) { l.off[s] = state.year; l.up[s] = undefined; } l.n = n; l.at = state.year; return l;
+    if (!l) { const m = { n, up: [], off: [], was: [], at: -1e9 }; levels.set(c, m); return m; } if (n === l.n) return l;
+    for (let s = l.n + 1; s <= n; s++) { l.up[s] = state.year + (s - l.n - 1) * 14; l.off[s] = undefined; } for (let s = n + 1; s <= l.n; s++) { l.off[s] = state.year; l.was[s] = l.up[s]; l.up[s] = undefined; } /* (was: some of it may not have been finished) */ l.n = n; l.at = state.year; return l;
   }
   const level = (c) => levelOf(c).n;
   const stage = Homes.stage, burnt = (c, i) => (stage(c, i) & 15) !== Homes.WHOLE; // is it anything but a whole house?
@@ -634,9 +634,11 @@ const TownPlan = (() => {
   // Draw one item in the stage of its life it is in (homes.js; 1 = whole)
   function drawItem(p, it, city, nat, st = 1) {
     const f = frame(it.x, it.y, it.a), e = p.e, s = st & 15, g = st >> 7, burnt = s === Homes.BURNT; if (!s) return;
-    if (it.t === 'house') it = Homes.look(it, (st >> 4) & 7);
+    if (it.t === 'house' && s !== Homes.BARE && s !== Homes.SPARS) it = Homes.look(it, (st >> 4) & 7);
     if ((it.t === 'house' || it.t === 'lm') && s > 2) {
       const big = it.t === 'lm', w = big ? it.w * 0.9 : it.w, d = big ? it.d * 0.9 : it.d, h = big ? Math.min(20, it.h * 0.6) : 9, sd = big ? it.k * 7 + it.w : it.sd, base = big ? e.stoneC : e.baseC[(it.r[1] * e.baseC.length) | 0];
+      if (s === Homes.BARE || s === Homes.SPARS) { Homes[s === Homes.BARE ? 'bare' : 'spars'](f, w, d, h, sd, (st >> 4) & 7, g, base, Homes.fate(it.x, it.y)); return; }
+      if (s === Homes.POLES) { drawItem(p, it, city, nat, g ? Homes.WORN | (g - 1) << 7 : 1); Homes.poles(f, w, d, big ? h : 8, sd, g); return; }
       if (s === Homes.WORN || s === Homes.SCAFFOLD) { drawItem(p, it, city, nat, 1); if (s === Homes.WORN) { if (!Homes.taken(f, it.w, it.d, it.h + 20, sd, s, g, base, Homes.fate(it.x, it.y))) Homes.age(f, it.w, it.d, it.h + 20, sd, g); } else Homes.scaffold(f, w, d, big ? h : 8, g); }
       else if ((s === Homes.FALLEN || s === Homes.HEAP || s === Homes.WEEDS) && Homes.taken(f, w, d, h, sd, s, g, base, Homes.fate(it.x, it.y))) return;
       else (s === Homes.FALLEN ? Homes.fallen : s === Homes.HEAP ? Homes.heap : s === Homes.WEEDS ? (F, W1, D, S1) => Homes.weeds(F, W1, D, S1, 0.7, g) : s === Homes.SITE ? Homes.site : s === Homes.DOWN ? Homes.torn : (F, W1, D, S1) => Homes.beams(F, W1, D, h, S1, g, base))(f, w, d, sd, ...(s === Homes.SITE ? [g] : [base, g])); return;
