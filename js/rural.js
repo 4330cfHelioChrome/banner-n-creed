@@ -41,6 +41,8 @@ function makeVillage(world, state, x, y, city, tiles, trade, want = 6, trek = nu
   const v = { id: state.villageId = (state.villageId || 0) + 1, x, y, kind: t.kind, res: t.res, rich: t.rich, city, pop: 60, born: state.year, ground, path: null, track: null, stock: 0, cart: null, ruin: 0 };
   let way = null; if (trek) { v.pop = trek.people; v.camp = state.year; if (city === trek.from && trek.road && !trek.path.some(t => state.wallBlock.has(t))) { way = trek.path.slice().reverse(); v.track = { path: way.slice(), laid: trek.road.laid, way: -1, rural: true, city }; } } // the way they have trodden becomes the track of the village
   if (!villageWay(world, state, v, way)) return null; if (trek && !way && trek.road) leaveTrace(state, trek.road);
+  // a village at the edge of a town is built like the town
+  const by = state.cities.find(c => !c.fort && c.landStyle && Math.hypot(c.x - x, c.y - y) < 7 + Math.sqrt(c.footprint.length)); v.landStyle = by ? by.landStyle : landStyle(world, x, y, ground, false);
   state.villages.push(v); return v;
 }
 // Mining towns: a few places in the hills where a rich vein draws hundreds of people. They live as long as the vein (`v.vein`: the year it runs out).
