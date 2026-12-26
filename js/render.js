@@ -355,7 +355,7 @@ function fineFarms(ms) {
     for (const [i, f] of farms) { const o = old && old.get(i); if (!o || o.seed !== f.seed || o.ind !== f.ind || o.wet !== f.wet) mark(i); } if (old) for (const i of old.keys()) if (!farms.has(i)) mark(i);
     fg.farm.fill(0); for (const i of farms.keys()) for (let b = -1; b <= 1; b++) for (let a = -1; a <= 1; a++) fg.farm[i + b * N + a] = 1;
   }
-  if (fg.farmAge !== TownPlan.farmAge) { fg.farmAge = TownPlan.farmAge; for (const [i, f] of farms) { const q = f.q ?? 16; if ((fg.farmQ.get(i) ?? 16) !== q) { fg.farmQ.set(i, q); fg.todo.add(i); } } } // fields that come or go
+  if (fg.farmAge !== TownPlan.farmAge) { fg.farmAge = TownPlan.farmAge; for (const [i, f] of farms) { const q = f.q ?? 16; if ((fg.farmQ.get(i) ?? 16) !== q) { fg.farmQ.set(i, q); for (let b = -1; b <= 1; b++) for (let a = -1; a <= 1; a++) if (farms.has(i + b * N + a)) fg.todo.add(i + b * N + a); /* (a field reaches beyond the tile it goes by) */ } } } // fields that come or go
   if (!fg.todo.size) return true;
   Farm.fresh(); const X0 = cam.x - canvas.width / 2 / cam.scale, X1 = cam.x + canvas.width / 2 / cam.scale, Y0 = cam.y - canvas.height / 2 / cam.scale, Y1 = cam.y + canvas.height / 2 / cam.scale, done = []; let shown = 0;
   for (const seen of [true, false]) for (const i of fg.todo) { // what is on screen first, the rest a little at a time
