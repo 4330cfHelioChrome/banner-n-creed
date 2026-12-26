@@ -68,7 +68,7 @@ function disc(x, y, r) { ctx.beginPath(); ctx.arc(x, y, Math.max(0.5 * PX, r), 0
 // The per-pixel choices (which tile, how light, river or shore) never change for a map and are worked out once; each year
 // only the pixels around tiles whose colour changed (a burnt wood growing back) are painted again. Render-only.
 const FINE_K = 8;
-const fineGround = { world: null, cv: null, ctx: null, img: null, px: null, code: null, shade: null, flag: null, cols: null };
+const fineGround = { world: null, blocks: null, img: null, px: null, code: null, shade: null, flag: null, cols: null };
 const BAYER4 = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5];
 // Smooth value noise over the map (0..1, features 1/freq tiles apart): random values on a lattice, made once, blended smoothly
 function noiseGrid(N, freq, seed) {
@@ -107,7 +107,7 @@ const mountainLight = (x, y) => Math.max(-26, Math.min(22, slopeLight(landHeight
 // Mountains seen from far away: only their big shape (strongly smoothed height), because ridges shrunk to a few pixels look like
 // noise. A picture with 4 pixels a tile, empty outside the mountains; it lies over the fine ground and fades out while zooming in.
 const FAR_K = 4, farRockAlpha = (s) => Math.max(0, Math.min(1, (14 - s) / 6));
-function buildFarRock() {
+function* buildFarRock() {
   const N = world.size, W = N * FAR_K, fg = fineGround, FW = N * FINE_K, R = 1, rock = MTN_SHADE.map(rgbOfColor), snow = rgbOfColor(COLORS[T.SNOW]);
   let h = Float32Array.from(world.height), q = new Float32Array(N * N);
   for (let pass = 0; pass < 4; pass++) { // box blur along x and y in turn, twice
@@ -118,7 +118,7 @@ function buildFarRock() {
   const at = (x, y) => { x = Math.max(0, Math.min(N - 1.001, x - 0.5)); y = Math.max(0, Math.min(N - 1.001, y - 0.5)); const X = x | 0, Y = y | 0, u = x - X, v = y - Y, o = Y * N + X; return (h[o] * (1 - u) + h[o + 1] * u) * (1 - v) + (h[o + N] * (1 - u) + h[o + N + 1] * u) * v; };
   if (!fg.rockCv || fg.rockCv.width !== W) { fg.rockCv = document.createElement('canvas'); fg.rockCv.width = fg.rockCv.height = W; }
   const c = fg.rockCv.getContext('2d'), img = c.createImageData(W, W), px = fg.rock = new Uint32Array(img.data.buffer);
-  for (let y = 0; y < W; y++) for (let x = 0; x < W; x++) {
+  for (let y = 0; y < W; y++) for (let x = (y & 15 || (yield), 0); x < W; x++) {
     let kind = 0; for (let k = 0; k < 4; k++) { const p = (y * 2 + (k >> 1)) * FW + x * 2 + (k & 1), g = fg.grp[p]; if (g < T.MOUNTAIN || fg.flag[p]) { kind = 0; break; } kind = g; } if (!kind) continue;
     const fx = (x + 0.5) / FAR_K, fy = (y + 0.5) / FAR_K, m = 1 + Math.round(Math.max(-0.24, Math.min(0.16, slopeLight(at, fx, fy) * 6 * TownGround.flank(fx, fy))) * 25) / 25, t = Math.max(0, Math.min(14.99, (at(fx, fy) - mtnLo) / (mtnHi - mtnLo) * 1.05 * 15)), i = t | 0, u = Math.floor((t - i) * 3) / 3; // small even steps, no dither
     const fk = kind === T.MOUNTAIN ? TownGround.footOf(fx, fy, 0.5) : 0, ft = TownGround.FOOT; // the foot of the mountains: the country around runs into the rock
@@ -129,19 +129,20 @@ function buildFarRock() {
 const groundGroup = (t) => (t <= T.SHALLOW ? 0 : t); // deep and shallow sea blend into each other; land kinds keep their own edge
 // Flags per pixel: 1 river bank, 2 shallow river edge, 3 river water, 4 the deeper middle of a big river, 5/6 shore foam on water
 const FG_BANK = 1, FG_EDGE = 2, FG_WATER = 3, FG_DEEP = 4, FG_SURF = 5, FG_SURF2 = 6;
-function buildFineStatic() {
+const FINE_BLOCK = 32;
+function* buildFineStatic() { // (yields now and then: the whole takes a second and more, see `groundJob`)
   const N = world.size, K = FINE_K, W = N * K, P = W * W, fg = fineGround, sd = (world.seed | 0) ^ 0x5bd1e995;
-  if (!fg.cv || fg.cv.width !== W) {
-    fg.cv = document.createElement('canvas'); fg.cv.width = fg.cv.height = W;
-    fg.ctx = fg.cv.getContext('2d'); fg.img = fg.ctx.createImageData(W, W); fg.px = new Uint32Array(fg.img.data.buffer);
+  if (!fg.blocks || fg.img.width !== W) { // the picture lies in blocks of FINE_BLOCK x FINE_BLOCK tiles: to change a few pixels of one big canvas the browser copied all 16 MB of it
+    fg.blocks = []; for (let k = 0; k < (N / FINE_BLOCK) ** 2; k++) { const cv = document.createElement('canvas'); cv.width = cv.height = FINE_BLOCK * K; fg.blocks.push({ cv, c: cv.getContext('2d') }); }
+    fg.img = new ImageData(W, W); fg.px = new Uint32Array(fg.img.data.buffer);
     fg.code = new Uint8Array(P); fg.shade = new Int8Array(P); fg.flag = new Uint8Array(P); fg.grp = new Uint8Array(P); fg.salt = new Uint8Array(P);
   }
   const flag = fg.flag, grp = fg.grp, tiles = world.tiles;
   flag.fill(0); fg.salt.fill(0);
   // the smooth fields (warp, mottling, slope) are sampled every G pixels and blended in between: same look, much less work
-  const G = 2, GW = W / G + 1, fw = new Float32Array(GW * GW * 5); landReady();
+  const G = 2, GW = W / G + 1, fw = new Float32Array(GW * GW * 5); landReady(); yield;
   const nA = noiseGrid(N, 1.7, sd), nB = noiseGrid(N, 4.6, sd + 7), nC = noiseGrid(N, 1.7, sd + 3), nD = noiseGrid(N, 4.6, sd + 11), nE = noiseGrid(N, 3.1, sd + 19);
-  for (let gy = 0; gy < GW; gy++) for (let gx = 0; gx < GW; gx++) {
+  for (let gy = 0; gy < GW; gy++) for (let gx = (gy & 31 || (yield), 0); gx < GW; gx++) {
     const fx = gx * G / K, fy = gy * G / K, o = (gy * GW + gx) * 5;
     const wx = fx + (gridNoise(nA, fx, fy) - 0.5) * 0.66 + (gridNoise(nB, fx, fy) - 0.5) * 0.22;
     const wy = fy + (gridNoise(nC, fx, fy) - 0.5) * 0.66 + (gridNoise(nD, fx, fy) - 0.5) * 0.22;
@@ -156,8 +157,8 @@ function buildFineStatic() {
     for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) { const X = x + dx, Y = y + dy; if (X < 0 || Y < 0 || X >= N || Y >= N) continue; if (tg[Y * N + X]) l = 1; else w = 1; }
     coast[y * N + x] = l & w;
   }
-  Object.assign(fg, { fw, tt, tg }); fineTiles(0, 0, N - 1, N - 1);
-  for (let py = 0; py < W; py++) for (let px = 0; px < W; px++) { // a pale line where the sea meets the land
+  Object.assign(fg, { fw, tt, tg }); for (let y = 0; y < N; y += 4) { yield; fineTiles(0, y, N - 1, Math.min(N - 1, y + 3)); }
+  for (let py = 0; py < W; py++) for (let px = (py & 63 || (yield), 0); px < W; px++) { // a pale line where the sea meets the land
     const p = py * W + px;
     if (grp[p] !== 0 || !coast[((py / K) | 0) * N + ((px / K) | 0)]) continue;
     let near = 3;
@@ -168,7 +169,8 @@ function buildFineStatic() {
     }
     if (near === 1) flag[p] = FG_SURF; else if (near === 2 && ((px + py) & 1)) flag[p] = FG_SURF2;
   }
-  for (const c of riverCourses()) { // rivers: bands along the smoothed course, wider downstream
+  yield; for (const c of riverCourses()) { // rivers: bands along the smoothed course, wider downstream
+    yield;
     for (let k = 0; k < c.pts.length - 1; k++) {
       const steps = Math.max(2, Math.ceil(Math.hypot(c.pts[k + 1][0] - c.pts[k][0], c.pts[k + 1][1] - c.pts[k][1]) * K * 3));
       for (let j = 0; j < steps; j++) {
@@ -187,7 +189,7 @@ function buildFineStatic() {
   // where rivers meet the sea there is no edge: salt = how much of the other water a pixel takes on (1-127; + 128: the deep middle)
   const near = new Map(); eachMouth((x, y, r, salt) => { const R = r * K, e = R * 1.7; for (let Y = Math.max(0, Math.floor(y * K - e)); Y <= Math.min(W - 1, y * K + e); Y++) for (let X = Math.max(0, Math.floor(x * K - e)); X <= Math.min(W - 1, x * K + e); X++) { const p = Y * W + X, d = Math.hypot(X + 0.5 - x * K, Y + 0.5 - y * K) / R; if (d < 1.7 && d < (near.get(p) ?? 9)) { near.set(p, d); const v = grp[p] === 0 ? (1 - salt) * clamp((1.7 - d) / 0.7) : d < 1.3 ? salt : 0; fg.salt[p] = Math.round(v * 127) | (d < 0.42 ? 128 : 0); } } });
   for (const p of near.keys()) if (grp[p] === 0 && (fg.salt[p] & 127) > 14 && near.get(p) < 1.25) flag[p] = 0; // no surf across the mouth
-  fg.world = world; fg.cols = null;
+  fg.cols = null;
 }
 // Which tile each pixel of tiles x0..x1, y0..y1 belongs to, and its shade (also when the land there has changed)
 function fineTiles(x0, y0, x1, y1) {
@@ -363,13 +365,25 @@ function fineFarms(ms) {
   showFine(done);
   return !fg.todo.size || (!shown && ms <= 15);
 }
+// The fine ground of a new world, made piece by piece: all at once it stopped the page for one to two seconds (six on a slow machine). `fg.world` is set when it is whole
+let groundJob = null;
+function* buildGround() {
+  const N = world.size, fg = fineGround; fg.world = null; ensureTerrainCache(); const cols = terrainCache.cols, types = world.eco ? world.eco.types : 0; // (the colours and the kinds of land of one and the same moment: what changes meanwhile is painted afterwards)
+  yield* TownGround.prepare(); yield* buildFineStatic(); yield* buildFarRock(); fg.farm = new Uint8Array(N * N); fg.lo = new Int32Array(N * N * 4); fg.farms = null; fg.farmAge = -1; fg.farmQ = new Map(); fg.todo = new Set();
+  for (let y = 0; y < N; y += 4) { yield; paintFine(cols, 0, y, N - 1, y + 3); } for (let y = 0; y < N; y += 8) { yield; lowFine(0, y, N - 1, y + 7); }
+  fg.blocks.forEach((b, k) => { const n = N / FINE_BLOCK, S = FINE_BLOCK * FINE_K; b.c.putImageData(fg.img, -(k % n) * S, -((k / n) | 0) * S, (k % n) * S, ((k / n) | 0) * S, S, S); });
+  fg.cols = cols; fg.types = types; fg.ver = (fg.ver || 0) + 1; fg.world = world;
+}
+function groundReady(ms) { // goes on with it for so many ms; true when it is there
+  if (fineGround.world === world) return true; if (!groundJob || groundJob.world !== world || groundJob.state !== state) groundJob = { world, state, run: buildGround() };
+  const t0 = performance.now(); let r; do r = groundJob.run.next(); while (!r.done && performance.now() - t0 < ms); if (r.done) groundJob = null; return r.done;
+}
 // Keep the fine ground up to date: built once per map, then only tiles whose colour changed (and their neighbours) repainted
 function ensureFineGround() {
   const N = world.size, fg = fineGround, cols = terrainCache.cols;
-  if (fg.world !== world) { buildFineStatic(); buildFarRock(); fg.farm = new Uint8Array(N * N); fg.lo = new Int32Array(N * N * 4); fg.farms = null; fg.farmAge = -1; fg.farmQ = new Map(); fg.todo = new Set(); }
+  if (fg.world !== world) groundReady(1e9);
   Farm.fresh();
   if (fg.cols === cols) return;
-  if (!fg.cols || fg.cols.length !== cols.length) { paintFine(cols, 0, 0, N - 1, N - 1); lowFine(0, 0, N - 1, N - 1); fg.ctx.putImageData(fg.img, 0, 0); fg.cols = cols; fg.ver = (fg.ver || 0) + 1; return; }
   const todo = new Set(); // changed tiles and their neighbours, each painted once
   for (let i = 0; i < cols.length; i++) if (cols[i] !== fg.cols[i]) { const x = i % N, y = (i / N) | 0; for (let b = -1; b <= 1; b++) for (let a = -1; a <= 1; a++) { const X = x + a, Y = y + b; if (X >= 0 && Y >= 0 && X < N && Y < N) todo.add(Y * N + X); } }
   const moved = []; if (world.eco && fg.types !== world.eco.types) { fg.types = world.eco.types; for (const i of todo) { const t = world.tiles[(i / N) | 0][i % N]; if (fg.tt[i] !== t) { fg.tt[i] = t; fg.tg[i] = groundGroup(t); moved.push(i); } } } // a wood or a desert has a new edge
@@ -380,7 +394,7 @@ function ensureFineGround() {
 function showFine(tiles) {
   const N = world.size, fg = fineGround, K = FINE_K, B = new Map(); if (!tiles.size && !tiles.length) return; fg.ver = (fg.ver || 0) + 1;
   for (const i of tiles) { const x = i % N, y = (i / N) | 0, k = (y >> 4) * 256 + (x >> 4), b = B.get(k); if (!b) B.set(k, [x, y, x, y]); else { if (x < b[0]) b[0] = x; if (y < b[1]) b[1] = y; if (x > b[2]) b[2] = x; if (y > b[3]) b[3] = y; } }
-  for (const [x0, y0, x1, y1] of B.values()) fg.ctx.putImageData(fg.img, 0, 0, x0 * K, y0 * K, (x1 - x0 + 1) * K, (y1 - y0 + 1) * K);
+  for (const [x0, y0, x1, y1] of B.values()) { const n = N / FINE_BLOCK, bx = (x0 / FINE_BLOCK) | 0, by = (y0 / FINE_BLOCK) | 0, S = FINE_BLOCK * K; fg.blocks[by * n + bx].c.putImageData(fg.img, -bx * S, -by * S, x0 * K, y0 * K, (x1 - x0 + 1) * K, (y1 - y0 + 1) * K); }
 }
 
 // Trees change only once a year (burning, regrowth, new houses), so they are painted into cached pictures of TREE_CHUNK x
@@ -396,7 +410,7 @@ const paintTime = () => (stillFor > 3 ? (cam.scale >= TOWN_ZOOM ? (TownGround.wh
 // so they cannot add up to a long frame when all of them have something to do
 // Is something on the screen without a picture, or is the camera moving? Else painting only brings up to date what is there, and that has to rest
 // three times as long as it worked (less when the pictures fall far behind, or nobody would see anything being built): the world changes all the time, so there is always something to do, and it once took 30-40% of all time
-const REST = () => (cam.scale < 1.6 ? (TownMini.missing ? 4 : 8) : WoodView.age > 6000 ? 0.4 : WoodView.age > 3000 ? 0.8 : 3), hungry = () => zooming || fineGround.world !== world || (cam.scale < 1.6 ? false /* (nothing that is painted shows there: it is only made ready for whoever zooms in) */ : cam.scale >= TOWN_ZOOM ? !TownGround.whole : !!TownMini.missing || !!treeChunks.missing);
+const REST = () => (cam.scale < 1.6 ? (TownMini.missing ? 4 : 8) : WoodView.age > 6000 ? 0.4 : WoodView.age > 3000 ? 0.8 : stillFor < 4 ? 8 : 3), hungry = () => zooming || fineGround.world !== world || (cam.scale < 1.6 ? false /* (nothing that is painted shows there: it is only made ready for whoever zooms in) */ : cam.scale >= TOWN_ZOOM ? !TownGround.whole : !!TownMini.missing || !!treeChunks.missing);
 let paintUsed = 0; const share = (ms, first) => { const all = paintTime(); return Math.max(first ? all * 0.6 : 1.2, Math.min(ms, all - paintUsed - (!first && cam.scale < TOWN_ZOOM && TownMini.missing ? all * 0.6 : 0))); }, // (towns that have no picture yet come first)
   spent = (t0) => { const t = performance.now(); paintUsed += t - t0; rested(t - t0); };
 // `mayPaint`: is it time to go on with bringing up to date? Asked by all of them, in the frame and between the frames, so they share one rest
@@ -404,6 +418,8 @@ let paintRest = 0; const rested = (cost) => { if (cost > 0.3 && !hungry()) paint
 // What only brings up to date is done between the frames, where it holds up nobody. `framePaint`: may it be done in the frame itself? Only when the browser
 // has had no time between them for a while (or knows no idle time). Before this all of it met in the same few frames, and those took three times as long as the others
 let idleAt = 0; const framePaint = () => hungry() || (performance.now() >= paintRest && (typeof requestIdleCallback !== 'function' || performance.now() - idleAt > 400));
+// The same for one who has nothing missing of his own: while others still have to paint what is missing on the screen he waits (unless the pictures fall far behind)
+const renewPaint = () => framePaint() && (!hungry() || WoodView.age > 6000);
 const idleFns = new Map(); let idleOn = false;
 function idleWork(name, fn) {
   idleFns.set(name, fn); if (idleOn || typeof requestIdleCallback !== 'function') return; idleOn = true;
@@ -510,7 +526,7 @@ function forestTurns(here, t0, dim) { // every tree on its way from the old pict
   if (any) forestVer++; if (going) showSoon();
 }
 function drawForest(x0, x1, y0, y1, s, lod, built, prepare, ahead) { // prepare: only bring the pictures up to date
-  const tc = treeChunks, size = world.size, CH = TREE_CHUNK, R = woodRes(lod), dim = (CH + 2) * R, W = canvas.width, H = canvas.height, t0 = performance.now(), turnOf = prepare !== true || framePaint(), limit = prepare > 1 ? prepare : share(paintTime() * 0.7); // prepare: true, or how many ms
+  const tc = treeChunks, size = world.size, CH = TREE_CHUNK, R = woodRes(lod), dim = (CH + 2) * R, W = canvas.width, H = canvas.height, t0 = performance.now(), turnOf = prepare !== true || (tc.missing ? framePaint() : renewPaint()), limit = prepare > 1 ? prepare : share(paintTime() * 0.7); // prepare: true, or how many ms
   TownGround.ready(); Farm.fresh(); if (tc.world !== world) { tc.map.clear(); tc.world = world; }
   const last = Math.ceil(size / CH) - 1, here = []; let late = false, seen = 0;
   if (!prepare) ctx.imageSmoothingEnabled = s !== R; ctx.imageSmoothingQuality = 'medium';
@@ -532,7 +548,7 @@ function drawForest(x0, x1, y0, y1, s, lod, built, prepare, ahead) { // prepare:
     if (!late && !missing && tc.round) { let any = false; const at = Morph.begin(here.length * Math.max(33, drawMs * 2.5)); /* all begin to change together */ for (const [, , , ch] of here) if (ch && ch.next) { ch.next.at = at; ch.turn = ch.next; ch.left = ch.play && ch.play.layer; ch.play = null; ch.sig = ch.next.sig; ch.next = null; any = true; } tc.round = null; tc.nextAt = t0 + (lod === 2 ? 9000 + here.length * 60 : 2500); WoodView.free('woods'); if (any) showSoon(); }
     if (!ahead) tc.missing = missing; if (!ahead) tc.bare = tc.map.size ? here.reduce((n, h) => n + (woodAt(h[0], h[1], lod) ? 0 : 1), 0) : here.length;
   } else {
-    if (tc.shown !== lod && here.every(h => h[3])) tc.shown = lod;
+    if (!stillAside && tc.shown !== lod && here.every(h => h[3])) tc.shown = lod;
     for (const [cx, cy] of here) {
       const at = woodAt(cx, cy, lod), X = (cx * CH - cam.x) * s + W / 2, Y = (cy * CH - cam.y) * s + H / 2; seen++;
       if (at) { const key = at[1] * 1000000 + cy * 1000 + cx; tc.map.delete(key); tc.map.set(key, at[0]); } // most recently used last
@@ -546,7 +562,7 @@ function drawForest(x0, x1, y0, y1, s, lod, built, prepare, ahead) { // prepare:
     }
   }
   if (prepare === true && turnOf) spent(t0); if (prepare) { if (late && !ahead) { const w = world, z = cam.scale; (prepare === true ? unfinished : idleWork)('woods', ms => (world === w && cam.scale === z ? drawForest(x0, x1, y0, y1, s, lod, housedTiles(), Math.max(1.1, ms)) : false)); } return late; }
-  const wanted = new Set(here.map(h => h[2])); for (const [l, most] of [[3, 150], [4, 60]]) { // the ones just drawn are the last; those on the screen that wait for their neighbours to be ready stay too
+  if (stillAside) { ctx.imageSmoothingEnabled = false; return; } const wanted = new Set(here.map(h => h[2])); for (const [l, most] of [[3, 150], [4, 60]]) { // the ones just drawn are the last; those on the screen that wait for their neighbours to be ready stay too
     const at = (k) => Math.floor(k / 1000000) === l; let n = 0; for (const k of tc.map.keys()) if (at(k)) n++; for (const k of tc.map.keys()) { if (n <= Math.max(most, seen)) break; if (at(k) && !wanted.has(k)) { tc.map.delete(k); n--; } }
   }
   ctx.imageSmoothingEnabled = false;
@@ -569,7 +585,7 @@ function* treesInto(px, dim, cx, cy, R, built) { // yields now and then, so that
   for (const o of Farm.objects(x0 * A, y0 * A, x1 * A, y1 * A)) if (R === 32 || o.it || o.kind !== 'scare') spots.push({ kind: o.kind, s: o.sd, x: o.x, y: o.y, t: o.it ? o : null });
   spots.sort((a, b) => a.y - b.y); let nr = 0;
   for (const v of spots) {
-    if ((++nr & 63) === 0) yield 0; const p = TownMini.bigger(v.t ? TownMini.farmstead(v.t, f) : TownMini.tree(v.kind, v.s, f), v.t ? 1 : big), X = Math.round(ox + v.x / f - p.ax), Y = Math.round(oy + v.y / f - p.ay), id = Morph.owner(v.x, v.y), ord = v.t ? null : Morph.order(p);
+    if ((++nr & 63) === 0) yield 0; if (v.t && !TownPlan.old(v.t.f.city)) yield* TownPlan.need(v.t.f.city); const p = TownMini.bigger(v.t ? TownMini.farmstead(v.t, f) : TownMini.tree(v.kind, v.s, f), v.t ? 1 : big), X = Math.round(ox + v.x / f - p.ax), Y = Math.round(oy + v.y / f - p.ay), id = Morph.owner(v.x, v.y), ord = v.t ? null : Morph.order(p);
     for (let y = Math.max(0, -Y), foot = Math.round(p.ay); y < p.h && Y + y < dim; y++) for (let x = Math.max(0, -X), z = Math.max(1, Math.min(255, (foot - y) * f)); x < p.w && X + x < dim; x++) {
       const c = p.c[y * p.w + x], a = c >>> 24; if (a < 24) continue; const i = (Y + y) * dim + X + x, o = px.c[i]; if (a > 250 || !o) px.c[i] = c; else { const m = (h) => Math.round(((c >>> h) & 255) * a / 255 + ((o >>> h) & 255) * (1 - a / 255)) << h; px.c[i] = (Math.max(a, o >>> 24) << 24 | m(16) | m(8) | m(0)) >>> 0; }
       px.who[i] = ord ? id | ord[y * p.w + x] << 16 : id; px.z[i] = z;
@@ -1101,12 +1117,11 @@ function landColor(n) { if (!n) return [0, 0, 0]; const a = rgbOfColor(n.color);
 // only paints details. Only the part of the ground picture on screen is drawn.
 function drawGroundCache(only) { // only < 0: just bring the picture up to date
   const s = cam.scale, N = world.size, x = (0 - cam.x) * s + canvas.width / 2, y = (0 - cam.y) * s + canvas.height / 2, K = FINE_K;
-  ensureFineGround(); const t0 = performance.now(), go = framePaint(), all = go && fineFarms(share(cam.scale >= TOWN_ZOOM ? 2 : 8)); if (go) spent(t0); if (!all && cam.scale < TOWN_ZOOM) idleWork('fine ground', ms => cam.scale < TOWN_ZOOM && fineGround.world === world && !fineFarms(ms)); // (in the town view only what shows in the gaps)
+  ensureFineGround(); const t0 = performance.now(), go = renewPaint(), all = go && fineFarms(share(cam.scale >= TOWN_ZOOM ? 2 : 8)); if (go) spent(t0); if (!all && cam.scale < TOWN_ZOOM) idleWork('fine ground', ms => cam.scale < TOWN_ZOOM && fineGround.world === world && !fineFarms(ms)); // (in the town view only what shows in the gaps)
   if (only < 0) return;
   ctx.imageSmoothingEnabled = s < K; ctx.imageSmoothingQuality = s < 4 ? 'medium' : 'low'; // (medium makes a set of smaller copies of the whole picture first)
-  const sx0 = Math.max(0, Math.floor((cam.x - canvas.width / 2 / s) * K) - 1), sy0 = Math.max(0, Math.floor((cam.y - canvas.height / 2 / s) * K) - 1);
-  const sx1 = Math.min(N * K, Math.ceil((cam.x + canvas.width / 2 / s) * K) + 1), sy1 = Math.min(N * K, Math.ceil((cam.y + canvas.height / 2 / s) * K) + 1);
-  if (sx1 > sx0 && sy1 > sy0) ctx.drawImage(fineGround.cv, sx0, sy0, sx1 - sx0, sy1 - sy0, x + sx0 * s / K, y + sy0 * s / K, (sx1 - sx0) * s / K, (sy1 - sy0) * s / K);
+  const n = N / FINE_BLOCK, S = FINE_BLOCK * s, at = (o, k) => Math.round(o + k * S); // (whole screen pixels at the edges of the blocks: no seams)
+  for (let by = Math.max(0, Math.floor(-y / S)); by < n && at(y, by) < canvas.height; by++) for (let bx = Math.max(0, Math.floor(-x / S)); bx < n && at(x, bx) < canvas.width; bx++) ctx.drawImage(fineGround.blocks[by * n + bx].cv, at(x, bx), at(y, by), at(x, bx + 1) - at(x, bx), at(y, by + 1) - at(y, by));
   const far = farRockAlpha(s); if (far > 0) { ctx.imageSmoothingEnabled = true; ctx.globalAlpha = far; ctx.drawImage(fineGround.rockCv, x, y, N * s, N * s); ctx.globalAlpha = 1; }
   ctx.imageSmoothingEnabled = false;
 }
@@ -1126,32 +1141,45 @@ function drawBorderPieces(bs, bt) {
 // more than half of the time in a wood). Only while one zooms are they drawn straight to the screen.
 const stillLayers = new Map(); let stillCam = '', stillFor = 0, stillScale = 0, zooming = true, stillSpare = null;
 function stillFrame() { // once per frame, before the layers
-  const k = [cam.x, cam.y, cam.scale, canvas.width, canvas.height].join(); stillFor = k === stillCam ? stillFor + 1 : 0; stillCam = k; zooming = cam.scale !== stillScale; stillScale = cam.scale;
+  const k = [cam.x, cam.y, cam.scale, canvas.width, canvas.height].join(); stillFor = k === stillCam ? stillFor + 1 : 0; stillCam = k; zooming = cam.scale !== stillScale; stillScale = cam.scale; stillDone = false;
 }
 let stillTimer = 0;
 // wait: ms a picture is kept at least when only its content changed. parts (if the layer can tell which parts of it changed): { now(): a counter, paint(since): paints
 // what changed after that count }
+// The picture is STILL_ROOM pixels bigger than the screen on every side. A strip that comes into view is painted that much wider at once (`valid` = what is painted), so most
+// frames of a drag only copy. For that `paint` is called with the camera moved aside: it has to go by `cam` alone, never by bounds worked out before. (Layers with `parts` have no such room: their strips cost next to nothing)
+const STILL_ROOM = 160, STILL_AHEAD = new Set(['ground', 'yards', 'towns', 'tall', 'before']); let stillAside = false, stillDone = false; // aside: painting outside of the screen; done: a layer has been painted anew in this frame (the others wait for the next one)
 function drawStill(name, key, paint, wait = 0, parts = null) {
   if (zooming) { paint(); return; } if (wait && drawMs > 20) wait = Math.max(wait, Math.min(900, drawMs * 8)); // (on a slow machine painting the layers anew was most of a frame)
   let l = stillLayers.get(name); if (!l) { const cv = document.createElement('canvas'); stillLayers.set(name, l = { cv, c: cv.getContext('2d'), key: '' }); }
-  const W = canvas.width, H = canvas.height, s = cam.scale, main = ctx, now = performance.now(); if (stillFor < 1) wait = Math.max(wait, 250);
-  const into = (fn, x, y, w, h) => { const c = l.c; c.save(); c.setTransform(1, 0, 0, 1, 0, 0); c.globalAlpha = 1; if (w) { c.beginPath(); c.rect(x, y, w, h); c.clip(); } ctx = c; try { fn(); } finally { ctx = main; c.restore(); } };
-  let dx = 0, dy = 0, ok = l.key !== '' && l.state === state && l.s === s && l.cv.width === W && l.cv.height === H;
-  if (ok) { const a = (l.x - cam.x) * s, b = (l.y - cam.y) * s; dx = Math.round(a); dy = Math.round(b); ok = Math.abs(a - dx) < 0.03 && Math.abs(b - dy) < 0.03 && Math.abs(dx) < W * 0.8 && Math.abs(dy) < H * 0.8; }
-  const late = ok && l.key !== key, all = !ok || (late && !parts && now - l.at >= wait);
+  const W = canvas.width, H = canvas.height, s = cam.scale, main = ctx, now = performance.now(), M = !parts && STILL_AHEAD.has(name) ? STILL_ROOM : 0, CW = W + 2 * M, CH = H + 2 * M; if (stillFor < 1) wait = Math.max(wait, 400);
+  let X = M, Y = M, ok = l.key !== '' && l.state === state && l.s === s && l.cv.width === CW && l.cv.height === CH; // (X, Y): where the corner of the screen lies in the picture
+  const fill = (fn, x0, y0, x1, y1) => { // paint this part of the picture, a piece of the size of the screen at a time
+    const c = l.c, cx = cam.x, cy = cam.y; try {
+      for (let y = y0; y < y1; y += H) for (let x = x0; x < x1; x += W) {
+        const w = Math.min(W, x1 - x), h = Math.min(H, y1 - y); c.save(); c.setTransform(1, 0, 0, 1, x, y); c.globalAlpha = 1; c.beginPath(); c.rect(0, 0, w, h); c.clip();
+        cam.x = cx + (x - X - 1e-4) / s; cam.y = cy + (y - Y - 1e-4) / s; /* (a place just between two pixels falls to the same one in every piece) */ stillAside = x !== X || y !== Y || w < W || h < H; ctx = c; try { fn(); } finally { ctx = main; c.restore(); }
+      }
+    } finally { cam.x = cx; cam.y = cy; stillAside = false; }
+  };
+  if (ok) { const a = (cam.x - l.x) * s, b = (cam.y - l.y) * s, dx = Math.round(a), dy = Math.round(b); X = M + dx; Y = M + dy; const v = l.valid; ok = Math.abs(a - dx) < 0.03 && Math.abs(b - dy) < 0.03 && X < v[2] - W * 0.2 && X + W > v[0] + W * 0.2 && Y < v[3] - H * 0.2 && Y + H > v[1] + H * 0.2; }
+  const late = ok && l.key !== key, all = !ok || (late && !parts && now - l.at >= wait && !stillDone);
   if (all) {
-    if (l.cv.width !== W || l.cv.height !== H) { l.cv.width = W; l.cv.height = H; } else l.c.clearRect(0, 0, W, H);
-    l.key = ''; const mark = parts && parts.now(); into(paint); l.key = key; l.x = cam.x; l.y = cam.y; l.s = s; l.state = state; l.at = now; l.mark = mark;
+    if (l.cv.width !== CW || l.cv.height !== CH) { l.cv.width = CW; l.cv.height = CH; } else l.c.clearRect(0, 0, CW, CH);
+    X = Y = M; l.key = ''; stillDone = true; const mark = parts && parts.now(); fill(paint, M, M, M + W, M + H); l.valid = [M, M, M + W, M + H]; l.key = key; l.x = cam.x; l.y = cam.y; l.s = s; l.state = state; l.at = now; l.mark = mark;
   } else {
-    if (dx || dy) {
-      if (!stillSpare) { const cv = document.createElement('canvas'); stillSpare = { cv, c: cv.getContext('2d') }; } const q = stillSpare; if (q.cv.width !== W || q.cv.height !== H) { q.cv.width = W; q.cv.height = H; } else q.c.clearRect(0, 0, W, H);
-      q.c.drawImage(l.cv, dx, dy); stillSpare = { cv: l.cv, c: l.c }; l.cv = q.cv; l.c = q.c; l.x -= dx / s; l.y -= dy / s; // (reckoned from the picture, not from the camera: no error adds up)
-      if (dx) into(paint, dx > 0 ? 0 : W + dx, 0, Math.abs(dx), H); if (dy) into(paint, dx > 0 ? dx : 0, dy > 0 ? 0 : H + dy, W - Math.abs(dx), Math.abs(dy));
+    let v = l.valid;
+    if (X < 0 || Y < 0 || X + W > CW || Y + H > CH) { // over the edge of the picture: what is there is moved so that the screen lies in the middle again
+      const mx = M - X, my = M - Y; if (!stillSpare) { const cv = document.createElement('canvas'); stillSpare = { cv, c: cv.getContext('2d') }; } const q = stillSpare; if (q.cv.width !== CW || q.cv.height !== CH) { q.cv.width = CW; q.cv.height = CH; } else q.c.clearRect(0, 0, CW, CH);
+      q.c.drawImage(l.cv, mx, my); stillSpare = { cv: l.cv, c: l.c }; l.cv = q.cv; l.c = q.c; l.x -= mx / s; l.y -= my / s; X = Y = M; // (reckoned from the picture, not from the camera: no error adds up)
+      v = l.valid = [Math.max(0, v[0] + mx), Math.max(0, v[1] + my), Math.min(CW, v[2] + mx), Math.min(CH, v[3] + my)];
     }
-    if (late && parts && now - l.at >= Math.min(wait, 200)) { const mark = parts.now(); into(() => parts.paint(l.mark)); l.mark = mark; l.key = key; l.at = now; }
+    if (X < v[0]) { const x = Math.max(0, Math.min(X, v[0] - M)); fill(paint, x, v[1], v[0], v[3]); v[0] = x; } if (X + W > v[2]) { const x = Math.min(CW, Math.max(X + W, v[2] + M)); fill(paint, v[2], v[1], x, v[3]); v[2] = x; }
+    if (Y < v[1]) { const y = Math.max(0, Math.min(Y, v[1] - M)); fill(paint, v[0], y, v[2], v[1]); v[1] = y; } if (Y + H > v[3]) { const y = Math.min(CH, Math.max(Y + H, v[3] + M)); fill(paint, v[0], v[3], v[2], y); v[3] = y; }
+    if (late && parts && now - l.at >= Math.min(wait, 200)) { const mark = parts.now(); fill(() => parts.paint(l.mark), ...v); l.mark = mark; l.key = key; l.at = now; }
     else if (late && !stillTimer && lodOf(s) < 3) stillTimer = setTimeout(() => { stillTimer = 0; requestDraw(); }, Math.max(wait, 30));
   }
-  const sm = ctx.imageSmoothingEnabled; ctx.imageSmoothingEnabled = false; ctx.drawImage(l.cv, 0, 0); ctx.imageSmoothingEnabled = sm;
+  const sm = ctx.imageSmoothingEnabled; ctx.imageSmoothingEnabled = false; ctx.drawImage(l.cv, X, Y, W, H, 0, 0, W, H); ctx.imageSmoothingEnabled = sm;
 }
 function drawTerrainCache() {
   const tc = terrainCache, s = cam.scale, N = world.size;
@@ -1347,12 +1375,15 @@ function flushText() {
   textJobs.length = 0;
 }
 
+// The tiles that the camera sees: [x0, x1, y0, y1]
+const inView = () => { const N = world.size, w = canvas.width / 2 / cam.scale, h = canvas.height / 2 / cam.scale; return [Math.max(0, Math.floor(cam.x - w)), Math.min(N, Math.ceil(cam.x + w)), Math.max(0, Math.floor(cam.y - h)), Math.min(N, Math.ceil(cam.y + h))]; };
 function draw() {
   const W = canvas.width, H = canvas.height, s = cam.scale, size = world.size, now = playNow();
   ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = 1; // start clean even if an earlier frame failed half-way
   ctx.fillStyle = '#0f1316'; ctx.fillRect(0, 0, W, H);
   stillFrame(); paintUsed = 0; safeDraw(Settlers.watch, now); WoodView.look(); safeDraw(Homes.rest);
-  const lod = lodOf(s), step = lod === 1 ? 4 : s < 3 ? 2 : 1, bs = step * s, half = step >> 1, bt = bs < 5 ? 1 : 2;
+  const there = fineGround.world === world || (s >= 3 && groundReady(24)); if (!there && s >= 1.6) requestDraw(); // (a new world: until its ground is ready everything looks as it does from far away, for a second or two)
+  const lod = there ? lodOf(s) : 1, step = lod === 1 ? 4 : s < 3 ? 2 : 1, bs = step * s, half = step >> 1, bt = bs < 5 ? 1 : 2;
   const x0 = Math.max(0, Math.floor(cam.x - W / 2 / s)), x1 = Math.min(size, Math.ceil(cam.x + W / 2 / s));
   const y0 = Math.max(0, Math.floor(cam.y - H / 2 / s)), y1 = Math.min(size, Math.ceil(cam.y + H / 2 / s));
   const at = (x, y) => Math.min(size - 1, y) * size + Math.min(size - 1, x);
@@ -1363,10 +1394,10 @@ function draw() {
     const step = () => {
       try {
         if (world !== w) { fineGround.pending = false; requestDraw(); return; }
-        const first = fineGround.world !== w; ensureTerrainCache(); ensureFineGround(); const done = fineFarms(20);
+        const first = fineGround.world !== w; if (first && !groundReady(10)) { setTimeout(step, 6); return; } ensureTerrainCache(); ensureFineGround(); const done = fineFarms(8);
         if (first || done) { terrainCache.year = -1; requestDraw(); }
         if (!done) { setTimeout(step, 40); return; }
-        fineGround.far = w;
+        fineGround.far = w; for (let k = 0; k < 3; k++) setTimeout(() => HouseFire.flame(k, 0), 1500 + k * 400); // (the pictures of the flames, before the first fire: they take 50 ms)
       } catch (e) { console.error('fine ground', e); fineGround.far = w; }
       fineGround.pending = false;
     };
@@ -1378,7 +1409,7 @@ function draw() {
     flushText(); if (SETTINGS.cityNames) safeDraw(drawCityNames, lod); if (SETTINGS.nationLabels) safeDraw(drawLabels);
     return;
   }
-  const fine = lod >= 3 || (s >= 3 && fineGround.world === world);
+  const fine = lod >= 3 || (s >= 3 && there);
   if (!fine && fineGround.far === world && treeChunks.all !== world) safeDraw(() => { if (!drawForest(0, size - 1, 0, size - 1, s, 2, housedTiles(), true)) treeChunks.all = world; }); // the small woods are made ready while one still looks from far away
   if (!fine) treeChunks.shown = 2; // (whoever zooms in from here sees the small woods first)
   if (lod === 1 && stillFor > 3 && fineGround.far === world) idleWork('towns', ms => lodOf(cam.scale) === 1 && TownMini.follow(ms)); // (and the small pictures of the towns)
@@ -1387,7 +1418,7 @@ function draw() {
     ensureTerrainCache();
     drawGroundCache(-1); const wl = woodLod(s); safeDraw(drawForest, x0, x1, y0, y1, s, wl, housedTiles(), true); if (treeChunks.all !== world && !treeChunks.missing && wl > 2) idleWork('small woods', smallWoods); // bring the pictures up to date
     // ground and fields come from the cache; the nation tint goes over them and the trees alike
-    drawStill('ground', fineGround.ver + '|' + (lod < 4 ? forestVer : treeChunks.bare), () => { drawGroundCache(0); safeDraw(drawFarWoods, x0, x1, y0, y1, s, wl); if (lod < 4) safeDraw(drawForest, x0, x1, y0, y1, s, wl); }, 300);
+    drawStill('ground', fineGround.ver + '|' + (lod < 4 ? forestVer : treeChunks.bare), () => { const v = inView(); drawGroundCache(0); safeDraw(drawFarWoods, ...v, s, wl); if (lod < 4) safeDraw(drawForest, ...v, s, wl); }, 300);
     const N = world.size; ctx.imageSmoothingEnabled = false; ctx.globalAlpha = Math.min(1, tintAt(s) * SETTINGS.tint); ctx.drawImage(terrainCache.tint.cv, W / 2 - cam.x * s, H / 2 - cam.y * s, N * s, N * s); ctx.globalAlpha = 1; drawBorderPieces(s, bt);
   }
   ctx.imageSmoothingEnabled = true;
@@ -1396,7 +1427,7 @@ function draw() {
   if (lod === 4) { // close-up: the town view's own people, armies and ships, small, with the shrunk towns and trees
     safeDraw(TownMini.update, true); safeDraw(drawStill, 'yards', TownMini.version() + roads, () => { drawRoutes(lod, now); TownMini.draw('g'); }, 400); safeDraw(RiverFlow.lap, 4, now);
     safeDraw(TownLife.under, now);
-    safeDraw(drawStill, 'tall', forestVer + '|' + SETTINGS.treeZoom + '|' + TownMini.version(), () => { safeDraw(drawForest, x0, x1, y0, y1, s, woodLod(s)); safeDraw(TownMini.draw, 'o'); safeDraw(drawForestFront, s, false); }, 200); safeDraw(TownLife.over, now); ctx.globalAlpha = 1; ctx.imageSmoothingEnabled = true;
+    safeDraw(drawStill, 'tall', forestVer + '|' + SETTINGS.treeZoom + '|' + TownMini.version(), () => { safeDraw(drawForest, ...inView(), s, woodLod(s)); safeDraw(TownMini.draw, 'o'); safeDraw(drawForestFront, s, false); }, 200); safeDraw(TownLife.over, now); ctx.globalAlpha = 1; ctx.imageSmoothingEnabled = true;
   } else {
     if (lod === 1) safeDraw(drawCities, lod, now); else { safeDraw(TownMini.update, false); safeDraw(drawStill, 'towns', TownMini.version() + roads + (lod === 3 ? '|' + forestVer : ''), () => { drawRoutes(lod, now); TownMini.draw('m'); if (lod === 3) safeDraw(drawForestFront, s, true); }, 400); ctx.imageSmoothingEnabled = true; }
     if (lod > 1) safeDraw(Bridges.far, now); if (lod === 3) { safeDraw(drawFarPontoons, s, W, H); safeDraw(TownLife.far, now); }
@@ -1421,7 +1452,7 @@ function safeDraw(fn, ...args) {
   try { fn(...args); }
   catch (e) {
     if (artOn) ctx.unwind(); // undo a save() (transform, clip) the failed pass left open in the layer
-    else { ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = 1; }
+    else { if (ctx.canvas === canvas) ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = 1; }
     const key = fn.name + ': ' + e.message;
     if (!drawErrors.has(key)) { drawErrors.add(key); console.error('draw error in ' + key, e); }
   }
