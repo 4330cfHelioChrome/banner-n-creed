@@ -1,0 +1,45 @@
+// ---------- Relics: what lies about where something was given up (render-only) ----------
+// Homes (homes.js) breaks a building down by its own shape. This file adds what tells one ruin from another: what the place was (the bell of a church, the
+// sails of a mill, burst casks of a store) and the country it lies in (`tone`: bleached in the desert, mossy in the wood, silver by the sea...), and what is left
+// lying on a building site that nobody goes on with: blocks and a crane, bricks, logs or timber. Pure functions of the place, never Math.random.
+const Relics = (() => {
+  const { h2, mul, mix, box, drum, dome, line, dot, pt, frame, poly } = Pix3D;
+  // Which kinds leave what
+  const LEAVES = {
+    bell: ['church', 'cathedral', 'townhall', 'school', 'clocktower', 'chapel', 'monastery', 'stave'], pillar: ['court', 'baths', 'exchange', 'temple', 'arch', 'monument', 'library', 'guildhall', 'palace', 'mosque', 'ziggurat', 'arena', 'fountain', 'shrine', 'observatory'],
+    iron: ['smithy', 'smelter', 'foundry', 'mint'], sails: ['windmill'], wheel: ['watermill', 'wheelwright', 'stable', 'ranch'], cask: ['warehouse', 'granary', 'customs', 'winery', 'cooper', 'brewery', 'inn', 'market', 'fishmarket', 'icehouse', 'cistern', 'smokehouse', 'sauna', 'longhall', 'lodge'],
+    jar: ['bazaar', 'caravanserai', 'bakery', 'kiln', 'hospital', 'almshouse', 'greenhouse', 'apiary'], vat: ['tannery', 'weaver', 'furrier'], beam: ['sawmill', 'ropewalk', 'sailloft', 'shipyard', 'fishery', 'gallows', 'pavilion', 'dovecote'], ore: ['mine', 'adit', 'spoil', 'quarry', 'stonecutter', 'saltworks'], arms: ['barracks', 'keep', 'prison', 'armoury', 'lighthouse'],
+  }, of = {}; for (const k in LEAVES) for (const b of LEAVES[k]) of[b] = k;
+  // How the country colours what lies in the open: [colour, share]
+  const TONES = { plain: [0x7c7468, 0.2], hill: [0x85817a, 0.25], wood: [0x587042, 0.36], shore: [0xb4b2a6, 0.4], sand: [0xdcc496, 0.4], dune: [0xd8cba2, 0.38], snow: [0xc4d0d8, 0.32], rock: [0x8d8a84, 0.34] };
+  const tone = (kind) => { const [c, s] = TONES[kind] || TONES.plain; return (v) => mix(v, c, s); };
+  const DRAW = {
+    bell(f, w, d, r, t) { const c = t(0xb08a3a); drum(f, 0, 0, 3, 2, 10, 0, 3.4, c, null); drum(f, 0, 0, 2, 0.8, 10, 3.4, 4.8, mul(c, 1.12), mul(c, 1.2)); line(pt(f, 4, 1, 0.6), pt(f, 6, -3, 3.4), t(0x6b4b2c)); dot(...pt(f, 1, 3, 1).slice(0, 3), t(0x5a4a24), 2); },
+    pillar(f, w, d, r, t) { const c = t(0xe0d8c6); for (let q = 0; q < 3; q++) { const F = at(f, -5 + q * 4.6 + r(q) * 1.4, (r(q + 3) - 0.5) * 3, (r(q + 6) - 0.5) * 1.1); box(F, -1.8, -1.3, 1.8, 1.3, 0, 2.6, (u) => ((u | 0) & 1 ? mul(c, 0.85) : c), mul(c, 1.06)); } drum(f, 7, -1, 1.7, 1.5, 9, 0, 3 + r(9) * 4, (u) => ((u | 0) & 1 ? mul(c, 0.85) : c), mul(c, 1.1)); },
+    iron(f, w, d, r, t) { const c = t(0x4a4a50); box(f, -2.6, -1, 2.6, 1, 2, 3.4, c, mul(c, 1.35)); box(f, -1, -0.8, 1, 0.8, 0, 2, mul(c, 0.85), null); for (let q = 0; q < 4; q++) { const x = 4 + r(q) * 4, y = (r(q + 4) - 0.5) * 5; line(pt(f, x, y, 0.6), pt(f, x + 3 * (r(q + 8) - 0.5), y + 2, 1), t(q & 1 ? 0x9a5a34 : 0x5a5a60)); } drum(f, -6, 0.6, 2.2, 0.4, 8, 0, 1.6, t(0x2e2a28)); },
+    sails(f, w, d, r, t) { const c = t(0x7a5a3a), F = at(f, 0, 1, -0.3 + r(1) * 0.6); line(pt(F, -9, 0, 1), pt(F, 9, 1, 2), c, 2); line(pt(F, 0, -4, 1), pt(F, 1, 4, 1.4), c, 2); for (const s of [-1, 1]) for (let q = 0; q < 4; q++) if (r(q + s * 5 + 9) < 0.75) { const x = s * (3 + q * 1.8); line(pt(F, x, 0, 1.4), pt(F, x + s * 0.6, 3.4, 0.6), c); } drum(f, -7, -3.4, 2.6, 2.6, 10, 0, 1, t(0xa9a398), t(0xbeb8ac)); },
+    wheel(f, w, d, r, t) { const c = t(0x6b4b2c), p = pt(f, 0, 0, 0); for (let a = 0; a < 6.3; a += 0.24) if (a < 4.6 || r(2) > 0.5) dot(p[0] + Math.cos(a) * 3.4, p[1] + Math.sin(a) * 1.3, 1 + Math.sin(a) * 0.6, c); line(pt(f, -3, 0, 1), pt(f, 3, 0.4, 1), c); box(f, 5, -1.4, 10, 1.4, 0, 1.6, t(0x8a6236), t(0xa97b45)); line(pt(f, 5, -1, 1.6), pt(f, 2, -3, 4), c); },
+    cask(f, w, d, r, t) { const c = t(0x8a5a30); for (let q = 0; q < 3; q++) { const F = at(f, -5 + q * 5, (r(q) - 0.5) * 4, r(q + 3) * 3); if (r(q + 6) < 0.45) drum(F, 0, 0, 1.9, 1.9, 8, 0, 3 + r(q + 9), c, 0x2a211a); else { box(F, -2, -1.5, 2, 1.5, 0, 2.4, (u) => ((u | 0) === 1 || (u | 0) === 3 ? t(0x4a4a50) : c), mul(c, 1.15)); dot(...pt(F, 2.2, 0, 1.4).slice(0, 3), 0x2a211a, 2); } } for (let q = 0; q < 4; q++) line(pt(f, 8 + r(q) * 2, r(q + 4) * 3 - 1, 0.5), pt(f, 5 + r(q + 8) * 3, 3 + r(q + 5) * 2, 0.7), mul(c, 1.2)); },
+    jar(f, w, d, r, t) { const c = t(0xb4643c); for (let q = 0; q < 5; q++) { const x = -6 + q * 3, y = (r(q) - 0.5) * 5; if (r(q + 5) < 0.4) { drum(f, x, y, 1.1, 1.7, 8, 0, 2, c, null); drum(f, x, y, 1.7, 0.9, 8, 2, 3.4, mul(c, 1.08), 0x3a221a); } else for (let k = 0; k < 3; k++) box(at(f, x + r(q * 3 + k) * 2, y + r(q * 3 + k + 9) * 2, k), -0.9, -0.5, 0.9, 0.5, 0, 0.9, c, mul(c, 1.15)); } },
+    vat(f, w, d, r, t) { const c = t(0x7a5432); for (let q = 0; q < 2; q++) drum(f, -4 + q * 7, (r(q) - 0.5) * 3, 2.7, 2.7, 9, 0, 1.6 + r(q + 2) * 1.4, c, t([0x6b3f28, 0x3f4a5a][q])); line(pt(f, 6, -2, 0), pt(f, 7.4, -2, 7), c); line(pt(f, 6.6, -2, 5), pt(f, 9, 1, 0.6), c); },
+    beam(f, w, d, r, t) { for (let q = 0; q < 4; q++) { const a = r(q) * 0.8 - 0.4, x = -2 + r(q + 4) * 4, y = -3 + q * 2; line(pt(f, x - 7 * Math.cos(a), y - 5 * Math.sin(a), 0.8 + q * 0.5), pt(f, x + 7 * Math.cos(a), y + 5 * Math.sin(a), 1.2 + (q === 3 ? 2 : 0)), t(q & 1 ? 0x8a6a48 : 0x6b4f34), 2); } drum(f, 8, 1, 1.9, 1.9, 9, 0, 1.2, t(0xb8a67c), t(0xcab88c)); },
+    ore(f, w, d, r, t) { const F = at(f, -3, 0, 0.5), c = t(0x5b4630); box(F, -3, -1.6, 3, 1.6, 0.4, 3.2, c, t(0x3a2c20)); for (const x of [-2, 2]) dot(...pt(F, x, 1.8, 0.8).slice(0, 3), t(0x4a4a50), 2); for (let q = 0; q < 6; q++) { const z = 0.7 + r(q) * 1.2; box(f, 1 + r(q + 6) * 7 - z, r(q + 12) * 5 - 2 - z, 1 + r(q + 6) * 7 + z, r(q + 12) * 5 - 2 + z, 0, z * 1.3, t(0x8a8376), t(q & 1 ? 0xb8763c : 0xa39c8e)); } line(pt(f, -9, 3, 0.5), pt(f, 8, 3.6, 0.5), t(0x6a4a3a)); },
+    arms(f, w, d, r, t) { for (let q = 0; q < 4; q++) line(pt(f, -6 + r(q) * 3, -2 + q * 1.4, 0.8), pt(f, 2 + r(q + 4) * 4, -3 + r(q + 8) * 6, 0.8), t(q & 1 ? 0x8a6236 : 0x9aa2aa)); for (let q = 0; q < 2; q++) { const p = pt(f, 5 + q * 4, r(q + 12) * 3, 0); for (let j = -1; j <= 1; j++) for (let k = -2; k <= 2; k++) if (Math.abs(k) + Math.abs(j) < 3) dot(p[0] + k, p[1] + j, 0.8, t(!j && !k ? 0xc0a050 : 0x7a4a3a)); } box(f, -7, 1.4, -3.6, 3.8, 0, 2, t(0x6b4b2c), t(0x4a3a2a)); },
+  };
+  const at = (f, x, y, a = 0) => { const p = pt(f, x, y, 0); return frame(p[0], p[1], f.a + a); };
+  // What the building was for shows in what lies before its front. much: 0-1 (what is small goes first)
+  function lay(S, f, w, d, sd, kind, much = 1) {
+    const k = S.big && !S.open && of[S.kind]; if (!k || much < 0.3) return; const t = tone(kind), n = w > 40 ? 2 : 1; for (let q = 0; q < n; q++) { const x = n > 1 ? (q ? 0.28 : -0.28) * w : (h2(sd, 1, 501) - 0.5) * Math.max(0, w - 22) * 0.8; DRAW[k](at(f, x, d / 2 + 1.5 - h2(sd, q, 502) * 3), w, d, (i) => h2(sd, i + q * 40, 503), t); }
+  }
+  // ---- unfinished: material that was never used. make: 'stone' (blocks), 'brick' (bricks and mud), 'log' (trunks), 'frame' (squared timber) ----
+  function stock(S, f, w, d, sd, g, kind) {
+    const t = tone(kind), r = (i) => h2(sd, i, 511), n = (S.big ? 3 : 1) - (g > 2 ? 1 : 0), x0 = r(1) < 0.5 ? -w * 0.3 : w * 0.28, F = at(f, x0, d / 2 + 5.5, (r(2) - 0.5) * 0.5);
+    if (S.make === 'stone') for (let q = 0; q < 2 + n * 2 - g; q++) { const x = -5 + (q % 3) * 4.2, z = q > 2 ? 2.2 : 0; box(F, x + z * 0.6, -1.4, x + z * 0.6 + 3.6, 1.4, z, z + 2.2, t(0xa8a194), t(0xc8c1b2)); }
+    else if (S.make === 'brick') { const h = Math.max(1, 4.4 - g * 1.1); box(F, -4.6, -1.8, 1.6, 1.8, 0, h, (u, v) => ((v * 1.2 | 0) & 1 || (u | 0) % 3 === 0 ? t(0xa8794e) : t(0xc49462)), t(0xcf9f6c)); if (g < 3) for (let q = 0; q < 4; q++) box(F, 3 + (q & 1) * 2.6, -2 + (q >> 1) * 2, 5 + (q & 1) * 2.6, -0.8 + (q >> 1) * 2, 0, 0.9, t(0xb8885a), t(0xd0a270)); }
+    else if (S.make === 'log') for (let q = 0; q < 3 + n - g; q++) { const z = q > 2 ? 3 : 1, y = -2 + (q % 3) * 2.2; line(pt(F, -7, y, z), pt(F, 5 - r(q + 5) * 3, y, z), t(q & 1 ? 0x7a5532 : 0x8d643c), 2); const p = pt(F, 5 - r(q + 5) * 3, y, z); dot(p[0], p[1], p[2], t(0xd8b078), 1); }
+    else for (let q = 0; q < 3 + n - g; q++) box(F, -6 + r(q + 5) * 2, -1.6 + q * 0.5, 5 - r(q + 6) * 3, 1.4 - q * 0.4, q * 1.1, q * 1.1 + 0.9, t(0x8a6a44), t(0xa98a5e));
+  }
+  // The hoist of a big building of stone: two legs, a beam and a rope. beam(a, b, colour) draws (homes.js lets it lean and lose parts)
+  function crane(f, w, d, sd, z, beam) { const s = h2(sd, 4, 512) < 0.5 ? -1 : 1, x = s * (w / 2 + 3), a = pt(f, x, d * 0.1, 0), b = pt(f, x, d * 0.42, 0), t = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2, z + 9], o = pt(f, x - s * 9, d * 0.26, z + 12); beam(a, t, 0x8a6236); beam(b, t, 0x8a6236); beam([a[0], a[1], z * 0.4], [b[0], b[1], z * 0.4], 0xa97b45); beam(t, o, 0xa97b45); beam(o, [o[0], o[1], z + 3], 0xd8c8a0); }
+  return { lay, stock, crane, tone, of };
+})();
