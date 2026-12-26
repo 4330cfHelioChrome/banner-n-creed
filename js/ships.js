@@ -347,6 +347,8 @@ function findLandingSite(world, state, from, enemy, near) { // near: a beachhead
   return null;
 }
 
+// A ship with settlers, their cattle and carts is heavy (SETTLER_PACE), and off the new coast they first bring everything ashore (LANDING_YEARS) before a place is founded
+const SETTLER_PACE = 0.25, LANDING_YEARS = 24;
 // The ship reaches the coast of unclaimed or own land: settle new land, or found a port city on our own land
 function settle(world, state, s) {
   const { owner, size, nations } = state, rnd = Math.random;
@@ -359,7 +361,7 @@ function settle(world, state, s) {
     const ours = holder === n.id || state.vassals.get(holder)?.lord === n.id;
     if (!ours) { logEvent(state, `${n.name}'s settlers find the land taken by ${nations[holder].name} and sail home`); return; }
     const before = state.cities.length;
-    const c = addCity(world, state, sx, sy, 1);
+    const c = addCity(world, state, sx, sy, 1); if (state.cities.length > before) c.landed = { ship: s.id, tiles: [] }; // (for the pictures: settlers.js)
     logEvent(state, state.cities.length > before
       ? `${n.name} founds the port city ${c.name} on ${holder === n.id ? 'its own' : `its colony ${nations[holder].name}'s`} coast`
       : `${n.name}'s settlers reinforce ${c.name}`);
@@ -368,10 +370,10 @@ function settle(world, state, s) {
   const want = 35 + Math.floor(rnd() * 30);
   const heap = new MinHeap(), seen = new Set([t]);
   heap.push(0, t);
-  let count = 0;
+  let count = 0; const tiles = [];
   while (heap.size && count < want) {
     const i = heap.pop();
-    owner[i] = n.id; count++;
+    owner[i] = n.id; count++; tiles.push(i);
     const x = i % size, y = (i / size) | 0;
     for (const [dx, dy] of DIRS) {
       const nx = x + dx, ny = y + dy;
@@ -382,7 +384,7 @@ function settle(world, state, s) {
       heap.push(Math.hypot(nx - sx, ny - sy) + rnd() * 2.5, j);
     }
   }
-  const c = addCity(world, state, sx, sy, 1);
+  const had = state.cities.length, c = addCity(world, state, sx, sy, 1); if (state.cities.length > had) c.landed = { ship: s.id, tiles };
   logEvent(state, `${n.name} founds the settlement ${c.name} overseas (${count} tiles)`);
 }
 
@@ -730,7 +732,7 @@ function stepShips(world, state) {
     if (s.battle || s.dead) continue; // ships in a fight hold their position until it is decided
     if (s.fit > state.year) continue; // still being fitted out
     if (s.path) {
-      s.acc = (s.acc || 0) + (s.kind === 'trade' ? (s.river ? 0.3 : 0.36) : 0.5);
+      s.acc = (s.acc || 0) + (s.kind === 'trade' ? (s.river ? 0.3 : 0.36) : s.mission ? SETTLER_PACE : 0.5);
       if (s.acc < 1) continue;
       s.acc -= 1;
       if (s.i < s.path.length - 1) {
@@ -760,7 +762,7 @@ function stepShips(world, state) {
       }
       if (s.i >= s.path.length - 1) {
         if (s.kind === 'trade' && !s.retiring) arrive(world, state, s);
-        else if (s.mission) settle(world, state, s);
+        else if (s.mission) { if (s.mission.ashore === undefined) s.mission.ashore = state.year + LANDING_YEARS; if (state.year >= s.mission.ashore) settle(world, state, s); }
         else if (s.invasion) landArmy(world, state, s);
         else if (s.transfer) arriveTransfer(world, state, s);
         else if (s.retiring) retireShip(state, s);
