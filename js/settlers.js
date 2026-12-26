@@ -45,6 +45,9 @@ const Settlers = (() => {
   function step(now) { // the picture follows the simulation softly; whoever has arrived in it still walks the rest of the way in the picture
     if (now === last && forState === state) return; if (now - last > 1500 && forState === state) trains = trains.filter(e => { e.d = e.t.i; e.v = 0; return !e.t.city; }); /* (nobody has looked for a while) */ const dt = Math.min(0.4, Math.max(0, (now - last) / 1000)); last = now; if (forState !== state) { forState = state; trains = []; }
     const live = new Set(state.treks || []); for (const t of live) if (!trains.some(e => e.t === t)) trains.push({ t, out: edge(t), id: seed = (seed + 37) % 9973, d: t.i > 1.5 ? t.i : 0, v: 0, gone: 0, al: 1 });
+    for (const e of trains) if (e.p !== e.t.path) { // a wall was built across their way and they go round by a gate: they go on from where they are drawn
+      if (e.p) { const k = Math.floor(e.d), i = e.t.path.indexOf(e.p[k]); e.d = i >= 0 ? i + e.d - k : Math.min(e.t.i, e.t.path.length - 1); e.out = edge(e.t); ways.delete(e.t); } e.p = e.t.path;
+    }
     trains = trains.filter(e => {
       const n = e.t.path.length - 1, on = live.has(e.t); if (!on && !e.t.city) { e.al -= dt * 0.8; return e.al > 0; }
       let to = on ? e.t.i : n + LENGTH; if (e.t.road && !e.t.back) for (const d of roadDecks(e.t.road)) if (d.a > e.d + 0.05 && d.a < to + 0.5 && !deckOpen(d)) to = Math.min(to, Math.max(e.d, d.a - 0.3)); // (they wait on the bank until the bridge is finished)
@@ -64,6 +67,8 @@ const Settlers = (() => {
     }
     for (const [t, w] of ways) if (!trains.includes(w.e)) { w.end ||= now; if (now - w.end > KEEP || (!t.city && now - w.end > 6000)) ways.delete(t); }
   }
+  // Their way has become a road or a track. It may be given up soon after (a wall is built across it): then nothing of it is drawn here any more
+  function still(w, k) { if (!w.end) return true; if (w.year !== state.year) { w.year = state.year; w.on = new Set(); const own = new Set(w.r.path); for (const r of roadLines()) if (!r.old && !r.gate) for (const t of r.path) if (own.has(t)) w.on.add(t); } return w.on.has(w.r.path[k]); }
   const ahead = (r, k) => { const q = reach.size && reach.get(r.path); return !!q && (q[1] ? r.path.length - 1 - k : k) > q[0].d; }; // has nobody been there yet in the picture?
   const worn = (w, u) => (w.end ? WEAR : Math.min(WEAR, Math.floor(clamp((w.d - u) / LENGTH + 0.45) * 5 + 0.01) / 5)); // each cart and each foot treads it a little more
   function bit(w, k, v) { // one tile of the way as a picture
@@ -86,7 +91,7 @@ const Settlers = (() => {
         const u0 = Math.max(from, routeDrawn.get(w.r) || 0); if (w.end || end - u0 < 0.05) continue; strokeWay(w.r, lod, [[u0, end]], fadeOf(w.r)); continue;
       }
       for (let k = from; k < end; k++) {
-        const t = w.r.path[k], x = (t % N + 0.5) * s + ox, y = (((t / N) | 0) + 0.5) * s + oy; if (x < -2 * s || y < -2 * s || x > canvas.width + 2 * s || y > canvas.height + 2 * s || painted(w, k)) continue; const v = worn(w, k + 0.5); if (v <= 0) continue;
+        const t = w.r.path[k], x = (t % N + 0.5) * s + ox, y = (((t / N) | 0) + 0.5) * s + oy; if (x < -2 * s || y < -2 * s || x > canvas.width + 2 * s || y > canvas.height + 2 * s || painted(w, k) || !still(w, k)) continue; const v = worn(w, k + 0.5); if (v <= 0) continue;
         if (!w.bits[k] && bakes-- <= 0) continue; const b = bit(w, k, v), X = Math.round(b.x * q + ox), Y = Math.round(b.y * q + oy); let part = Math.min(1, end - k);
         if (part >= 1) ctx.drawImage(b.pic, X, Y, Math.round((b.x + b.W) * q + ox) - X, Math.round((b.y + b.H) * q + oy) - Y);
         else { const a = routePoint(routeCurve(w.r), k), e = routePoint(routeCurve(w.r), end), c = routePoint(routeCurve(w.r), Math.min(n, k + 1)), dx = c[0] - a[0], dy = c[1] - a[1], l = Math.hypot(dx, dy) || 1, ux = dx / l * s, uy = dy / l * s, ex = e[0] * s + ox, ey = e[1] * s + oy; // (as far as the first of them has come)
