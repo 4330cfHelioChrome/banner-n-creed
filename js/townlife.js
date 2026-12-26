@@ -127,7 +127,7 @@ const TownLife = (() => {
     const dt = beastDt = Math.min(0.3, Math.max(0, (now - grazeAt) / 1000)); if (now - grazeAt > 2000) { herd.clear(); hunters.clear(); beastsFrom = now; } grazeAt = now; grazeMs = 0;
     for (let y = Math.max(0, Math.floor(Y0) - 1); y <= Math.min(N - 1, Y1 + 1); y++) for (let x = Math.max(0, Math.floor(X0) - 1); x <= Math.min(N - 1, X1 + 1); x++) {
       const i = y * N + x, t = world.tiles[y][x], r = h2(i, 31); if (t <= T.SHALLOW || built.has(i) || world.river[i]) continue;
-      let kind = null, n = 1; const f = farms.get(i);
+      let kind = null, n = 1; const f = farms.get(i); if (f && f.m && f.m[1] === HOME_UP) for (const c of Farm.tilling(i)) if (drawLoad < 2 || (c.id & 1)) till(c, now);
       if (f) { const field = Farm.kindAt((x + 0.5) * A, (y + 0.5) * A); if (field === 'pasture') { if (r < 0.8) { kind = ['cow', 'sheep', 'cow', 'horse', 'sheep', 'goat'][(r * 7.5) | 0] || 'cow'; n = kind === 'sheep' ? 6 : 3; } } else if (r < 0.14) { hands(i, x, y, now, st); continue; } else if (field === 'strip' && r < 0.36) kind = 'ox'; }
       else if (t === T.FOREST) { if (r < 0.1) { kind = 'deer'; n = 3; } else if (r < 0.15) kind = 'rabbit', n = 2; else if (r < 0.18) kind = 'fox'; else if (r < 0.215) kind = 'boar', n = 2; else if (r < 0.225) kind = 'bear'; else if (r < 0.24) kind = 'wolf', n = 3; }
       else if (t === T.PLAIN) { if (r < 0.03) kind = 'horse', n = 3; else if (r < 0.05) kind = 'sheep', n = 5; else if (r < 0.09) kind = 'rabbit', n = 2; else if (r < 0.1) kind = 'deer', n = 2; }
@@ -204,6 +204,28 @@ const TownLife = (() => {
     if (handsWorld !== world || handsAt.size > 4000) { handsAt.clear(); handsWorld = world; } let l = handsAt.get(i);
     if (!l || now > l.till) { l = { till: now + 5000 + h2(i, 3) * 3000, at: [] }; for (let q = 0; q < 14; q++) { const X = x + h2(i, q, 21) * 1.2 - 0.1, Y = y + h2(i, q, 22) * 1.2 - 0.1; if ([[0, 0], [-0.09, 0], [0.09, 0], [0, -0.07], [0, 0.05]].every(([a, b]) => Farm.worked((X + a) * A, (Y + b) * A))) l.at.push([X, Y]); } handsAt.set(i, l); }
     const n = l.at.length; if (n < 3) return; for (let q = 0; q < (h2(i, 5) < 0.3 ? 2 : 1); q++) { const s = i * 7 + q, D = 9000 + h2(s, 1) * 6000, u = now / D + h2(s, 2) * 50, k = Math.floor(u), a = l.at[(h2(s, k, 5) * n) | 0], b = l.at[(h2(s, k + 1, 5) * n) | 0], f = Math.min(1, (u - k) * D / 1000 * 0.16 / (Math.hypot(b[0] - a[0], b[1] - a[1]) || 0.01)), go = f < 1; put(go ? person(s % 8 === 7 ? 3 : (i + q) % 40, st & 1) : worker(st >> 2 & 1), a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f, 0, b[0] < a[0]); }
+  }
+  // Who makes a new field (Farm.tilling): a man behind a plough and two oxen (a harrow in the mud of a paddy) goes up and down along the furrow the work has come to,
+  // others break the clods with hoes, and behind them it is sown. Where the work is, is read from the picture itself, so that nobody ploughs grown corn
+  const tillers = new Map(); let tillersOf = null;
+  function till(c, now) {
+    if (tillersOf !== world || tillers.size > 500) { tillers.clear(); tillersOf = world; } let C = tillers.get(c.key); if (!C || now - C.seen > 3000) tillers.set(c.key, C = { d: -1, s: -1, al: C ? 0.6 : 0, team: 0, seen: now, look: 0, to: 0, done: false, gone: h2(c.id, 71) * 100 });
+    const dt = Math.min(0.2, Math.max(0, (now - C.seen) / 1000)); C.seen = now;
+    if (now > C.look) { C.look = now + 260; const close = S >= TOWN_ZOOM; let to = -1, any = false; for (let k = 0; k < 24; k++) { const t = (k + 0.5) / 24; let n = 0, m = 0; for (const u of [0.22, 0.5, 0.78]) { const p = c.at(c.L * u, c.D * t), v = close ? TownGround.brokenAt(p[0], p[1]) : t < c.broken && t >= c.sown; if (v !== null) { m++; if (v) n++; } } if (m) any = true; if (n > 1 && t >= c.sown - 0.15) to = t; } if (any) C.to = to < 0 ? (c.broken < 0.3 ? 0 : 1) : to; C.done = C.to > 0.93; }
+    const R = 4, move = (v, to, w) => (v < 0 ? to : v + Math.max(-w * dt, Math.min(w * dt, to - v))), front = Math.max(R + 2, Math.min(c.D - R - 2, C.to * c.D)); C.d = move(C.d, front, 7); C.s = move(C.s, Math.max(4, Math.min(C.d - 5, (c.sown + 0.06) * c.D)), 4); C.al = Math.min(1, C.al + dt); const mud = c.kind === 'paddy', big = h2(c.id, 72) < (c.kind === 'garden' ? 0 : 0.6);
+    C.team = Math.max(0, Math.min(1, C.team + (big && !C.done ? dt : -dt) * 0.8)); const run = Math.max(8, c.L - 22), round = 2 * run + 2 * Math.PI * R; if (!C.done) C.gone += dt * 9; // (art pixels along its round: up one furrow, about, and down the next)
+    const way = (g) => { g = ((g % round) + round) % round; let s, d; const bow = Math.PI * R; if (g < run) { s = g; d = R; } else if (g < run + bow) { const a = (g - run) / R; s = run + Math.sin(a) * R; d = Math.cos(a) * R; } else if (g < 2 * run + bow) { s = 2 * run + bow - g; d = -R; } else { const a = (g - 2 * run - bow) / R; s = -Math.sin(a) * R; d = -Math.cos(a) * R; } return c.at(11 + s, C.d + d); };
+    if (C.team > 0.02) {
+      ctx.globalAlpha = C.al * C.team; const gone = C.gone / A, r = Wagons.drive(putCart, (d) => way(C.gone - d * A), mud ? 'harrow' : 'plough', 0, gone, c.id >>> 0, true), b = way(C.gone - 20), hx = Math.cos(r.a), hy = Math.sin(r.a), v = Math.abs(hy) > Math.abs(hx) ? (hy > 0 ? 1 : 2) : 0;
+      stand(TownFolk.figure((h2(c.id, 73) * 160) | 0, v, Math.floor(C.gone / 2.1) & 3, '', 'man'), b[0], b[1], 0, v === 0 && hx < 0); if (C.team > 0.9) heard('plod', r.x, r.y);
+    }
+    ctx.globalAlpha = C.al;
+    const man = (q, d, slow, carry, sort) => { // goes from one spot along the furrow to the next and works there
+      const T = 7000 + h2(c.id, q, 74) * 5000, u = now / T + h2(c.id, q, 75) * 9, k = Math.floor(u), s0 = 6 + h2(c.id * 7 + q, k, 76) * (c.L - 12), s1 = 6 + h2(c.id * 7 + q, k + 1, 76) * (c.L - 12), f = Math.min(1, (u - k) * T / 1000 * slow / (Math.abs(s1 - s0) || 1)), go = f < 1, p = c.at(s0 + (s1 - s0) * f, d), e = c.at(s0 + Math.sign(s1 - s0), d), o = c.at(s0, d), hx = e[0] - o[0], hy = e[1] - o[1], v = go && Math.abs(hy) > Math.abs(hx) ? (hy > 0 ? 1 : 2) : 0;
+      stand(TownFolk.figure((h2(c.id, q, 77) * 160) | 0, v, go ? Math.floor(Math.abs(s1 - s0) * f / 2.1) & 3 : carry ? 4 : Math.floor(now / (330 + h2(c.id, q, 78) * 120)) & 1 ? 5 : 6, go || carry ? carry || 'hoe' : '', sort), p[0], p[1], 0, v === 0 && (go ? hx < 0 : h2(c.id, q, 79) < 0.5));
+    };
+    if (!C.done) for (let q = 0, n = h2(c.id, 81) < 0.5 ? 1 : big ? 0 : 2; q < n; q++) man(q, Math.max(3, Math.min(c.D - 2, C.d + (big ? -9 : 1) + q * 5)), 10, '', q ? 'woman' : 'man'); if (c.sown > 0 && C.s > 0) man(5, C.s, mud ? 3 : 5, 'basket', h2(c.id, 80) < 0.5 ? 'woman' : 'man'); // (the sower walks slowly, always along the edge of what is sown)
+    ctx.globalAlpha = 1;
   }
   const drillOf = new WeakMap(); let late2 = [];
   const putCart = (p, x, y) => stand(p, x, y), RIDDEN = new Set(['cover', 'spice', 'gold']); // (their drivers sit on the wagon)
