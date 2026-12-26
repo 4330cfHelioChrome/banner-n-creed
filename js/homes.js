@@ -27,7 +27,7 @@ const Homes = (() => {
     if (rem.length) {
       const put = (c, ground, size) => { for (let k = 0; k < size && k < ground.length; k++) { const m = c.homes && c.homes.get(ground[k]); over.set(ground[k], m && m[1] === HOME_UP ? m[0] : c.born || 0); } };
       const old = new Set(); for (const r of rem) for (const t of r.homes.keys()) old.add(t);
-      for (const c of state.cities) { put(c, c.footprint, c.size); if (c.castle) for (const t of c.castle.region) if (old.has(t)) over.set(t, Math.max(over.get(t) || 0, c.castle.since || 0)); } for (const v of state.villages || []) put(v, v.ground, villageSize(v));
+      for (const c of state.cities) { put(c, c.footprint, c.size); if (c.castle) for (const t of c.castle.region) if (old.has(t)) over.set(t, Math.max(over.get(t) || 0, (c.fort ? c.born : c.castle.since) || 0)); } for (const v of state.villages || []) put(v, v.ground, villageSize(v));
       rem.forEach((r, q) => { for (const p of rem) if (p !== r && p.born > r.gone) for (const t of p.homes.keys()) if (r.homes.has(t)) { const l = r.under || (r.under = new Map()); if (!l.has(t)) l.set(t, p.born); } });
     }
     const note = (c, t) => { const l = holders.get(t); if (l) l.push(c); else holders.set(t, [c]); }; // whose tile it is or was
@@ -51,7 +51,8 @@ const Homes = (() => {
     if (u <= 0) return WHOLE; if (u >= 1) return NONE; return along(u, k < 0.3 ? TORN : ROT); // (one in three is torn down for its timber and stones)
   }
   function stage(c, i) {
-    look(); const o = src(c), gone = o.gone !== undefined; if (i.sub && !gone) return outside(c, i);
+    look(); const o = src(c), gone = o.gone !== undefined; if (gone && i.own && o.gone < i.since + 95) return NONE; // (the keep of a small castle that was given up before it was built)
+    if (i.sub && !gone) return outside(c, i);
     const need = i.sub ? 1 : Math.max(i.k + 1, i.k > 0 && i.min ? i.min : 0), stands = need <= c.size, t = c.footprint[Math.min(need, c.footprint.length) - 1], tx = (i.x / A) | 0, ty = (i.y / A) | 0, year = when(tx, ty, yearOf(c));
     let m = o.homes && o.homes.get(t); if (!m) return stands && !gone ? anew(c, i, i.t === 'house' ? renew(i, year) : WHOLE, year) : NONE;
     if (i.sub && m[1] !== HOME_LEFT) return WHOLE; const st = course(c, i, m, wear(o, t, year, gone), year);
