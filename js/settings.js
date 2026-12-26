@@ -5,10 +5,10 @@ const LANG_NAMES = { en: 'English', ko: '한국어', es: 'Español', ja: '日本
 const SETTING_DEFS = [ // labels come from i18n.js ('s_' + key)
   { key: 'lang', label: 'Language', type: 'select', options: Object.keys(LANG_NAMES), def: 'en', fmt: v => LANG_NAMES[v] },
   { key: 'zoomStep', label: 'Zoom step (mouse wheel)', type: 'range', min: 1.05, max: 1.6, step: 0.05, def: 1.2, fmt: v => 'x' + v.toFixed(2) },
-  { key: 'lod2', label: 'Level 2: roads and small towns from', type: 'range', min: 1, max: 3, step: 0.2, def: 1.6, fmt: v => t('pxPerTile', { n: +v.toFixed(1) }), head: 'lodHead' }, // levels of detail: from how many pixels per tile each one is drawn (lodOf in render.js)
-  { key: 'lod3', label: 'Level 3: ships and armies from', type: 'range', min: 3, max: 15, step: 1, def: 6, fmt: v => t('pxPerTile', { n: v }) },
-  { key: 'lod4', label: 'Level 4: people in the streets from', type: 'range', min: 8, max: 40, step: 1, def: 16, fmt: v => t('pxPerTile', { n: v }) },
-  { key: 'lod5', label: 'Level 5: town view from', type: 'range', min: 20, max: 100, step: 1, def: 36, fmt: v => t('pxPerTile', { n: v }) },
+  { key: 'lod2', label: 'Level 2: roads and small towns from', type: 'range', min: 0.5, max: 320, log: true, def: 1.6, fmt: v => t('pxPerTile', { n: v }), head: 'lodHead' }, // levels of detail: from how many pixels per tile each one is drawn (lodOf in render.js)
+  { key: 'lod3', label: 'Level 3: ships and armies from', type: 'range', min: 0.5, max: 320, log: true, def: 6, fmt: v => t('pxPerTile', { n: v }) },
+  { key: 'lod4', label: 'Level 4: people in the streets from', type: 'range', min: 0.5, max: 320, log: true, def: 16, fmt: v => t('pxPerTile', { n: v }) },
+  { key: 'lod5', label: 'Level 5: town view from', type: 'range', min: 0.5, max: 320, log: true, def: 36, fmt: v => t('pxPerTile', { n: v }) + (v < TOWN_ZOOM ? ' ' + t('lodHere', { n: TOWN_ZOOM }) : '') },
   { key: 'treeZoom', label: 'Show single trees from zoom', type: 'range', min: 6, max: 30, step: 1, def: 10, fmt: v => t('pxPerTile', { n: v }) },
   { key: 'tint', label: 'Nation colour strength', type: 'range', min: 0, max: 2, step: 0.1, def: 1, fmt: v => Math.round(v * 100) + '%' },
   { key: 'startSpeed', label: 'Speed of a new world', type: 'select', options: [0.25, 0.5, 1, 2, 4, 8], def: 1, fmt: v => v + 'x' },
@@ -39,12 +39,15 @@ function loadSettings() {
   for (const d of SETTING_DEFS) SETTINGS[d.key] = settingValue(d, saved[d.key]);
   orderLods();
 }
-// The levels always follow one another: the one that was just changed (`key`) keeps its value and pushes its neighbours aside
-const LOD_GAP = 2;
+// A slider with `log` moves in even ratios, so that 1 px and 300 px can both be set with care: its place (0 to LOG_STEPS) <-> the value
+const LOG_STEPS = 200;
+function logPlace(def, v) { return Math.round(Math.log(v / def.min) / Math.log(def.max / def.min) * LOG_STEPS); }
+function logValue(def, p) { const v = def.min * (def.max / def.min) ** (p / LOG_STEPS); return v < 10 ? Math.round(v * 10) / 10 : Math.round(v); }
+// The levels always follow one another: the one that was just changed (`key`) keeps its value and pushes its neighbours along. Two may begin at the same zoom: the lower one is then left out
 function orderLods(key = 'lod3') {
-  const K = ['lod3', 'lod4', 'lod5'], at = Math.max(0, K.indexOf(key)); // (lod2 ends where lod3 can begin)
-  for (let k = at + 1; k < 3; k++) SETTINGS[K[k]] = Math.max(SETTINGS[K[k]], SETTINGS[K[k - 1]] + LOD_GAP);
-  for (let k = at - 1; k >= 0; k--) SETTINGS[K[k]] = Math.min(SETTINGS[K[k]], SETTINGS[K[k + 1]] - LOD_GAP);
+  const K = ['lod2', 'lod3', 'lod4', 'lod5'], at = Math.max(0, K.indexOf(key));
+  for (let k = at + 1; k < 4; k++) SETTINGS[K[k]] = Math.max(SETTINGS[K[k]], SETTINGS[K[k - 1]]);
+  for (let k = at - 1; k >= 0; k--) SETTINGS[K[k]] = Math.min(SETTINGS[K[k]], SETTINGS[K[k + 1]]);
 }
 // The zoom (pixels per tile) from which levels 2-5 are drawn. The town view keeps about 1 MB of pictures for every 8 tiles in view, so on a very big screen it does not
 // begin earlier than TOWN_TILES tiles fill it (never later than the default because of this)
