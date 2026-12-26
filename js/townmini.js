@@ -84,7 +84,7 @@ const TownMini = (() => {
     if (now - turnAt < (drawMs > 20 ? 260 : 120)) return; turnAt = now; let any = false, going = false; for (const [k, p] of pics) {
       if (p.wait && !(job && job.key === k)) p.wait = false; const t = p.turn; if (!t || p.wait) continue; const slot = Morph.slot(t.at);
       if (slot >= Morph.STEPS || p.used < stamp - 1) { const n = t.next; n.used = p.used; n.big = p.big; n.old = p.old; n.since = p.since; pics.set(k, n); appear(n); any = true; continue; }
-      if (slot >= 34) { p.wears = t.next.wears; if (p.clock !== t.next.clock) { p.clock = t.next.clock; p.plan = t.next.plan; p.note = t.next.note; appear(p); } } going = true; for (const l of t.layers) if (Morph.step(l, slot)) any = true;
+      if (slot >= 34) { p.wears = t.next.wears; if (p.clock !== t.next.clock || p.note !== t.next.note || p.plan !== t.next.plan) { p.clock = t.next.clock; p.plan = t.next.plan; p.note = t.next.note; appear(p); } } going = true; for (const l of t.layers) if (Morph.step(l, slot)) any = true;
     } if (any) ver++; if (going) showSoon();
   }
 
@@ -97,20 +97,23 @@ const TownMini = (() => {
   // In the town view the far picture goes first. Once it is painted for a newer year it waits in `soon`, and only then the clock and the plan of the town go on to that
   // year and the ground follows (townground.js `update`, `next`); from that moment on it is the picture of the town. So whoever zooms out sees the very town he saw
   // close up. It was the other way round: the far picture was always one step behind, and houses under scaffolds were the old ones again from afar
-  const soon = new Map(), same = (c, p) => p.clock === Homes.known(c) && p.plan === TownPlan.shownPlan(c); // is this what the town shows close up?
+  // `land`: the ground is changing to it just now. It becomes the far picture when that is half done; who zooms out before finds the picture before, and the town goes back to it
+  const soon = new Map(), land = new Map(), now0 = (k) => { const l = land.get(k); return l ? l.q : pics.get(k); }, /* is this what the town shows close up? */ same = (c, p) => p.clock === Homes.known(c) && p.plan === TownPlan.shownPlan(c) && Homes.noted(c, p.note); // (two pictures of one year may differ in what had been built by then)
+  function arrive(k, q) { land.delete(k); q.used = q.big = stamp; q.last = performance.now(); pics.set(k, q); ver++; }
   function handOver(near) { // whose time has come? (not before the ground close up has been painted to the end: whoever zooms out now has not seen it yet)
+    for (const [k, l] of land) { const p = pics.get(k); if (!near && p && p.g && !p.turn && Morph.slot(l.at) < 34) { land.delete(k); if (same(l.q.c, l.q)) Homes.show(l.q.c, p.clock, p.plan, p.note); p.sig = NaN; } else if (!near || Morph.slot(l.at) >= 34) arrive(k, l.q); }
     if (near && TownGround.busy) return;
-    for (const [k, q] of soon) { if (same(q.c, q)) { q.used = q.big = stamp; q.last = performance.now(); pics.set(k, q); ver++; } else if (near && sees(q.c, 16)) continue; soon.delete(k); }
+    for (const [k, q] of soon) { if (same(q.c, q)) { if (land.has(k)) arrive(k, land.get(k).q); if (near && pics.has(k)) land.set(k, { q, at: TownGround.turnedAt || Morph.begin() }); else arrive(k, q); } else if (near && sees(q.c, 16)) continue; soon.delete(k); }
   }
   function next(c) { // town view: what the clock of this town may go on to: { clock, plan }, or null while the far picture is not ready
-    if (soon.size) handOver(true); const k = key(c), q = soon.get(k), p = pics.get(k); if (q) return q; if (state.owner[c.y * world.size + c.x] < 0 && c.gone === undefined) return { clock: WoodView.year }; if (!p || !p.g || p.turn || !same(c, p) || signature(c) !== p.sig) return null;
+    if (soon.size || land.size) handOver(true); const k = key(c), q = soon.get(k), p = now0(k); if (q) return q; if (state.owner[c.y * world.size + c.x] < 0 && c.gone === undefined) return { clock: WoodView.year }; if (!p || !p.g || p.turn || !same(c, p) || signature(c) !== p.sig) return null;
     return { clock: WoodView.year, plan: p.plan, note: Homes.noteNow(c), pic: p }; // (nothing has changed: the picture there is will do for the new year, too)
   }
   function choose(now, check) { // town view: which far picture has to be painted, and for which year?
     let best = null, bd = 1e9; const N = world.size;
     for (const c of TownPlan.all()) {
-      if ((c.gone === undefined && state.owner[c.y * N + c.x] < 0) || !sees(c, c.village ? 4 : 11)) continue; const k = key(c), kn = Homes.known(c), q = soon.get(k); let p = pics.get(k), want = 0; if (q && same(c, q)) continue;
-      if (p) { p.used = stamp; p.last = now; if (p.turn) { const n = p.turn.next; n.c = c; n.used = stamp; n.last = now; if (p.clock === n.clock || kn === undefined) pics.set(k, p = n); else { soon.set(k, n); p.turn = null; p.wait = false; } } }
+      if ((c.gone === undefined && state.owner[c.y * N + c.x] < 0) || !sees(c, c.village ? 4 : 11)) continue; const k = key(c), kn = Homes.known(c), was = pics.get(k); let q = soon.get(k), p = now0(k), want = 0; if (was && was !== p) { was.used = stamp; was.last = now; } if (q && same(c, q)) continue;
+      if (p) { p.used = stamp; p.last = now; if (p.turn) { const n = p.turn.next; n.c = c; n.used = stamp; n.last = now; if (same(c, n) || kn === undefined) pics.set(k, p = n); else { soon.set(k, q = n); p.turn = null; p.wait = false; p.sig = NaN; /* (it stopped half way: never up to date) */ } } }
       if (!p || !p.g || (kn !== undefined && !same(c, p))) { if (!(p && p.bad && now - p.at < 5000)) want = 1; } else if (!soon.has(k) || (check && fires(c) > q.fired)) { if (check || p.old === undefined) p.old = signature(c) !== p.sig; if (p.old) want = 2; }
       const d = Math.hypot(c.x - cam.x, c.y - cam.y) + (want === 1 ? 0 : p.fired < fires(c) ? 500 : 1000); if (want && d < bd) { bd = d; best = { c, year: want === 1 && kn !== undefined ? kn : WoodView.year, fresh: want === 2 || kn === undefined }; }
     }
@@ -120,11 +123,11 @@ const TownMini = (() => {
   let job = null;
   function update(full, ms = 0) { // full: the big pictures are wanted (LOD 4)
     // paint at most one town, then rest in proportion to what it cost
-    TownGround.ready(); if (forState !== state) { pics.clear(); soon.clear(); forState = state; } stamp++; const near = cam.scale >= TOWN_ZOOM; if (job && job.near !== near) job = null; if (!near) TownGround.drop(); if (soon.size) handOver(near);
+    TownGround.ready(); if (forState !== state) { pics.clear(); soon.clear(); land.clear(); forState = state; } stamp++; const near = cam.scale >= TOWN_ZOOM; if (job && job.near !== near) job = null; if (!near) TownGround.drop(); if (soon.size || land.size) handOver(near);
     const now = performance.now(); if (!ms) turnOn(now); const check = (checkedYear !== state.year || (near && TownGround.waiting)) && now - checkedAt > 700, N = world.size; if (check) { checkedYear = state.year; checkedAt = now; }
     let best = null, bd = 1e9, missing = 0, urgent = false;
     if (near) { best = job ? null : choose(now, check); urgent = !!best; } else for (const c of TownPlan.all()) {
-      if ((c.gone === undefined && state.owner[c.y * N + c.x] < 0) || !sees(c, c.village ? 4 : 11) || (c.village && cam.scale < 5 && c.gone === undefined)) continue; const p = pics.get(key(c)); if (p && (p.g || p.bad || !full)) { p.used = stamp; if (full) p.big = stamp; if (p.last !== undefined && now - p.last > 1500 && p.clock !== undefined && Homes.known(c) === undefined && WoodView.year - p.clock > 30) p.late = true; /* (long out of sight: not a picture to begin with, a new one comes at once) */ p.last = now; if (p.late) { p.old = true; missing++; } if (check) { p.old = p.late || signature(c) !== p.sig; p.hot = p.old && fires(c) > p.fired; /* (what has just burnt down must not stand from afar when it is a ruin close up) */ } if (!p.old) p.since = now; if (!p.late && (!p.old || (now - p.at < (full ? 2500 : 5000) && !p.hot) || (p.turn && p.turn.next.clock !== p.clock))) continue; /* (a newer picture must not break into a change before its half: the clock of a town that changes all the time would stand still for good) */ } else { if (p) p.used = stamp; missing++; }
+      if ((c.gone === undefined && state.owner[c.y * N + c.x] < 0) || !sees(c, c.village ? 4 : 11) || (c.village && cam.scale < 5 && c.gone === undefined)) continue; const p = pics.get(key(c)); if (p && (p.g || p.bad || !full)) { p.used = stamp; if (full) p.big = stamp; if (p.last !== undefined && now - p.last > 1500 && p.clock !== undefined && Homes.known(c) === undefined && WoodView.year - p.clock > 30) p.late = true; /* (long out of sight: not a picture to begin with, a new one comes at once) */ p.last = now; if (p.late) { p.old = true; missing++; } if (check) { p.old = p.late || signature(c) !== p.sig; p.hot = p.old && fires(c) > p.fired; /* (what has just burnt down must not stand from afar when it is a ruin close up) */ } if (!p.old) p.since = now; if (!p.late && (!p.old || (now - p.at < (full ? 2500 : 5000) && !p.hot) || (p.turn && p.turn.next.note !== p.note))) continue; /* (a newer picture must not break into a change before its half: the clock of a town that changes all the time would stand still for good) */ } else { if (p) p.used = stamp; missing++; }
       const d = Math.hypot(c.x - cam.x, c.y - cam.y) + (p && !p.late ? (p.g ? 1000 - (p.hot ? 600 : behind(c, p) ? 300 : 0) - Math.min(600, (now - (p.since || now)) / 100) : 300) : 0) /* (who has waited longest comes first) */ + (c.village ? 60 : 0) - (hurry(c, p) ? 2000 + 10 * age(c, p) : 0); if (d < bd) { bd = d; best = c; urgent = hurry(c, p) || behind(c, p) || !!(p && (p.late || p.hot)); }
     }
     if (job && (job.state !== state || job.world !== world || !sees(job.c))) job = null;
@@ -139,7 +142,7 @@ const TownMini = (() => {
     if (done) {
       ver++; showSoon(); soonTill = performance.now() + job.cost * 2; waitTill = performance.now() + job.cost * (missing > 1 ? 0.2 : full ? 2.5 : 6); job = null;
       if (pics.size > 260) { const l = [...pics].sort((a, b) => a[1].used - b[1].used); for (let k = 0; k < l.length - 260; k++) if (l[k][1].used !== stamp) pics.delete(l[k][0]); }
-      const big = [...pics.values()].filter(e => e.g); if (big.length > 40) { big.sort((a, b) => a.big - b.big); for (let k = 0; k < big.length - 40; k++) if (big[k].big !== stamp || !full) big[k].g = big[k].o = big[k].z = big[k].px = big[k].turn = null; } // (far away only the small ones are needed)
+      const big = [...pics.values()].filter(e => e.g); if (big.length > 40) { big.sort((a, b) => a.big - b.big); for (let k = 0; k < big.length - 40; k++) if ((big[k].big !== stamp || !full) && !big[k].turn) big[k].g = big[k].o = big[k].z = big[k].px = null; } // (never one in the middle of its change: it stood still for good, half old and half new, and counted as up to date) // (far away only the small ones are needed)
     }
     if (job && !ms) unfinished('towns', (t) => (job ? (update(full, t), !!job) : false));
     gaps = missing; if (missing && !timer) timer = setTimeout(() => { timer = 0; requestDraw(); }, Math.max(16, waitTill - performance.now()));
