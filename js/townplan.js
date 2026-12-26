@@ -46,8 +46,8 @@ const TownPlan = (() => {
   };
   const awning = (f, x0, x1, y, z, c1, c2) => poly([pt(f, x0, y, z, 0, 0), pt(f, x1, y, z, x1 - x0, 0), pt(f, x1, y + 5, z - 3, x1 - x0, 5), pt(f, x0, y + 5, z - 3, 0, 5)], MAT.stripes(c1, c2));
 
-  // Houses: 14 shapes x wall kinds x colours x roofs x 1-4 storeys. b = {w, d, sh: shape, r: 5 random numbers, fl}
-  const SHAPES = 14;
+  // Houses: 20 shapes x wall kinds x colours x roofs x 1-4 storeys. b = {w, d, sh: shape, r: 5 random numbers, fl}
+  const SHAPES = 20;
   // The colour of its walls: the paint of the place, or what the walls are made of
   function wallColour(b, e) {
     const r = b.r, k = e.walls[(r[0] * e.walls.length) | 0]; let base = e.baseC[(r[1] * e.baseC.length) | 0];
@@ -56,7 +56,7 @@ const TownPlan = (() => {
   function house(f, b, e, fl) {
     const r = b.r, hw = b.w / 2, hd = b.d / 2, k = e.walls[(r[0] * e.walls.length) | 0], sd = b.sd, fh = 8;
     const base = wallColour(b, e);
-    const trim = e.trimC[(r[2] * e.trimC.length) | 0], flat = e.rk === 'flat', shape = flat ? (b.sh % 4 === 3 ? 12 : 7) : b.sh === 7 || b.sh === 12 ? 0 : b.sh;
+    const trim = e.trimC[(r[2] * e.trimC.length) | 0], flat = e.rk === 'flat', shape = flat ? [7, 17, 7, 12, 18][b.sh % 5] : { 7: 0, 12: 15, 17: 14, 18: 16 }[b.sh] ?? b.sh; // (four shapes are only built in the desert)
     const shut = [0x4c7a5a, 0x3f648c, 0x9a3e34, 0xb08a3c][(r[4] * 4) | 0], wt = (w, door, o) => W(Object.assign({ k, base, trim, w, fh, door, seed: sd, shut, dcol: [0x5a3a22, 0x2f5747, 0x7a2f28, 0x35507a][(r[3] * 4) | 0] }, o));
     const thatch = fl === 1 && r[3] < e.thatch, roof = thatch ? R('thatch', 0xc7a44f, sd) : roofOf(e, r[4], sd), gb = W({ k: k === 'stone' || k === 'sand' ? k : k === 'timber' ? 'timber' : 'plank', base: k === 'log' ? base : mul(base, 0.95), trim, w: b.d, noWin: 1, seed: sd });
     const h = fl * fh, rise = Math.max(5, hd * (shape === 8 ? 1.35 : 0.95)) * (e.rk === 'snow' ? 1.2 : 1), walls = [wt(b.w, 1.7), wt(b.d, 0), wt(b.w, 0), wt(b.d, 0)];
@@ -92,8 +92,21 @@ const TownPlan = (() => {
     } else if (shape === 13) { // lean-to at the side
       box(f, -hw, -hd, hw * 0.45, hd, 0, h, walls, null); gable(f, -hw, -hd, hw * 0.45, hd, h, rise, 1.4, roof, gb);
       box(f, hw * 0.45, -hd * 0.7, hw, hd * 0.8, 0, 6, W({ k: 'plank', base: 0x8a6540, trim, w: 8, noWin: 1 }), null); poly([pt(f, hw * 0.45, -hd * 0.8, 10, 0, 0), pt(f, hw * 0.45, hd * 0.9, 10, b.d, 0), pt(f, hw + 1, hd * 0.9, 5, b.d, 7), pt(f, hw + 1, -hd * 0.8, 5, 0, 7)], roof);
+    } else if (shape === 14) { // a round house under a cone
+      const q = Math.min(hw, hd), H = Math.min(h, 13); drum(f, 0, 0, q, q, 14, 0, H, wt(q * 6.2, 0), null); box(f, -1.8, q - 1, 1.8, q + 1, 0, 6.6, 0x4a3220, trim); drum(f, 0, 0, q + 2, 0, 14, H, H + q * 1.25 + 2, e.rk === 'snow' ? roof : R('thatch', 0xbf9d4c, sd));
+    } else if (shape === 15) { // a wing across the front, two ridges that meet
+      box(f, -hw, -hd, hw, 1, 0, h, walls, null); gable(f, -hw, -hd, hw, 1, h, rise * 0.7, 1.4, roof, gb); box(f, -b.w * 0.24, 0, b.w * 0.24, hd, 0, h, walls, null); gableY(f, -b.w * 0.24, -hd * 0.5, b.w * 0.24, hd, h, b.w * 0.24, 1.2, roof, gb);
+    } else if (shape === 16) { // low walls under a great roof that nearly touches the ground
+      box(f, -hw, -hd, hw, hd, 0, 6, wt(b.w, 1.5, { fh: 9 }), null); gableY(f, -hw, -hd, hw, hd, 6, hw * 1.7, 2, e.rk === 'snow' ? roof : R('thatch', r[2] < 0.4 ? 0x7f9a4a : 0xb89a50, sd), wt(b.w, 0, { fh: 7 }));
+    } else if (shape === 17) { // rooms round a small court with a tree
+      const q = Math.min(hw, hd) * 0.42, top = R('flat', mul(base, 0.96), sd); box(f, -hw, -hd, hw, -q, 0, h, walls, top); box(f, -hw, q, hw, hd, 0, h, walls, top); box(f, -hw, -q, -q, q, 0, h, walls, top); box(f, q, -q, hw, q, 0, h, walls, top); parapet(f, -hw, -hd, hw, hd, h, mul(base, 1.05)); tree(f, 0, 0, 'bush', sd);
+    } else if (shape === 18) { // a tower that catches the wind and cools the rooms below
+      box(f, -hw, -hd, hw, hd, 0, h, walls, R('flat', mul(base, 0.96), sd)); parapet(f, -hw, -hd, hw, hd, h, mul(base, 1.05)); const x = r[2] < 0.5 ? -hw + 1 : hw - 6; box(f, x, -hd + 1, x + 5, -hd + 6, 0, h + 13, (u, v) => (v > h + 6 && v < h + 12 && (u | 0) % 2 ? 0x4a3826 : base), mul(base, 1.08));
+    } else if (shape === 19) { // a gallery on posts along the front
+      box(f, -hw, -hd, hw, hd - 4, 0, h, walls, null); gable(f, -hw, -hd, hw, hd - 4, h, rise * 0.85, 1.4, roof, gb); for (let q = 0; q < 4; q++) line(pt(f, -hw + 0.5 + q * (b.w - 1) / 3, hd - 0.6, 0), pt(f, -hw + 0.5 + q * (b.w - 1) / 3, hd - 0.6, h - 1), trim);
+      if (fl > 1) { box(f, -hw, hd - 4, hw, hd, 7.4, 8.4, trim, 0xb08a58); line(pt(f, -hw, hd - 0.4, 11), pt(f, hw, hd - 0.4, 11), trim); } poly([pt(f, -hw - 1, hd - 5, h + 1.6, 0, 0), pt(f, hw + 1, hd - 5, h + 1.6, b.w + 2, 0), pt(f, hw + 1, hd + 0.8, h - 1.4, b.w + 2, 6), pt(f, -hw - 1, hd + 0.8, h - 1.4, 0, 6)], roof);
     } else { box(f, -hw, -hd, hw, hd, 0, h, walls, null); gable(f, -hw, -hd, hw, hd, h, rise, 1.6, roof, gb); }
-    if (!flat && r[1] > 0.25) chimney(f, (r[2] - 0.5) * b.w * 0.6, -hd * 0.35, h, h + rise + 4);
+    if (!flat && shape !== 14 && shape !== 16 && r[1] > 0.25) chimney(f, (r[2] - 0.5) * b.w * 0.6, -hd * 0.35, h, h + rise + 4);
   }
 
   // Public buildings: [w, d, smallest city size, height for the shadow, draw(f, e, n)]
@@ -250,10 +263,14 @@ const TownPlan = (() => {
     customs: [30, 20, 14, 26, (f, e, n) => { box(f, -15, -10, 15, 8, 0, 18, W({ k: 'plaster', base: 0xf0e4c8, trim: 0x3f6d8c, w: 30, door: 2.4, gap: 5 }), null); hip(f, -15, -10, 15, 8, 18, 8, 1.6, roofOf(e, 0.02, 35)); box(f, -3, -4, 3, 2, 22, 32, 0xf0e4c8, null); spire(f, 0, -1, 4.6, 32, 38, roofOf(e, 0.02, 35)); pole(f, 12, 5, 18, 34, n.col); crates(f, -13, 11, 6, 8); }],
     shipyard: [60, 30, 30, 20, (f) => { for (let q = 0; q <= 10; q++) { const x = -24 + q * 4.4, w = 9 * Math.sin(Math.PI * (q + 1) / 12.4); for (const s of [-1, 1]) { line(pt(f, x, s * w * 0.5, 2), pt(f, x, s * w, 8), 0xb98f58); line(pt(f, x, s * w, 8), pt(f, x, s * w, 14), 0xb98f58); } line(pt(f, x, -w * 0.5, 2), pt(f, x, w * 0.5, 2), 0x8a6236, 2); } line(pt(f, -26, 0, 3), pt(f, 24, 0, 3), 0x6b4b2c, 2); for (const x of [-20, 0, 18]) for (const s of [-12, 12]) line(pt(f, x, s, 0), pt(f, x, s, 18), 0x7a5a38, 2); for (const s of [-12, 12]) line(pt(f, -20, s, 12), pt(f, 18, s, 12), 0x8a6a45, 2); crates(f, 20, 5, 8, 3); }],
   };
+  const More = TownModels({ W, R, roofOf, parapet, crenels, chimney, pole, awning, stoneW, columns, spire, clock, crates, PLANK }); Object.assign(MODELS, More.MODELS); // (models.js)
+  // What the walls of a public building are made of, for as long as it is being built (homes.js `raise`): those not named here have a frame of timber
+  const MAKES = {}; for (const [make, l] of [['stone', 'townhall palace cathedral church court guildhall library arena baths barracks prison hospital mint smithy watermill keep aqueduct monument observatory lighthouse customs school clocktower arch armoury chapel monastery exchange dovecote foundry temple shrine windmill'], ['brick', 'mosque smelter kiln brewery bakery almshouse caravanserai bazaar icehouse ziggurat'], ['log', 'lodge longhall sauna furrier']]) for (const k of l.split(' ')) MAKES[k] = make;
+  const makeOf = (it, e) => { if (it.t === 'lm') { const m = MAKES[it.kind]; return m === 'stone' && e.rk === 'flat' ? 'brick' : m || 'frame'; } const k = e.walls[(it.r[0] * e.walls.length) | 0]; return k === 'stone' ? 'stone' : k === 'brick' || k === 'sand' ? 'brick' : k === 'log' ? 'log' : 'frame'; };
   const INDUSTRY = { Timber: ['sawmill', 'sawmill', 'warehouse', 'kiln'], Fish: ['fishery', 'fishery', 'warehouse'], Cattle: ['ranch', 'ranch', 'stable', 'granary'], Iron: ['mine', 'smithy', 'smithy', 'kiln'], Gold: ['mine', 'mint', 'smithy'], Spice: ['greenhouse', 'greenhouse', 'warehouse'], Grain: ['granary', 'granary', 'windmill', 'windmill', 'granary'], Trade: ['warehouse', 'warehouse', 'customs', 'inn', 'warehouse'], Crafts: ['smithy', 'kiln', 'brewery', 'smithy'] };
 
   // ---- the plan ----
-  const tall = (i) => (i.t === 'prop' && i.v < 0.55 ? 56 : i.h + 8); // how high a thing reaches above its foot (the trees of the towns are the tallest)
+  const tall = (i) => (i.t === 'prop' && i.v < 0.55 ? 56 : i.h + (i.t === 'lm' ? 38 : i.t === 'house' ? 18 : 8)); // how high a thing reaches above its foot (trees; roofs, flags and scaffolds of the houses)
   const FREE = 0, STREET = 1, MAIN = 2, ROAD = 3, SOLID = 4, BLOCK = 5, Q = 2; // occupancy grid cells of Q art pixels (a lane may be closed for a big building, a main street only for the town hall, a country road and the square never)
   // Suburbs: the open land just outside the gates of a walled city and along its roads. Tile -> steps from the gate. Looked up once a year.
   const suburbs = new WeakMap();
@@ -462,10 +479,13 @@ const TownPlan = (() => {
     if (mid) { if (!c.fort) take(); put(seat, mid[0], mid[1], 0, c.fort || guard ? 0 : Math.min(n - 1, (seat === 'palace' ? PALACE_SIZE : MODELS.townhall[2]) - 1)); if (c.fort) { items[items.length - 1].since = c.castle.since - 40; items[items.length - 1].own = true; } } // (first the houses: the hall comes when the town has grown to it, the keep of a small castle just before its walls)
     if (!c.fort && fits(cx, cy + 14, 0, 18, 16, ROAD)) put(c.capital ? 'monument' : 'fountain', cx, cy + 14, 0, 1);
     // public buildings: each looks for the free site nearest to where it would like to stand
-    const want = [[env === 'desert' ? 'mosque' : 'church', 60], ['market', 50], ['inn', 55], ['well', 70], ['smithy', 90], ['guildhall', 60]];
+    const kirk = env === 'desert' ? 'mosque' : (env === 'forest' || env === 'snow') && h2(seed, 405) < 0.65 ? 'stave' : 'church';
+    const want = [[kirk, 60], ['market', 50], ['inn', 55], ['well', 70], ['smithy', 90], ['guildhall', 60]];
     want.push(...INDUSTRY[c.industry].map((k, q) => [k, 130 + q * 50]));
     if (c.dock) want.push(['customs', 70], ['warehouse', 90], ['warehouse', 110], ['fishery', 120]);
+    { const l = More.native(env, seed), wide = ([k]) => MODELS[k][0] > 38; want.splice(1, 0, ...l.filter(wide)); want.push(...l.filter((e) => !wide(e))); } // what belongs to its country (models.js); the widest look for room first
     want.unshift(['drill', 120]); want.push(['drill', 210], ['drill', 290], ['stable', 120], ['cemetery', 150], ['park', 90], ['barracks', 130], ['brewery', 110], ['court', 70], [env === 'desert' ? 'mosque' : 'cathedral', 75], ['well', 160], ['hospital', 140], ['cistern', 150], ['garden', 110], ['prison', 170], ['library', 100], ['mint', 80], ['gallows', 150], ['baths', 110], ['aqueduct', 170], ['inn', 190], ['arena', 180], ['granary', 200], ['monument', 160], [env === 'desert' ? 'mosque' : 'church', 220], ['observatory', 230], ['park', 220], ['smithy', 240], ['cemetery', 260], ['stable', 250]);
+    want.push(...More.extras(env, seed)); // what only some towns have
     if (c.fort) want.splice(0, want.length, ['barracks', 110], [env === 'desert' ? 'mosque' : 'church', 90], ['stable', 100], ['drillS', 95], ['granary', 110], ['smithy', 90], ['well', 50], ['brewery', 110], ['stable', 120], ['barracks', 120], ['garden', 100]);
     const yardWays = []; if (c.fort && mid) { // the ways of a small castle: round the keep, and one to every gate
       const rx = MODELS.keep[0] / 2 + 13, ry = MODELS.keep[1] / 2 + 13, lay = (pts, sd) => { let len = 0; for (let k = 1; k < pts.length; k++) len += Math.hypot(pts[k][0] - pts[k - 1][0], pts[k][1] - pts[k - 1][1]); yardWays.push({ pts, len, w: 8, k: 0, sd }); for (let k = 0; k < 8; k++) for (let j = 0; j < 4; j++) disc(pts[k][0] + (pts[k + 1][0] - pts[k][0]) * j / 4, pts[k][1] + (pts[k + 1][1] - pts[k][1]) * j / 4, 5, STREET); };
@@ -482,7 +502,7 @@ const TownPlan = (() => {
         const from = yardWays[(h2(seed, q, 47) * root) | 0]; if (!from) break; const p = from.pts[2 + ((h2(seed, q, 48) * 5) | 0)], an = h2(seed, q, 49) * 6.283, r = 45 + h2(seed, q, 50) * 45, e = [p[0] + Math.cos(an) * r, p[1] + Math.sin(an) * r]; let ok = true; for (let u = 0.1; u <= 1.25 && ok; u += 0.1) { const x = p[0] + (e[0] - p[0]) * u, y = p[1] + (e[1] - p[1]) * u; ok = tileK(x, y) !== undefined && !(Math.abs(x - mid[0]) < rx - 2 && Math.abs(y - mid[1]) < ry - 2); } if (ok) { bend(p, e, (h2(seed, q, 51) - 0.5) * 0.3); m++; }
       }
     }
-    const inner = c.castle && c.castle.open ? castleInside(c) : null, WITHIN = new Set(['church', 'cathedral', 'mosque', 'court', 'mint', 'barracks', 'library', 'prison', 'guildhall', 'monument']), astray = (kind, x, y, strict) => inner && (strict || !WITHIN.has(kind)) && inner.has(((y / A) | 0) * N + ((x / A) | 0)) !== WITHIN.has(kind); // a castle in the middle holds what matters; markets, trades and yards lie outside it
+    const inner = c.castle && c.castle.open ? castleInside(c) : null, WITHIN = new Set(['church', 'cathedral', 'mosque', 'court', 'mint', 'barracks', 'library', 'prison', 'guildhall', 'monument', 'stave', 'chapel', 'clocktower', 'armoury', 'temple']), astray = (kind, x, y, strict) => inner && (strict || !WITHIN.has(kind)) && inner.has(((y / A) | 0) * N + ((x / A) | 0)) !== WITHIN.has(kind); // a castle in the middle holds what matters; markets, trades and yards lie outside it
     const place = ([kind, dist], q) => {
       const m = MODELS[kind], a0 = h2(q, 3, seed) * 6.283; let best = null, bv = 1e9;
       for (let ring = 0; ring < 9; ring++) for (let j = 0; j < 14; j++) {
@@ -574,7 +594,7 @@ const TownPlan = (() => {
     for (const l of lanes) for (let k = 0; k < 8; k++) for (let j = 0; j < 4; j++) disc(l.pts[k][0] + (l.pts[k + 1][0] - l.pts[k][0]) * j / 4, l.pts[k][1] + (l.pts[k + 1][1] - l.pts[k][1]) * j / 4, 4, STREET);
     const add = (it) => { items.push(it); return true; };
     // the places of work, the first in the middle of things
-    const work = (c.village.town ? MINE_WORKS : WORKPLACES[c.village.kind].map((kind, q) => [kind, q ? 2 : 0])).concat(c.village.town ? [[env === 'desert' ? 'mosque' : 'church', 4]] : [['well', 1], [env === 'desert' ? 'mosque' : 'church', 4]]);
+    const work = (c.village.town ? MINE_WORKS : WORKPLACES[c.village.kind].map((kind, q) => [kind, q ? 2 : 0])).concat(c.village.town ? [[env === 'desert' ? 'mosque' : 'church', 4]] : [['well', 1], [env === 'desert' ? 'mosque' : (env === 'forest' || env === 'snow') && h2(seed, 405) < 0.65 ? 'stave' : 'church', 4], [More.village(env, seed), 2]]);
     const was = newest(c), kept = new Set(); // what stood there under the plan before stays where it can, as in a town
     let door = null; work.forEach(([kind, from], q) => { const m = MODELS[kind]; let best = null, bv = 1e9; const o1 = was && was.items.find(i => i.t === 'lm' && i.kind === kind && !kept.has(i)); if (o1) { kept.add(o1); if (at(o1.x, o1.y) >= 0 && fits(o1.x, o1.y, 0, m[0] + 3, m[1] + 4, FREE)) best = [o1.x, o1.y, Math.max(from, o.topOf())]; } if (!best) for (let t = 0; t < (c.village.town ? 420 : 130); t++) { const k = c.village.town ? (h2(t, q, seed + 2) * n) | 0 : Math.min(n - 1, from + (h2(t, q, seed + 2) * 2 | 0)), x = P[k][0] + (h2(t, q, seed + 3) - 0.5) * 100, y = P[k][1] + (h2(t, q, seed + 4) - 0.5) * 100, v = Math.hypot(x - P[k][0], y - P[k][1]) + k * 20; if (v < bv && at(x, y) >= 0 && fits(x, y, 0, m[0] + 4, m[1] + 5, FREE)) { bv = v; best = [x, y, Math.max(from, o.topOf())]; } } if (!best || (!c.village.town && best[2] > from + 2)) return; fits(best[0], best[1], 0, m[0] + 3, m[1] + 4, FREE); take(); put(kind, best[0], best[1], 0, best[2]); items[items.length - 1].min = 0; if (!q) door = [best[0], best[1] + m[1] / 2 + 6]; });
     const home = (x, y, a, sd, dist) => {
@@ -646,17 +666,17 @@ const TownPlan = (() => {
     const f = frame(it.x, it.y, it.a), e = p.e, s = st & 15, g = st >> 7, burnt = s === Homes.BURNT; if (!s) return;
     if (it.t === 'house' && s !== Homes.BARE && s !== Homes.SPARS) it = Homes.look(it, (st >> 4) & 7);
     if ((it.t === 'house' || it.t === 'lm') && s > 1) { // (S: the building itself, so that what is left of it, or begun of it, has its shape)
-      const big = it.t === 'lm', w = big ? it.w * 0.9 : it.w, d = big ? it.d * 0.9 : it.d, h = big ? Math.min(20, it.h * 0.6) : 9, sd = big ? it.k * 7 + it.w : it.sd, base = big ? e.stoneC : wallColour(it, e), fl = big ? 1 : floors(city, it), kind = Homes.fate(it.x, it.y);
-      const S = { f, w, d, big, h: big ? MODELS[it.kind][3] : fl * 8 + 6, draw: big ? () => MODELS[it.kind][4](f, e, nat || NOBODY) : () => house(f, it, e, fl) };
-      if (burnt) { Homes.ruin(f, w, d, sd, base, S); return; }
+      const big = it.t === 'lm', w = big ? it.w * 0.9 : it.w, d = big ? it.d * 0.9 : it.d, h = big ? Math.min(20, it.h * 0.6) : 9, sd = big ? it.k * 7 + it.w : it.sd, base = big ? e.stoneC : wallColour(it, e), fl = big ? 1 : floors(city, it), kind = Homes.country(it.x, it.y, e.name);
+      const S = { f, w, d, big, h: big ? MODELS[it.kind][3] : fl * 8 + 6, kind: it.kind, make: makeOf(it, e), draw: big ? () => MODELS[it.kind][4](f, e, nat || NOBODY) : () => house(f, it, e, fl) };
+      if (burnt) { Homes.ruin(f, w, d, sd, base, S, kind); return; }
       if (s === Homes.BARE || s === Homes.SPARS) { Homes[s === Homes.BARE ? 'bare' : 'spars'](f, w, d, h, sd, (st >> 4) & 7, g, base, kind, S); return; }
-      if (s === Homes.POLES) { drawItem(p, it, city, nat, g ? Homes.WORN | (g - 1) << 7 : 1); Homes.poles(f, w, d, big ? h : 8, sd, g); return; }
+      if (s === Homes.POLES) { drawItem(p, it, city, nat, g ? Homes.WORN | (g - 1) << 7 : 1); Homes.poles(f, w, d, big ? h : 8, sd, g, kind); return; }
       if (s === Homes.WORN || s === Homes.SCAFFOLD) { drawItem(p, it, city, nat, 1); if (s === Homes.WORN) { if (!Homes.taken(f, it.w, it.d, it.h + 20, sd, s, g, base, kind, S)) Homes.age(f, it.w, it.d, it.h + 20, sd, g); } else Homes.scaffold(f, w, d, big ? h : 8, g); return; }
       if ((s === Homes.FALLEN || s === Homes.HEAP || s === Homes.WEEDS) && Homes.taken(f, w, d, h, sd, s, g, base, kind, S)) return;
-      if (s === Homes.WEEDS) Homes.weeds(f, w, d, sd, 0.7, g, S); else if (s === Homes.SITE) Homes.site(f, w, d, sd, g, S); else if (s === Homes.FRAME) Homes.beams(f, w, d, sd, g, base, S); else (s === Homes.FALLEN ? Homes.fallen : s === Homes.HEAP ? Homes.heap : Homes.torn)(f, w, d, sd, base, g, S); return;
+      if (s === Homes.WEEDS) Homes.weeds(f, w, d, sd, 0.7, g, S); else if (s === Homes.SITE) Homes.site(f, w, d, sd, g, S); else if (s === Homes.FRAME) Homes.beams(f, w, d, sd, g, base, S); else (s === Homes.FALLEN ? Homes.fallen : s === Homes.HEAP ? Homes.heap : Homes.torn)(f, w, d, sd, base, g, S, s === Homes.DOWN ? kind : false); if (s === Homes.FALLEN || (s === Homes.HEAP && g < 2)) Relics.lay(S, f, w, d, sd, kind); return;
     }
     if (s === Homes.SITE) { if (it.t === 'plot') Homes.patch(f, it, g); else youngProp(p, it, g, f); return; }
-    if (it.t === 'plot' && s > 2) { if (!Homes.garden(f, it, g, Homes.fate(it.x, it.y))) Homes.weeds(f, it.w, it.d, it.sd, 0.8 + g * 0.3, g); return; }
+    if (it.t === 'plot' && s > 2) { if (!Homes.garden(f, it, g, Homes.country(it.x, it.y, e.name))) Homes.weeds(f, it.w, it.d, it.sd, 0.8 + g * 0.3, g); return; }
     if (it.t === 'house') {
       house(f, it, e, floors(city, it));
     } else if (it.t === 'lm') MODELS[it.kind][4](f, e, nat || NOBODY);
@@ -745,5 +765,5 @@ const TownPlan = (() => {
   function grade(p, k = 0, main = true) { const n = grown(p.c); return !main ? (n >= 40 + k * 0.7 ? 1 : 0) : n >= 50 + k * 0.7 ? 3 : n >= 31 + k * 0.55 ? 2 : n >= 17 + k * 0.4 ? 1 : 0; }
   const between = (a, b, q) => [16, 8, 0].reduce((v, z) => v | Math.round(((a >> z) & 255) + (((b >> z) & 255) - ((a >> z) & 255)) * q) << z, 0);
   const surface = (p, g, main = true) => (g === 0 ? mul(p.dirt, main ? 1.04 : 1.06) : between(p.dirt, p.pave, g === 1 ? 0.4 : g === 2 ? 0.8 : 1));
-  return { tall, get, old, adopt, shownPlan, peek, need, grade, surface, towns, hamlet, corner, laneShown, laneSeen, drawItem, taken, farmland, get farmAge() { return farmAge; }, seedOf: (c) => farmSeeds.get(c), level, levelOf, levelNow, rising, shown, burnt, suburb, all, stage, MODELS, STYLES };
+  return { tall, get, old, adopt, shownPlan, peek, need, grade, surface, towns, hamlet, corner, laneShown, laneSeen, drawItem, taken, farmland, get farmAge() { return farmAge; }, seedOf: (c) => farmSeeds.get(c), level, levelOf, levelNow, rising, shown, burnt, suburb, all, stage, MODELS, MAKES, STYLES, SHAPES };
 })();
