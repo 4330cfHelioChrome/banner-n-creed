@@ -104,19 +104,23 @@ const Farm = (() => {
   // (every field goes by the tile its middle lies on: the tiles under it are not all at the same point, and it would be cut along their edges)
   let ahead = 0; const share = (b, i, j) => { const t = forFarms.get(b.mid[j * 12 + i]); return !t ? 0 : !ahead ? t.q : t.m && t.m[1] === HOME_LEFT ? (ahead === 2 ? 0 : t.q) : Math.max(5, t.q); }; // (for canals: they are dug before the fields are laid, and 2 = as it will be when those given up are gone)
   const bare = (q, x, y) => { q = q < 0 ? undefined : q; return q === undefined || q > 15 ? 0 : (h2(x >> 3, y >> 3, 65) * 0.55 + h2(x >> 1, y >> 1, 64) * 0.45) * 16 - q; }; // > 0: grass, just below: weeds
+  // A new field of rice, corn, beds or spice is made furrow by furrow, from one side of its cell to the other: grass -> broken soil (mud in a paddy) -> sown.
+  // P.t = how far across the furrows a point lies (0-1), `broken` / `sown` = how far the work has come at a share q (0-16) of the tile. `tilling` gives the people who do it (townlife.js) their places
+  const TILLED = new Set([PADDY, STRIP, GARDEN, SPICE]), broken = (q) => Math.min(1, q / 11), sown = (q) => Math.max(0, (q - 5) / 10);
   const own = (x, y) => forFarms.get(Math.floor(y / A) * world.size + Math.floor(x / A));
   // Where in the farmland is this point? Fills `P` and returns true when a field, a lane or a canal is there
-  const P = { b: null, i: 0, j: 0, s: 16,  a: 0, d: 0, w: 0, h: 0, p: 0, q: 0, way: 0, g: 0, u: 0, v: 0, yard: false };
+  const P = { b: null, i: 0, j: 0, s: 16,  a: 0, d: 0, w: 0, h: 0, p: 0, q: 0, way: 0, g: 0, u: 0, v: 0, yard: false, come: false, half: -1, t: 0 };
   function at(f, x, y) {
     const ax = axis(f.seed), u = x * ax.c + y * ax.s + bendU(y, ax.p), v = -x * ax.s + y * ax.c + bendV(x, ax.p), r = Math.floor(v / BH), qv = v - r * BH, uu = u + shift(f, r), c = Math.floor(uu / BW), qu = uu - c * BW;
-    P.u = u; P.v = v; P.way = 0; P.yard = false;
+    P.u = u; P.v = v; P.way = 0; P.yard = P.come = false; P.half = P.t = -1;
     if (qv < WAY) { // between two rows of blocks: a canal or a lane, where there is a field on either side
       const up = side(f, r - 1, u, PH - 2), dn = side(f, r, u, 2); if (!up && !dn) return false; P.way = (r & 1) === 0 && f.wet ? 2 : 1; P.g = qv; P.a = u; P.b = dn || up; P.s = Math.max(up ? sideQ(f, r - 1, u, PH - 2) : 0, dn ? sideQ(f, r, u, 2) : 0); const e0 = uu - c * BW, u1 = u + shift(f, r - 1), e1 = u1 - Math.floor(u1 / BW) * BW; P.cross = (dn && e0 < LANE + 1) || (up && e1 < LANE + 1); return true;
     }
     const b = block(f, c, r);
     if (qu < LANE) { const q = qv - WAY, o = block(f, c - 1, r), jb = find(b.V, q), jo = find(o.V, q), io = o.U[jo].length - 2, k0 = cellOk(f, b, 0, jb), k1 = cellOk(f, o, io, jo); if (!k0 && !k1) return false; P.way = 3; P.s = Math.max(k0 ? share(b, 0, jb) : 0, k1 ? share(o, io, jo) : 0); P.g = qu; P.a = v; P.b = b; return true; }
     P.b = b; P.p = qu - LANE; P.q = qv - WAY; const j = P.j = find(b.V, P.q), U = b.U[j], i = P.i = find(U, P.p); if (!cellOk(f, b, i, j)) return false; P.s = share(b, i, j);
-    P.a = P.p - U[i]; P.d = P.q - b.V[j]; P.w = U[i + 1] - U[i]; P.h = b.V[j + 1] - b.V[j]; const yd = yardOf(f, b); if (yd && P.p >= yd.p && P.p < yd.p + YW && P.q >= yd.q && P.q < yd.q + YH) { P.yard = true; P.yp = P.p - yd.p; P.yq = P.q - yd.q; P.gate = P.yp > 34 && P.yp < 44 && (yd.q ? P.yq > 40 : P.yq < 20); } return true;
+    P.a = P.p - U[i]; P.d = P.q - b.V[j]; P.w = U[i + 1] - U[i]; P.h = b.V[j + 1] - b.V[j]; const yd = yardOf(f, b); if (yd && P.p >= yd.p && P.p < yd.p + YW && P.q >= yd.q && P.q < yd.q + YH) { P.yard = true; P.yp = P.p - yd.p; P.yq = P.q - yd.q; P.gate = P.yp > 34 && P.yp < 44 && (yd.q ? P.yq > 40 : P.yq < 20); }
+    if (!P.yard && TILLED.has(b.kind)) { const t = forFarms.get(b.mid[j * 12 + i]); P.t = b.kind === STRIP && b.tall ? P.a / P.w : P.d / P.h; if (P.s < 16 && t && t.m && (t.m[1] === HOME_UP || t.half !== undefined)) { P.come = t.m[1] === HOME_UP; P.half = P.come ? P.s : t.half; } } return true;
   }
   function side(f, r, u, q) { const uu = u + shift(f, r), c = Math.floor(uu / BW), qu = uu - c * BW, b = block(f, c, r), j = find(b.V, q); return cellOk(f, b, find(b.U[j], Math.max(0, qu - LANE)), j) ? b : null; }
 
@@ -137,8 +141,16 @@ const Farm = (() => {
   // The colour of one pixel (canvas order), 0 = no field here. r = a random number of the pixel, n1 = smooth noise 0..1.
   // far: the plain colour for the pictures of the distant views (one pixel there covers 8 x 8 of these)
   const iv0 = Math.floor;
+  let row = 0; // of the last pixel: 2-62 = when it has its turn as the work goes over the field (morph.js `floor`), 0 = no matter
   function pixel(f, x, y, r, n1, far) {
-    if (!at(f, x, y)) return 0; const gone = bare(P.s, x, y); if (P.b.kind === PASTURE && !P.way && !P.yard && !far && P.s > 7 && P.a > 0) { const e = penEdge(f); if (e > 2 && e < 4) { const l = P.up ? iv0(P.v) : iv0(P.u); return pack(((l % 9) + 9) % 9 < 2 ? 0x6b4b2c : 0xa9875a, 1); } } if (gone > 0) return 0; if (gone > -3 && gone) return pack(r < 0.5 ? 0x8aa650 : r < 0.8 ? 0x9aa858 : 0x9a9458, 0.94 + r * 0.1);
+    row = 0; if (!at(f, x, y)) return 0; if (P.t >= 0 && (P.come || P.s > 15)) row = 2 + Math.floor(P.t * 60); if (P.half >= 0 && (P.come || !(bare(P.s, x, y) > -3))) {
+      const t = P.t + (r - 0.5) * 0.05; if (t >= broken(P.half)) return 0; if (t >= sown(P.half)) {
+        const wet = P.b.kind === PADDY, across = P.b.kind === STRIP && P.b.tall, z = Math.floor(across ? P.a : P.d) % 4, l = Math.floor(across ? P.v : P.u); if (wet && Math.min(P.a, P.w - P.a, P.d, P.h - P.d) < 1.7) return pack(0x86683f, 0.95 + r * 0.12); // the bund is thrown up first
+        if (wet) return smooth(x / 11, y / 5, 83) + r * 0.2 > 0.62 && z !== 0 ? pack(0x6c8688, 0.97 + r * 0.06) : pack(z === 0 ? 0x57432e : 0x6b5338, 0.95 + r * 0.1); // mud, with water standing in it
+        return pack(z === 0 ? 0x5f452d : z === 1 ? 0x8f6d49 : 0x7a5a3c, 0.93 + r * 0.12 + (h2(l >> 1, z, P.b.sd) < 0.12 ? 0.12 : 0));
+      }
+    }
+    const gone = P.come ? 0 : bare(P.s, x, y); if (P.b.kind === PASTURE && !P.way && !P.yard && !far && P.s > 7 && P.a > 0) { const e = penEdge(f); if (e > 2 && e < 4) { const l = P.up ? iv0(P.v) : iv0(P.u); return pack(((l % 9) + 9) % 9 < 2 ? 0x6b4b2c : 0xa9875a, 1); } } if (gone > 0) return 0; if (gone > -3 && gone) return pack(r < 0.5 ? 0x8aa650 : r < 0.8 ? 0x9aa858 : 0x9a9458, 0.94 + r * 0.1);
     const b = P.b, iu = Math.floor(P.u), iv = Math.floor(P.v);
     if (P.way === 2) return pack(r < 0.5 ? 0x86a552 : 0x7a9a4a, 0.9 + r * 0.14); // the strip of grass in which a canal lies (its water: `waters`)
     if (P.way) { const w = P.way === 1 ? WAY : LANE, e = Math.min(P.g, w - P.g); if (far) return pack(P.way === 1 ? 0xb9a573 : 0x93a862, 1); return e < 1 + r * 0.9 ? grass(n1, r) : pack(0xb79f6e, Math.abs(P.g - w / 2) < 0.8 && P.way === 1 ? 1.06 : 0.92 + r * 0.1); }
@@ -180,8 +192,8 @@ const Farm = (() => {
   }
   // What grows or lies here: 'paddy', 'pasture', ... or null (for the animals and the farm hands)
   const NAMES = [null, 'paddy', 'strip', 'garden', 'pasture', 'orchard', 'spice'];
-  function kindAt(x, y) { fresh(); const f = near(Math.floor(x / A), Math.floor(y / A)); return f && at(f, x, y) && !P.way && !(bare(P.s, x, y) > -3 && P.s < 16) ? (P.yard ? 'yard' : NAMES[P.b.kind]) : null; }
-  const covers = (x, y) => { const f = near(Math.floor(x / A), Math.floor(y / A)); return !!f && at(f, x, y) && !(P.s < 16 && bare(P.s, x, y) >= 0); };
+  function kindAt(x, y) { fresh(); const f = near(Math.floor(x / A), Math.floor(y / A)); return f && at(f, x, y) && !P.way && !(P.half >= 0 ? P.t >= sown(P.half) - 0.04 || (!P.come && bare(P.s, x, y) > -3) : bare(P.s, x, y) > -3 && P.s < 16) ? (P.yard ? 'yard' : NAMES[P.b.kind]) : null; }
+  const covers = (x, y) => { const f = near(Math.floor(x / A), Math.floor(y / A)); return !!f && at(f, x, y) && !(P.half >= 0 ? P.t >= broken(P.half) || (!P.come && bare(P.s, x, y) >= 0) : P.s < 16 && bare(P.s, x, y) >= 0); };
   // how long this spot has lain idle since it was a field, 0-1 (1: it never was one, or is only being cleared)
   const idle = (x, y) => { const f = own(x, y); return f && f.m && f.m[1] === HOME_LEFT ? Math.max(0.01, Math.min(1, bare(f.q, x, y) / 16 + (f.w - 0.4))) : 1; };
   let nearAt = new Map(); // the farmland a tile beside it belongs to: always the same answer, whoever asks, or a field would be cut at the edge of the tile
@@ -383,5 +395,18 @@ const Farm = (() => {
   const waterSig = (x0, y0, x1, y1) => { let q = 0; const b = { x0: x0 * A, y0: y0 * A, x1: x1 * A, y1: y1 * A }; for (const n of netsIn(x0, y0, x1, y1)) for (const o of n.ditches) if (meets(o, b)) q = Math.imul(q ^ o.h, 16777619) + 3 | 0; return q; }; // changes with the water in these tiles
   const NOWAYS = []; function cartWays(v) { fresh(); const r = regions.get(TownPlan.seedOf(TownPlan.hamlet(v))); return r && r.f.city.village === v ? ready(r)?.ways || NOWAYS : NOWAYS; }
   const WORKED = new Set(['paddy', 'strip', 'garden', 'orchard', 'spice']), worked = (x, y) => WORKED.has(kindAt(x, y)) && !TownGround.river(x, y, 4); // is there something to be done for a farm hand?
-  return { worked, fresh, idle, sig, pixel, near, kindAt, covers, objects, nets: netsIn, waterSig, cartWays };
+  // The new fields of a tile that somebody is making just now: { key, kind, L: length of the furrows, D: breadth across them (art pixels), q, at(s, d) = the place on the map (tiles)}
+  const cellsAt = new Map(); let cellsOf = null, NOBODY = [];
+  function tilling(i) {
+    fresh(); const f = forFarms.get(i); if (!f || !f.m || f.m[1] !== HOME_UP || f.q <= 0 || f.q > 15) return NOBODY; if (cellsOf !== forFarms || cellsAt.size > 600) { cellsOf = forFarms; cellsAt.clear(); } const ep = epoch.get(f.seed) || 0; let l = cellsAt.get(i);
+    if (!l || l.ep !== ep) {
+      l = []; l.ep = ep; const N = world.size, X = i % N * A, Y = ((i / N) | 0) * A, seen = new Set(); for (let y = 4; y < A; y += 8) for (let x = 4; x < A; x += 8) {
+        if (!at(f, X + x, Y + y) || P.way || !TILLED.has(P.b.kind)) continue; const b = P.b, I = P.i, J = P.j, key = b.c + '_' + b.r + '_' + I + '_' + J; if (b.mid[J * 12 + I] !== i || seen.has(key)) continue; seen.add(key); const yd = yardOf(f, b), u0 = b.U[J][I], v0 = b.V[J], w = P.w, h = P.h;
+        if (yd && u0 < yd.p + YW && u0 + w > yd.p && v0 < yd.q + YH && v0 + h > yd.q) continue; const tall = b.kind === STRIP && b.tall, U = b.c * BW + LANE - shift(f, b.r) + u0, V = b.r * BH + WAY + v0; // (beside a farmyard the builders have enough to do)
+        l.push({ key: f.seed + '_' + key, id: (b.sd + J * 12 + I) | 0, kind: NAMES[b.kind], L: tall ? h : w, D: tall ? w : h, at: (s, d) => { const m = toMap(f.seed, U + (tall ? d : s), V + (tall ? s : d)); return [m[0] / A, m[1] / A]; } });
+      } cellsAt.set(i, l);
+    }
+    for (const c of l) { c.q = f.q; c.sown = sown(f.q); c.broken = broken(f.q); } return l;
+  }
+  return { tilling, get row() { return row; }, worked, fresh, idle, sig, pixel, near, kindAt, covers, objects, nets: netsIn, waterSig, cartWays };
 })();
