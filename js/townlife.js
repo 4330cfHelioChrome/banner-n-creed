@@ -1125,8 +1125,9 @@ const TownLife = (() => {
     const C = TownHarbor.chart(p), P = [[x, y]]; for (let i = 4; i < r.length; i++) { const [a, b] = P[P.length - 1]; if (TownHarbor.room(C, r[i][0], r[i][1]) < 40) continue; const w = TownHarbor.way(C, a, b, r[i][0], r[i][1]); if (!w) return null; P.push(...w, r[i]); } return P.length > 1 ? P : null;
   }
   const smoothed = (P) => { for (let q = 0; q < 2; q++) for (let i = 1; i < P.length - 1; i++) P[i] = [(P[i - 1][0] + 2 * P[i][0] + P[i + 1][0]) / 4, (P[i - 1][1] + 2 * P[i][1] + P[i + 1][1]) / 4]; return P; };
-  // The last way of an old ship, whichever it is: it goes up a free slipway of its port, or else up the nearest shore with room for it (a barge up the bank
-  // of its river), and is taken apart there piece by piece. No ship ever fades away. Returns false when nothing is left to be shown
+  // The last way of an old ship, whichever it is: it goes up a free slipway of its port, or else up the shore beside a port (its own, or the nearest one; a
+  // barge up the bank of its river), on land that belongs to somebody, and is taken apart there piece by piece. With no port on its water it goes down.
+  // No ship ever fades away. Returns false when nothing is left to be shown
   const brokenUp = new WeakSet(); let strandedAt = -1;
   function haul(G, now, add, one) {
     const sh = G.sh, col = TownGround.hexOf(G.col), mv = G.lone ? null : shipMoves.get(sh); if ((!G.h && !seen(sh.vx, sh.vy, 5)) || (G.far && G.far.up)) return false; /* (once on its way it goes on, looked at or not) */ G.from ??= now;
@@ -1142,7 +1143,7 @@ const TownLife = (() => {
         }
         if (!h && near) { G.wait ??= now; if (now - G.wait < 8000) return wait(); }
       }
-      if (!h) { if (strandedAt === now) return wait(); strandedAt = now; h = strand(at, type, sh.river); if (!h) return false; } // (one search a frame)
+      if (!h) { if (strandedAt === now) return wait(); strandedAt = now; h = strand(at, type, sh.river, G.port, sh.nation); if (!h) { sh.vx = at[0] - 0.5; sh.vy = at[1] - 0.6; sinkGhost(G, now); return false; } } // (one search a frame)
       shipBerths.delete(sh); gives.delete(key); /* (its way begins where it is drawn) */ const D = h.D = [0]; for (let i = 1; i < h.P.length; i++) D.push(D[i - 1] + Math.hypot(h.P[i][0] - h.P[i - 1][0], h.P[i][1] - h.P[i - 1][1])); h.t0 = h.t = now; h.sail = 700 + D[D.length - 1] * 900; h.a = Math.atan2(sh.hy ?? 0, sh.hx ?? 1); G.tied = !!(mv && mv.tied); if (h.r) h.r.busy = now + h.sail + h.climb + h.take; G.h = h;
     }
     const h = G.h, t = now - h.t0, D = h.D, end = D[D.length - 1], dd = clamp((now - h.t) / 1000, 0, 0.1); h.t = now; let x, y, want = h.a1;
@@ -1151,11 +1152,11 @@ const TownLife = (() => {
     else { const u = glide((t - h.sail) / h.climb); if (h.s) [x, y] = slide(h.s, 1 - u); else { const a = h.P[h.P.length - 1]; x = a[0] + (h.M[0] - a[0]) * u; y = a[1] + (h.M[1] - a[1]) * u; } }
     h.a += clamp(angleOff(want, h.a), -1.6 * dd, 1.6 * dd); sh.vx = x - 0.5; sh.vy = y - 0.6; add(x, y, type, col, h.a, war, { key, furl: G.tied || t >= (h.s ? h.sail * 0.75 : h.sail), v: t < h.sail ? 1 : 0, id: sh.id, men: !h.s && t >= h.sail }); return true;
   }
-  // A place on the shore to haul a hull up: { P: the way there, M: where it lies, a1: its heading }. First open ground without houses and woods, then any dry ground
-  function strand(at, type, river) {
+  // A place on the shore of a port to haul a hull up: { P: the way there, M: where it lies, a1: its heading }. First open ground without houses and woods, then any dry ground
+  function strand(at, type, river, port, nation) {
     const m = SHIP[type] || SHIP.sloop, L = m.L, N = world.size, water = (x, y) => TownGround.wetness(x, y) > 0.5 || (river && TownGround.river(x, y, 1)), others = shipGhosts.filter(G => G.h && G.h.M).map(G => G.h); let housed = null, strict = 0, tries = 0;
     const ground = (x, y) => { // art pixels: may a hull lie here?
-      const X = Math.floor(x / A), Y = Math.floor(y / A), i = Y * N + X; if (X < 1 || Y < 1 || X >= N - 1 || Y >= N - 1 || water(x, y) || TownGround.river(x, y, 3)) return false; if (strict > 1) return true;
+      const X = Math.floor(x / A), Y = Math.floor(y / A), i = Y * N + X; if (X < 1 || Y < 1 || X >= N - 1 || Y >= N - 1 || water(x, y) || TownGround.river(x, y, 3) || state.owner[i] < 0) return false; /* (never on land that belongs to nobody) */ if (strict > 1) return true;
       if (world.tiles[Y][X] === T.MOUNTAIN) return false; if (strict === 0) return !housed.has(i) && WoodView.cover(X, Y) < 0.3; return open(x / A, y / A);
     };
     const ray = (cx, cy, far) => { // from the water at (cx, cy) up the shore, in the direction with the shortest way
@@ -1167,9 +1168,14 @@ const TownLife = (() => {
         best = { u, M, a, W: [(cx + c * off) / A, (cy + s * off) / A] };
       } return best;
     };
-    around(at[0], at[1], 24); for (strict = 0; strict < 4; strict++) {
-      if (strict === 0) housed = housedTiles(); if (river) { const b = ray(at[0] * A, at[1] * A, 72); if (b) return { P: [at, at], M: b.M, a1: b.a, L, climb: 3600, take: 4200, strict }; continue; }
-      const w = shoreWay(Math.floor(at[0]), Math.floor(at[1]), (x, y) => (tries++ < (strict > 2 ? 600 : 90) ? ray((x + 0.5) * A, (y + 0.5) * A, 100) : null)); tries = 0; if (!w) continue; const raw = [at, ...w.path.slice(1).map(q => [q[0] + 0.5, q[1] + 0.5]), w.hit.W];
+    const stream = (x, y) => { for (let q = 0; q < 160; q++) { const u = q * 0.0075, a = x + 0.5 + Math.cos(q * 2.4) * u, b = y + 0.5 + Math.sin(q * 2.4) * u; if (TownGround.river(a * A, b * A, -5)) return [a, b]; } return [x + 0.5, y + 0.5]; }; // (the middle of a tile may lie beside the drawn river)
+    around(at[0], at[1], 24); housed = housedTiles(); if (river) for (strict = 0; strict < 4; strict++) {
+      const b = ray(at[0] * A, at[1] * A, 72); if (b) return { P: [at, at], M: b.M, a1: b.a, L, climb: 3600, take: 4200, strict }; if (port === undefined || strict < 2) continue;
+      const w = shoreWay(Math.floor(at[0]), Math.floor(at[1]), (x, y) => { const [a, b] = stream(x, y); return ray(a * A, b * A, 72); }, 400, true); if (w) return { P: smoothed([at, ...w.path.slice(1).map(q => stream(...q))].concat(w.path.length < 2 ? [at] : [])), M: w.hit.M, a1: w.hit.a, L, climb: 3600, take: 4200, strict }; // no land of anybody here: on along the river
+    }
+    else for (const H of harborsFor(at[0] - 0.5, at[1] - 0.6, port, nation)) for (strict = 0; strict < 4; strict++) {
+      if (strict === 0) around(H.dock.x, H.dock.y, 24); const w = shoreWay(H.dock.x, H.dock.y, (x, y) => (tries++ < 260 ? ray((x + 0.5) * A, (y + 0.5) * A, 100) : null), 260); tries = 0; if (!w) continue;
+      const way = hullWay(at[0] - 0.5, at[1] - 0.6, w.path[w.path.length - 1]); if (!way) break; const raw = [at, ...way.slice(1).map(q => [q[0] + 0.5, q[1] + 0.5]), w.hit.W];
       // the way pulled straight where there is open water, and led round the piers
       const free = (a, b) => { const n = Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / 0.2); for (let q = 1; q < n; q++) { const x = a[0] + (b[0] - a[0]) * q / n, y = a[1] + (b[1] - a[1]) * q / n; if (TownGround.wetness(x * A, y * A) < 0.6) return false; } return portCharts.every(C => TownHarbor.clearWay(C, a[0] - 0.5, a[1] - 0.6, b[0] - 0.5, b[1] - 0.6)); };
       const P = [at]; for (let i = 0; i < raw.length - 1;) { let j = i + 1; for (let k = Math.min(raw.length - 1, i + 9); k > i + 1; k--) if (free(raw[i], raw[k])) { j = k; break; } const a = raw[i], b = raw[j]; for (const C of portCharts) if (!TownHarbor.clearWay(C, a[0] - 0.5, a[1] - 0.6, b[0] - 0.5, b[1] - 0.6)) { const v = TownHarbor.way(C, a[0] - 0.5, a[1] - 0.6, b[0] - 0.5, b[1] - 0.6); if (v) for (const q of v) P.push([q[0] + 0.5, q[1] + 0.6]); break; } P.push(b); i = j; }
@@ -1233,8 +1239,8 @@ const TownLife = (() => {
   // follows its course at its own pace, so a longer course or another number of boats does not set it somewhere else
   const crews = new Map(), netPic = (r) => pic('net' + r, r * 2 + 4, r + 6, r + 2, (r >> 1) + 3, (set) => { for (let a = 0; a < TAU; a += 0.5 / r) set(r + 2 + Math.cos(a) * r, (r >> 1) + 3 + Math.sin(a) * r * 0.5, 0xf0e6cc, 235); for (let k = -r; k <= r; k += 3) for (let j = -r; j <= r; j++) if (k * k + j * j < r * r) { set(r + 2 + k, (r >> 1) + 3 + j * 0.5, 0xd8ccb0, 150); set(r + 2 + j, (r >> 1) + 3 + k * 0.5, 0xd8ccb0, 150); } }, false);
   const fishPic = (f) => pic('fish' + f, 7, 5, 3, 2, (set) => { for (const [x, y, c] of f ? [[1, 1, 0xe8f2f6], [2, 1, 0xf4fafc], [3, 2, 0xc8dce6], [4, 2, 0x9fbccb], [5, 3, 0xb8cfda], [5, 1, 0xb8cfda]] : [[1, 3, 0xe8f2f6], [2, 3, 0xf4fafc], [3, 2, 0xc8dce6], [4, 2, 0x9fbccb], [5, 1, 0xb8cfda], [5, 3, 0xb8cfda]]) set(x, y, c); }, false);
-  // A boat or merchant of a port that has lost its place there is no ship that is suddenly gone: it goes up the nearest shore and is taken apart like any old ship
-  function giveUp(q, c, now) { const o = state.owner[c.y * world.size + c.x]; shipGhosts.push({ sh: { id: q.id || q.k || 0, kind: 'trade', type: q.type || 'boat', nation: o, x: Math.round(q.x - 0.5), y: Math.round(q.y - 0.6), vx: q.x - 0.5, vy: q.y - 0.6, hx: Math.cos(q.a), hy: Math.sin(q.a), vdir: 0, mates: [] }, key: q, lone: true, t0: now, col: '#' + (q.col || 0).toString(16).padStart(6, '0') }); }
+  // A boat or merchant of a port that has lost its place there is no ship that is suddenly gone: it goes up the shore of its port, or of the next one, and is taken apart like any old ship
+  function giveUp(q, c, now) { /* (its port is asked again when it sets out: it may be nobody's any more) */ const o = state.owner[c.y * world.size + c.x]; shipGhosts.push({ sh: { id: q.id || q.k || 0, kind: 'trade', type: q.type || 'boat', nation: o, x: Math.round(q.x - 0.5), y: Math.round(q.y - 0.6), vx: q.x - 0.5, vy: q.y - 0.6, hx: Math.cos(q.a), hy: Math.sin(q.a), vdir: 0, mates: [] }, key: q, lone: true, port: c, t0: now, col: '#' + (q.col || 0).toString(16).padStart(6, '0') }); }
   const portSeeds = new WeakMap(), portSeed = (p) => { let v = portSeeds.get(p.c); if (v === undefined) portSeeds.set(p.c, v = p.seed); return v; }, crewSeen = new WeakMap(); // (the number of a port stays, whatever becomes of its plan: its boats are known by it)
   function boats(p, now, dt, add) {
     const seed = portSeed(p), known = now - (crewSeen.get(p.c) ?? -1e9) < 600; crewSeen.set(p.c, now);
@@ -1284,7 +1290,7 @@ const TownLife = (() => {
   // one that is suddenly not there any more sails on for a moment and fades. key -> how it was drawn last
   const looks = new Map(), leaving = [], CHANGE = 900, LINGER = 2200; let looksOf = null;
   function linger(all, now, dt) {
-    if (looksOf !== state) { looksOf = state; looks.clear(); leaving.length = 0; } const sunk = new Set(); for (const w of state.wrecks) if (!fighting.has(w.ship)) { sunk.add(w.ship); for (const m of w.ship.mates || []) sunk.add(m); }
+    if (looksOf !== state) { looksOf = state; looks.clear(); leaving.length = 0; } const sunk = new Set(); for (const w of state.wrecks) if (!fighting.has(w.ship)) { sunk.add(w.ship); if (w.key) sunk.add(w.key); for (const m of w.ship.mates || []) sunk.add(m); }
     const go = (L) => { if (L.al > 0.12 && leaving.length < 60) leaving.push({ ...L, t0: now }); };
     for (const b of all) {
       if (!b.key || b.wreck || b.stage !== undefined) continue; const type = SHIP[b.type] ? b.type : 'sloop', sig = type + b.col + b.war + !!b.furl + b.hurt; let L = looks.get(b.key);
