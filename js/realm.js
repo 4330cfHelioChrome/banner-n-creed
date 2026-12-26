@@ -283,20 +283,20 @@ function markHomes(state, c, ground, size, ruins) {
   const h = c.homes, turn = (t, what, burnt) => { const m = h.get(t);
     if (m && m[4] && what === HOME_UP && y - m[0] < HOME_WAIT) { h.set(t, [y - (m[0] - m[4][0]), HOME_UP, m[4][2], m[4][3]]); return; } // (they go on with the half-built houses where they had stopped)
     if (m && m[1] === HOME_UP && what === HOME_LEFT && homeWear(m, y) > 0) { h.set(t, [y, what, homeWear(m, y), m[3], m.slice(0, 4)]); return; } // a fifth entry: what was being built there
-    h.set(t, [y, what, m ? homeWear(m, y) : what === HOME_UP ? 1 : 0, burnt ?? (m ? m[3] : 0)]); };
+    const n = [y, what, m ? homeWear(m, y) : what === HOME_UP ? 1 : 0, burnt ?? (m ? m[3] : 0)]; if (m && m[4] && what === HOME_UP) n.push(m); h.set(t, n); }; // (what the new people find: something half built)
   for (let k = c.homesAt; k < size; k++) turn(ground[k], HOME_UP);
   for (let k = size; k < c.homesAt && k < ground.length; k++) turn(ground[k], HOME_LEFT);
   c.homesAt = size;
-  for (const t of ruins.keys()) { const m = h.get(t); if (!m || m[1] !== HOME_BURNT) h.set(t, [y, HOME_BURNT, m ? homeWear(m, y) : 0, 1]); }
+  for (const t of ruins.keys()) { const m = h.get(t); if (!m || m[1] !== HOME_BURNT) { const w = m ? homeWear(m, y) : 0, n = [y, HOME_BURNT, w, 1]; if (m && m[1] === HOME_UP && w > 0) n.push(m.slice(0, 4)); /* (houses that were still being built) */ h.set(t, n); } }
   if (!h.size) return; let at = null;
   for (const [t, m] of h) {
-    if (m[1] === HOME_BURNT) { if (ruins.has(t)) continue; at = at || new Map(ground.map((q, k) => [q, k])); const k = at.get(t); if (k === undefined) h.delete(t); else h.set(t, [y, k < size ? HOME_UP : HOME_LEFT, Math.max(0.45, m[2]), 1]); }
+    if (m[1] === HOME_BURNT) { if (ruins.has(t)) continue; at = at || new Map(ground.map((q, k) => [q, k])); const k = at.get(t); if (k === undefined) h.delete(t); else { const n = [y, k < size ? HOME_UP : HOME_LEFT, Math.max(0.45, m[2]), 1]; if (m[4]) n.push(m); h.set(t, n); } }
     else if (y - m[0] > (m[1] === HOME_UP ? UP_YEARS + 420 : LEFT_YEARS + 20)) h.delete(t); // (a new house is known as new for long: Homes.renew leaves it alone)
   }
 }
 function leaveRemains(state, c, ground, size) { // a town or village that is given up
   if (!state.remains) state.remains = []; if (c.gone !== undefined) return; c.gone = state.year; if (!c.homes) c.homes = new Map(); size = Math.min(Math.max(size, c.homesAt || 0), ground.length); c.left = size;
-  for (let k = 0; k < size; k++) { const t = ground[k], m = c.homes.get(t); c.homes.set(t, [state.year, HOME_LEFT, m ? homeWear(m, state.year) : 0, m && m[1] === HOME_BURNT ? 1 : 0]); }
+  for (let k = 0; k < size; k++) { const t = ground[k], m = c.homes.get(t); if (m && m[1] === HOME_LEFT) continue; /* (left long before the others: it goes on as it is) */ const w = m ? homeWear(m, state.year) : 0, n = [state.year, HOME_LEFT, w, m && m[1] === HOME_BURNT ? 1 : 0]; if (m && ((m[1] === HOME_UP && w > 0) || m[4])) n.push(m[1] === HOME_UP ? m.slice(0, 4) : m); c.homes.set(t, n); }
   if (c.castle) for (const g of c.castle.segs) g.left = g.on ? g.hp : -1; // what stood when the people left (-1: never finished)
   state.remains.push(c); if (state.remains.length > REMAINS_MAX) state.remains.shift();
 }
