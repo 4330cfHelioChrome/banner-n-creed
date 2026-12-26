@@ -2,7 +2,6 @@
 // Puts the layers together: ground chunks -> surf -> nation tint and borders -> walkers, animals, carts, armies
 // -> object chunks (houses, trees, walls) -> smoke, sails, gulls, ships, battles -> names. It does not use the pixel-art layer
 // (reading that back at this size would be far too slow): everything is a ready-made picture at 1 art pixel = scale / 64.
-const TOWN_ZOOM = 36;
 const TownView = (() => {
   let ready = false;
   function draw(now) {
