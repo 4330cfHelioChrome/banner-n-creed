@@ -7,7 +7,7 @@
 //   5 town     whole towns, harbours, castles and armies in fine detail (townview.js and the other town*.js files)
 //   4 close-up fine pixel ground (fineGround, from LOD 3 on), detailed buildings and ports, villagers,
 //              pixel-art trees, soldiers fighting, naval battles
-const lodOf = (s) => (s < 1.6 ? 1 : s < 6 ? 2 : s < 16 ? 3 : s < TOWN_ZOOM ? 4 : 5);
+const lodOf = (s) => (s < LOD_AT[2] ? 1 : s < LOD_AT[3] ? 2 : s < LOD_AT[4] ? 3 : s < TOWN_ZOOM ? 4 : 5); // (the player may move the limits: settings.js)
 const TREE_ZOOM = 10; // default of SETTINGS.treeZoom: from this zoom on (pixels per tile) the trees are drawn in detail
 // Which pictures of the woods a zoom shows: 4 and 3 = the detailed ones, 2 = the same trees very small (8 px per tile). There is no zoom without them: a snow
 // field that turned out to be a wood of firs when one came closer was a different country (below 3 px per tile their colour is in the ground: `lowFine`)
@@ -410,7 +410,7 @@ const paintTime = () => (stillFor > 3 ? (cam.scale >= TOWN_ZOOM ? (TownGround.wh
 // so they cannot add up to a long frame when all of them have something to do
 // Is something on the screen without a picture, or is the camera moving? Else painting only brings up to date what is there, and that has to rest
 // three times as long as it worked (less when the pictures fall far behind, or nobody would see anything being built): the world changes all the time, so there is always something to do, and it once took 30-40% of all time
-const REST = () => (cam.scale < 1.6 ? (TownMini.missing ? 4 : 8) : WoodView.age > 6000 ? 0.4 : WoodView.age > 3000 ? 0.8 : stillFor < 4 ? 8 : 3), hungry = () => zooming || fineGround.world !== world || (cam.scale < 1.6 ? false /* (nothing that is painted shows there: it is only made ready for whoever zooms in) */ : cam.scale >= TOWN_ZOOM ? !TownGround.whole : !!TownMini.missing || !!treeChunks.missing);
+const REST = () => (lodOf(cam.scale) < 2 ? (TownMini.missing ? 4 : 8) : WoodView.age > 6000 ? 0.4 : WoodView.age > 3000 ? 0.8 : stillFor < 4 ? 8 : 3), hungry = () => zooming || fineGround.world !== world || (lodOf(cam.scale) < 2 ? false /* (nothing that is painted shows there: it is only made ready for whoever zooms in) */ : cam.scale >= TOWN_ZOOM ? !TownGround.whole : !!TownMini.missing || !!treeChunks.missing);
 let paintUsed = 0; const share = (ms, first) => { const all = paintTime(); return Math.max(first ? all * 0.6 : 1.2, Math.min(ms, all - paintUsed - (!first && cam.scale < TOWN_ZOOM && TownMini.missing ? all * 0.6 : 0))); }, // (towns that have no picture yet come first)
   spent = (t0) => { const t = performance.now(); paintUsed += t - t0; rested(t - t0); };
 // `mayPaint`: is it time to go on with bringing up to date? Asked by all of them, in the frame and between the frames, so they share one rest
@@ -1161,6 +1161,7 @@ let stillTimer = 0;
 // The picture is STILL_ROOM pixels bigger than the screen on every side. A strip that comes into view is painted that much wider at once (`valid` = what is painted), so most
 // frames of a drag only copy. For that `paint` is called with the camera moved aside: it has to go by `cam` alone, never by bounds worked out before. (Layers with `parts` have no such room: their strips cost next to nothing)
 const STILL_ROOM = 160, STILL_AHEAD = new Set(['ground', 'yards', 'towns', 'tall', 'before']); let stillAside = false, stillDone = false; // aside: painting outside of the screen; done: a layer has been painted anew in this frame (the others wait for the next one)
+const dropStill = () => { for (const l of stillLayers.values()) l.key = ''; }; // everything that stands still is painted anew (another level at the same zoom)
 function drawStill(name, key, paint, wait = 0, parts = null) {
   if (zooming) { paint(); return; } if (wait && drawMs > 20) wait = Math.max(wait, Math.min(900, drawMs * 8)); // (on a slow machine painting the layers anew was most of a frame)
   let l = stillLayers.get(name); if (!l) { const cv = document.createElement('canvas'); stillLayers.set(name, l = { cv, c: cv.getContext('2d'), key: '' }); }
@@ -1394,7 +1395,7 @@ function draw() {
   ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = 1; // start clean even if an earlier frame failed half-way
   ctx.fillStyle = '#0f1316'; ctx.fillRect(0, 0, W, H);
   stillFrame(); paintUsed = 0; safeDraw(Settlers.watch, now); WoodView.look(); safeDraw(Homes.rest);
-  const there = fineGround.world === world || (s >= 3 && groundReady(24)); if (!there && s >= 1.6) requestDraw(); // (a new world: until its ground is ready everything looks as it does from far away, for a second or two)
+  const there = fineGround.world === world || (s >= 3 && groundReady(24)); if (!there && lodOf(s) > 1) requestDraw(); // (a new world: until its ground is ready everything looks as it does from far away, for a second or two)
   const lod = there ? lodOf(s) : 1, step = lod === 1 ? 4 : s < 3 ? 2 : 1, bs = step * s, half = step >> 1, bt = bs < 5 ? 1 : 2;
   const x0 = Math.max(0, Math.floor(cam.x - W / 2 / s)), x1 = Math.min(size, Math.ceil(cam.x + W / 2 / s));
   const y0 = Math.max(0, Math.floor(cam.y - H / 2 / s)), y1 = Math.min(size, Math.ceil(cam.y + H / 2 / s));
@@ -2410,7 +2411,7 @@ const FIGHT_MS = 4500, FIGHT_WAIT = 16000, seaFights = new Map(), fighting = new
 function endFight(F) { seaFights.delete(F.bt); for (const s of [F.bt.a, F.bt.b]) if (fighting.get(s) === F.bt) fighting.delete(s); }
 function fightOf(sh, now) {
   const b = sh.battle; let F = seaFights.get(fighting.get(sh));
-  if (cam.scale < 6 || !shipOnView(sh, 16)) return F ? F.bt : b; // (dropped by stepFights when nobody looks)
+  if (lodOf(cam.scale) < 3 || !shipOnView(sh, 16)) return F ? F.bt : b; // (dropped by stepFights when nobody looks)
   if (b && (!F || F.bt !== b)) { for (const s of [b.a, b.b]) { const o = seaFights.get(fighting.get(s)); if (o) endFight(o); fighting.set(s, b); } F = { bt: b, met: 0, p: 0, over: 0, seen: now }; seaFights.set(b, F); }
   if (F) F.seen = now; return F ? F.bt : null;
 }
@@ -2436,7 +2437,7 @@ function updateShipVisual(sh, now) {
   }
   const m = shipMoves.get(sh) || newShipMove(sh, sh.x, sh.y, sh.hx === undefined ? (id % 2 ? Math.PI : 0) : Math.atan2(sh.hy, sh.hx)), tr = m.tr;
   // the trail: every tile the ship has been on (several years between two pictures: also the tiles of its route in between)
-  const near = shipOnView(sh, 16), port = near && cam.scale >= 6 && portCharts.length > 0 && !sh.river, fresh = near && cam.scale >= 6 && now - m.seen > 1000 && !(m.seen === shipFrameBefore && now - m.seen < 5000); // (one slow frame is no reason to put a ship somewhere else)
+  const near = shipOnView(sh, 16), port = near && lodOf(cam.scale) >= 3 && portCharts.length > 0 && !sh.river, fresh = near && lodOf(cam.scale) >= 3 && now - m.seen > 1000 && !(m.seen === shipFrameBefore && now - m.seen < 5000); // (one slow frame is no reason to put a ship somewhere else)
   let lx = tr[tr.length - 3], ly = tr[tr.length - 2];
   const add = (x, y) => { const d = Math.hypot(x - lx, y - ly); if (d > 0.01) { tr.push(x, y, tr[tr.length - 1] + d); lx = x; ly = y; } };
   const go = (x, y, stay) => { // in a port it goes round the piers and the mole; places close to them are passed over unless it stays there
@@ -2457,7 +2458,7 @@ function updateShipVisual(sh, now) {
     if (tr.length > 900) tr.splice(0, 300);
   }
   if (m.land && m.land.u === undefined) m.land.u = tr[tr.length - 1]; // settlers are landed here (Settlers.watch): first it sails all the way to the coast, then it turns home
-  if (near && cam.scale >= 6 && !fresh && !bt && !sh.river && now > (m.again || 0) && now - courseAt > 300) { // far behind, or cut off from its course: the straight way from where it is drawn
+  if (near && lodOf(cam.scale) >= 3 && !fresh && !bt && !sh.river && now > (m.again || 0) && now - courseAt > 300) { // far behind, or cut off from its course: the straight way from where it is drawn
     const Z = m.land, zx = Z ? Z.x : sh.x, zy = Z ? Z.y : sh.y, lag = (Z ? Z.u : tr[tr.length - 1]) - m.u, off = m.astray && now - m.astray > 3000; if (lag > 13 || off) {
       m.again = now + 2500; courseAt = now; const P = courseTo(m.x, m.y, zx, zy); let l = 0; if (P) P.forEach((q, k) => { const o = k ? P[k - 1] : [m.x, m.y]; l += Math.hypot(q[0] - o[0], q[1] - o[1]); });
       if (P && P.length && (off || l < lag * 0.8)) { tr.length = 0; tr.push(m.x, m.y, 0); lx = m.x; ly = m.y; m.u = 0; m.wait = 0; m.astray = 0; m.at = null; P.forEach((q, k) => go(q[0], q[1], k === P.length - 1 && !shipBerths.get(sh))); if (Z) { Z.u = tr[tr.length - 1]; Z.re = true; } }
@@ -2470,7 +2471,7 @@ function updateShipVisual(sh, now) {
   // way along it: a point runs along the trail like a mass on a spring, the ship steers after it
   let L = tr[tr.length - 1]; if (bt && sh.vx !== undefined) { if (m.fb !== bt) { m.fb = bt; m.fl = L; } L = Math.min(L, m.fl); } // (whatever the ship does after the battle: in the picture it stays till that is over)
   if (m.land) L = Math.min(L, m.land.u);
-  const close = near && cam.scale >= 6, pace = close ? shipPace() * (bt ? 1.9 : 1 + 0.6 * clamp((L - m.u - 5) / 10, 0, 1)) : 99; let most = pace; sailMost = pace * 1.3;
+  const close = near && lodOf(cam.scale) >= 3, pace = close ? shipPace() * (bt ? 1.9 : 1 + 0.6 * clamp((L - m.u - 5) / 10, 0, 1)) : 99; let most = pace; sailMost = pace * 1.3;
   if (close && !bt && !fresh) { trailAt(tr, m.u, shipQ); const d = Math.hypot(shipQ[0] - m.x, shipQ[1] - m.y); most *= clamp((6 - d) / 3, 0, 1); m.astray = d > 4.5 ? m.astray || now : 0; } else m.astray = 0; // (its place on the course waits for it)
   for (let left = dt; left > 0; left -= 0.05) { const h = Math.min(0.05, left); m.gv = Math.min(most, m.gv + (SHIP_WAY * SHIP_WAY * (L - m.u) - 2 * SHIP_WAY * m.gv) * h); m.u += m.gv * h; }
   if (m.u > L) { m.u = L; m.gv = 0; } if (!close) { if (m.u < L - 14) m.u = L - 14; }
@@ -2479,8 +2480,8 @@ function updateShipVisual(sh, now) {
   }
   if (m.land && m.u > m.land.u - 0.8 && (!close || Math.hypot(m.land.x - m.x, m.land.y - m.y) < 2.5)) { if (m.land.re) { m.astray = now - 4000; m.again = 0; } m.land = null; }
   if (port && L - m.u < 8 && m.gv > 1.7) { trailAt(tr, m.u, shipQ); m.gv += (1.7 - m.gv) * clamp((90 - portRoom(shipQ[0], shipQ[1])) / 40, 0, 1); } // slowly among the piers
-  m.bt += ((bt && (!near || cam.scale < 6 || Math.hypot(bt.cx - m.x, bt.cy - m.y) < 4.5) ? 1 : 0) - m.bt) * (1 - Math.exp(-dt * 1.6));
-  if (!near || cam.scale < 6) { // out of sight or a dot on the far map: only the place
+  m.bt += ((bt && (!near || lodOf(cam.scale) < 3 || Math.hypot(bt.cx - m.x, bt.cy - m.y) < 4.5) ? 1 : 0) - m.bt) * (1 - Math.exp(-dt * 1.6));
+  if (!near || lodOf(cam.scale) < 3) { // out of sight or a dot on the far map: only the place
     trailAt(tr, m.u, shipQ); sh.vx = shipQ[0]; sh.vy = shipQ[1]; if (bt) { sh.vx += (bt.cx + (sh === bt.a ? -0.8 : 0.8) - sh.vx) * m.bt; sh.vy += (bt.cy - sh.vy) * m.bt; }
     trailAt(tr, m.u - 1.5, shipR); if (Math.hypot(shipQ[0] - shipR[0], shipQ[1] - shipR[1]) > 0.2) { m.a = Math.atan2(shipQ[1] - shipR[1], shipQ[0] - shipR[0]); m.w = 0; }
     m.v = m.gv; m.idle = true; m.x = sh.vx; m.y = sh.vy; sh.hx = Math.cos(m.a); sh.hy = Math.sin(m.a); return;
@@ -2893,7 +2894,7 @@ function drawArmyMark(x, y, fx, fy, d, wide, shift, col, glow) {
 const soldierSize = (s) => Math.max(6.5, s * 0.28), rankGap = (s) => Math.max(0.2, 4 / s);
 // Over every army of the near views waves the flag of its nation on a pole, so it is found among trees and houses
 function drawStandards(lod) {
-  const s = cam.scale; if (lod < 3 || lod > 4 || !state.corps) return; const W = canvas.width, H = canvas.height, k = lod === 4 ? clamp((34 - s) / 6, 0, 1) : 1; if (!k) return; const sm = ctx.imageSmoothingEnabled; ctx.imageSmoothingEnabled = false; ctx.globalAlpha = k;
+  const s = cam.scale; if (lod < 3 || lod > 4 || !state.corps) return; const W = canvas.width, H = canvas.height, k = lod === 4 ? clamp((TOWN_ZOOM - 2 - s) / 6, 0, 1) : 1; if (!k) return; const sm = ctx.imageSmoothingEnabled; ctx.imageSmoothingEnabled = false; ctx.globalAlpha = k;
   for (const a of state.corps) {
     const cv = state.nations[a.nation]?.canvas; if (!cv || a.vx === undefined) continue; const x = Math.round((a.vx - cam.x) * s + W / 2), y = Math.round((a.vy - cam.y) * s + H / 2 - (lod === 4 ? 0.65 * s + 19 : (a.vtop || 12) + 11)); if (x < -30 || y < -30 || x > W + 30 || y > H + 40) continue;
     ctx.fillStyle = '#15110d'; ctx.fillRect(x - 10, y - 14, 3, SETTINGS.armyCounts ? 16 : 26); ctx.fillStyle = '#c9a25e'; ctx.fillRect(x - 9, y - 13, 1, SETTINGS.armyCounts ? 14 : 24); ctx.fillStyle = '#15110d'; ctx.fillRect(x - 8, y - 13, 17, 12); ctx.drawImage(cv, x - 7, y - 12, 15, 10);
