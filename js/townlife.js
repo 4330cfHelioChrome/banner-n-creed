@@ -210,7 +210,7 @@ const TownLife = (() => {
   function driver(r, look, gone, moving = true) { if (!r) return; const hx = Math.cos(r.h), hy = Math.sin(r.h), v = Math.abs(hy) > Math.abs(hx) ? (hy > 0 ? 1 : 2) : 0; stand(TownFolk.figure(look, v, moving ? Math.floor(gone * A / 2.1) & 3 : 4, 'staff', 'man'), r.x + hx * 0.15 + r.side[0] * 0.1, r.y + hy * 0.15 + r.side[1] * 0.1, 0, v === 0 && hx < 0); }
   function caravans(now) {
     for (const m of Traffic.list) {
-      const go = !m.stopped && m.v > 0.03, at = (d) => Traffic.place(m.w, m.s - d); ctx.globalAlpha = m.al; const r = Wagons.drive(putCart, at, m.cargo, m.load, m.gone, m.id, go), guard = m.k === 0 && !m.field && m.src.list.length > 1; if (!r) continue;
+      const go = !m.stopped && m.v > 0.03, at = (d) => Traffic.place(m.w, m.s - d); ctx.globalAlpha = m.al; const r = Wagons.drive(putCart, at, m.cargo, m.load, m.gone, m.id, go), guard = Traffic.guarded(m); if (!r) continue;
       Traffic.rig(m, at(guard ? -0.24 : -0.04), at(Wagons.length(m.cargo))); if (go) { heard('cart', r.x, r.y); heard('plod', r.x, r.y); } else if (m.stopped) heard('crate', r.x, r.y);
       if (guard) { const q = at(-0.2), w = at(-0.3), dx = w[0] - q[0], dy = w[1] - q[1], v = Math.abs(dy) > Math.abs(dx) ? (dy > 0 ? 1 : 2) : 0; stand(TownFolk.figure(m.id % 160, v, go ? Math.floor(m.gone * A / 2.1) & 3 : 4, 'spear', 'guard'), q[0], q[1], 0, v === 0 && dx < 0); }
       if (m.stopped) { const w = Math.floor(now / 300) & 1; for (const s of [0.13, -0.13]) stand(worker(w ^ (s > 0 ? 1 : 0)), r.x + r.side[0] * s, r.y + r.side[1] * s, 0, s < 0); } else if (!RIDDEN.has(m.cargo)) driver(r, m.id % 160, m.gone, go);
