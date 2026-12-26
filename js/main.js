@@ -177,7 +177,7 @@ function restartTimer() {
     const part = () => { // the parts of a year are tasks of their own: a whole year in one go made many frames late
       const t = performance.now(); let more = false; // events first, then the cities and ships together with the beginning of the next year: `state.year` changes in the same moment as they do, and the picture looks for what is new or gone once a year
       if (paused) finishYear(); else { if (!yearPart || yearState !== state) partYear(); partYear(); more = yearPart > 1; if (!yearPart) partYear(); } const t1 = performance.now(); spent += t1 - t;
-      timer = more ? setTimeout(part, 0) : setTimeout(run, Math.max(gap - (t1 - t0), spent * (speed > 1 ? 0.5 : 1.2)));
+      timer = more ? setTimeout(part, 0) : setTimeout(run, Math.max(gap - (t1 - t0), spent * ((speed > 1 ? 0.5 : 1.2) + drawLoad * 0.35)));
     };
     part();
   };
@@ -185,7 +185,7 @@ function restartTimer() {
 }
 
 let lastTickError = '', yearPart = 0, yearState = null; // yearPart: which step of the year comes next (0 = no year is begun)
-const YEAR_STEPS = [(w, s) => stepNations(w, s), (w, s) => stepEvents(w, s), (w, s) => stepCities(w, s)];
+const YEAR_STEPS = [(w, s) => stepNations(w, s), (w, s) => stepEvents(w, s, false), (w, s) => Forest.step(w, s), (w, s) => stepCities(w, s)];
 function partYear() {
   if (yearState !== state) { yearState = state; yearPart = 0; } // (another world was made or loaded in between)
   try { YEAR_STEPS[yearPart](world, state); yearPart = (yearPart + 1) % YEAR_STEPS.length; } catch (e) { // a bug in one year must not freeze the whole world: report it once and go on with the next year
@@ -200,7 +200,7 @@ function tick(steps = 1) { // whole years in one go (tests)
 function yearDone() {
   if (lodOf(cam.scale) < 3 && performance.now() - lastDrawAt > Math.max(80, drawMs * 2.5)) requestDraw(); // (close by the animation loop draws all the time: a frame for every year on top of it was wasted)
   const now = performance.now(); // the side panels are rebuilt at most about 3 times a second, not on every tick
-  if (now - lastUi > 300) { lastUi = now; updateLegend(); updateInfo(); updateLog(); }
+  if (now - lastUi > 300 * (1 + drawLoad)) { lastUi = now; updateLegend(); updateInfo(); updateLog(); }
 }
 
 // Height range of the mountain tiles, for shading
