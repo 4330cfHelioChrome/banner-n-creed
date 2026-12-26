@@ -343,7 +343,7 @@ const TownLife = (() => {
   // pts: its way by the streets to where the corps began; spots: where its men step out one after another; gate: the way out of the training ground
   function walled(x0, y0, x1, y1) { const n = Math.ceil(Math.hypot(x1 - x0, y1 - y0) * 8); for (let k = 0; k <= n && n && state.wallBlock; k++) if (state.wallBlock.has(Math.floor(y0 + (y1 - y0) * k / n) * world.size + Math.floor(x0 + (x1 - x0) * k / n))) return true; return false; }
   function setOut(a) {
-    const c = a.home; if (!c || c.barracks || c.village || cam.scale < 6 || !state.cities.includes(c)) return null; view(); if (!seen(c.x, c.y, 8)) return null;
+    const c = a.home; if (!c || c.barracks || c.village || lodOf(cam.scale) < 3 || !state.cities.includes(c)) return null; view(); if (!seen(c.x, c.y, 8)) return null;
     const p = TownPlan.peek(c), g = p && TownFolk.net(p); let e = g ? g.near(a.x * A, a.y * A, 300) : -1; if (e < 0) return null;
     if (walled(g.pts[e][0] / A, g.pts[e][1] / A, a.x, a.y)) { // the nearest street lies behind a wall: the nearest one on this side of it
       const L = []; g.pts.forEach((q, i) => { const d = Math.hypot(q[0] / A - a.x, q[1] / A - a.y); if (g.part[i] && d < 6) L.push([d, i]); }); const q = L.sort((q, r) => q[0] - r[0]).find(q => !walled(g.pts[q[1]][0] / A, g.pts[q[1]][1] / A, a.x, a.y)); if (q) e = q[1];
