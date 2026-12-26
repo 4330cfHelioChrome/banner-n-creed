@@ -56,7 +56,7 @@ const Wagons = (() => {
   function picture(key, w, h, ax, ay, build, cpu) {
     let p = pics.get(key); clock++; if (p) { p.t = clock; return p; } const t = target(w, h, 0, 0); build(ax, ay); outline(w, h, t.c, t.z);
     const cv = document.createElement('canvas'); cv.width = w; cv.height = h; cv.getContext('2d', cpu ? { willReadFrequently: true } : undefined).putImageData(new ImageData(new Uint8ClampedArray(t.c.buffer), w, h), 0, 0);
-    p = { cv, w, h, ax, ay, t: clock }; pics.set(key, p); if (pics.size > 1500) { const l = [...pics].sort((a, b) => a[1].t - b[1].t); for (let k = 0; k < 500; k++) pics.delete(l[k][0]); } return p;
+    p = { cv, px: t.c, w, h, ax, ay, t: clock }; pics.set(key, p); if (pics.size > 1500) { const l = [...pics].sort((a, b) => a[1].t - b[1].t); for (let k = 0; k < 500; k++) pics.delete(l[k][0]); } return p;
   }
   const turn = (a) => ((Math.round(a / (TAU / DIRS)) % DIRS) + DIRS) % DIRS;
   const kindOf = (cargo) => (KINDS[cargo] ? cargo : 'empty');
