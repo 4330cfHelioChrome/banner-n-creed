@@ -1399,7 +1399,7 @@ const TownLife = (() => {
   const sails = (f) => pic('sails' + f, 50, 50, 25, 25, (set) => { for (let q = 0; q < 4; q++) { const a = (q + f / 8) * Math.PI / 2, c = Math.cos(a), s = Math.sin(a); for (let u = 2; u < 22; u += 0.5) { set(25 + c * u, 25 + s * u, 0x5a4028); if (u > 5) for (let v = 1; v < 6; v += 0.5) set(25 + c * u - s * v, 25 + s * u + c * v, Math.floor(u) % 4 === 0 || v > 5 ? 0x8a6a45 : 0xeadfc4); } } rect(set, 24, 24, 3, 3, 0x3a2a1c); });
   const smokers = new WeakMap();
   function roofs(now) {
-    for (const p of plans) { const c = p.c; let L = smokers.get(p); if (!L) { L = p.items.filter(i => (i.t === 'house' && i.r[1] > 0.25 && h2(i.sd, 21) < 0.16) || (i.t === 'lm' && ['windmill', 'smithy', 'brewery', 'kiln', 'mint', 'smelter'].includes(i.kind))); smokers.set(p, L); }
+    for (const p of plans) { const c = p.c; let L = smokers.get(p); if (!L) { L = p.items.filter(i => (i.t === 'house' && i.r[1] > 0.25 && h2(i.sd, 21) < 0.16) || (i.t === 'lm' && ['windmill', 'smithy', 'brewery', 'kiln', 'mint', 'smelter', 'bakery', 'foundry', 'smokehouse', 'sauna', 'longhall'].includes(i.kind))); smokers.set(p, L); }
       for (const i of L) { if (!TownPlan.shown(c, i) || !seen(i.x / A, i.y / A, 1) || TownPlan.burnt(c, i)) continue; if (i.kind === 'windmill') { put(sails((Math.floor(now / 170) + i.k) % 8), i.x / A, (i.y + 6) / A, 25); continue; } const z = i.t === 'lm' ? 30 : 24; if (p.e.rk === 'flat' && i.t === 'house') continue; for (let k = 0; k < 3; k++) { const u = (now / 4600 + k / 3 + h2(i.x | 0, 3)) % 1; ctx.globalAlpha = 0.5 * (1 - u); put(puffs[Math.min(2, Math.floor(u * 3))](), i.x / A + u * 0.3, (i.y - 3) / A, z + u * 34); } ctx.globalAlpha = 1; }
     }
   }
