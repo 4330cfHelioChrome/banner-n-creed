@@ -19,11 +19,11 @@ const TownLife = (() => {
     if (k !== 1) { w = Math.ceil(w * k) + 1; h = Math.ceil(h * k) + 1; ax = Math.floor(ax * k); ay = Math.floor(ay * k); }
     const c = new Uint32Array(w * h), set = (x, y, v, a = 255) => { x = Math.floor(Math.round(x) * k); y = Math.floor(Math.round(y) * k); if (x >= 0 && y >= 0 && x < w && y < h) c[y * w + x] = ((a << 24) | ((v & 255) << 16) | (v & 0xff00) | (v >> 16)) >>> 0; };
     paint(set); if (edge) outline(w, h, c, new Float32Array(w * h));
-    p = { cv: toCanvas(w, h, c), w, h, ax, ay, t: frameNo }; pics.set(key, p); return p;
+    p = { cv: toCanvas(w, h, c), px: c, w, h, ax, ay, t: frameNo }; pics.set(key, p); return p;
   }
   function solid(key, w, h, ax, ay, build) { // a picture made from solids
     let p = pics.get(key); if (p) { p.t = frameNo; return p; }
-    const t = target(w, h, 0, 0); build(ax, ay); outline(w, h, t.c, t.z); p = { cv: toCanvas(w, h, t.c), w, h, ax, ay, t: frameNo }; pics.set(key, p); return p;
+    const t = target(w, h, 0, 0); build(ax, ay); outline(w, h, t.c, t.z); p = { cv: toCanvas(w, h, t.c), px: t.c, w, h, ax, ay, t: frameNo }; pics.set(key, p); return p;
   }
   function mirror(p) { if (!p.fl) { const cv = document.createElement('canvas'); cv.width = p.w; cv.height = p.h; const c = cv.getContext('2d'); c.translate(p.w, 0); c.scale(-1, 1); c.drawImage(p.cv, 0, 0); p.fl = cv; } return p.fl; }
   // A crowd is a thousand and more pictures a frame, and shrinking each of them anew was most of the cost of a battle. While the zoom stays, every picture
@@ -37,6 +37,7 @@ const TownLife = (() => {
   function put(p, x, y, z = 0, flip = false) { // stand a picture on the map (tiles), z art pixels above the ground
     const X = Math.round(CX + x * S - (flip ? p.w - p.ax : p.ax) * Q), Y = Math.round(CY + y * S - (p.ay + z) * Q);
     if (X > W || Y > H || X + p.w * Q < 0 || Y + p.h * Q < 0) return;
+    if (Batch.on) { if (Batch.put(p, Q, flip, S < 50, X, Y, ctx.globalAlpha)) return; Batch.flush(); } // (one picture for all of them, see batch.js)
     const m = small(p, flip); if (m) ctx.drawImage(m, X, Y); else ctx.drawImage(flip ? mirror(p) : p.cv, X, Y, Math.ceil(p.w * Q), Math.ceil(p.h * Q));
   }
   // People, soldiers, carts and tents stand in the same space as houses, trees and walls. They wait here (`stand`) until those are drawn and
@@ -64,7 +65,11 @@ const TownLife = (() => {
       if (!any) { put(p, x, y, z, flip); continue; }
       if (ghost) { ctx.globalAlpha = al * SHINE; put(p, x, y, z, flip); ctx.globalAlpha = al; }
       const X = Math.round(CX + x * S - (flip ? p.w - p.ax : p.ax) * Q), Y = Math.round(CY + y * S - (p.ay + z) * Q), cv = flip ? mirror(p) : p.cv, kx = Math.ceil(p.w * Q) / p.w, ky = Math.ceil(p.h * Q) / p.h, H2 = Q < 0.7 ? 4 : 2, W2 = Q < 0.7 ? (drawLoad > 1 && p.w <= 20 ? p.w : p.w > 40 ? 6 : p.w > 16 ? 7 : p.w) : p.w > 40 || Q < 1.4 ? 3 : 2; // (every strip is a picture of its own to draw: at 2 px a crowd among houses took 1300 of them a frame)
-      const sm = small(p, flip), flush = (u0, u1, a, b) => { if (a < 0) return; const dx = Math.round(X + u0 * kx), dy = Math.round(Y + a * ky); if (sm) { const w = Math.min(sm.width, Math.max(1, Math.round(X + u1 * kx) - dx)), h = Math.max(1, Math.round(Y + b * ky) - dy); ctx.drawImage(sm, dx - X, dy - Y, w, h, dx, dy, w, h); return; } ctx.drawImage(cv, u0, a, u1 - u0, b - a, dx, dy, Math.max(1, Math.round(X + u1 * kx) - dx), Math.max(1, Math.round(Y + b * ky) - dy)); };
+      if (Batch.on && p.px) { // half hidden: cell by cell
+        const fine = Q < 0.7 ? 3 : 2, cw = p.w > 40 ? fine + 1 : fine, ch = p.h > 60 ? fine + 1 : fine; for (let v = 0; v < p.h; v += ch) { let from = -1; const v1 = Math.min(p.h, v + ch); for (let u = 0; u < p.w; u += cw) { const h = hid(x0 + u + cw / 2, y0 + v + ch / 2); if (!h && from < 0) from = u; else if (h && from >= 0) { Batch.part(p, Q, flip, S < 50, X, Y, al, from, v, u, v1); from = -1; } } if (from >= 0) Batch.part(p, Q, flip, S < 50, X, Y, al, from, v, p.w, v1); }
+        continue;
+      }
+      Batch.flush(); const sm = small(p, flip), flush = (u0, u1, a, b) => { if (a < 0) return; const dx = Math.round(X + u0 * kx), dy = Math.round(Y + a * ky); if (sm) { const w = Math.min(sm.width, Math.max(1, Math.round(X + u1 * kx) - dx)), h = Math.max(1, Math.round(Y + b * ky) - dy); ctx.drawImage(sm, dx - X, dy - Y, w, h, dx, dy, w, h); return; } ctx.drawImage(cv, u0, a, u1 - u0, b - a, dx, dy, Math.max(1, Math.round(X + u1 * kx) - dx), Math.max(1, Math.round(Y + b * ky) - dy)); };
       let u0 = 0, a0 = -1, b0 = -1; // strips side by side that show the same rows are drawn as one
       for (let u = 0; u < p.w; u += W2) {
         const uw = Math.min(W2, p.w - u); let from = -1, a = -1, b = -1, extra = null;
@@ -1381,9 +1386,10 @@ const TownLife = (() => {
   function under(now) {
     stood = [];
     view(); plans.length = 0; const N = world.size; for (const c of TownPlan.towns()) if (state.owner[c.y * N + c.x] >= 0 && seen(c.x, c.y, c.village ? 5 : 18)) { const p = TownPlan.peek(c); if (p) plans.push(p); }
-    if (S >= TOWN_ZOOM) { safeDraw(sea, now); safeDraw(animals, now); } safeDraw(Bridges.draw, now, plans, { worker, stand }); safeDraw(Traffic.step, now); safeDraw(() => TownFolk.draw(now, plans, tools)); safeDraw(Settlers.draw, now, plans, tools); late2 = []; safeDraw(drills, now); safeDraw(caravans, now); safeDraw(pontoons, now);  safeDraw(camps, now); safeDraw(fallen, now); late = []; safeDraw((t) => { late = armies(t); }, now); safeDraw((t) => HouseFire.under(t, plans, tools), now);
+    if (S >= TOWN_ZOOM) { safeDraw(sea, now); safeDraw(animals, now); } safeDraw(Settlers.trail, S >= TOWN_ZOOM ? 5 : 4); safeDraw(Bridges.draw, now, plans, { worker, stand }); safeDraw(Traffic.step, now); safeDraw(() => TownFolk.draw(now, plans, tools)); safeDraw(Settlers.draw, now, plans, tools); late2 = []; safeDraw(drills, now); safeDraw(caravans, now); safeDraw(pontoons, now);  safeDraw(camps, now); safeDraw(fallen, now); late = []; safeDraw((t) => { late = armies(t); }, now); safeDraw((t) => HouseFire.under(t, plans, tools), now);
   }
-  function over(now) { view(); safeDraw(drawStood); stood = []; safeDraw(roofs, now); safeDraw((t) => HouseFire.over(t, tools), now); safeDraw(ships, now); safeDraw(garrisons, now); for (const f of late) f(); late = []; for (const f of late2) f(); late2 = []; ctx.globalAlpha = 1; safeDraw(fires, now); safeDraw(effects, now); if (S >= TOWN_ZOOM) safeDraw(birds, now); }
+  function inOne(fn, many) { if (many) Batch.begin(W, H); safeDraw(fn); Batch.end(); } // all pictures `fn` puts down reach the screen as one (a handful is quicker one by one)
+  function over(now) { view(); inOne(() => { safeDraw(drawStood); stood = []; safeDraw(roofs, now); HouseFire.over(now, tools); }, stood.length > 60 || HouseFire.burning.length > 2); stood = []; safeDraw(ships, now); safeDraw(garrisons, now); for (const f of late) f(); late = []; for (const f of late2) f(); late2 = []; ctx.globalAlpha = 1; safeDraw(fires, now); safeDraw(effects, now); if (S >= TOWN_ZOOM) safeDraw(birds, now); }
   function far(now) { view(); plans.length = 0; for (const c of state.cities) if (state.owner[c.y * world.size + c.x] >= 0 && seen(c.x, c.y, 18) && TownMini.get(c)) { const p = TownPlan.peek(c); if (p) plans.push(p); } safeDraw(ships, now); safeDraw((t) => { HouseFire.under(t, plans, { ...tools, stand: put }); HouseFire.over(t, tools, true); fires(t, true); }, now); ctx.globalAlpha = 1; ctx.imageSmoothingEnabled = true; } // LOD 3: ships only
   return { under, over, far, get fleet() { return fleet; }, sails, pics, lineOf, setOut, encamped, raised };
 })();
