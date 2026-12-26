@@ -131,7 +131,9 @@ const Forest = (() => {
   function seed(world, state, x, y, q, rnd) {
     const e = world.eco, w = state.wood, N = world.size, r = rnd() < 0.02 ? 8 + rnd() * 22 : 0.6 + rnd() * rnd() * KIND[q].fly, a = rnd() * 6.2832, X = Math.round(x + Math.cos(a) * r), Y = Math.round(y + Math.sin(a) * r); if (X < 0 || Y < 0 || X >= N || Y >= N) return;
     const j = Y * N + X, t = w.land[j]; if (t !== T.PLAIN && t !== T.FOREST) return; if (w.k2[j] && w.k2[j] !== q + 1 && w.c2[j] > 12) return; // taken by others
-    const m = moisture(world, state, j, X, Y), c1 = w.c1[j], burnt = state.loss.get(j) || 0; if (rnd() >= chance(q, e.warm[j], wetOf(e, m, j), Math.max(1 - c1 / 255, burnt / 255), roomFor(m) - c1 * 0.5, e.use[j] / 255)) return;
+    // the dice are thrown first: most seeds have no chance for a reason that is quickly found (ploughed land, deep shade), and the slow waves of the climate need not be worked out for them (the same seeds live as before)
+    const c1 = w.c1[j], dice = rnd(), use = e.use[j] / 255; if (dice >= 1 - use) return; const burnt = state.loss.get(j) || 0, light = Math.max(1 - c1 / 255, burnt / 255); if (dice >= (1 - KIND[q].light * (1 - light) * 0.95) * (1 - use)) return;
+    const m = moisture(world, state, j, X, Y); if (dice >= chance(q, e.warm[j], wetOf(e, m, j), light, roomFor(m) - c1 * 0.5, use)) return;
     if (w.k2[j] !== q + 1) { w.k2[j] = q + 1; w.a2[j] = 0; w.c2[j] = 0; } w.c2[j] = Math.min(255 - c1, w.c2[j] + 5); settle(world, state, j);
   }
 
