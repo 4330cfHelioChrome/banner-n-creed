@@ -304,7 +304,7 @@ const TownGround = (() => {
         if ((++nr & 31) === 0) { yield; aim(); }
         const m = it.big + 12; if (it.x < ox - m || it.x > ox + S + m || it.y < oy - m || it.y > oy + S + m + TownPlan.tall(it)) continue;
         const st = TownPlan.stage(c, it), s1 = st & 15; if (!s1) continue; if (it.t !== 'prop') open.set(it.x + '|' + it.y, s1);
-        if (it.h > 5) { if (s1 !== Homes.WEEDS) castBox(it.x, it.y, it.a, it.w * 0.94, it.d * 0.94, s1 !== 1 && s1 !== Homes.WORN && s1 !== Homes.SCAFFOLD ? 5 : Math.min(30, it.h * 0.75), ox, oy); } else if (it.t === 'prop' && it.v < 0.55) fillShadow(ovalAt(it.x + 4, it.y, 7, 3), ox, oy);
+        if (it.h > 5) { if (s1 !== Homes.WEEDS) castBox(it.x, it.y, it.a, it.w * 0.94, it.d * 0.94, [Homes.BURNT, Homes.FALLEN, Homes.DOWN].includes(s1) ? Math.max(5, Math.min(14, it.h * 0.35)) : s1 !== 1 && s1 !== Homes.WORN && s1 !== Homes.SCAFFOLD ? 5 : Math.min(30, it.h * 0.75), ox, oy); } else if (it.t === 'prop' && it.v < 0.55) fillShadow(ovalAt(it.x + 4, it.y, 7, 3), ox, oy);
         Pix3D.own(Morph.owner(it.x, it.y, s1 === Homes.BURNT, Homes.busy(s1))); TownPlan.drawItem(p, it, c, na, st);
       }
       if (p.harbor) TownHarbor.draw(p, ox, oy, S);
