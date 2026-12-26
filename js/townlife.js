@@ -1213,7 +1213,7 @@ const TownLife = (() => {
     }
     for (const b of B) if (b.g) { const d = Math.hypot(b.x - b.bx, b.y - b.by), k = d > 2.4 ? 2.4 / d : 1; let x = (b.x - b.bx) * k, y = (b.y - b.by) * k; const g = b.g;
       if (b.wk && dt > 0) { const e = Math.min(0.4, dt * 2.5), f = Math.exp(-dt * 0.45); let vx = (x - g.x) / dt, vy = (y - g.y) / dt; const v = Math.hypot(vx, vy); if (v > 1) { vx /= v; vy /= v; } g.vx = (g.vx || 0) * (1 - e) + vx * e; g.vy = (g.vy || 0) * (1 - e) + vy * e; x = g.x * f + g.vx * dt; y = g.y * f + g.vy * dt; } // a fishing boat has some weight: pushed left and right in turn it stays where it is instead of trembling
-      else { const vx = x - g.x, vy = y - g.y, v = Math.hypot(vx, vy), most = dt * 1.5 + 0.01; if (v > most) { x = g.x + vx * most / v; y = g.y + vy * most / v; } } // (nor is a big one pushed aside at a jump, where a whole fleet lies in one place)
+      else { const vx = x - g.x, vy = y - g.y, v = Math.hypot(vx, vy), most = dt * 0.8 + 0.004; if (v > most) { x = g.x + vx * most / v; y = g.y + vy * most / v; } } // (nor is a big one pushed aside at a jump, where a whole fleet lies in one place)
       g.x = x; g.y = y; b.x = inside(b.bx + b.g.x); b.y = inside(b.by + b.g.y); }
     if (gives.size > 400) for (const [k, g] of gives) if (now - g.t > 5000) gives.delete(k);
   }
@@ -1350,7 +1350,7 @@ const TownLife = (() => {
       const m = SHIP[b.type] || SHIP.sloop, c = Math.cos(b.a), s = Math.sin(b.a), R = m.L * 0.46; let x = b.x * A, y = b.y * A, ok = false; const H = b.h, near = H && now - H.t < 1000 && H.sx !== undefined && ((frameNo + (b.id | 0)) & 3) !== 0; if (near) { ok = H.ok; x += H.sx; y += H.sy; } // (each hull looks for the shore at its turn, every fourth frame)
       else for (let it = 0; it < 9; it++) { let px = 0, py = 0; for (const [u, v] of [[R, 0], [R * 0.4, m.B * 0.6], [R * 0.4, -m.B * 0.6], [-R * 0.5, m.B * 0.6], [-R * 0.5, -m.B * 0.6], [-R, 0]]) { const dx = u * c - v * s, dy = u * s + v * c; if (TownGround.wetness(x + dx, y + dy) < 0.5 || atWorks(x + dx, y + dy)) { const l = Math.hypot(dx, dy); px -= dx / l; py -= dy / l; } } if (!px && !py) { ok = true; break; } x += px * 7; y += py * 7; }
       if (H && !near) { H.ok = ok; H.sx = x - b.x * A; H.sy = y - b.y * A; } const h = b.h; if (!h && b.wk && b.g) { const g = b.g, k = Math.min(1, dt * 4); if (ok) { g.sx = (g.sx || 0) + (x / A - b.x - (g.sx || 0)) * k; g.sy = (g.sy || 0) + (y / A - b.y - (g.sy || 0)) * k; } b.x += g.sx || 0; b.y += g.sy || 0; continue; } if (!h) { if (ok) { b.x = x / A; b.y = y / A; } continue; }
-      const k = now - h.t > 1000 ? 1 : 1 - Math.exp(-dt * 6), px = h.px, py = h.py; h.t = now; if (ok) { h.px += (x / A - b.x - h.px) * k; h.py += (y / A - b.y - h.py) * k; const d = Math.hypot(h.px - px, h.py - py); if (k < 1 && d > dt * 2.4) { h.px = px + (h.px - px) * dt * 2.4 / d; h.py = py + (h.py - py) * dt * 2.4 / d; } }
+      const k = now - h.t > 1000 ? 1 : 1 - Math.exp(-dt * 6), px = h.px, py = h.py; h.t = now; if (ok) { h.px += (x / A - b.x - h.px) * k; h.py += (y / A - b.y - h.py) * k; const d = Math.hypot(h.px - px, h.py - py); if (k < 1 && d > dt * 1.1) { h.px = px + (h.px - px) * dt * 1.1 / d; h.py = py + (h.py - py) * dt * 1.1 / d; } }
       b.x = inside(b.x + h.px); b.y = inside(b.y + h.py); h.x = b.x; h.y = b.y; // (where there is no room at all it stays the ship it is, never drawn as a smaller one)
     }
     fleet = all.slice(); for (const w of wrecks(now)) all.push(w);
