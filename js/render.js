@@ -579,18 +579,19 @@ function* treesInto(px, dim, cx, cy, R, built) { // yields now and then, so that
 }
 
 // Tiles under houses and inside castle walls (and the walls themselves): no trees grow there. Rebuilt once per simulated year.
+const placesKey = () => state.cities.length + Settlers.version * 1000; // changes with the places that are there in the picture
 let builtSet = null, builtState = null, builtYear = -1, builtCities = -1, builtRoads = -1, builtAt = 0;
 function builtTiles() { // (while the years run fast looked at again twice a second at most, and the same set is kept when nothing has changed: whoever depends on it would begin anew)
-  if (builtSet && builtState === state && builtYear === state.year && builtCities === state.cities.length && builtRoads === state.roadTiles.size) return builtSet;
-  if (builtSet && builtState === state && builtCities === state.cities.length && state.year > builtYear && state.year - builtYear < 20 && performance.now() - builtAt < 500) return builtSet;
+  if (builtSet && builtState === state && builtYear === state.year && builtCities === placesKey() && builtRoads === state.roadTiles.size) return builtSet;
+  if (builtSet && builtState === state && builtCities === placesKey() && state.year > builtYear && state.year - builtYear < 20 && performance.now() - builtAt < 500) return builtSet;
   const set = new Set(state.roadTiles.keys()); // roads between cities too
-  for (const c of state.cities) {
+  for (const c of state.cities) if (!Settlers.coming(c)) {
     for (let k = 0; k < c.size && k < c.footprint.length; k++) set.add(c.footprint[k]);
     if (c.castle) { for (const t of c.castle.region) set.add(t); const sub = TownPlan.suburb(c); if (sub) for (const t of sub.set.keys()) set.add(t); }
   }
-  for (const v of state.villages || []) for (let k = 0, n = villageSize(v); k < n; k++) set.add(v.ground[k]);
+  for (const v of state.villages || []) if (!Settlers.coming(v)) for (let k = 0, n = villageSize(v); k < n; k++) set.add(v.ground[k]);
   Homes.cover(set); // the ruins of places that were given up
-  if (builtState !== state || !builtSet || set.size !== builtSet.size || ![...set].every(i => builtSet.has(i))) builtSet = set; builtAt = performance.now(); builtState = state; builtYear = state.year; builtCities = state.cities.length; builtRoads = state.roadTiles.size;
+  if (builtState !== state || !builtSet || set.size !== builtSet.size || ![...set].every(i => builtSet.has(i))) builtSet = set; builtAt = performance.now(); builtState = state; builtYear = state.year; builtCities = placesKey(); builtRoads = state.roadTiles.size;
   return builtSet;
 }
 
@@ -600,8 +601,8 @@ function housedTiles() {
   const then = WoodView.then; if (then) return then.housed;
   const all = builtTiles(); if (housedOf === all) return housedSet;
   const set = new Set(all); for (const t of state.roadTiles.keys()) set.delete(t);
-  for (const c of state.cities) { for (let k = 0; k < c.size && k < c.footprint.length; k++) set.add(c.footprint[k]); if (c.castle) { for (const t of c.castle.region) set.add(t); const sub = TownPlan.suburb(c); if (sub) for (const t of sub.set.keys()) set.add(t); } }
-  for (const v of state.villages || []) for (let k = 0, n = villageSize(v); k < n; k++) set.add(v.ground[k]);
+  for (const c of state.cities) if (!Settlers.coming(c)) { for (let k = 0; k < c.size && k < c.footprint.length; k++) set.add(c.footprint[k]); if (c.castle) { for (const t of c.castle.region) set.add(t); const sub = TownPlan.suburb(c); if (sub) for (const t of sub.set.keys()) set.add(t); } }
+  for (const v of state.villages || []) if (!Settlers.coming(v)) for (let k = 0, n = villageSize(v); k < n; k++) set.add(v.ground[k]);
   Homes.cover(set); housedOf = all; housedSet = set; return set;
 }
 // How well trodden a road looks, in tenths, so that pictures are painted again only now and then
@@ -975,13 +976,13 @@ function drawCityNames(lod) {
   const W = canvas.width, H = canvas.height, s = cam.scale, size = world.size;
   ctx.textAlign = 'center'; ctx.lineJoin = 'round';
   for (const c of state.cities) {
-    if (state.owner[c.y * size + c.x] < 0) continue;
+    if (state.owner[c.y * size + c.x] < 0 || Settlers.coming(c)) continue;
     if ((lod === 2 && !(c.capital || c.size >= 22)) || (c.fort && lod < 3)) continue;
     const px = (c.x - cam.x) * s + W / 2 + s / 2, py = (c.y - cam.y) * s + H / 2 - s * (c.capital ? 0.75 : 0.35);
     if (px < -100 || py < -40 || px > W + 100 || py > H + 40) continue;
     pixText(c.name, px, py, lod === 2 || c.fort ? 10 : clamp(s * 0.8, 10, 15), c.capital ? '#ffe08a' : c.fort ? '#c9d2dc' : '#f4efe0', c.capital);
   }
-  if (lod >= 3) for (const v of state.villages || []) if (v.town) { // mining towns are the only places in the country with a name on the map
+  if (lod >= 3) for (const v of state.villages || []) if (v.town && !Settlers.coming(v)) { // mining towns are the only places in the country with a name on the map
     const px = (v.x - cam.x) * s + W / 2 + s / 2, py = (v.y - cam.y) * s + H / 2 - s * 0.35; if (px > -100 && py > -40 && px < W + 100 && py < H + 40) pixText(v.name, px, py, 10, '#e6d3b0');
   }
 }
@@ -1051,7 +1052,7 @@ function layer(tc, name, W) {
 // Built once in full, then each year only the tiles that look different (owner, border, war, burnt wood, a repainted field) are done
 // again. `cols` keeps the plain ground colour per tile; it is a new array only when a colour changed (ensureFineGround relies on it).
 function buildTerrainCache() {
-  const N = world.size, K = TERRAIN_K, W = N * K, tc = terrainCache, owner = state.owner, nat = state.nations, wars = state.wars;
+  const N = world.size, K = TERRAIN_K, W = N * K, tc = terrainCache, owner = Settlers.owners(), nat = state.nations, wars = state.wars;
   const all = layer(tc, 'all', W), tint = layer(tc, 'tint', W), px = all.px, tp = tint.px, mix = Math.min(1, 0.45 * SETTINGS.tint), lo = fineGround.world === world ? fineGround.lo : null;
   const WAR = packRgb(255, 42, 42), VASSAL = packRgb(224, 180, 60), PLAIN = packRgb(17, 17, 17), REBEL = packRgb(255, 42, 42), LINE = [0, PLAIN, WAR, VASSAL, REBEL], borders = [], nc = nat.map(landColor), look = nat.map(n => (n ? n.color + (n.rebel ? 'r' : '') : '')).join() + '|' + SETTINGS.tint;
   let full = tc.world !== world || tc.state !== state || tc.look !== look || tc.lo !== lo || !tc.code;
@@ -1350,7 +1351,7 @@ function draw() {
   const W = canvas.width, H = canvas.height, s = cam.scale, size = world.size, now = playNow();
   ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = 1; // start clean even if an earlier frame failed half-way
   ctx.fillStyle = '#0f1316'; ctx.fillRect(0, 0, W, H);
-  stillFrame(); paintUsed = 0; WoodView.look();
+  stillFrame(); paintUsed = 0; safeDraw(Settlers.watch, now); WoodView.look();
   const lod = lodOf(s), step = lod === 1 ? 4 : s < 3 ? 2 : 1, bs = step * s, half = step >> 1, bt = bs < 5 ? 1 : 2;
   const x0 = Math.max(0, Math.floor(cam.x - W / 2 / s)), x1 = Math.min(size, Math.ceil(cam.x + W / 2 / s));
   const y0 = Math.max(0, Math.floor(cam.y - H / 2 / s)), y1 = Math.min(size, Math.ceil(cam.y + H / 2 / s));
@@ -1790,7 +1791,7 @@ function drawCities(lod, now, pass) { // pass: 'ground' (built-up ground and str
   const tileX = (i) => ((i % size) - cam.x) * s + W / 2, tileY = (i) => (((i / size) | 0) - cam.y) * s + H / 2;
   for (const c of state.cities) {
     const id = state.owner[c.y * size + c.x];
-    if (id < 0) continue;
+    if (id < 0 || Settlers.coming(c)) continue;
     const px = (c.x - cam.x) * s + W / 2, py = (c.y - cam.y) * s + H / 2, m = 14 * s + 40;
     if (px < -m || py < -m || px > W + m || py > H + m) continue;
     const col = state.nations[id].color;
@@ -2127,7 +2128,7 @@ function drawCastles(lod, now) {
     const cs = c.castle;
     if (!cs) continue;
     const id = state.owner[c.y * size + c.x];
-    if (id < 0) continue;
+    if (id < 0 || Settlers.coming(c)) continue;
     const cx = (c.x + 0.5 - cam.x) * s + W / 2, cy = (c.y + 0.5 - cam.y) * s + H / 2, m = (cs.R + 3) * s + 30;
     if (cx < -m || cy < -m || cx > W + m || cy > H + m) continue;
     const col = state.nations[id].color, besieged = castleBesieged(state, c);
@@ -2402,34 +2403,38 @@ function updateShipVisual(sh, now) {
   };
   const rest = (x, y) => { for (const C of portCharts) if (TownHarbor.room(C, x, y) < 44) [x, y] = TownHarbor.open(C, x, y, 44); go(x, y, true); }; // it stays there: where there is room to swing
   if (port && (fresh || m.pv !== portVer)) { // the port has come into view, or it has grown: the trail is laid round it
-    const old = tr.splice(0), U = m.u; let P = [old[0], old[1]]; for (const C of portCharts) if (TownHarbor.room(C, P[0], P[1]) < TownHarbor.HULL) P = TownHarbor.open(C, P[0], P[1]); tr.push(P[0], P[1], old[2]); lx = P[0]; ly = P[1]; m.u = old[2];
-    for (let i = 3; i < old.length; i += 3) { const a = tr[tr.length - 1]; if (i === old.length - 3 && !shipBerths.get(sh)) rest(old[i], old[i + 1]); else go(old[i], old[i + 1], !fresh || i === old.length - 3); const b = tr[tr.length - 1]; if (U > old[i - 1]) m.u = a + (b - a) * Math.min(1, (U - old[i - 1]) / (old[i + 2] - old[i - 1] || 1)); }
+    const old = tr.splice(0), U = m.u; let to = -1, P = [old[0], old[1]]; for (const C of portCharts) if (TownHarbor.room(C, P[0], P[1]) < TownHarbor.HULL) P = TownHarbor.open(C, P[0], P[1]); tr.push(P[0], P[1], old[2]); lx = P[0]; ly = P[1]; m.u = old[2];
+    for (let i = 3; i < old.length; i += 3) { const a = tr[tr.length - 1]; if (i === old.length - 3 && !shipBerths.get(sh)) rest(old[i], old[i + 1]); else go(old[i], old[i + 1], !fresh || i === old.length - 3); const b = tr[tr.length - 1]; if (U > old[i - 1]) m.u = a + (b - a) * Math.min(1, (U - old[i - 1]) / (old[i + 2] - old[i - 1] || 1)); if (m.land && m.land.u > old[i - 1] && m.land.u <= old[i + 2]) to = b; }
+    if (m.land && to >= 0) m.land.u = to;
     m.pv = portVer; m.at = null;
   }
-  const hx = m.lx ?? lx, hy = m.ly ?? ly; if (sh.x !== hx || sh.y !== hy) {
+  const hx = m.lx ?? lx, hy = m.ly ?? ly; if ((sh.x !== hx || sh.y !== hy) && !(m.land && m.land.re)) {
     if (Math.hypot(sh.x - hx, sh.y - hy) > 1.5 && sh.path) { let i = -1, j = -1; for (let q = Math.max(0, sh.i - 12); q <= Math.min(sh.path.length - 1, sh.i + 1); q++) { const c = sh.path[q]; if (c === hy * world.size + hx) i = q; if (c === sh.y * world.size + sh.x) j = q; } if (i >= 0) for (let q = i + 1; q < j; q++) go(sh.path[q] % world.size, (sh.path[q] / world.size) | 0); }
     go(sh.x, sh.y); m.lx = sh.x; m.ly = sh.y;
     if (tr.length > 900) tr.splice(0, 300);
   }
+  if (m.land && m.land.u === undefined) m.land.u = tr[tr.length - 1]; // settlers are landed here (Settlers.watch): first it sails all the way to the coast, then it turns home
   if (near && cam.scale >= 6 && !fresh && !bt && !sh.river && now > (m.again || 0) && now - courseAt > 300) { // far behind, or cut off from its course: the straight way from where it is drawn
-    const lag = tr[tr.length - 1] - m.u, off = m.astray && now - m.astray > 3000; if (lag > 13 || off) {
-      m.again = now + 2500; courseAt = now; const P = courseTo(m.x, m.y, sh.x, sh.y); let l = 0; if (P) P.forEach((q, k) => { const o = k ? P[k - 1] : [m.x, m.y]; l += Math.hypot(q[0] - o[0], q[1] - o[1]); });
-      if (P && P.length && (off || l < lag * 0.8)) { tr.length = 0; tr.push(m.x, m.y, 0); lx = m.x; ly = m.y; m.u = 0; m.wait = 0; m.astray = 0; m.at = null; P.forEach((q, k) => go(q[0], q[1], k === P.length - 1 && !shipBerths.get(sh))); }
+    const Z = m.land, zx = Z ? Z.x : sh.x, zy = Z ? Z.y : sh.y, lag = (Z ? Z.u : tr[tr.length - 1]) - m.u, off = m.astray && now - m.astray > 3000; if (lag > 13 || off) {
+      m.again = now + 2500; courseAt = now; const P = courseTo(m.x, m.y, zx, zy); let l = 0; if (P) P.forEach((q, k) => { const o = k ? P[k - 1] : [m.x, m.y]; l += Math.hypot(q[0] - o[0], q[1] - o[1]); });
+      if (P && P.length && (off || l < lag * 0.8)) { tr.length = 0; tr.push(m.x, m.y, 0); lx = m.x; ly = m.y; m.u = 0; m.wait = 0; m.astray = 0; m.at = null; P.forEach((q, k) => go(q[0], q[1], k === P.length - 1 && !shipBerths.get(sh))); if (Z) { Z.u = tr[tr.length - 1]; Z.re = true; } }
     }
   }
   if (m.hold > now) { m.seen = now; m.hide = 0.94; for (const e of sh.mates) { const b = mateBerths.get(e) || sh.home; e.px = b.x; e.py = b.y; } return; } // it is still on the slipway or sliding down (TownLife); its escorts wait before the port
-  const berth = port && !bt ? shipBerths.get(sh) : null; // lying at home: on to its berth, as part of the same course
+  const berth = port && !bt && !m.land ? shipBerths.get(sh) : null; // lying at home: on to its berth, as part of the same course
   if (!berth) m.at = null; else if (m.at !== berth) { m.at = berth; m.wait = 0; go(berth.x, berth.y, true); add(berth.x, berth.y); m.turn = undefined; }
   if (m.wait && now - m.wait > 1200) rest(sh.x, sh.y);
   // way along it: a point runs along the trail like a mass on a spring, the ship steers after it
   let L = tr[tr.length - 1]; if (bt && sh.vx !== undefined) { if (m.fb !== bt) { m.fb = bt; m.fl = L; } L = Math.min(L, m.fl); } // (whatever the ship does after the battle: in the picture it stays till that is over)
+  if (m.land) L = Math.min(L, m.land.u);
   const close = near && cam.scale >= 6, pace = close ? shipPace() * (bt ? 1.9 : 1 + 0.6 * clamp((L - m.u - 5) / 10, 0, 1)) : 99; let most = pace; sailMost = pace * 1.3;
   if (close && !bt && !fresh) { trailAt(tr, m.u, shipQ); const d = Math.hypot(shipQ[0] - m.x, shipQ[1] - m.y); most *= clamp((6 - d) / 3, 0, 1); m.astray = d > 4.5 ? m.astray || now : 0; } else m.astray = 0; // (its place on the course waits for it)
   for (let left = dt; left > 0; left -= 0.05) { const h = Math.min(0.05, left); m.gv = Math.min(most, m.gv + (SHIP_WAY * SHIP_WAY * (L - m.u) - 2 * SHIP_WAY * m.gv) * h); m.u += m.gv * h; }
   if (m.u > L) { m.u = L; m.gv = 0; } if (!close) { if (m.u < L - 14) m.u = L - 14; }
   else {
-    if (L - m.u > 5 && now > (m.cut || 0)) { m.cut = now + 400; trailAt(tr, m.u, shipQ); for (let i = tr.length - 3; i > 0 && tr[i + 2] > m.u + 3; i -= 3) if (Math.hypot(tr[i] - shipQ[0], tr[i + 1] - shipQ[1]) < 0.7) { m.u = tr[i + 2]; break; } }
+    if (L - m.u > 5 && now > (m.cut || 0)) { m.cut = now + 400; trailAt(tr, m.u, shipQ); for (let i = tr.length - 3; i > 0 && tr[i + 2] > m.u + 3; i -= 3) if (tr[i + 2] <= L && Math.hypot(tr[i] - shipQ[0], tr[i + 1] - shipQ[1]) < 0.7) { m.u = tr[i + 2]; break; } }
   }
+  if (m.land && m.u > m.land.u - 0.8 && (!close || Math.hypot(m.land.x - m.x, m.land.y - m.y) < 2.5)) { if (m.land.re) { m.astray = now - 4000; m.again = 0; } m.land = null; }
   if (port && L - m.u < 8 && m.gv > 1.7) { trailAt(tr, m.u, shipQ); m.gv += (1.7 - m.gv) * clamp((90 - portRoom(shipQ[0], shipQ[1])) / 40, 0, 1); } // slowly among the piers
   m.bt += ((bt && (!near || cam.scale < 6 || Math.hypot(bt.cx - m.x, bt.cy - m.y) < 4.5) ? 1 : 0) - m.bt) * (1 - Math.exp(-dt * 1.6));
   if (!near || cam.scale < 6) { // out of sight or a dot on the far map: only the place
@@ -3135,9 +3140,11 @@ function drawLabels() {
   const fs = clamp(s * 2.2, 10, 18);
   ctx.textAlign = 'center'; ctx.font = `bold ${fs}px sans-serif`; ctx.lineJoin = 'round';
   // every nation gets a flag on each separate piece of its land, however small
+  const shown = Settlers.owners();
   for (const g of state.nations) {
     if (g.tiles === 0) continue;
     for (const sp of g.spots || []) {
+      if (shown !== state.owner && shown[sp.y * world.size + sp.x] < 0 && state.owner[sp.y * world.size + sp.x] >= 0) continue; // (its settlers are not there yet)
       const px = (sp.x + 0.5 - cam.x) * s + W / 2, py = (sp.y + 0.5 - cam.y) * s + H / 2;
       if (px < -80 || py < -80 || px > W + 80 || py > H + 80) continue;
       const z = clamp(Math.round(s * 3 / 15), 2, 3), fw = g.canvas.width * z, fh = g.canvas.height * z; // the pixel flag at a whole-number scale, with a dark frame
