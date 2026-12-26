@@ -224,7 +224,7 @@ const Farm = (() => {
   function live(o) {
     const N = world.size, tx = Math.floor(o.x / A), ty = Math.floor(o.y / A), t = own(o.x, o.y), q = t ? t.q : 0, rm = o.rec && o.rec.m; if (!rm && (!t || !t.m)) { if (o.it) o.st = Homes.farm(o.it, null, 0, Homes.when(tx, ty)); return o; }
     if (o.rec && forBuilt.has(ty * N + tx)) return null; const year = Homes.when(tx, ty), w = Math.max(t && t.m ? t.w : 0, rm ? homeWear(rm, year) : 0), left = (rm && rm[1] === HOME_LEFT) || (t && t.m && t.m[1] === HOME_LEFT);
-    if (o.it) { o.st = Homes.farm(o.it, [0, left ? HOME_LEFT : HOME_UP, left ? 0 : 1, 0], w, year); return o.st ? o : null; } if (w <= 0) return o; if (o.kind === 'hay' || o.kind === 'scare') return w < 0.12 + h2(o.sd, 3) * 0.1 ? o : null;
+    if (o.it && left) { const tl = t && t.m && t.m[1] === HOME_LEFT ? t.m : null, rl = rm && rm[1] === HOME_LEFT ? rm : null, w0 = Math.max(tl ? tl[2] : 0, rl ? rl[2] : 0); o.st = Homes.farm(o.it, [(rl || tl)[0], HOME_LEFT, w0, 0, ...(w0 > 0 ? [[0, HOME_UP, 1, 0]] : [])], w, year); return o.st ? o : null; } /* (one that was not finished falls down as what it was) */ if (o.it) { o.st = Homes.farm(o.it, [0, HOME_UP, 1, 0], w, year); return o.st ? o : null; } if (w <= 0) return o; if (o.kind === 'hay' || o.kind === 'scare') return w < 0.12 + h2(o.sd, 3) * 0.1 ? o : null;
     if (left) return w < 0.75 + h2(o.sd, 3) * 0.25 ? o : null; if (o.kind === 'bush') return w < 0.5 ? o : null; const age = Math.floor((1 - w) * 4.6 - h2(o.sd, 3) * 0.8); return age < 0 ? null : age > 2 ? o : Object.assign({}, o, { kind: o.kind + age });
   }
   // changes whenever farmsteads in these tiles do (the fields themselves: `q` of their tiles)
