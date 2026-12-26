@@ -2800,7 +2800,14 @@ function armyWay(a) { const m = armyMoves.get(a); return m ? m.way : null; }
 // corps began: `lead` = how many places of that way are still before it, `from` = where its men come from.
 const LEAD_PACE = 4.5; // tiles a second in the streets; outside it makes up for the time
 function armyLead(a) { const m = armyMoves.get(a); return m && m.from ? m.from : null; }
+// How fast an army is drawn at most (tiles a second of the play clock): the simulation makes one tile a year, so it is a little more than the years that pass in
+// a second. An army that was held up (a bridge, the streets of its town) makes up for it bit by bit; it once raced after its corps at 40 tiles a second
+const pace = { year: -1, at: 0, v: 5, of: null };
+function marchPace() { return Math.max(6, pace.v * 1.3); }
 function moveArmies(now) {
+  if (pace.of !== state || state.year < pace.year || now - pace.at > 2000) { pace.of = state; pace.year = state.year; pace.at = now; }
+  else if (now - pace.at >= 500) { pace.v += (clamp((state.year - pace.year) / (now - pace.at) * 1000, 3, 13) - pace.v) * 0.4; pace.year = state.year; pace.at = now; }
+  const top = marchPace();
   for (const a of state.corps) {
     let m = armyMoves.get(a);
     if (!m || now - m.t > 1500) { // new, or out of sight for a while
@@ -2822,6 +2829,7 @@ function moveArmies(now) {
     let left = 0, px = m.gx, py = m.gy; for (const q of pts) { left += Math.hypot(q[0] - px, q[1] - py); px = q[0]; py = q[1]; }
     const lag = 0.45 + m.gap / 1000; m.v += (left / lag - m.v) * (1 - Math.exp(-dt * 4 / lag));
     if (m.lead) m.v = Math.min(m.v, a.fight ? 9 : LEAD_PACE); else if (pts.length > 1 && !calm) { const c = 2 + Math.hypot(pts[0][0] - m.gx, pts[0][1] - m.gy) * 3; if (m.v > c) m.v += (c - m.v) * (1 - Math.exp(-dt / 0.1)); } // (corners left in the way go round water or a wall: slow down before them)
+    m.v = Math.min(m.v, top);
     let go = Math.min(left, m.v * dt * (1 - 0.6 * m.k)); const todo = deckShut();
     if (todo.size && pts.length) { // a bridge that is not finished in the picture yet: they wait on the bank
       const at = (x, y) => Math.floor(y) * world.size + Math.floor(x), [qx, qy] = pts[0], n = Math.ceil(Math.hypot(qx - m.gx, qy - m.gy) / 0.1); if (!todo.has(at(m.gx, m.gy))) for (let k = 1; k <= Math.min(n, 12); k++) if (todo.has(at(m.gx + (qx - m.gx) * k / n, m.gy + (qy - m.gy) * k / n))) { go = Math.min(go, Math.max(0, Math.hypot(qx - m.gx, qy - m.gy) * (k - 1) / n - 0.25)); m.v = Math.min(m.v, 1); break; }
@@ -2842,6 +2850,7 @@ function moveArmies(now) {
     m.k += ((clear ? 0 : 1) - m.k) * (1 - Math.exp(-dt / 0.1));
     m.soft = (m.soft ?? 0) + ((calm ? 1 : 0) - (m.soft ?? 0)) * (1 - Math.exp(-dt / 0.4)); const k = 7 + m.k * 3 + m.soft * 6, e = Math.exp(-k * dt), dx = a.vx - gx, dy = a.vy - gy, qx = (m.sx + k * dx) * dt, qy = (m.sy + k * dy) * dt;
     let x = gx + (dx + qx) * e, y = gy + (dy + qy) * e; m.sx = (m.sx - k * qx) * e; m.sy = (m.sy - k * qy) * e;
+    { const l = Math.hypot(x - a.vx, y - a.vy), c = top * 1.15 * dt; if (l > c) { x = a.vx + (x - a.vx) * c / l; y = a.vy + (y - a.vy) * c / l; m.sx = (x - a.vx) / dt; m.sy = (y - a.vy) / dt; } }
     const shut = (x, y) => { const X = Math.floor(x), Y = Math.floor(y); return isWater(world, X, Y) || corpsBlocked(state, a, X, Y) || (world.river[Y * world.size + X] === 1 && !onBridge(x, y, 0.3)); };
     if (!free && shut(x, y) && !shut(a.vx, a.vy) && !shut(a.x, a.y)) { if (!shut(x, a.vy)) { y = a.vy; m.sy = 0; } else if (!shut(a.vx, y)) { x = a.vx; m.sx = 0; } else { x = a.vx; y = a.vy; m.sx = m.sy = 0; } } // it slides along a wall or a shore
     a.vx = x; a.vy = y;
