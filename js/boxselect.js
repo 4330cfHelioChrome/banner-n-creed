@@ -4,7 +4,7 @@
 const BoxSelect = (() => {
   const LINES = 12, el = document.getElementById('box'), btn = document.getElementById('boxBtn');
   let box = null, from = null, armed = false, countedAt = 0; // box: { x0, y0, x1, y1 } in tiles; from: where the drag began; armed: the next drag draws a box
-  const at = (cx, cy) => { const r = canvas.getBoundingClientRect(); return [clamp((cx - r.left - canvas.width / 2) / cam.scale + cam.x, 0, MAP_SIZE), clamp((cy - r.top - canvas.height / 2) / cam.scale + cam.y, 0, MAP_SIZE)]; };
+  const at = (cx, cy) => { const [mx, my] = dotAt(cx, cy); return [clamp((mx - canvas.width / 2) / cam.scale + cam.x, 0, MAP_SIZE), clamp((my - canvas.height / 2) / cam.scale + cam.y, 0, MAP_SIZE)]; };
   function arm(on) { armed = on; btn.classList.toggle('on', on); btn.setAttribute('aria-pressed', on); canvas.style.cursor = on ? 'crosshair' : ''; }
   function begin(cx, cy) { const [x, y] = at(cx, cy); from = { x, y, cx, cy, moved: false }; hideTip(); }
   function move(cx, cy) {
@@ -18,7 +18,7 @@ const BoxSelect = (() => {
   function place() { // lays the frame over its piece of the map (called after every draw)
     if (!box) { el.style.display = 'none'; return; }
     const W = canvas.width, H = canvas.height, s = cam.scale, X = (v) => Math.round(clamp((v - cam.x) * s + W / 2, -8, W + 8)), Y = (v) => Math.round(clamp((v - cam.y) * s + H / 2, -8, H + 8)), x = X(box.x0), y = Y(box.y0);
-    el.style.display = 'block'; el.style.left = x + 'px'; el.style.top = y + 'px'; el.style.width = X(box.x1) - x + 'px'; el.style.height = Y(box.y1) - y + 'px';
+    el.style.display = 'block'; el.style.left = x * DOT + 'px'; el.style.top = y * DOT + 'px'; el.style.width = (X(box.x1) - x) * DOT + 'px'; el.style.height = (Y(box.y1) - y) * DOT + 'px';
   }
   const inside = (x, y) => x >= box.x0 && x <= box.x1 && y >= box.y0 && y <= box.y1;
   function share(tiles, n) { // how much of a town lies in the box (0-1), by its built tiles
