@@ -4,7 +4,7 @@
 // down for its timber, or done up behind a scaffold. In a living town a few houses are always being renewed as well, in a new look.
 // `stage(c, item)` = what to draw | look * 16. Pure functions of the state and the place (never Math.random), so all zoom levels agree.
 const Homes = (() => {
-  const { h2, box, line, dot, flat, mound, soft, pt, frame, mul, MAT } = Pix3D, A = 64; // (TOWN_ART, defined after this file)
+  const { h2, box, line, dot, flat, mound, soft, pt, frame, mul, poly, wreck, plan } = Pix3D, A = 64; // (TOWN_ART, defined after this file)
   const NONE = 0, WHOLE = 1, BURNT = 2, WORN = 3, FALLEN = 4, HEAP = 5, WEEDS = 6, SITE = 7, FRAME = 8, SCAFFOLD = 9, DOWN = 10, BARE = 11, SPARS = 12, POLES = 13; // the last three: given up before it was finished (a building site or a frame left to the weather, a frame that has fallen in, a house whose scaffold was never taken down); BARE and SPARS keep how far it was built (0-3 site, 4-7 frame) where others keep the look
   // Pictures are made again only every STEP years (more at high speed), each tile at its own moment, by the clock all pictures share (WoodView)
   const STEP = 12; let pace = 1;
@@ -163,33 +163,86 @@ const Homes = (() => {
   const lean = (p) => [p[0] + p[2] * rot * (h2(rotSd, 1, 62) < 0.5 ? -0.12 : 0.12), p[1], p[2] * (1 - rot * 0.03)], grey = (c) => { const k = rot * 0.24, q = (s, v) => (((c >> s) & 255) * (1 - k) + v * k) | 0; return q(16, 0x80) << 16 | q(8, 0x7a) << 8 | q(0, 0x6c); };
   const wood = (a, b, c) => { if (!rot) return line(a, b, c); if (h2(rotSd, beam++, 61) >= rot * 0.15) line(lean(a), lean(b), grey(c)); };
   function planks(f, x, y, n, sd) { for (let q = 0; q < n; q++) box(f, x - 4, y - 1.4 + q * 0.5, x + 4, y + 1.4 - q * 0.5, q * 1.1, q * 1.1 + 1, h2(sd, q) < 0.5 ? T1 : T2, 0xd8b070); }
-  function site(f, w, d, sd, g = 3) { // pegs and cords, a trench, the first course of stones, timber and stones lying ready
-    const x = w / 2, y = d / 2; box(f, -x, -y, x, y, 0, 0.3, null, (u, v) => { const r = h2(u | 0, v | 0, sd); return (!g && r > 0.55) || (rot && h2(u / 2 | 0, v / 2 | 0, sd + 9) < rot * 0.26) ? 0x7f9f4e : r < 0.3 ? 0x8a6f48 : 0x9c8058; });
-    if (g) for (const [a, b, c, e] of [[-x, -y, x, -y + 1.4], [-x, -y, -x + 1.4, y], [x - 1.4, -y, x, y], [-x, y - 1.4, x, y]]) box(f, a, b, c, e, 0, 0.6 * g, (u, v) => (h2(u / 2 | 0, v | 0, sd) < 0.4 ? 0x9a948a : 0xb4aea2), 0xc4beb2);
+  // ---- the shape of a house ----
+  // S = {draw, h, big}: draw() paints the whole house or public building (townplan.js), so a building site, a ruin and a heap all have the ground plan,
+  // the roofs, the towers and the colours of the very building that stands or stood there. `outline` = its plan (Pix3D.plan) without what lies inside something else
+  function outline(S) {
+    if (S.plan) return S.plan; const o = plan(S.draw), at = (p) => (p.r ? [p.cx - p.r, p.cy - p.r, p.cx + p.r, p.cy + p.r] : [p.x0, p.y0, p.x1, p.y1]), size = (p) => { const [a, b, c, e] = at(p); return (c - a) * (e - b); };
+    const low = o.parts.filter((p) => p.z0 < 10).sort((a, b) => size(b) - size(a)), parts = [], add = (p) => { const [a, b, c, e] = at(p); if (!parts.some((q) => { const [A0, B0, C0, E0] = at(q); return a > A0 - 1.6 && b > B0 - 1.6 && c < C0 + 1.6 && e < E0 + 1.6; })) parts.push(p); }; low.forEach(add); o.heaps.forEach(add);
+    for (const r of o.roofs) if (r.z0 < 24) add(r.r ? Object.assign({}, r, { z0: 0, z1: 3 }) : { f: r.f, x0: r.x0, y0: r.y0, x1: r.x1, y1: r.y1, z0: 0, z1: 3 }); // (a roof on posts)
+    S.open = !parts.length || (S.big && !o.roofs.length && !o.heaps.length && parts.every((p) => p.r && p.r < 5) && !parts.some((p) => p.z1 > 9)); // an open place: a park, a drill ground, salt pans
+    if (S.open) parts.length = 0; if (S.open) parts.push({ f: S.f, x0: -S.w / 2, y0: -S.d / 2, x1: S.w / 2, y1: S.d / 2, z0: 0, z1: 3 });
+    return (S.plan = { parts: parts.slice(0, 9), roofs: o.roofs, all: o.parts, posts: o.posts });
+  }
+  // fn(frame round the middle of the part, width, depth, part) for every part of the plan
+  const each = (S, fn) => { for (const p of outline(S).parts) { const x = p.r ? p.cx : (p.x0 + p.x1) / 2, y = p.r ? p.cy : (p.y0 + p.y1) / 2, c = pt(p.f, x, y, 0); fn({ x: c[0], y: c[1], c: p.f.c, s: p.f.s, a: p.f.a }, p.r ? p.r * 2 : p.x1 - p.x0, p.r ? p.r * 2 : p.y1 - p.y0, p); } };
+  const ring = (p, z, q, n) => pt(p.f, p.cx + p.r * Math.cos(q / n * Math.PI * 2), p.cy + p.r * Math.sin(q / n * Math.PI * 2), z);
+  // How far a spot lies inside the walls of a plan: [distance to the nearest wall, inside?]
+  function walls(S) {
+    const L = []; each(S, (f, w, d, p) => L.push([f.x, f.y, f.c, f.s, w / 2, d / 2, p.r]));
+    return (x, y) => { let near = 99, within = false; for (const [fx, fy, c, s1, a, b, r] of L) { const X = x - fx, Y = y - fy; let e; if (r) { const q = Math.hypot(X, Y); if (q < r) within = true; e = Math.abs(q - r); } else { const u = Math.abs(X * c + Y * s1) - a, v = Math.abs(-X * s1 + Y * c) - b; if (u < 0 && v < 0) { within = true; e = Math.min(-u, -v); } else e = Math.hypot(Math.max(0, u), Math.max(0, v)); } if (e < near) near = e; } return [near, within]; };
+  }
+  function site(f, w, d, sd, g, S) { // pegs and cords, trenches where the walls will stand, the first course of stones, timber and stones lying ready
+    const x = w / 2, y = d / 2, earth = (u, v) => { const r = h2(u | 0, v | 0, sd); return (!g && r > 0.55) || (rot && h2(u / 2 | 0, v / 2 | 0, sd + 9) < rot * 0.26) ? 0x7f9f4e : r < 0.3 ? 0x8a6f48 : 0x9c8058; }, wall = (u, v) => (h2(u / 2 | 0, v | 0, sd) < 0.4 ? 0x9a948a : 0xb4aea2);
+    each(S, (F, W, D, p) => {
+      const a = W / 2, b = D / 2; if (p.r) { const o = []; for (let q = 0; q < 14; q++) o.push(ring(p, 0.3, q, 14)); poly(o.map((v) => [v[0], v[1], v[2], v[0], v[1]]), earth); if (g) for (let q = 0; q < p.r * 4; q++) { const c = ring(p, 0, q, Math.floor(p.r * 4)); dot(c[0], c[1], 0.6 * g, q % 3 ? 0xb4aea2 : 0x9a948a, 2); } return; }
+      box(F, -a, -b, a, b, 0, 0.3, null, earth); if (g) for (const [A0, B0, C0, E0] of [[-a, -b, a, -b + 1.4], [-a, -b, -a + 1.4, b], [a - 1.4, -b, a, b], [-a, b - 1.4, a, b]]) box(F, A0, B0, C0, E0, 0, 0.6 * g, wall, 0xc4beb2);
+    });
     for (const [a, b] of [[-x - 2, -y - 2], [x + 2, -y - 2], [x + 2, y + 2], [-x - 2, y + 2]]) wood(pt(f, a, b, 0), pt(f, a, b, 4), T2); if (g < 3 && !rot) for (const s of [-y, y]) line(pt(f, -x - 2, s, 3), pt(f, x + 2, s, 3), 0xd8ceb0); if (g > rot) planks(f, x * 0.3, y + 3.5, g - rot, sd); for (let q = 0; q < 2 + g - rot; q++) { const a = pt(f, -x * 0.7 + q * 1.8, y + 3 + (q & 1), 1); dot(a[0], a[1], a[2], q & 1 ? 0xa9a398 : 0xc0baae, 2); }
   }
-  function beams(f, w, d, h, sd, g = 2, base = 0xe0d2b0) { // the timber frame, not yet filled in, with ladders and a scaffold at the front
-    const x = w / 2 - 0.6, y = d / 2 - 0.6; site(f, w, d, sd); if (g > 2) box(f, -x, -y, x, y, 0, h, (u, v) => (h2(u / 2 | 0, v / 2 | 0, sd) < 0.2 ? (rot ? 0x5a5040 : mul(base, 0.82)) : rot && h2(u / 3 | 0, v / 2 | 0, sd + 4) < rot * 0.16 ? 0x7f8a58 : mul(base, 0.95 - rot * 0.06)), 0x6a5844); /* the walls are filled in */ const n = Math.max(2, Math.round(w / 6)), m = Math.max(2, Math.round(d / 6)), rise = Math.min(9, y * 0.95);
-    for (const z of g < 1 ? [1.8] : h > 12 ? [1.8, 8, h] : [1.8, h]) { for (const s of [-y, y]) wood(pt(f, -x, s, z), pt(f, x, s, z), T1); for (const s of [-x, x]) wood(pt(f, s, -y, z), pt(f, s, y, z), T2); }
-    for (let q = 0; q <= n; q++) { const u = -x + 2 * x * q / n; for (const s of [-y, y]) wood(pt(f, u, s, 0), pt(f, u, s, g < 1 && h2(sd, q, 31) < 0.4 ? h * 0.5 : h), q % n ? T2 : T1); if (g < 2) continue; wood(pt(f, u, -y, h), pt(f, u, 0, h + rise), T2); wood(pt(f, u, y, h), pt(f, u, 0, h + rise), T1); }
-    if (g > 2) for (let q = 1; q < 4; q++) wood(pt(f, -x, y * (1 - q / 4), h + rise * q / 4), pt(f, x, y * (1 - q / 4), h + rise * q / 4), T2); if (g < 1) return;
-    for (let q = 1; q < m; q++) { const v = -y + 2 * y * q / m; for (const s of [-x, x]) wood(pt(f, s, v, 0), pt(f, s, v, h), T3); }
-    if (g > 1) wood(pt(f, -x, 0, h + rise), pt(f, x, 0, h + rise), 0xe0b878); wood(pt(f, -x, y, 1.8), pt(f, -x + 2 * x / n, y, h), T3); wood(pt(f, x, y, 1.8), pt(f, x - 2 * x / n, y, h), T3);
-    if (rot) return; const l = pt(f, x * 0.5, y + 3, 0), t = pt(f, x * 0.5, y + 0.6, h); wood([l[0] - 1.4, l[1], 0], [t[0] - 1.4, t[1], h], 0xd8b070); wood([l[0] + 1.4, l[1], 0], [t[0] + 1.4, t[1], h], 0xd8b070); for (let z = 2; z < h; z += 2) { const u = z / h; wood([l[0] - 1.4 + (t[0] - l[0]) * u, l[1] + (t[1] - l[1]) * u, z], [l[0] + 1.4 + (t[0] - l[0]) * u, l[1] + (t[1] - l[1]) * u, z], 0xd8b070); }
+  function beams(f, w, d, sd, g, base, S) { // the timber frame of every part and roof, not yet filled in, with a ladder at the front
+    site(f, w, d, sd, 3, S); const o = outline(S), fill = (u, v) => (h2(u / 2 | 0, v / 2 | 0, sd) < 0.2 ? (rot ? 0x5a5040 : mul(base, 0.82)) : rot && h2(u / 3 | 0, v / 2 | 0, sd + 4) < rot * 0.16 ? 0x7f8a58 : mul(base, 0.95 - rot * 0.06)); let top = 9;
+    const post = (p, q, n, h) => (g < 1 && h2(sd, q, 31) < 0.4 ? h * 0.5 : h);
+    for (const p of o.all) {
+      if (g < 1 && p.z0 > 10) continue; const F = p.f, z0 = p.z0, h = p.z1, bands = []; for (let z = z0 + 1.8; z < h - 4; z += 8) bands.push(z); if (g) bands.push(h);
+      if (p.r) { const n = Math.max(6, Math.round(p.r * 1.7)); if (g > 2) drumOf(p, h, fill); for (let q = 0; q < n; q++) { wood(ring(p, z0, q, n), ring(p, post(p, q, n, h), q, n), q & 1 ? T2 : T1); for (const z of bands) wood(ring(p, z, q, n), ring(p, z, q + 1, n), T2); } continue; }
+      const x0 = p.x0 + 0.6, x1 = p.x1 - 0.6, y0 = p.y0 + 0.6, y1 = p.y1 - 0.6, n = Math.max(1, Math.round((x1 - x0) / 6)), m = Math.max(1, Math.round((y1 - y0) / 6)); if (z0 < 1) top = Math.max(top, Math.min(h, 16));
+      if (g > 2) box(F, x0, y0, x1, y1, z0, h, fill, 0x6a5844); for (const z of bands) { for (const s of [y0, y1]) wood(pt(F, x0, s, z), pt(F, x1, s, z), T1); for (const s of [x0, x1]) wood(pt(F, s, y0, z), pt(F, s, y1, z), T2); }
+      for (let q = 0; q <= n; q++) { const u = x0 + (x1 - x0) * q / n; for (const s of [y0, y1]) wood(pt(F, u, s, z0), pt(F, u, s, post(p, q, n, h)), q % n ? T2 : T1); } if (g < 1) continue;
+      for (let q = 1; q < m; q++) { const v = y0 + (y1 - y0) * q / m; for (const s of [x0, x1]) wood(pt(F, s, v, z0), pt(F, s, v, h), T3); }
+      const b = (x1 - x0) / n; if (h - z0 > 6) { wood(pt(F, x0, y1, z0 + 1.8), pt(F, x0 + b, y1, h), T3); wood(pt(F, x1, y1, z0 + 1.8), pt(F, x1 - b, y1, h), T3); }
+    }
+    for (const [a, b] of o.posts) wood(a, [b[0], b[1], g < 1 ? (a[2] + b[2]) / 2 : b[2]], T1);
+    if (g > 1) for (const p of o.roofs) {
+      const F = p.f, z = p.z0, t = z + p.rise; if (p.r) { const c = pt(F, p.cx, p.cy, t), n = 8; for (let q = 0; q < n; q++) { const a = ring(p, z, q, n); if (!p.dome) wood(a, c, q & 1 ? T2 : T1); else { const e = [a[0] * 0.75 + c[0] * 0.25, a[1] * 0.75 + c[1] * 0.25, z + p.rise * 0.72]; wood(a, e, T1); wood(e, c, T2); } } continue; }
+      const m = (p.y0 + p.y1) / 2, l = p.x1 - p.x0, n = Math.max(1, Math.round(l / 6)), i = p.hip ? Math.min(l, p.y1 - p.y0) / 2 * p.hip : 0; for (let q = 0; q <= n; q++) { const u = p.x0 + l * q / n, r = Math.max(p.x0 + i, Math.min(p.x1 - i, u)); wood(pt(F, u, p.y0, z), pt(F, r, m, t), T2); wood(pt(F, u, p.y1, z), pt(F, r, m, t), T1); }
+      if (g > 2) for (let q = 1; q < 4; q++) { const k = i * q / 4; for (const s of [p.y0, p.y1]) wood(pt(F, p.x0 + k, s + (m - s) * q / 4, z + p.rise * q / 4), pt(F, p.x1 - k, s + (m - s) * q / 4, z + p.rise * q / 4), T2); } wood(pt(F, p.x0 + i, m, t), pt(F, p.x1 - i, m, t), 0xe0b878);
+    }
+    if (rot || g < 1 || S.open) return; const x = w / 2, y = d / 2, h = top, l = pt(f, x * 0.5, y + 3, 0), t = pt(f, x * 0.5, y + 0.6, h); wood([l[0] - 1.4, l[1], 0], [t[0] - 1.4, t[1], h], 0xd8b070); wood([l[0] + 1.4, l[1], 0], [t[0] + 1.4, t[1], h], 0xd8b070); for (let z = 2; z < h; z += 2) { const u = z / h; wood([l[0] - 1.4 + (t[0] - l[0]) * u, l[1] + (t[1] - l[1]) * u, z], [l[0] + 1.4 + (t[0] - l[0]) * u, l[1] + (t[1] - l[1]) * u, z], 0xd8b070); }
   }
+  const drumOf = (p, h, tex) => Pix3D.drum(p.f, p.cx, p.cy, p.r - 0.5, p.r - 0.5, 12, p.z0, h, tex, 0x6a5844);
   function scaffold(f, w, d, h, g = 0) { // poles and walkways round a house that is being done up
     const x = w / 2 + 2, y = d / 2 + 2.4, n = Math.max(2, Math.round(w / 7)), H = g > 2 ? 8 : h + 3;
     for (let q = 0; q <= n; q++) { const u = -x + 2 * x * q / n; wood(pt(f, u, y, 0), pt(f, u, y, H), T1); } for (const s of [-x, x]) for (const v of [-y + 3, 0]) wood(pt(f, s, v, 0), pt(f, s, v, H), T2);
     for (const z of h > 12 && g < 3 ? [6, 13] : [6]) { for (const o of [0, -1, -2]) wood(pt(f, -x, y + o, z), pt(f, x, y + o, z), o ? 0xd8b070 : T3); for (const s of [-x, x]) wood(pt(f, s, -y + 3, z), pt(f, s, y, z), T1); }
     wood(pt(f, -x, y, 0), pt(f, -x + 2 * x / n, y, 6), T3); wood(pt(f, x, y, 0), pt(f, x - 2 * x / n, y, 6), T3); planks(f, 0, y + 2.6, 2, 3);
   }
-  function fallen(f, w, d, sd, base, g = 1) { // the roof has come down: broken walls round a tangle of rafters, ivy, a young tree inside
-    const x = w / 2, y = d / 2, wall = MAT.wall({ k: 'stone', base, trim: mul(base, 0.8), w, noWin: 1, seed: sd }), r = (q, k) => h2(sd, q, k);
-    box(f, -x, -y, x, y, 0, 0.4, null, (u, v) => { const n = h2(u | 0, v | 0, sd) + g * 0.08; return n < 0.36 ? 0x7d7a50 : n < 0.7 ? 0x877a62 : 0x6f8a48; }); const low = 1.12 - g * 0.17;
-    const run = (x0, y0, x1, y1, id, top) => { const l = Math.hypot(x1 - x0, y1 - y0), m = Math.max(3, Math.round(l / 2)); for (let q = 0; q < m; q++) { const u = q / m, v = (q + 1) / m, h = Math.max(1, low * top * (0.45 + Math.abs(u - 0.3 - r(id, 5) * 0.4) * 1.3) + (r(id * 30 + q, 6) - 0.5) * 3), X0 = x0 + (x1 - x0) * u, X1 = x0 + (x1 - x0) * v, Y0 = y0 + (y1 - y0) * u, Y1 = y0 + (y1 - y0) * v; if (r(id * 30 + q, 7) < 0.1) continue; box(f, Math.min(X0, X1) - 0.6, Math.min(Y0, Y1) - 0.6, Math.max(X0, X1) + 0.6, Math.max(Y0, Y1) + 0.6, 0, h, (a, b) => (h2((a + X0) / 2 | 0, (b + q) / 2 | 0, sd) < 0.12 + g * 0.09 ? 0x5f8f4a : wall(a, b)), r(id * 30 + q, 8) < 0.4 ? 0x7f9f5a : mul(base, 1.08)); } };
-    run(-x, -y, x, -y, 1, 13); run(-x, -y, -x, y, 2, 11); run(x, -y, x, y, 3, 10); run(-x, y, x, y, 4, 6);
-    for (let q = 0; q < 5; q++) { const u = (r(q, 9) - 0.5) * w * 0.8; line(pt(f, u, -y + 1, 8 * r(q, 10) + 2), pt(f, u + (r(q, 11) - 0.5) * 8, y * (r(q, 12) - 0.1), 1), q & 1 ? 0x7a6248 : 0x5c4a38); }
+  // What is left standing of a building: the building itself, cut off along a ragged line (Pix3D.wreck). One corner at the back holds out longest, often with a
+  // piece of the roof and a gable; the front has fallen first. way: 'left' (moss, ivy, weather), 'dry' (left in a desert or in the snow), 'burnt' (soot, ash), 'down' (being pulled down, clean)
+  const PANES = new Set([0xe8b95a, 0x31465c, mul(0x31465c, 1.7), 0x4b6fb0, mul(0x4b6fb0, 1.7)]), greens = (S) => { if (S.big) wreck({ plan: true, plants: true }, S.draw); }; // the trees of a park or a churchyard outlive it
+  function shell(f, w, d, sd, base, g, S, way) {
+    outline(S); const dry = way === 'dry', r = (q, k) => h2(sd, q, k), burnt = way === 'burnt', down = way === 'down', low = burnt ? 1 : 1.12 - g * 0.21, H = S.big ? Math.max(9, Math.min(34, S.h)) : S.h, mean = (S.big ? 3 + H * 0.24 : 6.5) * low, peak = (S.big ? H * 0.62 : H * 0.8) * low, cx = (r(1, 40) < 0.5 ? -1 : 1) * w * 0.42, cy = -d * (0.15 + r(1, 41) * 0.3), R = Math.max(9, w * 0.52), gap = r(1, 42) * 3;
+    const o = { base, panes: PANES, big: S.big, seed: sd, keep: 1.1 - g * 0.18, stack: r(2, 1) < (burnt ? 0.8 : down ? 0.4 : 0.62) ? (13 + r(2, 3) * 5) * (burnt ? 1 : low) : 0 };
+    o.high = (X, Y) => { const a = X - f.x, b = Y - f.y, u = a * f.c + b * f.s, v = -a * f.s + b * f.c, e = Math.max(0, 1 - Math.hypot(u - cx, v - cy) / R); return o.up + Math.max(0.9, (mean * (0.25 + 1.3 * soft(X, Y, S.big ? 13 : 6, sd + 3)) + peak * Math.min(1, e * 1.7) * (0.75 + 0.35 * r(3, 1))) * (v > d * 0.28 ? 0.55 : 1) + (h2(X / 2 | 0, Y / 2 | 0, sd + 1) - 0.5) * (S.big ? 2 : 2.6) - (Math.abs(u - gap) < 2 && v > 0 ? 4 : 0)); };
+    o.floor = burnt ? (u, v) => { const n = h2(u | 0, v | 0, sd), m = h2(u / 3 | 0, v / 3 | 0, sd + 1); return m < 0.34 ? (n < 0.5 ? 0x6a5f52 : 0x5c5247) : m < 0.6 ? (n < 0.4 ? 0x83786a : 0x756a5d) : n < 0.15 ? 0xa1978a : 0x5f5346; }
+      : down ? (u, v) => (h2(u | 0, v | 0, sd) < 0.3 ? 0x8a6f48 : 0x9c8058) : (u, v) => { const n = h2(u | 0, v | 0, sd) + g * 0.08; return n < 0.36 ? 0x7d7a50 : n < 0.7 ? 0x877a62 : 0x6f8a48; };
+    const glass = (c) => PANES.has(c); // nobody is in: windows are holes
+    o.col = burnt ? (c, X, Y, z) => { if (z < 0.5) return c; if (glass(c)) return 0x1f1a17; const t = z / (o.high(X, Y) + 0.1), n = h2(X | 0, (Y - z) | 0, sd); return mul(c, t > 0.72 ? 0.5 + n * 0.12 : t > 0.4 && n < 0.45 ? 0.68 : 0.86); }
+      : (c, X, Y, z) => { if (z < 0.5) return c; if (glass(c)) return 0x2b2a24; if (down) return c; if (dry) return mul(c, 0.72 + h2(X >> 1, (Y - z) >> 1, sd) * 0.14); const n = h2(X >> 1, (Y - z) >> 1, sd), m = soft(X, Y - z, 5, sd + 7); return m > 0.8 - g * 0.09 && n < 0.8 ? (n < 0.4 ? 0x5f8f4a : 0x6f9a52) : mul(c, 0.86 + n * 0.12 - g * 0.03); };
+    wreck(o, S.draw); if (down || S.open) return o; const C = burnt ? [0x4a3a2e, 0x5a4636, 0x33271f] : [0x7a6248, 0x5c4a38, 0x6b553f];
+    let k = 0; for (const p of outline(S).parts) { // in every part: rafters that slid down from the walls, stones that fell in
+      const P = p.r ? [p.cx - p.r * 0.7, p.cy - p.r * 0.7, p.cx + p.r * 0.7, p.cy + p.r * 0.7] : [p.x0 + 1.5, p.y0 + 1.5, p.x1 - 1.5, p.y1 - 1.5], pw = P[2] - P[0], pd = P[3] - P[1], n = Math.min(7, Math.round(pw * pd / 75) + (p.r ? 0 : 1)), z = o.up;
+      for (let q = 0; q < n; q++, k++) { const x = P[0] + r(k, 9) * pw, y = P[1] + r(k, 10) * pd * 0.3, l = Math.min(pd * (0.4 + r(k, 11) * 0.5), 12), a = pt(p.f, x, y, 0); line([a[0], a[1], z + Math.min(8, 2 + r(k, 12) * 7) * Math.min(1, low)], pt(p.f, Math.max(P[0], Math.min(P[2], x + (r(k, 13) - 0.5) * 9)), Math.min(P[3], y + l), z + 0.8), C[k % 3]); }
+      for (let q = 0; q < n + 2; q++, k++) { const x = P[0] + (r(k, 14) * 1.16 - 0.08) * pw, y = P[1] + (r(k, 15) * 1.16 - 0.04) * pd, t = 0.7 + r(k, 16) * 1.1, c = burnt ? 0.62 : 0.85; box(p.f, x - t, y - t * 0.7, x + t, y + t * 0.7, z, z + 0.7 + r(k, 17) * 1.7, mul(base, c * 0.86), mul(base, c * 1.12)); }
+    } return o;
+  }
+  function fallen(f, w, d, sd, base, g, S, dry = false) { // the roof has come down: broken walls round a tangle of rafters, ivy, a young tree inside
+    shell(f, w, d, sd, base, g, S, dry ? 'dry' : 'left'); const r = (q, k) => h2(sd, q, k);
     if (g && r(1, 13) < 0.3 + g * 0.2) Flora.put(g < 2 || r(1, 14) < 0.4 ? 'bush' : 'birch' + (g - 2), sd, f.x + (r(1, 15) - 0.5) * w * 0.4, f.y);
+  }
+  function ruin(f, w, d, sd, base, S) { // burnt out: sooty walls, ash and charred rafters inside, the chimney still up
+    shell(f, w, d, sd, base, 0, S, 'burnt'); for (let q = 0; q < 6; q++) { const c = pt(f, (h2(sd, q, 11) - 0.5) * (w + 5), (h2(sd, q, 12) - 0.5) * (d + 5), 0.6); dot(c[0], c[1], c[2], q & 1 ? 0x4f463d : 0x6b6055, 1); }
+    if (h2(sd, 4, 1) < 0.5) for (let q = 0; q < 5; q++) { const c = pt(f, (h2(sd, q, 15) - 0.5) * w, d / 2 - 1 + h2(sd, q, 16) * 2, 0.6); dot(c[0], c[1], c[2], q & 1 ? 0x6f9a4a : 0x86b456, 1); } // weeds take over
   }
   // Trodden earth where a house stood, with a ragged edge; grass closes in on it from outside and in patches (bare: 1 = all earth, 0 = nothing left)
   function plot(f, w, d, sd, bare) {
@@ -198,29 +251,31 @@ const Homes = (() => {
       if (Math.min(1, e * 1.6) * 0.75 + n * 0.75 < 1.32 - bare * 0.85) continue; const m = h2(x >> 1, y >> 1, sd + 3); flat(x, y, m < 0.1 ? 0xa3977c : m < 0.45 ? 0x937f59 : m < 0.8 ? 0x8a7650 : 0x7f8a4c);
     }
   }
-  function stones(f, w, d, sd, n, base) { // what is left of the footing: a short row of stones along the back wall
-    const r = (q) => h2(sd, q, 41); for (let q = 0, u = -w * 0.44; q < n; q++) { const s = 1.6 + r(q) * 1.6; box(f, u, -d * 0.42 - 1.2, u + s * 1.5, -d * 0.42 + 1.4, 0, 0.8 + r(q + 20) * 1.8, mul(base, 0.8), r(q + 40) < 0.35 ? 0x7f9f5a : base); u += s * 1.5 + (r(q + 60) < 0.3 ? 3 : 0.2); if (u > w * 0.44) break; }
+  function stones(f, w, d, sd, n, base, S) { // what is left of the footing: short rows of stones along the lines of its walls
+    const r = (q) => h2(sd, q, 41); let k = 0; for (const p of outline(S).parts) {
+      const m = Math.max(1, Math.round(n * (p.r ? 1.2 : 1) * Math.min(1, ((p.r ? p.r * 2 : p.x1 - p.x0) + 4) / w))); for (let q = 0; q < m; q++, k++) { const s = 0.9 + r(k) * 0.9, row = q + (r(k + 60) < 0.3 ? 0.35 : 0);
+        if (p.r) { const c = ring(p, 0, row * 1.1 + r(1) * 9, Math.max(6, p.r * 2.2)), F = frame(c[0], c[1], p.f.a + row); box(F, -s, -1, s, 1, 0, 0.8 + r(k + 20) * 1.6, mul(base, 0.8), r(k + 40) < 0.35 ? 0x7f9f5a : base); continue; }
+        const l = p.x1 - p.x0, e = p.y1 - p.y0, u = row * 3.1, up = u < l - 1; if (!up && u - l > e - 1) break; const X = up ? p.x0 + 1 + u : r(2) < 0.5 ? p.x0 + 1 : p.x1 - 1, Y = up ? p.y0 + 1 : p.y0 + 2 + u - l; box(p.f, X - (up ? s * 1.3 : 1), Y - (up ? 1 : s * 1.2), X + (up ? s * 1.3 : 1), Y + (up ? 1 : s * 1.2), 0, 0.8 + r(k + 20) * 1.8, mul(base, 0.8), r(k + 40) < 0.35 ? 0x7f9f5a : base); }
+    }
   }
   const tufts = (f, w, d, sd, n) => { for (let q = 0; q < n; q++) { const p = pt(f, (h2(sd, q, 21) - 0.5) * w * 0.9, (h2(sd, q, 22) - 0.3) * d * 0.8, 0); Flora.put('tuft', sd + q * 5, p[0], p[1]); } }; // tall grass and nettles in clumps
-  function heap(f, w, d, sd, base, g = 1) { // the walls have come down to a low mound of stones and earth, green from the edges on
-    const r = (q, k) => h2(sd, q, k), hw = w * 0.42, hd = d * 0.4, top = 6.2 - g, cx = (r(1, 1) - 0.5) * w * 0.15, cy = -d * 0.08; plot(f, w, d, sd, 0.85 - g * 0.15);
-    const high = (x, y) => { const X = x - f.x, Y = y - f.y, u = (X * f.c + Y * f.s - cx) / hw, v = (-X * f.s + Y * f.c - cy) / hd, e = 1.15 - u * u - v * v - soft(x, y, 7, sd) * 0.75; return e <= 0 ? 0 : top * Math.min(1, e * 1.25) * (0.35 + 0.9 * soft(x, y, 5, sd + 1)); };
-    mound(f.x - w * 0.7, f.y - w * 0.7, f.x + w * 0.7, f.y + w * 0.7, high, (x, y, li, h) => { const m = h2(x >> 2, y >> 1, sd + 5), green = h2(x >> 2, y >> 2, sd + 6) < g * 0.2 + 0.1; return mul(green ? 0x7a9a50 : m < 0.4 ? 0x8f7f63 : base, 0.8 + li + m * 0.25); });
-    for (let q = 0; q < 6 - g; q++) { const u = (r(q, 1) - 0.5) * w * 0.8, v = (r(q, 2) - 0.2) * d * 0.7, z = 0.8 + r(q, 3); box(f, u - z, v - z * 0.7, u + z, v + z * 0.7, 0, 0.8 + r(q, 4) * 1.6, mul(base, 0.78), mul(base, 1.02)); }
-    if (g < 2) line(pt(f, cx - w * 0.2, cy + 2, 4), pt(f, cx + w * 0.22, cy + hd, 1), 0x6a5240); tufts(f, w, d, sd, 1 + g); if (g > 1) Flora.put('birch' + (g - 2), sd + 1, f.x - (r(1, 10) - 0.2) * w * 0.5, f.y - d * 0.2); if (r(1, 7) < 0.2 + g * 0.2) Flora.put('bush', sd, f.x + (r(1, 8) - 0.5) * w * 0.6, f.y + d * 0.3);
+  function heap(f, w, d, sd, base, g, S) { // the walls have come down to low banks of stones and earth that still show the plan, green from the edges on
+    const r = (q, k) => h2(sd, q, k), at = walls(S), top = outline(S) && S.open ? 2.4 - g * 0.4 : (S.big ? 8.5 : 7) - g * 1.2, R = Math.hypot(w, d) / 2 + 3, kx = (r(1, 40) < 0.5 ? -1 : 1) * w * 0.42, ky = -d * (0.15 + r(1, 41) * 0.3); each(S, (F, W, D) => plot(F, W, D, sd, 0.85 - g * 0.15));
+    const high = (x, y) => { const [e, within] = at(x, y), X = x - f.x, Y = y - f.y, u = X * f.c + Y * f.s, v = -X * f.s + Y * f.c, bank = 3.4 + g * 0.5, a = Math.max(0, 1 - (e / bank) ** 2), n = soft(x, y, 5, sd + 1), c = Math.max(0, 1 - Math.hypot(u - kx, v - ky) / (w * 0.5)); return top * Math.max(a * (0.2 + 0.85 * n) * (v > d * 0.3 ? 0.7 : 1) * (0.8 + c * 0.7), within && !S.open ? 0.42 * soft(x, y, 6, sd + 2) - 0.02 : 0); }; greens(S);
+    mound(f.x - R, f.y - R, f.x + R, f.y + R, high, (x, y, li, h) => { const m = h2(x >> 2, y >> 1, sd + 5), green = h2(x >> 2, y >> 2, sd + 6) < g * 0.2 + (S.open ? 0.4 : 0.1); return mul(green ? 0x7a9a50 : h < 2.2 && m < 0.6 ? 0x8f7f63 : m < 0.25 ? 0x9a8a6e : base, 0.8 + li + m * 0.25); });
+    if (S.open) return; let k = 0; each(S, (F, W, D) => { for (let q = 0; q < Math.min(7, 2 + W * D / 90) - g; q++, k++) { const side = r(k, 5) < 0.6, u = side ? (r(k, 1) - 0.5) * W : (r(k, 6) < 0.5 ? -0.46 : 0.46) * W, v = side ? (r(k, 7) < 0.7 ? -0.46 : 0.46) * D : (r(k, 2) - 0.5) * D, z = 0.8 + r(k, 3); box(F, u - z, v - z * 0.7, u + z, v + z * 0.7, 0, 1.4 + r(k, 4) * 2.6 * (1.2 - g * 0.25), mul(base, 0.78), mul(base, 1.02)); } });
+    if (g < 2) { line(pt(f, -w * 0.2, 1, 4), pt(f, w * 0.18, d * 0.3, 1), 0x6a5240); for (const p of outline(S).roofs) if (p.dome) dome(p, sd, g, base); } tufts(f, w, d, sd, 1 + g); if (g > 1) Flora.put('birch' + (g - 2), sd + 1, f.x - (r(1, 10) - 0.2) * w * 0.5, f.y - d * 0.2); if (r(1, 7) < 0.2 + g * 0.2) Flora.put('bush', sd, f.x + (r(1, 8) - 0.5) * w * 0.6, f.y + d * 0.3);
   }
+  const dome = (p, sd, g, base) => { for (let q = 0; q < 2 - g; q++) { const c = pt(p.f, p.cx + (h2(sd, q, 74) - 0.5) * p.r, p.cy + (h2(sd, q, 75) - 0.3) * p.r, 0), F = frame(c[0], c[1], h2(sd, q, 76) * 6); poly([pt(F, -p.r * 0.4, 0, 0), pt(F, p.r * 0.4, 0, 0), pt(F, p.r * 0.25, -1.6, p.r * 0.75), pt(F, -p.r * 0.2, -1.6, p.r * 0.6)], mul(base, 1.1)); } }; // a last piece of its shell
   function patch(f, it, g) { // a garden is laid out: cords and turned earth, the fence post by post, the first green
     const x = it.w / 2, y = it.d / 2, n = Math.floor(it.w / 3); box(f, -x, -y, x, y, 0, 0.3, null, (u, v) => { const r = h2(u | 0, v | 0, it.sd), dug = v < it.d * (0.4 + g * 0.25); return !dug ? (r < 0.5 ? 0x86a552 : 0x7a9a4a) : g > 1 && (v | 0) % 3 === 0 && r < g * 0.13 ? 0x7fae4e : r < 0.3 ? 0x7d5c3a : 0x6d4f30; });
     for (let q = 0; q <= n; q++) for (const s of [-1, 1]) if (g > 0 && (q + (s > 0 ? 0 : n)) / (2 * n + 1) < g / 3) line(pt(f, -x + q * 3, s * y, 0), pt(f, -x + q * 3, s * y, 2.4), 0x9a7a50); if (g < 2) for (const s of [-y, y]) line(pt(f, -x, s, 1), pt(f, x, s, 1), 0xd8ceb0);
   }
-  function weeds(f, w, d, sd, much = 0.7, g = 1) { // the bare plot: grass closes in over it, a row of the old footing is the last to be seen
-    plot(f, w, d, sd, [0.8, 0.55, 0.32, 0.12][g]); if (much < 0.75) stones(f, w, d, sd, [7, 5, 3, 1][g], 0xa39c90); tufts(f, w, d, sd, [1, 3, 3, 2][g]);
+  function weeds(f, w, d, sd, much, g, S) { // the bare plot: grass closes in over it, rows of the old footing are the last to be seen
+    if (S) greens(S); if (S) each(S, (F, W, D) => plot(F, W, D, sd, [0.8, 0.55, 0.32, 0.12][g])); else plot(f, w, d, sd, [0.8, 0.55, 0.32, 0.12][g]); if (S) stones(f, w, d, sd, [9, 6, 4, 1][g], 0xa39c90, S); tufts(f, w, d, sd, [1, 3, 3, 2][g]);
     for (let q = 0; q < g - 1; q++) Flora.put(q ? 'bush' : g > 2 ? 'birch1' : 'birch0', sd + q * 7, f.x + (h2(sd, q, 26) - 0.5) * w * 0.7, f.y + (h2(sd, q, 27) - 0.5) * d * 0.6); // and the young trees come up
   }
-  function torn(f, w, d, sd, base, g = 1) { // half pulled down: the back wall and a few posts, sorted timber beside it
-    const x = w / 2, y = d / 2; site(f, w, d, sd); const low = 1.2 - g * 0.3; box(f, -x, -y, x * 0.4, -y + 1.6, 0, 9 * low, mul(base, 0.95), mul(base, 1.1)); box(f, -x, -y, -x + 1.6, y * 0.1, 0, 7 * low, mul(base, 0.88), mul(base, 1.05));
-    for (const [u, v, h] of [[x, -y, 11], [-x, y, 8], [x, y, 5], [0, -y, 12]]) if (g < 3) line(pt(f, u, v, 0), pt(f, u, v, h * low), T3); if (g < 2) line(pt(f, 0, -y, 11 * low), pt(f, x, -y, 10 * low), T2); planks(f, -x * 0.4, y + 4, 2 + g, sd);
-  }
+  function torn(f, w, d, sd, base, g, S) { shell(f, w, d, sd, base, g, S, 'down'); planks(f, -w * 0.2, d / 2 + 4, 2 + g, sd); } // half pulled down, sorted timber beside it
   // ---- how the country takes a house back: by the ground it stands on ----
   // Sand drifts up against the walls until the house lies under a dune, snow buries it, on a mountain it comes down as scree, the wood grows up through its
   // roof; on open country (and in towns there) grass closes in over it as above. All go by the same stages, so the timing is the same everywhere
@@ -245,18 +300,18 @@ const Homes = (() => {
   function scree(f, w, d, sd, n, base) { for (let q = 0; q < n; q++) { const u = (h2(sd, q, 96) - 0.5) * w * 1.15, v = (h2(sd, q, 97) - 0.4) * d * 1.1, z = 0.8 + h2(sd, q, 98) * 2.2; box(f, u - z, v - z * 0.7, u + z, v + z * 0.7, 0, z * 1.1, mul(base, 0.7), mul(base, h2(sd, q, 99) < 0.3 ? 0.88 : 1.02)); } }
   const grove = (f, w, d, sd, n, big) => { for (let q = 0; q < n; q++) { const r = h2(sd, q, 87), x = f.x + (h2(sd, q, 88) - 0.5) * w * 0.9, y = f.y + (h2(sd, q, 89) - 0.45) * d * 0.9; Flora.put(r < 0.35 ? 'bush' : r < 0.55 ? 'tuft' : (r < 0.8 ? 'birch' : 'oak') + Math.max(0, Math.min(3, big - (q & 1))), sd + q * 11, x, y); } };
   // What a house, a big building or a garden looks like on its way out. s = WORN (the house is painted already), FALLEN, HEAP or WEEDS, g = its degree. False: the common way
-  function taken(f, w, d, h, sd, s, g, base, kind) {
+  function taken(f, w, d, h, sd, s, g, base, kind, S) {
     if (kind === 'plain') return false;
     if (kind === 'wood') {
-      if (s === WORN) { age(f, w, d, h, sd, g + 1.4); if (g > 1) grove(f, w * 1.2, d * 1.2, sd, g - 1, 0); } else if (s === FALLEN) { fallen(f, w, d, sd, base, g); grove(f, w * 0.7, d * 0.6, sd, 1 + (g >> 1), 1 + (g >> 1)); } else if (s === HEAP) { heap(f, w, d, sd, mul(base, 0.85), Math.min(3, g + 1)); grove(f, w, d, sd, 2 + (g >> 1), 2); } else { weeds(f, w, d, sd, 0.7, Math.min(3, g + 1)); grove(f, w, d, sd, 3 + (g >> 1), 1 + g); } return true;
+      if (s === WORN) { age(f, w, d, h, sd, g + 1.4); if (g > 1) grove(f, w * 1.2, d * 1.2, sd, g - 1, 0); } else if (s === FALLEN) { fallen(f, w, d, sd, base, g, S); grove(f, w * 0.7, d * 0.6, sd, 1 + (g >> 1), 1 + (g >> 1)); } else if (s === HEAP) { heap(f, w, d, sd, mul(base, 0.85), Math.min(3, g + 1), S); grove(f, w, d, sd, 2 + (g >> 1), 2); } else { weeds(f, w, d, sd, 0.7, Math.min(3, g + 1), S); grove(f, w, d, sd, 3 + (g >> 1), 1 + g); } return true;
     }
     if (kind === 'rock') {
-      if (s === WORN) { age(f, w, d, h, sd, g * 0.5); scree(f, w * 1.1, d * 1.2, sd, g * 3, base); } else if (s === FALLEN) { fallen(f, w, d, sd, base, 0); scree(f, w, d, sd, 8 + g * 5, 0x9c978d); } else if (s === HEAP) { scree(f, w, d, sd, 30 - g * 4, 0x9a958b); tips(f, w, d, sd, 3 - g, 3, base); } else scree(f, w, d, sd + 3, [14, 9, 5, 2][g], 0x928d84); return true;
+      if (s === WORN) { age(f, w, d, h, sd, g * 0.5); scree(f, w * 1.1, d * 1.2, sd, g * 3, base); } else if (s === FALLEN) { fallen(f, w, d, sd, base, 0, S); scree(f, w, d, sd, 8 + g * 5, 0x9c978d); } else if (s === HEAP) { heap(f, w, d, sd, 0x9a958b, 0, S); scree(f, w, d, sd, 20 - g * 4, 0x9a958b); tips(f, w, d, sd, 3 - g, 3, base); } else scree(f, w, d, sd + 3, [14, 9, 5, 2][g], 0x928d84); return true;
     }
     const up = kind === 'snow' ? 1.15 : 1; // sand, dune, snow
     if (s === WORN) { dust(f, w, d, h, sd, kind, g); drift(f, w, d, sd, kind, (2 + g * 2) * up, 0, 6 + g * 1.5); }
-    else if (s === FALLEN) { fallen(f, w, d, sd, base, 0); dust(f, w, d, 14, sd, kind, 1 + g * 0.6); drift(f, w, d, sd, kind, (6 + g * 1.2) * up, 0.25 + g * 0.22, 10); }
-    else if (s === HEAP) { tips(f, w, d, sd, 7 - g * 2, 8.5 - g * 1.6, base); drift(f, w, d, sd, kind, (9 - g * 1.2) * up, 1, 11); }
+    else if (s === FALLEN) { fallen(f, w, d, sd, base, 0, S, true); dust(f, w, d, S.big ? 30 : 16, sd, kind, g * 0.5); drift(f, w, d, sd, kind, (6 + g * 1.2) * up, 0.25 + g * 0.22, 10); }
+    else if (s === HEAP) { if (g < 2) shell(f, w, d, sd, base, 2.4 + g * 0.8, S, 'dry'); tips(f, w, d, sd, 4 - g, 8.5 - g * 1.6, base); drift(f, w, d, sd, kind, (9 - g * 1.2) * up, 1, 11); }
     else { drift(f, w, d, sd, kind, [4.6, 3.2, 2, 1.1][g] * up, 1, 12 - g); if (g < 2) tips(f, w, d, sd, 2 - g, 4.5 - g * 1.5, base); if (kind === 'dune') tufts(f, w, d, sd, 1 + g); }
     return true;
   }
@@ -266,9 +321,9 @@ const Homes = (() => {
     if (kind === 'rock') { scree(f, w, d, sd, g * 4 + (down ? 6 : 0), 0x9c978d); return; } if (kind === 'wood') { grove(f, w, d, sd, g + (down ? 1 : 0), down ? 1 + (g >> 1) : g - 1); return; }
     tufts(f, w, d, sd, g + (down ? 2 : 0)); if (down || g > 2) Flora.put(g > 1 && down ? 'birch' + (g - 2) : 'bush', sd + 3, f.x + (h2(sd, 1, 63) - 0.5) * w * 0.6, f.y + (h2(sd, 2, 63) - 0.4) * d * 0.6);
   }
-  function bare(f, w, d, h, sd, how, g, base, kind) { rotten(g, sd, () => (how < 4 ? site(f, w, d, sd, how) : beams(f, w, d, h, sd, how - 4, base))); if (g) reclaim(f, w, d, sd, g, kind, false); }
-  function spars(f, w, d, h, sd, how, g, base, kind) { // the frame has fallen in: beams lying across each other on the footing, a post or two still up
-    rotten(3, sd, () => site(f, w, d, sd, Math.max(1, 3 - g))); const r = (q, k) => h2(sd, q, k), C = [0x6e5a42, 0x54432f, 0x92805f];
+  function bare(f, w, d, h, sd, how, g, base, kind, S) { rotten(g, sd, () => (how < 4 ? site(f, w, d, sd, how, S) : beams(f, w, d, sd, how - 4, base, S))); if (g) reclaim(f, w, d, sd, g, kind, false); }
+  function spars(f, w, d, h, sd, how, g, base, kind, S) { // the frame has fallen in: beams lying across each other on the footing, a post or two still up
+    rotten(3, sd, () => site(f, w, d, sd, Math.max(1, 3 - g), S)); const r = (q, k) => h2(sd, q, k), C = [0x6e5a42, 0x54432f, 0x92805f];
     for (let q = 0; q < 3 - g; q++) { const u = (r(q, 64) < 0.5 ? -1 : 1) * w * 0.46, v = (r(q, 65) - 0.5) * d * 0.9; line(pt(f, u, v, 0), pt(f, u + (r(q, 66) - 0.5) * 4, v, h * (0.45 + r(q, 67) * 0.5)), C[q % 3]); }
     for (let q = 0; q < 6 + how - g * 2; q++) { const a = (r(q, 68) - 0.5) * (q % 3 ? 1.1 : 2.6), l = w * (0.22 + r(q, 69) * 0.24), u = (r(q, 70) - 0.5) * w * 0.55, v = (r(q, 71) - 0.4) * d * 0.7, z = 1 + (q % 5) * (1.3 - g * 0.3), c = Math.cos(a) * l, e = Math.sin(a) * l; line(pt(f, u - c, v - e, z), pt(f, u + c, v + e, z + (r(q, 72) < 0.35 ? 4.5 - g : 0.4)), C[(q + how) % 3], 1.5); }
     reclaim(f, w, d, sd, g, kind, true);
@@ -280,5 +335,5 @@ const Homes = (() => {
   }
   const isLive = () => live;
   const busy = (s) => s >= SITE && s <= DOWN; // is a house at this stage being built, done up or taken down?
-  return { fate, taken, garden: over2, live: isLive, busy, stage, farm, street, tile, wild, cover, when, yearOf, wind, show, known, rest, roofed, as, moment, ahead, noted, noteNow, noteFor, homesOf, levelOf, sizeOf, settled, now, look: look2, age, site, beams, scaffold, fallen, heap, weeds, torn, patch, bare, spars, poles, step: () => pace, NONE, WHOLE, BURNT, WORN, FALLEN, HEAP, WEEDS, SITE, FRAME, SCAFFOLD, DOWN, BARE, SPARS, POLES };
+  return { fate, taken, garden: over2, live: isLive, busy, stage, farm, street, tile, wild, cover, when, yearOf, wind, show, known, rest, roofed, as, moment, ahead, noted, noteNow, noteFor, homesOf, levelOf, sizeOf, settled, now, look: look2, age, site, beams, scaffold, ruin, fallen, heap, weeds, torn, patch, bare, spars, poles, step: () => pace, NONE, WHOLE, BURNT, WORN, FALLEN, HEAP, WEEDS, SITE, FRAME, SCAFFOLD, DOWN, BARE, SPARS, POLES };
 })();
