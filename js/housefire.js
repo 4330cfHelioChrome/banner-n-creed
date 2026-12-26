@@ -70,7 +70,7 @@ const HouseFire = (() => {
       for (const [t, m] of o.homes) if (m[1] === HOME_BURNT && K.get(t) !== m[0]) { K.set(t, m[0]); const age = state.year - m[0]; if (age < (first ? 60 : 200)) (hot = hot || new Map()).set(t, first ? age * 100 : 0); }
       if (!hot || list.length > 260) continue; const nat = state.nations[state.owner[c.y * world.size + c.x]];
       for (const it of p.items) {
-        if ((it.t !== 'house' && it.t !== 'lm') || it.sub || !hot.has(tileOf(c, it)) || (Homes.stage(c, it) & 15) !== Homes.BURNT) continue;
+        if ((it.t !== 'house' && it.t !== 'lm') || it.sub || !hot.has(tileOf(c, it)) || (Homes.now(() => Homes.stage(c, it)) & 15) !== Homes.BURNT) continue; /* (the picture itself follows a little later) */
         const id = (Math.round(it.x) * 31 + Math.round(it.y) * 1009) | 0, a = h2(id, 1, 41) * TAU, f = { c, p, it, nat, id, t0: now - hot.get(tileOf(c, it)) + h2(id, 2, 41) * 5200, from: [it.x + Math.cos(a) * it.w * 0.45, it.y + Math.sin(a) * it.d * 0.45], fell: false, body: null };
         const n = Math.max(6, Math.min(13, Math.round(it.w * it.d / 42))), cs = Math.cos(it.a), sn = Math.sin(it.a); f.spots = [];
         for (let q = 0; q < n; q++) { const u = ((q + 0.5) / n - 0.5) * it.w * 0.9, v = (h2(id, q, 42) - 0.5) * it.d * 0.8, x = it.x + cs * u - sn * v, y = it.y + sn * u + cs * v; f.spots.push({ x, y, up: 0.3 + h2(id, q, 43) * 0.55, big: h2(id, q, 44), at: 0.3 + Math.hypot(x - f.from[0], y - f.from[1]) / Math.max(12, it.w) * 4 + h2(id, q, 45) * 0.8, q }); }
@@ -79,12 +79,13 @@ const HouseFire = (() => {
     }
     list = list.filter(f => now - f.t0 < END * 1000);
   }
+  const inPicture = (f) => (cam.scale >= TOWN_ZOOM ? TownGround.shows(f.it, Homes.BURNT, Homes.BURNT) : TownMini.shows(f.c, f.it, Homes.BURNT, Homes.BURNT));
   let many = 1, baked = 0;
   // the houses themselves: they stand among the people and houses round them
   function under(now, plans, { stand, seen }) {
     scan(plans, now); let n = 0; baked = 0; for (const f of list) { f.on = seen(f.it.x / A, f.it.y / A, 2); if (f.on) n++; } many = clamp(26 / Math.max(1, n));
     for (const f of list) {
-      const t = (now - f.t0) / 1000; if (t > DOWN) { f.body = null; continue; } if (!f.on) continue;
+      const t = (now - f.t0) / 1000; if (t > DOWN && (f.gone ||= !f.on || inPicture(f))) { f.body = null; continue; } if (!f.on) continue; // (its ruin lies there until the picture of the town holds it, or the house would stand again for a moment)
       let step = t < 0 ? 0 : t < FALL ? Math.floor(t / FALL * (STEPS - 2)) : STEPS - 2 + Math.min(1, Math.floor((t - FALL) / (DOWN - FALL) * 2));
       if (!f.body || !f.body.pics[step]) { if (baked >= 3) { step = f.step ?? -1; } else baked++; } if (step < 0) continue; // a few new pictures per frame
       f.step = step; const P = picture(f, step); stand(P, f.it.x / A, f.foot, 0);
