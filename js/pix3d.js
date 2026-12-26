@@ -19,10 +19,18 @@ const Pix3D = (() => {
   const mul = (c, b) => ((Math.min(255, ((c >> 16) & 255) * b) | 0) << 16) | ((Math.min(255, ((c >> 8) & 255) * b) | 0) << 8) | (Math.min(255, (c & 255) * b) | 0);
   const mix = (a, b, t) => ((((a >> 16) & 255) * (1 - t) + ((b >> 16) & 255) * t | 0) << 16) | ((((a >> 8) & 255) * (1 - t) + ((b >> 8) & 255) * t | 0) << 8) | ((a & 255) * (1 - t) + (b & 255) * t | 0);
   const hex = (s) => parseInt(s.slice(1), 16);
-  const xs = [];
+  // Broken buildings: while `wreck` runs, everything that is drawn comes out as a ruin of itself. Walls stand in short pieces as high as o.high(x, y)
+  // says, with some thickness, roofs only where the walls below still reach them; o.col ages the colours (o.base, o.panes: the colour of the walls and of glass). `plan` draws nothing and only notes the
+  // ground plan: parts = boxes {f, x0, y0, x1, y1, z0, z1} and round ones {f, cx, cy, r, z0, z1}, roofs = saddle roofs, cones and domes,
+  // posts = [foot, head] of what stands on thin legs, heaps = mounds of rock (o.plants: the trees and bushes of the place are drawn after all)
+  let brk = null;
+  function wreck(o, fn) { const b = brk; brk = Object.assign(o, { parts: [], roofs: [], posts: [], heaps: [], up: 0, free: false }); try { fn(); } finally { brk = b; } return o; }
+  const plan = (fn) => wreck({ plan: true }, fn), mode = () => brk;
+  const whole = (fn) => { const b = brk, was = b && b.free; if (b) b.free = true; try { fn(); } finally { if (b) b.free = was; } }; // (inside `wreck`: this one is not cut off)
+  const shade = (t, u, v) => (typeof t === 'function' ? t(u, v) : t);
   // A flat convex face: v = [[x, y, z, u, v], ...]; tex = colour or function; lit = extra brightness
   function poly(v, tex, lit = 1) {
-    const a = v[0], b = v[1], c = v[2], n = v.length;
+    if (brk && brk.plan) return; const a = v[0], b = v[1], c = v[2], n = v.length, cut = brk && !brk.free ? brk.high : null, age = brk && brk.col;
     let nx = (b[1] - a[1]) * (c[2] - a[2]) - (b[2] - a[2]) * (c[1] - a[1]), ny = (b[2] - a[2]) * (c[0] - a[0]) - (b[0] - a[0]) * (c[2] - a[2]), nz = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
     const nl = Math.hypot(nx, ny, nz); if (nl < 1e-6) return;
     if (ny + nz < 0) { nx = -nx; ny = -ny; nz = -nz; }
@@ -45,32 +53,37 @@ const Pix3D = (() => {
       const X0 = Math.max(0, Math.ceil(x0 - 0.5)), X1 = Math.min(W - 1, Math.ceil(x1 - 0.5) - 1);
       let i = y * W + X0, z = zg[0] * (X0 + 0.5) + zg[1] * yc + zg[2];
       for (let x = X0; x <= X1; x++, i++, z += zg[0]) {
-        if (z < Z[i]) continue;
-        if (fn) { const c0 = tex(ug[0] * (x + 0.5) + ug[1] * yc + ug[2], vg[0] * (x + 0.5) + vg[1] * yc + vg[2]); if (c0 < 0) continue; C[i] = pack(c0, br); } else C[i] = flat;
+        if (z < Z[i]) continue; if (cut && z > 1.6 && z > cut(x + OX, y + OY + z)) continue;
+        if (age) { let c0 = fn ? tex(ug[0] * (x + 0.5) + ug[1] * yc + ug[2], vg[0] * (x + 0.5) + vg[1] * yc + vg[2]) : tex; if (c0 < 0) continue; C[i] = pack(age(c0, x + OX, y + OY + z, z), br); }
+        else if (fn) { const c0 = tex(ug[0] * (x + 0.5) + ug[1] * yc + ug[2], vg[0] * (x + 0.5) + vg[1] * yc + vg[2]); if (c0 < 0) continue; C[i] = pack(c0, br); } else C[i] = flat;
         Z[i] = z; if (I) I[i] = who;
       }
     }
   }
   function dot(x, y, z, col, r = 1) { // a small upright pixel square
+    if (brk) { if (brk.plan || (!brk.free && z > 1.6 && z > brk.high(x, y))) return; if (brk.col) col = brk.col(col, x, y, z); }
     const X = Math.round(x - OX - r / 2), Y = Math.round(y - z - OY - r / 2), p = pack(col, 1);
     for (let j = 0; j < r; j++) for (let k = 0; k < r; k++) { const a = X + k, b = Y + j; if (a < 0 || b < 0 || a >= W || b >= H) continue; const i = b * W + a; if (z + 0.5 >= Z[i]) { C[i] = p; Z[i] = z + 0.5; if (I) I[i] = who; } }
   }
   // One pixel lying on the ground (bare earth, moss): it gets no outline (alpha 254 marks it), and things standing on it keep theirs
-  function flat(x, y, col) { const X = Math.floor(x - OX), Y = Math.floor(y - OY); if (X < 0 || Y < 0 || X >= W || Y >= H) return; const i = Y * W + X; if (Z[i] > 0.05) return; C[i] = (pack(col, 1) & 0xffffff | 0xfe000000) >>> 0; Z[i] = 0.05; if (I) I[i] = who; }
+  function flat(x, y, col) { if (brk && brk.plan) return; const X = Math.floor(x - OX), Y = Math.floor(y - OY); if (X < 0 || Y < 0 || X >= W || Y >= H) return; const i = Y * W + X; if (Z[i] > 0.05) return; C[i] = (pack(col, 1) & 0xffffff | 0xfe000000) >>> 0; Z[i] = 0.05; if (I) I[i] = who; }
   // Smooth noise 0-1 with lumps of about c pixels
   function soft(x, y, c, s) { x /= c; y /= c; const X = Math.floor(x), Y = Math.floor(y); let u = x - X, v = y - Y; u = u * u * (3 - 2 * u); v = v * v * (3 - 2 * v); return (h2(X, Y, s) * (1 - u) + h2(X + 1, Y, s) * u) * (1 - v) + (h2(X, Y + 1, s) * (1 - u) + h2(X + 1, Y + 1, s) * u) * v; }
   function ground(x, y, z) { const X = Math.round(x - OX - 0.5), Y = Math.round(y - z - OY - 0.5); if (X < 0 || Y < 0 || X >= W || Y >= H) return; const i = Y * W + X; if (Math.abs(Z[i] - z - 0.5) < 0.01 && C[i]) C[i] = (C[i] & 0xffffff | 0xfe000000) >>> 0; }
   // A heap: high(x, y) = its height over the ground at a place, col(x, y, light) -> colour; x0..y1 = where to look
   // (bare: it is part of the ground, like a drift of sand or snow, and gets no dark edge)
   function mound(x0, y0, x1, y1, high, col, bare = false) {
+    if (brk && !brk.free) { if (!brk.plan) whole(() => mound(x0, y0, x1, y1, high, col, bare)); return; } // (a heap stays a heap)
     for (let y = Math.floor(y0); y <= y1; y++) for (let x = Math.floor(x0); x <= x1; x++) { const h = high(x, y); if (h < 0.4) continue; const light = Math.max(-0.24, Math.min(0.16, (high(x + 1.5, y + 1.5) - high(x - 1.5, y - 1.5)) * 0.07)), c = col(x, y, light, h); for (let z = Math.max(0, h - 3); z < h; z++) { dot(x, y, z, c); if (bare) ground(x, y, z); } dot(x, y, h, c); if (bare) ground(x, y, h); }
   }
   function line(a, b, col, r = 1) { // a beam, rope or pole between two points
+    if (brk && brk.plan) { if (b[2] - a[2] > 5 && a[2] < 10 && Math.hypot(b[0] - a[0], b[1] - a[1]) < 1) brk.posts.push([a, b]); return; }
     const n = Math.max(1, Math.ceil(Math.max(Math.abs(b[0] - a[0]), Math.abs(b[1] - b[2] - a[1] + a[2]))));
     for (let k = 0; k <= n; k++) { const t = k / n; dot(a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t, col, r); }
   }
   // A ready-made upright picture {w, h, c (ABGR), ax, ay = foot} standing at (x, y, z)
   function stamp(sp, x, y, z = 0, flip = false) { // (sp.ord: a plant, it grows from its foot outward: morph.js)
+    if (brk && brk.plan && !brk.plants) return;
     const X = Math.round(x - OX) - sp.ax, Y = Math.round(y - z - OY) - sp.ay;
     if (X >= W || Y >= H || X + sp.w <= 0 || Y + sp.h <= 0) return;
     for (let j = 0; j < sp.h; j++) {
@@ -105,7 +118,43 @@ const Pix3D = (() => {
     return [f.x + x * f.c - y * f.s, f.y + x * f.s + y * f.c, z, u, v];
   };
   const side = (t, k) => (Array.isArray(t) ? t[k] : t);
-  function box(f, x0, y0, x1, y1, z0, z1, wall, top) { // wall: one texture or [front, right, back, left]
+  // A broken wall along one side of a part (local x or y), t thick, in pieces about 2 px long: from z0 up to z1(u) or as far as it still stands
+  function run(f, x0, y0, x1, y1, t, z0, z1, tex) {
+    const ax = Math.abs(x1 - x0) > Math.abs(y1 - y0), l = ax ? x1 - x0 : y1 - y0, m = Math.max(1, Math.round(l / 2.1));
+    for (let q = 0; q < m; q++) {
+      const a = l * q / m, b = l * (q + 1) / m, c = (a + b) / 2, p = ax ? pt(f, x0 + c, y0 + t / 2, 0) : pt(f, x0 + t / 2, y0 + c, 0), h = Math.min(z1(c), brk.high(p[0], p[1])); if (h < z0 + 0.8) continue;
+      let k = shade(tex, c, Math.max(0, h - z0 - 1)); k = brk.panes.has(k) || (k & 255) + ((k >> 8) & 255) + (k >> 16) < 190 ? brk.base : mul(k, 1.12); const e = mul(k, 0.86), o = (u, v) => shade(tex, u + a, v);
+      whole(() => block(f, ax ? x0 + a : x0, ax ? y0 : y0 + a, ax ? x0 + b : x0 + t, ax ? y0 + t : y0 + b, z0, h, ax ? [o, e, o, e] : [e, (u, v) => shade(tex, u + l - b, v), e, o], k));
+    }
+  }
+  function wreckBox(f, x0, y0, x1, y1, z0, z1, wall, top) {
+    const w = x1 - x0, d = y1 - y0, low = Math.min(w, d), all = () => z1;
+    if (brk.plan) { if (low >= 4.5 && wall !== null && z1 - z0 > 2.5) brk.parts.push({ f, x0, y0, x1, y1, z0, z1 }); else if (Math.max(w, d) < 4.5 && z1 - z0 > 5 && z0 < 10) { const p = pt(f, (x0 + x1) / 2, (y0 + y1) / 2, z0); brk.posts.push([p, [p[0], p[1], z1]]); } return; }
+    if (wall === null) { if (z1 < 2 + brk.up) whole(() => block(f, x0, y0, x1, y1, z0, z1, null, top)); return; }
+    if (top !== undefined && top !== null && z1 - z0 < 9.4 && z0 < 1 && w * d > 100 && brk.big) { whole(() => block(f, x0, y0, x1, y1, z0, z1, wall, top)); brk.up = z1; return; } // a platform with everything else on it
+    if (low < 4.5) { if (w > 7) run(f, x0, y0, x1, y1, d, z0, all, side(wall, 0)); else if (d > 7) run(f, x0, y0, x1, y1, w, z0, all, side(wall, 1)); else { const p = pt(f, (x0 + x1) / 2, (y0 + y1) / 2, 0), h = Math.min(z1, brk.high(p[0], p[1])); if (h > z0 + 0.6) whole(() => block(f, x0, y0, x1, y1, z0, h, wall, top ?? mul(shade(side(wall, 0), 0.5, 0.5), 1.1))); } return; }
+    if (z0 <= brk.up + 0.5) { brk.parts.push({ f, x0, y0, x1, y1, z0, z1 }); if (z1 - z0 > 2.5) whole(() => block(f, x0, y0, x1, y1, z0, z0 + 0.4, null, brk.floor)); }
+    run(f, x0, y0, x1, y0 + 1.5, 1.5, z0, all, side(wall, 2)); run(f, x0, y0, x0 + 1.5, y1, 1.5, z0, all, side(wall, 3)); run(f, x1 - 1.5, y0, x1, y1, 1.5, z0, all, side(wall, 1)); run(f, x0, y1 - 1.5, x1, y1, 1.5, z0, all, side(wall, 0));
+    if (top !== undefined && top !== null) poly([pt(f, x0, y0, z1, 0, 0), pt(f, x1, y0, z1, w, 0), pt(f, x1, y1, z1, w, d), pt(f, x0, y1, z1, 0, d)], top);
+  }
+  function wreckDrum(f, cx, cy, r0, r1, n, z0, z1, tex, top) {
+    const st = 2 * Math.PI / n, P = (r, k, z, u, v) => pt(f, cx + r * Math.cos(k * st), cy + r * Math.sin(k * st), z, u, v), part = { f, cx, cy, r: r0, z0, z1 };
+    const heap = r1 < 0.5 && z0 < 1, roof = r1 < r0 * 0.8 && z0 >= 1; // (a cone on the ground is a mound of rock, one cut off at the top a kiln or a chimney)
+    if (brk.plan) { if (heap) { if (r0 >= 3) brk.heaps.push(part); } else if (roof) { if (r0 >= 3) brk.roofs.push({ f, cx, cy, r: r0, z0, rise: z1 - z0 }); } else if (z1 - z0 > (r0 >= 3 ? 2.5 : 10)) brk.parts.push(part); return true; }
+    if (heap) { whole(() => drum(f, cx, cy, r0, r1, n, z0, z1, tex, top)); return true; } if (roof || z1 - z0 < 3) return false; // (a cone: cut off like any roof; a rim or basin: as it is)
+    const mid = pt(f, cx, cy, 0), lift = 1.35; if (r0 < 2.6) { const h = Math.min(z1, brk.high(mid[0], mid[1]) * lift); if (h > z0 + 0.6) whole(() => drum(f, cx, cy, r0, r0 + (r1 - r0) * (h - z0) / (z1 - z0), n, z0, h, tex, top ?? mul(shade(tex, 0.5, 0.5), 1.1))); return true; }
+    if (z0 <= brk.up + 0.5) { brk.parts.push(part); const ring = []; for (let k = 0; k < n; k++) ring.push(P(r0, k, z0 + 0.4, r0 * Math.cos(k * st), r0 * Math.sin(k * st))); whole(() => poly(ring, brk.floor)); }
+    const cuts = Math.max(1, Math.round(2 * r0 * Math.sin(st / 2) / 2.6)), sg = 2 * r0 * Math.sin(st / 2) / cuts;
+    whole(() => { for (let q = 0; q < n * cuts; q++) { // round walls stand longer than straight ones
+      const a = q / cuts, b = (q + 1) / cuts, p = P(r0 - 0.7, (a + b) / 2, 0), h = Math.min(z1, (brk.high(p[0], p[1]) - brk.up) * lift + brk.up); if (h < z0 + 0.8) continue;
+      const R0 = r0 + (r1 - r0) * (h - z0) / (z1 - z0), k = mul(shade(tex, (q + 0.5) * sg, h - z0 - 1), 1.12), e = mul(k, 0.86), l = h - z0, i = 1.4, u = q * sg;
+      poly([P(r0, a, z0, u, 0), P(r0, b, z0, u + sg, 0), P(R0, b, h, u + sg, l), P(R0, a, h, u, l)], tex); poly([P(r0 - i, a, z0, u, 0), P(r0 - i, b, z0, u + sg, 0), P(R0 - i, b, h, u + sg, l), P(R0 - i, a, h, u, l)], (x, y) => mul(shade(tex, x, y), 0.85));
+      poly([P(R0, a, h), P(R0, b, h), P(R0 - i, b, h), P(R0 - i, a, h)], k); for (const s of [a, b]) poly([P(r0, s, z0), P(R0, s, h), P(R0 - i, s, h), P(r0 - i, s, z0)], e);
+    } });
+    if (top !== undefined && top !== null) { const ring = []; for (let k = 0; k < n; k++) ring.push(P(r1, k, z1, r1 * Math.cos(k * st), r1 * Math.sin(k * st))); poly(ring, top); } return true;
+  }
+  const box = (f, x0, y0, x1, y1, z0, z1, wall, top) => (brk && !brk.free ? wreckBox : block)(f, x0, y0, x1, y1, z0, z1, wall, top);
+  function block(f, x0, y0, x1, y1, z0, z1, wall, top) { // wall: one texture or [front, right, back, left]
     const w = x1 - x0, d = y1 - y0, h = z1 - z0;
     if (wall !== null) {
       poly([pt(f, x0, y1, z0, 0, 0), pt(f, x1, y1, z0, w, 0), pt(f, x1, y1, z1, w, h), pt(f, x0, y1, z1, 0, h)], side(wall, 0));
@@ -117,8 +166,10 @@ const Pix3D = (() => {
   }
   function gable(f, x0, y0, x1, y1, z0, rise, over, roof, gab) { // saddle roof, ridge along local x
     const m = (y0 + y1) / 2, w = x1 - x0 + 2 * over, hw = (y1 - y0) / 2, dz = rise * over / hw, sl = Math.hypot(hw + over, rise + dz), X0 = x0 - over, X1 = x1 + over;
+    if (brk && brk.plan) { brk.roofs.push({ f, x0, y0, x1, y1, z0, rise }); return; }
     poly([pt(f, X0, m, z0 + rise, 0, 0), pt(f, X1, m, z0 + rise, w, 0), pt(f, X1, y1 + over, z0 - dz, w, sl), pt(f, X0, y1 + over, z0 - dz, 0, sl)], roof);
     poly([pt(f, X1, m, z0 + rise, 0, 0), pt(f, X0, m, z0 + rise, w, 0), pt(f, X0, y0 - over, z0 - dz, w, sl), pt(f, X1, y0 - over, z0 - dz, 0, sl)], roof);
+    if (brk && !brk.free) { const e = (c) => z0 + rise * (1 - Math.abs(c - hw) / hw); run(f, x0, y0, x0 + 1.5, y1, 1.5, z0, e, gab); run(f, x1 - 1.5, y0, x1, y1, 1.5, z0, e, gab); return; } // the gables stand when the roof is gone
     poly([pt(f, x0, y0, z0, 0, 0), pt(f, x0, y1, z0, 2 * hw, 0), pt(f, x0, m, z0 + rise, hw, rise)], gab);
     poly([pt(f, x1, y1, z0, 0, 0), pt(f, x1, y0, z0, 2 * hw, 0), pt(f, x1, m, z0 + rise, hw, rise)], gab);
   }
@@ -126,7 +177,7 @@ const Pix3D = (() => {
     gable({ x: f.x, y: f.y, c: -f.s, s: f.c, a: f.a + Math.PI / 2 }, y0, -x1, y1, -x0, z0, rise, over, roof, gab);
   }
   function hip(f, x0, y0, x1, y1, z0, rise, over, roof, cut = 0) { // hipped roof; cut 0..1 flattens the top (mansard)
-    x0 -= over; y0 -= over; x1 += over; y1 += over;
+    if (brk && brk.plan) { brk.roofs.push({ f, x0, y0, x1, y1, z0, rise, hip: 1 - cut }); return; } x0 -= over; y0 -= over; x1 += over; y1 += over;
     const hw = (y1 - y0) / 2, hx = (x1 - x0) / 2, k = Math.min(hw, hx) * (1 - cut), a = x0 + k, b = x1 - k, p = y0 + k, q = y1 - k, z1 = z0 + rise, sl = Math.hypot(k, rise);
     poly([pt(f, a, q, z1, k, 0), pt(f, b, q, z1, x1 - x0 - k, 0), pt(f, x1, y1, z0, x1 - x0, sl), pt(f, x0, y1, z0, 0, sl)], roof);
     poly([pt(f, b, p, z1, k, 0), pt(f, a, p, z1, x1 - x0 - k, 0), pt(f, x0, y0, z0, x1 - x0, sl), pt(f, x1, y0, z0, 0, sl)], roof);
@@ -135,6 +186,7 @@ const Pix3D = (() => {
     if (cut) poly([pt(f, a, p, z1, 0, 0), pt(f, b, p, z1, b - a, 0), pt(f, b, q, z1, b - a, q - p), pt(f, a, q, z1, 0, q - p)], roof);
   }
   function drum(f, cx, cy, r0, r1, n, z0, z1, tex, top) { // round (n-sided) wall or cone: radius r0 at z0, r1 at z1
+    if (brk && !brk.free && wreckDrum(f, cx, cy, r0, r1, n, z0, z1, tex, top)) return;
     const st = 2 * Math.PI / n, sg = 2 * r0 * Math.sin(st / 2), sl = Math.hypot(z1 - z0, r0 - r1), cone = r1 < r0 * 0.8;
     const P = (r, k, z, u, v) => pt(f, cx + r * Math.cos(k * st), cy + r * Math.sin(k * st), z, u, v), ring = [];
     for (let k = 0; k < n; k++) {
@@ -146,7 +198,11 @@ const Pix3D = (() => {
     if (ring.length) poly(ring, top);
   }
   function dome(f, cx, cy, r, z0, h, tex, bulb = 0) {
-    const n = 5;
+    const n = 5; if (brk && brk.plan) { brk.roofs.push({ f, cx, cy, r, z0, rise: h, dome: true }); return; }
+    if (brk && !brk.free) { // the dome has come down: pieces of its shell lie in the room below, one still stands on edge
+      const p = pt(f, cx, cy, 0); if (brk.high(p[0], p[1]) < z0 + h * 0.4) { const z = brk.up + 0.4, sd = brk.seed | 0, P = (q, a) => { const R = r * 0.86 * Math.cos(a) * (1 + bulb * Math.sin(2 * a)); return pt(f, cx + R * Math.cos(q * Math.PI / 6), cy + R * Math.sin(q * Math.PI / 6), z + h * 0.62 * brk.keep * Math.sin(a), q * r * 0.5, a * r); };
+        whole(() => { for (let q = 0; q < 12; q++) { const t = Math.floor((0.1 + h2(q >> 1, 5, sd) * 0.9 + h2(q, 6, sd) * 0.3) * 4); for (let k = 0; k < Math.min(4, t); k++) { const a = k * 0.33, b = a + 0.33; poly([P(q, a), P(q + 1, a), P(q + 1, b), P(q, b)], tex); } } }); return; }
+    }
     for (let k = 0; k < n; k++) { const a = k / n * Math.PI / 2, b = (k + 1) / n * Math.PI / 2; drum(f, cx, cy, r * Math.cos(a) * (1 + bulb * Math.sin(2 * a)), r * Math.cos(b) * (1 + bulb * Math.sin(2 * b)), 14, z0 + h * Math.sin(a), z0 + h * Math.sin(b), tex); }
   }
   // ---- textures ----
@@ -196,5 +252,5 @@ const Pix3D = (() => {
     slabs: (base, q = 5) => { const d = mul(base, 0.84), l = mul(base, 1.07); return (u, v) => { const a = Math.floor(u), b = Math.floor(v), r = Math.floor(b / q); return b % q === 0 || (a + (r & 1) * (q >> 1)) % q === 0 ? d : h2(Math.floor((a + (r & 1) * (q >> 1)) / q), r) < 0.25 ? l : base; }; },
     stripes: (a, b, q = 2) => (u) => (Math.floor(u / q) & 1 ? a : b),
   };
-  return { target, own, rank, weather, poly, dot, flat, mound, soft, line, stamp, outline, frame, pt, box, gable, gableY, hip, drum, dome, MAT, h2, mul, mix, hex, pack };
+  return { target, own, rank, weather, poly, dot, flat, mound, soft, line, stamp, outline, frame, pt, box, gable, gableY, hip, drum, dome, wreck, plan, mode, whole, MAT, h2, mul, mix, hex, pack };
 })();
