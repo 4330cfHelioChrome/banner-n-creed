@@ -5,6 +5,7 @@
 // Cities on a coast or with a harbor never get walls (and a castle city never builds a harbor).
 const CASTLE_COST = 3000;        // base price (scaled by the price level)
 const CASTLE_MIN_POP = 70000, CASTLE_MIN_SIZE = 24;
+const CASTLE_HOMES = 0.6; // share of a town's houses that must be finished before it thinks of a castle
 const OPEN_MIN_POP = 26000, OPEN_MIN_SIZE = 13; // for a castle that holds only the middle of a town
 const OPEN_MAX_LOSS = 0.4; // ...and its wall may take the place of so many of the built tiles at the most: in a small town nearly every house would have to go for it, and dozens would be built anew at once
 const SEG_HP = { wall: 100, tower: 180, gate: 70 };
@@ -314,6 +315,7 @@ function stepCastles(world, state) {
       const id = owner[c.y * size + c.x];
       const whole = !c.dock && !c.rdock && c.pop >= CASTLE_MIN_POP && c.size >= CASTLE_MIN_SIZE; // big enough for a wall round all of it
       if (id < 0 || c.castle || c.fort || c.decline || c.pop < OPEN_MIN_POP || c.size < OPEN_MIN_SIZE || nations[id].rebel || state.year - (c.noCastle ?? -99) < 30) continue;
+      if (homesDone(state, c) < c.size * CASTLE_HOMES) continue; // first the houses, then the castle
       const n = nations[id], mine = realCities(state, id).length, open = (c.x * 7 + c.y * 13) % 10 < 5 || !!(c.dock || c.rdock); // some towns wall in only their middle, others wait until they can pay for a wall round everything
       if (!whole && !open) continue;
       if ((have.get(id) || 0) >= Math.max(1, Math.ceil(mine * 0.45))) continue;
