@@ -737,5 +737,5 @@ const TownPlan = (() => {
   function grade(p, k = 0, main = true) { const n = grown(p.c); return !main ? (n >= 40 + k * 0.7 ? 1 : 0) : n >= 50 + k * 0.7 ? 3 : n >= 31 + k * 0.55 ? 2 : n >= 17 + k * 0.4 ? 1 : 0; }
   const between = (a, b, q) => [16, 8, 0].reduce((v, z) => v | Math.round(((a >> z) & 255) + (((b >> z) & 255) - ((a >> z) & 255)) * q) << z, 0);
   const surface = (p, g, main = true) => (g === 0 ? mul(p.dirt, main ? 1.04 : 1.06) : between(p.dirt, p.pave, g === 1 ? 0.4 : g === 2 ? 0.8 : 1));
-  return { tall, get, peek, need, grade, surface, towns, hamlet, corner, laneShown, laneSeen, drawItem, taken, farmland, get farmAge() { return farmAge; }, seedOf: (c) => farmSeeds.get(c), level, levelOf, rising, shown, burnt, suburb, all, stage, MODELS, STYLES };
+  return { tall, get, old, peek, need, grade, surface, towns, hamlet, corner, laneShown, laneSeen, drawItem, taken, farmland, get farmAge() { return farmAge; }, seedOf: (c) => farmSeeds.get(c), level, levelOf, rising, shown, burnt, suburb, all, stage, MODELS, STYLES };
 })();
