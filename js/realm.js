@@ -92,7 +92,7 @@ function settleDown(world, state, t, id, home) {
   const p = destiny(world, state, t, id), town = () => {
     const c = addCity(world, state, t.x, t.y, 1); c.pop = Math.max(120, t.people); c.army = c.pop * 0.02; logEvent(state, `${n.name}'s settlers from ${from} found the town ${c.name}`);
     if (!home) { if (t.road) leaveTrace(state, t.road); return c; } c.origin = t.from; let r = t.road || { path: t.path, laid: 0, way: 1 };
-    if (r.path.some(q => state.wallBlock.has(q))) { const path = landPath(world, state, t.from, c); leaveTrace(state, r); if (!path) return c; r = { path, laid: 0, way: 1 }; } // (a wall has been built across it meanwhile)
+    if (r.path.some(q => walledTile(state, q))) { const path = landPath(world, state, t.from, c); leaveTrace(state, r); if (!path) return c; r = { path, laid: 0, way: 1 }; } // (a wall has been built across it meanwhile)
     r.trod = false; r.a = t.from; r.b = c; state.routes.push(r); return c;
   };
   if (Math.random() < p) return town();
@@ -203,7 +203,7 @@ function addFort(world, state, n, x, y, trial = false) { // trial: only see whet
   };
   buildStreets(world, c); c.kinds = c.footprint.map((t, k) => (k ? 'barracks' : 'keep'));
   const plan = planCastle(world, state, c); if (!plan) return null;
-  if (trial) return c; c.landStyle = landStyle(world, x, y, fp.tiles, false); c.camp = state.year; plan.since = state.year + FORT_WAIT; c.castle = plan; c.name = fortName(state); state.cities.push(c); dropRoadsThroughWall(state, c); indexCities(state); return c;
+  if (trial) return c; c.landStyle = landStyle(world, x, y, fp.tiles, false); c.camp = state.year; plan.since = state.year + FORT_WAIT; c.castle = plan; c.name = fortName(state); state.cities.push(c); roadsOffWalls(world, state); indexCities(state); return c;
 }
 const fortGarrison = (state, c, n) => clamp(70 + n.army * 0.01, 80, 380) * (atWar(state, n.id) ? 1.4 : 1);
 function stepForts(world, state) {
