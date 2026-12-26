@@ -1840,7 +1840,7 @@ function drawCities(lod, now, pass) { // pass: 'ground' (built-up ground and str
     if (px < -m || py < -m || px > W + m || py > H + m) continue;
     const col = state.nations[id].color;
     if (lod === 1) {
-      const sz = Math.max(3, s * (1 + Math.sqrt(homesDone(state, c)) * 0.45) + (c.level >= 3 ? 1 : 0)), cx = px + s / 2, cy = py + s / 2;
+      const sz = Math.max(3, Math.min(s, 3) /* (a mark, not a town: it does not grow for ever when the player keeps level 1 close up) */ * (1 + Math.sqrt(homesDone(state, c)) * 0.45) + (c.level >= 3 ? 1 : 0)), cx = px + s / 2, cy = py + s / 2;
       ctx.fillStyle = '#000'; ctx.fillRect(cx - sz / 2 - 1, cy - sz / 2 - 1, sz + 2, sz + 2);
       ctx.fillStyle = col; ctx.fillRect(cx - sz / 2, cy - sz / 2, sz, sz);
       continue;
@@ -2907,7 +2907,7 @@ function easedFront(a, now) { // the width of a battle line grows and shrinks, i
 }
 // Armies on the far map: a block of men in the nation's colour, as wide as their line, its point toward where they march. It keeps a size that can
 // be seen however far one is away; the light rim sets it off from land of the same colour.
-const armyMark = (men, s) => 5 + s * 0.7 + Math.min(5, Math.sqrt(men) * 0.075); // depth in screen pixels
+const armyMark = (men, s) => 5 + Math.min(s, 16) * 0.7 + Math.min(5, Math.sqrt(men) * 0.075); // depth in screen pixels
 function drawArmyMark(x, y, fx, fy, d, wide, shift, col, glow) {
   const tip = Math.min(wide / 2, d * 0.62), shape = (e) => { // e: how far outside the block
     const w = wide / 2 + e, back = d * 0.42 + e, front = d * 0.12 + e, t = tip + e * 0.6; ctx.beginPath();
