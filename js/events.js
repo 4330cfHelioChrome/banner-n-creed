@@ -82,7 +82,7 @@ function freeNation(state, id) {
   for (const sh of state.ships) if (sh.invasion && sh.invasion.enemy === id) sh.invasion = null;
   const at = (c) => (c ? state.owner[c.y * state.size + c.x] : -1);
   for (const sh of state.ships) {
-    if (sh.nation === id && !captureShip(state, sh) && sh.kind === 'trade') { const o = [at(sh.from), at(sh.to)].find(k => k >= 0 && k !== id); if (o !== undefined) { sh.nation = o; sh.layup = true; } } // war ships go over to whoever holds their port, merchants too
+    if (sh.nation === id) { const o = sh.kind === 'trade' ? [at(sh.from), at(sh.to)].find(k => k >= 0 && k !== id) : undefined; if (o !== undefined) { sh.nation = o; sh.layup = true; } else adoptShip(state, sh); } // war ships go over to whoever holds their port, merchants too
     if (sh.partner === id) { sh.partner = sh.nation; sh.layup = true; }
   }
   state.ships = state.ships.filter(sh => sh.nation !== id);
