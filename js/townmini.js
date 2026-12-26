@@ -108,7 +108,7 @@ const TownMini = (() => {
     if (!job && best && (now >= waitTill || (urgent && now >= soonTill))) { // the year it is painted for: the present, in the town view the one its pictures show
       const run = work(best, key(best)), year = (cam.scale >= TOWN_ZOOM && Homes.known(best)) || WoodView.year, c = best; job = { c, key: key(c), run: { next: () => Homes.as(c, year, () => run.next()) }, cost: 0, state, world };
     }
-    let done = false; if (job && (ms || missing || framePaint())) {
+    let done = false; if (job && (ms || missing || renewPaint())) {
       const limit = ms || share(paintTime() * (missing ? 0.9 : 0.6), missing > 0); try { let r; do r = job.run.next(); while (!r.done && performance.now() - now < limit); if (r.done) { done = true; r.value.used = r.value.big = stamp; r.value.c = job.c; if (r.value.turn) r.value.turn.next.c = job.c; pics.set(job.key, r.value); appear(r.value); } } catch (e) { done = true; pics.set(job.key, { bad: true, sig: NaN, at: now, used: stamp }); // (tried again after a while)
         console.error('town picture', e); }
       job.cost += performance.now() - now; if (!ms) spent(now);
@@ -149,7 +149,7 @@ const TownMini = (() => {
   // ---- small pictures of trees and farmsteads (CPU canvases: they are stamped into the tree chunks) ----
   const small = new Map();
   function tree(kind, seed, f) { const s = Flora.get(kind, seed); let m = s.mini || (s.mini = {}); if (m[f]) return m[f]; const w = s.w + 2, h = s.h + 2, c = new Uint32Array(w * h); for (let y = 0; y < s.h; y++) for (let x = 0; x < s.w; x++) c[(y + 1) * w + x + 1] = s.c[y * s.w + x]; outline(w, h, c, new Float32Array(w * h)); const q = shrink(c, w, h, f); return m[f] = { cv: toCanvas(q.W, q.H, q.out, true), ax: (s.ax + 1) / f, ay: (s.ay + 1) / f, w: q.W, h: q.H, c: q.out }; }
-  function farmstead(t, f) { const k = t.sd + '_' + t.st + '_' + f + '_' + t.it.w + '_' + t.f.seed; let p = small.get(k); if (p) return p; if (small.size > 600) small.clear(); const w = 48, h = 56, [o, z] = room(w * h); target(w, h, 0, 0, o, z); TownPlan.drawItem(TownPlan.get(t.f.city), Object.assign({ x: 24, y: 40 }, t.it), { size: 1 }, null, t.st); outline(w, h, o, z); const q = shrink(o, w, h, f); small.set(k, p = { cv: toCanvas(q.W, q.H, q.out, true), ax: 24 / f, ay: 40 / f, w: q.W, h: q.H, c: q.out }); return p; }
+  function farmstead(t, f) { const k = t.sd + '_' + t.st + '_' + f + '_' + t.it.w + '_' + t.f.seed; let p = small.get(k); if (p) return p; if (small.size > 600) small.clear(); const w = 48, h = 56, [o, z] = room(w * h); target(w, h, 0, 0, o, z); TownPlan.drawItem(TownPlan.old(t.f.city) || TownPlan.get(t.f.city), Object.assign({ x: 24, y: 40 }, t.it), { size: 1 }, null, t.st); outline(w, h, o, z); const q = shrink(o, w, h, f); small.set(k, p = { cv: toCanvas(q.W, q.H, q.out, true), ax: 24 / f, ay: 40 / f, w: q.W, h: q.H, c: q.out }); return p; }
   function bigger(p, k) { // the same picture k times as big, as plain pixels
     if (k === 1) return p; if (p.more) return p.more; const w = Math.round(p.w * k), h = Math.round(p.h * k), cv = document.createElement('canvas'); cv.width = w; cv.height = h; const c = cv.getContext('2d', { willReadFrequently: true }); c.drawImage(p.cv, 0, 0, w, h);
     return p.more = { w, h, ax: p.ax * k, ay: p.ay * k, c: new Uint32Array(c.getImageData(0, 0, w, h).data.buffer) };
