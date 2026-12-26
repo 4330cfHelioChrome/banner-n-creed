@@ -25,8 +25,12 @@ function borderField(world, state) {
 // How many towns a nation of this size founds by itself (it can get more by conquest and mergers)
 const cityLimit = (n) => Math.min(9, 1 + Math.floor(n.tiles / 850));
 const realCities = (state, id) => (state.byNation.get(id) || []).filter(c => !c.fort && !c.barracks);
+const SEND_HOMES = 5, HOMES_READY = 180; // tiles full of finished houses it needs; years until the houses of a tile are finished, in the pictures too (UP_YEARS, and the pictures lag behind)
 const SEND_POP = 2600, SEND_SIZE = 6, SEND_EVERY = 4; // people and built tiles a town needs before anybody leaves it; years between two trains
-const canSend = (state, c) => !c.fort && !c.barracks && !c.decline && c.pop >= SEND_POP && c.size >= SEND_SIZE && state.year - (c.sent ?? -99) >= SEND_EVERY && !castleBesieged(state, c);
+function homesDone(state, c) { // tiles of a town whose houses are finished
+  if (!c.homes) return c.size; let n = 0; for (let k = 0; k < c.size && k < c.footprint.length; k++) { const m = c.homes.get(c.footprint[k]); if (!m || (m[1] === HOME_UP && (m[2] < 0.5 || state.year - m[0] >= HOMES_READY))) n++; } return n;
+}
+const canSend = (state, c) => !c.fort && !c.barracks && !c.decline && c.pop >= SEND_POP && c.size >= SEND_SIZE && state.year - (c.sent ?? -99) >= SEND_EVERY && !castleBesieged(state, c) && homesDone(state, c) >= SEND_HOMES;
 const townGap = (world, x, y) => (riverNear(world, x, y, 3) > 0 ? 17 : 24); // tiles between two towns
 // Trains for a new home far from the old one. The best of several candidate sites: good land, on a river or a road, well away from the border and
 // from other towns, not too far from the middle of the realm. Ports are looked for half of the time.
@@ -83,7 +87,7 @@ function settleDown(world, state, t, id, home) {
   const n = state.nations[id], from = t.from.name;
   if (t.kind === 'fort') {
     const c = addFort(world, state, n, t.x, t.y); if (!c) return null;
-    const inside = new Set(c.castle.region.concat(c.castle.segs.map(s => s.i))); if (t.road) leaveTrace(state, t.road, inside); logEvent(state, `${n.name} raises the castle ${c.name} to guard its land`); return c;
+    const inside = new Set(c.castle.region.concat(c.castle.segs.map(s => s.i))); if (t.road) leaveTrace(state, t.road, inside); return c;
   }
   const p = destiny(world, state, t, id), town = () => {
     const c = addCity(world, state, t.x, t.y, 1); c.pop = Math.max(120, t.people); c.army = c.pop * 0.02; logEvent(state, `${n.name}'s settlers from ${from} found the town ${c.name}`);
@@ -156,6 +160,7 @@ function abandonCity(world, state, c, quiet) {
   }
   for (const y of state.yards || []) if (y.city === c) y.dead = true;
   const v = !c.fort && next && !next.fort ? makeVillage(world, state, c.x, c.y, next, c.footprint) : null;
+  if (v) v.landStyle = c.landStyle || v.landStyle;
   if (v) v.pop = Math.min(400, Math.max(120, c.pop * 0.4)); else if (next && !next.fort) next.pop += c.pop * 0.5;
   indexCities(state); if (c.castle) rebuildCastleMaps(state);
   if (!quiet && n) logEvent(state, v ? `${c.name} (${n.name}) is only a village now` : `${c.name} (${n.name}) is deserted`);
@@ -164,7 +169,7 @@ function abandonCity(world, state, c, quiet) {
 // ---- small castles ----
 // A keep, a yard and a ring of walls with a garrison: no town, no market. In the data it is a city with `fort: true` (so sieges, garrisons
 // and walls work as for the castle of a town), but it does not count as one: it never grows, is never a capital and earns nothing.
-const FORT_COST = 1100, FORT_GAP = 17, FORT_TILES = 4;
+const FORT_COST = 1100, FORT_GAP = 17, FORT_TILES = 4, FORT_WAIT = 180; // FORT_WAIT: years the builders live there in houses of their own before the keep and the walls are begun
 const FORT_B = ['crag', 'hold', 'watch', 'helm', 'guard', 'rock', 'spire', 'peak'];
 const fortLimit = (n) => (n.tiles < 300 ? 0 : Math.min(6, 1 + Math.floor(n.tiles / 750)));
 function fortSite(world, state, n) {
@@ -198,7 +203,7 @@ function addFort(world, state, n, x, y, trial = false) { // trial: only see whet
   };
   buildStreets(world, c); c.kinds = c.footprint.map((t, k) => (k ? 'barracks' : 'keep'));
   const plan = planCastle(world, state, c); if (!plan) return null;
-  if (trial) return c; c.castle = plan; c.name = fortName(state); state.cities.push(c); dropRoadsThroughWall(state, c); indexCities(state); return c;
+  if (trial) return c; c.landStyle = landStyle(world, x, y, fp.tiles, false); c.camp = state.year; plan.since = state.year + FORT_WAIT; c.castle = plan; c.name = fortName(state); state.cities.push(c); dropRoadsThroughWall(state, c); indexCities(state); return c;
 }
 const fortGarrison = (state, c, n) => clamp(70 + n.army * 0.01, 80, 380) * (atWar(state, n.id) ? 1.4 : 1);
 function stepForts(world, state) {
@@ -212,6 +217,7 @@ function stepForts(world, state) {
       if (from && sendSettlers(world, state, from, s, 80, { kind: 'fort', cost })) n.gold -= cost; // builders go there; the castle is begun when they have come
     }
     for (const c of forts) {
+      if (state.year === c.castle.since) logEvent(state, `${n.name} raises the castle ${c.name} to guard its land`);
       if (castleBesieged(state, c)) continue;
       // the garrison is sent by the nearest town, which also takes back what is too many; the crown pays for the walls
       let near = null, nd = 80; for (const q of towns) { const d = Math.hypot(q.x - c.x, q.y - c.y); if (d < nd) { nd = d; near = q; } }
@@ -220,7 +226,7 @@ function stepForts(world, state) {
       c.pop += (150 + c.army * 0.5 - c.pop) * 0.2;
     }
     // a castle nobody needs any more (the border has moved far away) is left to fall down
-    const idle = forts.filter(c => state.year - c.born > 160 && !castleBesieged(state, c) && field[c.y * N + c.x] > 24); if (forts.length > fortLimit(n) + 1 && forts.length && rnd() < 0.1) idle.push(forts.reduce((a, b) => (a.born < b.born ? a : b)));
+    const idle = forts.filter(c => state.year - c.born > 160 + FORT_WAIT && !castleBesieged(state, c) && field[c.y * N + c.x] > 24); if (forts.length > fortLimit(n) + 1 && forts.length && rnd() < 0.1) idle.push(forts.reduce((a, b) => (a.born < b.born ? a : b)));
     if (idle.length && rnd() < 0.04) { logEvent(state, `${n.name} gives up the old castle ${idle[0].name}`); abandonCity(world, state, idle[0], true); }
   }
 }
