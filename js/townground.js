@@ -168,6 +168,7 @@ const TownGround = (() => {
       for (let y = Math.max(0, Math.floor(Y - e)); y <= Math.min(S - 1, Y + e); y++) for (let x = Math.max(0, Math.floor(X - e)); x <= Math.min(S - 1, X + e); x++) { const p = y * S + x, d = Math.hypot(x + 0.5 - X, y + 0.5 - Y) / rad; if (d < mouth[p]) { mouth[p] = d; salt[p] = v; if (c.pond) calm[p] = 2; } }
     }); // calm: 1 = no surf there, 2 = a pool (no sandbank)
     // land and water, pixel by pixel
+    if (ch.soon) ch.soon.fill(0); else ch.soon = new Uint8Array(S * S); // (when its pixels have their turn, see Morph.floor)
     const land = new Uint8Array(S * S), colorOf = (q) => { const X = clamp(ctw + (q % D) - 2, 0, N - 1), Y = clamp(cth + ((q / D) | 0) - 2, 0, N - 1); return WoodView.colour(Y * N + X); };
     const cc = new Uint32Array(D * D); for (let q = 0; q < D * D; q++) cc[q] = colorOf(q);
     const shade = (c, b) => (0xff000000 | (Math.min(255, ((c >>> 16) & 255) * b) << 16) | (Math.min(255, ((c >>> 8) & 255) * b) << 8) | Math.min(255, (c & 255) * b)) >>> 0;
@@ -211,7 +212,7 @@ const TownGround = (() => {
           else if (d < 1.22) { col = 0xff5c84a0; m = 0.95 - (d < 1.08 ? 0.15 : 0); }
         }
         const tw = anyTown ? f(3) + (n2 - 0.5) * 0.45 : 0;
-        if (anyFarm) { const q = farm[((y / A | 0) + 2) * D + (x / A | 0) + 2], v = q ? Farm.pixel(q, wx, wy, r, n1, false) : 0; if (v) { G[p] = v; land[p] = 3; continue; } }
+        if (anyFarm) { const q = farm[((y / A | 0) + 2) * D + (x / A | 0) + 2], v = q ? Farm.pixel(q, wx, wy, r, n1, false) : 0; if (q && Farm.row) ch.soon[p] = Farm.row; if (v) { G[p] = v; land[p] = 3; continue; } }
         const yd = yards.length ? yardAt(wx, wy) : null; if (yd) { G[p] = n1 + n2 * 0.5 > 1.08 ? shade(col, m * 0.97) : pack(yd.dirt, 0.94 + lv * 0.025 + (n2 - 0.5) * 0.08 + (r < 0.05 ? -0.1 : r > 0.96 ? 0.08 : 0)); continue; }
         if (tw > 0.5) { // trodden town ground
           const pl = plans.length === 1 ? plans[0] : townSet.get(clamp((wy / A) | 0, 0, N - 1) * N + clamp((wx / A) | 0, 0, N - 1)) || plans[0], g = tw > 0.72 || h2(wx >> 1, wy >> 1, 3) < (tw - 0.5) * 4 ? 1 : 0;
@@ -223,7 +224,7 @@ const TownGround = (() => {
     yield; for (let y = 0; y < S; y++) { row(y); if ((y & 15) === 15) yield; }
     const dab = (wx, wy, col, b) => { const x = Math.floor(wx) - ox, y = Math.floor(wy) - oy; if (x >= 0 && y >= 0 && x < S && y < S && land[y * S + x]) G[y * S + x] = pack(col, b); };
     // country roads (`soon`: their pixels do not wait for a moment of their own when the picture changes, or wagons would drive over grass)
-    let soon = null; if (ch.soon) ch.soon.fill(0); else ch.soon = new Uint8Array(S * S); { const l = ch.roads || (ch.roads = new Uint8Array(CH * CH)); for (let y = 0; y < CH; y++) for (let x = 0; x < CH; x++) l[y * CH + x] = cth + y < N && ctw + x < N && roadMark((cth + y) * N + ctw + x) ? 1 : 0; }
+    let soon = null; { const l = ch.roads || (ch.roads = new Uint8Array(CH * CH)); for (let y = 0; y < CH; y++) for (let x = 0; x < CH; x++) l[y * CH + x] = cth + y < N && ctw + x < N && roadMark((cth + y) * N + ctw + x) ? 1 : 0; }
     const brook = new Uint8Array(S * S); // the channels of the fields: a road goes over them on planks. The bridges over the rivers are not in this picture (bridges.js), only the footbridges of field tracks
     const seg = (pts, w, col, stone, wear = 1, old = false) => { // a strip of road along a curve (art pixels): edge, surface, ruts or stones (stone = TownPlan.grade). Only earth has a darker edge: stones end where they end
       for (let pass = 0; pass < 2; pass++) for (let k = 0; k < pts.length - 1; k++) {
@@ -585,10 +586,13 @@ const TownGround = (() => {
     const cx = Math.floor(x / CH), cy = Math.floor(y / CH), key = cy * 1024 + cx; if (key !== wetKey || wetVer !== stamp) { wetKey = key; wetVer = stamp; wetCh = chunks.get(key); if (wetCh && (wetCh.stale || !wetCh.px)) wetCh = null; }
     if (!wetCh) return false; const c = wetCh.px.g[Math.floor((y - cy * CH) * A) * S + Math.floor((x - cx * CH) * A)]; return ((c >> 16) & 255) > (c & 255) + 40;
   }
+  function brokenAt(x, y) { // does the picture show broken soil at this place (tiles)? null: there is no picture
+    const cx = Math.floor(x / CH), cy = Math.floor(y / CH), ch = chunks.get(cy * 1024 + cx); if (!ch || ch.stale || !ch.px) return null; const c = ch.px.g[Math.floor((y - cy * CH) * A) * S + Math.floor((x - cx * CH) * A)], r = c & 255; return r < 165 && r - ((c >> 8) & 255) > 16;
+  }
   function draw(layer, now, since = -1) { // 'g' ground, 'o' objects, 'surf'; since: only the chunks that changed after that `version`, in place of what is there
     const v = visible(), s = cam.scale, bx = canvas.width / 2 - cam.x * s + 1e-4, by = canvas.height / 2 - cam.y * s + 1e-4 /* (a place just between two pixels falls to the same one while the map is dragged) */, z = CH * s, fr = Math.floor(now / 420) % 4;
     ctx.imageSmoothingEnabled = s < 50; ctx.imageSmoothingQuality = 'medium'; // shrunk pictures are smoothed, or thin lines break up
     for (let y = v.y0; y <= v.y1; y++) for (let x = v.x0; x <= v.x1; x++) { const ch = chunks.get(y * 1024 + x); if (!ch || !ch.g || (since >= 0 && !(ch.v > since))) continue; if (ch.stale) { if (since >= 0) { const X = Math.round(bx + x * z), Y = Math.round(by + y * z); ctx.clearRect(X, Y, Math.round(bx + (x + 1) * z) - X, Math.round(by + (y + 1) * z) - Y); } continue; } const pic = layer === 'surf' ? ch.surf && ch.surf[3 - fr] : ch[layer]; if (!pic) continue; const X = Math.round(bx + x * z), Y = Math.round(by + y * z), w = Math.round(bx + (x + 1) * z) - X, h = Math.round(by + (y + 1) * z) - Y; if (since >= 0) ctx.clearRect(X, Y, w, h); ctx.drawImage(pic, X, Y, w, h); }
   }
-  return { h2, prepare, painted: (x, y) => { const ch = chunks.get(y * 1024 + x); return ch && ch.g && !ch.stale ? ch : null; }, update, ahead, drop, draw, gaps, recheck, top, heights, canopy, taiga, watery, version: () => ver, get whole() { return whole; }, get turnedAt() { return turnedAt; }, get busy() { return !!batch; }, get waiting() { return waitFrom > 0; }, wet, wetness, river, roadSeen, wears, shows, works, hides, ready, visible, chunks, hexOf, CH, plant, trodden, grassy, STEP, snowNear, hotNear, footOf, FOOT, flank };
+  return { h2, prepare, painted: (x, y) => { const ch = chunks.get(y * 1024 + x); return ch && ch.g && !ch.stale ? ch : null; }, update, ahead, drop, draw, gaps, recheck, top, heights, canopy, taiga, watery, brokenAt, version: () => ver, get whole() { return whole; }, get turnedAt() { return turnedAt; }, get busy() { return !!batch; }, get waiting() { return waitFrom > 0; }, wet, wetness, river, roadSeen, wears, shows, works, hides, ready, visible, chunks, hexOf, CH, plant, trodden, grassy, STEP, snowNear, hotNear, footOf, FOOT, flank };
 })();
