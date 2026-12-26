@@ -2598,8 +2598,8 @@ function hullOnWater(sh, x, y, sc) {
 }
 
 // Render-only: a new ship fades in at its dock. A ship that leaves service without sinking (retired, laid up, scuttled, gone with its nation) becomes a
-// ghost, and so does each of its escorts: all of them are hauled ashore and taken apart there (`haul` in townlife.js, `ashore` on the far map), none
-// fades away. Ships sunk in battle are left to drawWrecks. Nothing here is stored in `state` (WeakMap and a module list), so saves are not touched.
+// ghost, and so does each of its escorts: all of them sail to a port and are taken apart there (`haul` in townlife.js, `ashore` on the far map), none
+// fades away and none is hauled up a shore that belongs to nobody. With no port on its water a hull goes down (`sinkGhost`). Ships sunk in battle are left to drawWrecks. Nothing here is stored in `state` (WeakMap and a module list), so saves are not touched.
 const SHIP_FADE = 1500, shipFirst = new WeakMap(), shipGhosts = [];
 let shipPrev = null, shipPrevState = null, shipPrevYear = -1;
 let shipPrevList = null, shipPrevCount = 0;
@@ -2613,29 +2613,47 @@ function trackShips(now) {
   shipPrevYear = state.year; shipPrevList = state.ships; shipPrevCount = state.ships.length;
   const broken = new Map((state.yards || []).filter(y => y.breaking).map(y => [y.id, y])), cur = new Set(state.ships), sunk = new Set(state.wrecks.map(w => w.ship));
   for (const sh of shipPrev) if (!cur.has(sh) && !sunk.has(sh) && sh.vx !== undefined) {
-    const col = (state.nations[sh.nation] || {}).color || '#888888', own = shipMoves.get(sh); shipGhosts.push({ sh, yard: broken.get(sh.id), t0: now, col });
-    if (!own || (own.hide || 0) < 0.5) (sh.mates || []).forEach((m, q) => { shipGhosts.push({ sh: { id: (sh.id || 0) * 5 + q + 1, kind: sh.kind, type: m.type, nation: sh.nation, x: Math.round(m.px), y: Math.round(m.py), vx: m.px, vy: m.py, hx: m.hx ?? sh.hx, hy: m.hy ?? sh.hy, vdir: sh.vdir, mates: [] }, key: m, lone: true, t0: now, col }); });
+    const col = (state.nations[sh.nation] || {}).color || '#888888', own = shipMoves.get(sh), port = (broken.get(sh.id) || sh).city; shipGhosts.push({ sh, yard: broken.get(sh.id), port, t0: now, col });
+    if (!own || (own.hide || 0) < 0.5) (sh.mates || []).forEach((m, q) => { shipGhosts.push({ sh: { id: (sh.id || 0) * 5 + q + 1, kind: sh.kind, type: m.type, nation: sh.nation, x: Math.round(m.px), y: Math.round(m.py), vx: m.px, vy: m.py, hx: m.hx ?? sh.hx, hy: m.hy ?? sh.hy, vdir: sh.vdir, mates: [] }, key: m, lone: true, port, t0: now, col }); });
     sh.mates = [];
   }
   for (const sh of cur) if (!shipFirst.has(sh)) shipFirst.set(sh, now);
-  if (shipGhosts.length > 240) shipGhosts.splice(0, shipGhosts.length - 240);
+  if (shipGhosts.length > 600) shipGhosts.splice(0, shipGhosts.length - 600);
   shipPrev = cur;
 }
+// The harbors a hull at (x, y) can go to, the best first: its own port, the nearest ones of its nation, the nearest of anybody (lakes: the fishing harbors)
+function harborsFor(x, y, port, nation) {
+  const N = world.size, comps = new Set(), at = (c) => state.owner[c.y * N + c.x]; x = Math.round(x); y = Math.round(y);
+  for (let r = 0; r < 4 && !comps.size; r++) for (let b = y - r; b <= y + r; b++) for (let a = x - r; a <= x + r; a++) if (a >= 0 && b >= 0 && a < N && b < N && isWater(world, a, b)) comps.add(world.waterComp[b * N + a]);
+  return state.cities.map(c => ({ c, dock: c.dock || c.lakeDock })).filter(h => h.dock && at(h.c) >= 0 && comps.has(world.waterComp[h.dock.y * N + h.dock.x])).map(h => ({ ...h, d: Math.hypot(h.dock.x - x, h.dock.y - y) + (h.c === port ? -1e4 : at(h.c) === nation ? 0 : 1e3) })).sort((a, b) => a.d - b.d).slice(0, 4);
+}
+// The way over the water from where a hull is drawn to a tile of water: [[x, y], ...] or null
+function hullWay(x, y, to) {
+  let a = Math.round(x), b = Math.round(y); const N = world.size, comp = world.waterComp[to[1] * N + to[0]], ok = (u, v) => u >= 0 && v >= 0 && u < N && v < N && isWater(world, u, v) && world.waterComp[v * N + u] === comp;
+  if (!ok(a, b)) { let bd = 1e9; const p = a, q = b; for (let v = q - 3; v <= q + 3; v++) for (let u = p - 3; u <= p + 3; u++) { const d = Math.hypot(u - x, v - y); if (d < bd && ok(u, v)) { bd = d; a = u; b = v; } } if (bd > 1e8) return null; }
+  const w = seaPath(world, { x: a, y: b }, { x: to[0], y: to[1] }); return w && w.map(i => [i % N, (i / N) | 0]);
+}
+function sinkGhost(G, now) { state.wrecks.push({ ship: G.sh, key: G.key, t0: now, dir: 1, fire: false }); } // (`wrecks` is a list for the picture only)
 // The way over water from a tile to the nearest place where `land(x, y)` finds something (render-only, a search tile by tile): { path: [[x, y], ...], hit } or null
 let shoreMark = null, shoreFrom = null, shoreRun = 0;
-function shoreWay(x0, y0, land, max = 9000) {
-  const N = world.size, float = (x, y) => x >= 0 && y >= 0 && x < N && y < N && isWater(world, x, y); x0 = Math.max(0, Math.min(N - 1, x0)); y0 = Math.max(0, Math.min(N - 1, y0));
+function shoreWay(x0, y0, land, max = 9000, river = false) {
+  const N = world.size, float = (x, y) => x >= 0 && y >= 0 && x < N && y < N && (isWater(world, x, y) || (river && !!world.river[y * N + x])); x0 = Math.max(0, Math.min(N - 1, x0)); y0 = Math.max(0, Math.min(N - 1, y0));
   if (!shoreMark || shoreMark.length !== N * N) { shoreMark = new Int32Array(N * N); shoreFrom = new Int32Array(N * N); } const run = ++shoreRun, list = [y0 * N + x0]; shoreMark[list[0]] = run; shoreFrom[list[0]] = -1;
   for (let q = 0; q < list.length && q < max; q++) {
-    const i = list[q], x = i % N, y = (i / N) | 0; let edge = false; for (const [dx, dy] of DIRS8) { const a = x + dx, b = y + dy; if (a >= 0 && b >= 0 && a < N && b < N && !isWater(world, a, b)) edge = true; }
+    const i = list[q], x = i % N, y = (i / N) | 0; let edge = river; for (const [dx, dy] of DIRS8) { const a = x + dx, b = y + dy; if (a >= 0 && b >= 0 && a < N && b < N && !isWater(world, a, b)) edge = true; }
     const hit = edge && land(x, y); if (hit) { const path = []; for (let k = i; k >= 0; k = shoreFrom[k]) path.push([k % N, (k / N) | 0]); return { path: path.reverse(), hit }; }
     for (const [dx, dy] of DIRS8) { const a = x + dx, b = y + dy, j = b * N + a; if (!float(a, b) || shoreMark[j] === run || (dx && dy && !(float(a, y) && float(x, b)))) continue; shoreMark[j] = run; shoreFrom[j] = i; list.push(j); }
   }
   return null;
 }
-// The same on the far map (LOD 1-2), where a ship is a few pixels: it goes to the nearest shore, lies on it and gets less and less
+// The same on the far map (LOD 1-2), where a ship is a few pixels: it goes to the shore of a port, lies on it and gets less and less
 function ashore(G, now) {
-  const sh = G.sh; if (!G.far) { const w = shoreWay(Math.round(sh.vx), Math.round(sh.vy), (x, y) => DIRS8.map(([a, b]) => [x + a, y + b]).find(([a, b]) => a >= 0 && b >= 0 && a < world.size && b < world.size && !isWater(world, a, b) && !world.river[b * world.size + a])), P = w ? [[sh.vx, sh.vy], ...w.path.slice(1), w.hit] : [[sh.vx, sh.vy]]; G.far = { P, t0: now }; }
+  const sh = G.sh; if (!G.far) {
+    const N = world.size, land = (x, y) => DIRS8.map(([a, b]) => [x + a, y + b]).find(([a, b]) => a >= 0 && b >= 0 && a < N && b < N && !isWater(world, a, b) && !world.river[b * N + a] && state.owner[b * N + a] >= 0); let P = null;
+    if (sh.river) { const w = shoreWay(Math.round(sh.vx), Math.round(sh.vy), land, 400, true); if (w) P = [[sh.vx, sh.vy], ...w.path.slice(1), w.hit]; }
+    else for (const h of harborsFor(sh.vx, sh.vy, G.port, sh.nation)) { const w = shoreWay(h.dock.x, h.dock.y, land, 260), way = w && hullWay(sh.vx, sh.vy, w.path[w.path.length - 1]); if (way) { P = [[sh.vx, sh.vy], ...way.slice(1), w.hit]; break; } }
+    if (!P) { sinkGhost(G, now); return 0; } G.far = { P, t0: now };
+  }
   const { P, t0 } = G.far, d = (now - t0) / 1000 * 3.2, i = Math.floor(d), n = P.length - 1; if (i < n) { const f = d - i, a = P[i], b = P[i + 1]; sh.vx = a[0] + (b[0] - a[0]) * f; sh.vy = a[1] + (b[1] - a[1]) * f; if (dir8) sh.vdir = dir8(b[0] - a[0], b[1] - a[1]); return 1; }
   sh.vx = P[n][0]; sh.vy = P[n][1]; G.far.up = true; return 1 - Math.floor((d - n) / 3.2 * 2) / 6; // (three seconds, in steps)
 }
@@ -2718,6 +2736,7 @@ function drawWrecks(lod, now) {
     members.forEach((m, k) => {
       const mx = (m.x - cam.x) * s + W / 2 + s / 2, my = (m.y - cam.y) * s + H / 2 + s * 0.65;
       if (mx < -s * 4 || my < -s * 4 || mx > W + s * 4 || my > H + s * 4) return;
+      if (lod < 3 && !w.fire) { const r = Math.max(2, s) * (1 - t); ctx.fillStyle = 'rgba(232,246,250,0.7)'; disc(mx, my, r * 1.6); ctx.fillStyle = col; ctx.fillRect(mx - r / 2, my - r / 2, r, r); return; } // foundered: it only goes down
       if (lod < 3) { drawBoom(mx, my, Math.min(1, t * 1.6), Math.max(4, s * 1.2), s, (sh.id || 0) + k); return; }
       ctx.save();
       ctx.translate(mx, my); ctx.rotate(t * 0.9 * w.dir * (k % 2 ? 0.8 : 1)); ctx.translate(0, t * s * 0.8);
