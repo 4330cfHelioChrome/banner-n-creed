@@ -22,7 +22,7 @@ const HouseFire = (() => {
         }
         if (f < 0) continue; const c = new Uint32Array(w * h);
         for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const e = Math.abs(x - m) / m, root = (h - 1 - y) / (h * (0.04 + 0.13 * e * e)); let v = heat[y * W2 + x + 1]; if (root < 1) v *= root < 0.4 + ((x * 7 + f * 3) % 5) * 0.1 ? 0 : 0.75; if (v > 0.1) c[y * w + x] = rgba(HOT[Math.min(HOT.length - 1, Math.floor((v - 0.1) * 11.5))], v < 0.16 ? 140 : 255); }
-        L.push({ cv: canvasOf(w, h, c), w, h, ax: m | 0, ay: h - 2 });
+        L.push({ cv: canvasOf(w, h, c), px: c, w, h, ax: m | 0, ay: h - 2 });
       }
     }
     return L[((tick % FRAMES) + FRAMES) % FRAMES];
@@ -36,9 +36,9 @@ const HouseFire = (() => {
       let best = -1, lit = 0; for (const [bx, by, br] of bits) { const dx = x / r - bx, dy = y / r - by, d = 1 - Math.hypot(dx, dy) / br; if (d > best) { best = d; lit = -(dx * 0.5 + dy) / br; } }
       if (best <= 0) continue; const soft = best < 0.16 && ((x + y) & 1); if (soft) continue; const v = lit + (h2(x >> 1, y >> 1, kind + 11) - 0.5) * 0.5; c[(y + R) * w + x + R] = rgba(tone ? (v > 0.45 ? T[0] : v > 0 ? T[1] : v > -0.5 ? T[2] : T[3]) : (v > 0.4 ? T[3] : v > 0 ? T[0] : v > -0.45 ? T[1] : T[2]), best < 0.3 ? 190 : 240);
     }
-    p = { cv: canvasOf(w, w, c), w, h: w, ax: R, ay: R }; clouds.set(key, p); return p;
+    p = { cv: canvasOf(w, w, c), px: c, w, h: w, ax: R, ay: R }; clouds.set(key, p); return p;
   }
-  const sparkPics = [0xfff0b0, 0xffc04a, 0xff8a2e, 0xd8481c].map(v => { let p = null; return () => p || (p = { cv: canvasOf(2, 2, new Uint32Array(4).fill(rgba(v))), w: 2, h: 2, ax: 1, ay: 1 }); });
+  const sparkPics = [0xfff0b0, 0xffc04a, 0xff8a2e, 0xd8481c].map(v => { let p = null; return () => p || (p = { cv: canvasOf(2, 2, new Uint32Array(4).fill(rgba(v))), px: new Uint32Array(4).fill(rgba(v)), w: 2, h: 2, ax: 1, ay: 1 }); });
 
   // The house in the course of the fire: the whole house is painted once, then eaten away pixel by pixel behind a glowing edge, from the top down
   function bodyOf(f) {
