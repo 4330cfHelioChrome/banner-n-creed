@@ -92,6 +92,7 @@ function castleShape(world, state, c, extra = 0, core0 = 0) {
     for (let dy = -1; dy <= 1 && !edge; dy++) for (let dx = -1; dx <= 1; dx++) if ((dx || dy) && !inR(x + dx, y + dy)) { edge = true; break; }
     if (edge) wall.push([x, y]);
   }
+  if (wall.some(([x, y]) => x === H && y === H)) return null; // (a river close by: the wall would stand on the very middle of the town, where all roads lead)
   let R = 0;
   for (const [x, y] of wall) R = Math.max(R, Math.abs(x - H), Math.abs(y - H));
   // never on the coast: no water within R + 2 tiles of the city
@@ -114,15 +115,22 @@ function castleHolds(c, k) {
 function castleInside(c) { // the ground inside the walls (the wall ring itself is not building land)
   const cs = c.castle; if (!cs.rset) { const wall = new Set(cs.segs.map(g => g.i)); cs.rset = new Set(cs.region.filter(t => !wall.has(t))); } return cs.rset;
 }
-// Roads that cross a new wall anywhere but at a gate are removed (they get rebuilt through a gate later)
-function dropRoadsThroughWall(state, c) {
-  const keep = new Set(c.castle.segs.filter(g => g.type === 'gate').map(g => g.i)), wallTiles = new Set(c.castle.segs.filter(g => g.type !== 'gate').map(g => g.i));
-  state.routes = state.routes.filter(r => {
-    const bad = r.path.some(t => wallTiles.has(t) && !keep.has(t));
-    if (!bad && r.next && r.next.path.some(t => wallTiles.has(t) && !keep.has(t))) { leaveTrace(state, r.next, new Set(r.path)); r.next = null; }
-    if (bad) { leaveTrace(state, r); for (let k = 0; k < r.path.length; k++) { if (!roadTileLaid(r, k)) continue; const t = r.path[k], v = (state.roadTiles.get(t) || 1) - 1; if (v <= 0) state.roadTiles.delete(t); else state.roadTiles.set(t, v); } if (r.caravan) r.caravan.dead = true; }
-    return !bad;
-  });
+// No way leads through a wall, only through its gates. Called when a wall is planned, and now and then for all (saves from before had such ways). Roads between towns are
+// given up (they are built again through a gate later), the tracks of the villages turn to a gate, and settlers on their way go round by one, with the road they tread.
+const walledTile = (state, t) => state.wallBlock.has(t) || !!(state.wallSite && state.wallSite.has(t)); // a piece of wall stands here or is to be built (gates are open)
+function roadsOffWalls(world, state) {
+  rebuildCastleMaps(state); const mids = new Set(state.cities.map(c => c.y * state.size + c.x)), no = (t) => walledTile(state, t) && !mids.has(t), cut = (path) => path.some(no); // (old saves: a wall may stand on the very middle of a town)
+  const off = state.routes.filter(r => cut(r.path)); for (const r of state.routes) if (r.next && !off.includes(r) && cut(r.next.path)) { leaveTrace(state, r.next, new Set(r.path)); r.next = null; }
+  if (off.length) { for (const r of off) { leaveTrace(state, r); if (r.next) leaveTrace(state, r.next, new Set(r.path)); if (r.caravan) r.caravan.dead = true; } state.routes = state.routes.filter(r => !off.includes(r)); rebuildRoadTiles(state); }
+  for (const v of state.villages || []) if (!v.dead && v.path && v.city && (cut(v.path) || (v.track && cut(v.track.path))) && !villageWay(world, state, v)) v.dead = true;
+  for (const t of state.treks || []) if (cut(t.path)) turnTrek(world, state, t, no);
+}
+function turnTrek(world, state, t, no) { // a wall is built across the way of settlers: behind them, before them or both
+  const N = state.size, P = t.path, at = (i) => ({ x: i % N, y: (i / N) | 0 }); let k = clamp(Math.round(t.i), 0, P.length - 1); while (k < P.length - 1 && no(P[k])) k++;
+  let head = P.slice(0, k + 1), tail = P.slice(k); if (head.some(no)) head = landPath(world, state, at(P[0]), at(P[k])) || head; if (tail.some(no)) tail = landPath(world, state, at(P[k]), at(P[P.length - 1])) || tail;
+  const path = [], on = new Map(); for (const i of head.concat(tail.slice(1))) { if (on.has(i)) while (path.length > on.get(i) + 1) on.delete(path.pop()); else { on.set(i, path.length); path.push(i); } } // (no loops)
+  let i = path.indexOf(P[k]); if (i < 0) i = Math.max(0, path.findIndex(q => Math.abs(q % N - P[k] % N) + Math.abs(((q / N) | 0) - ((P[k] / N) | 0)) < 3)); if (path.length < 3) return;
+  t.path = path; t.i = i; if (!t.road) return; const old = t.road; leaveTrace(state, old, new Set(path)); t.road = { ...old, path, laid: Math.max(0, i - 3) };
 }
 
 const castleBuilt = (c) => c.castle && c.castle.progress >= c.castle.segs.length * 0.6;
@@ -174,7 +182,7 @@ function planCastle(world, state, c, extra = 0, core = 0) {
   const tw = new Set(towers);
   // gates: on straight pieces where roads already cross the wall; otherwise two far apart (and a third on big walls)
   const straight = info.filter(g => g.orient !== 'c' && !tw.has(g)), gates = new Set(), far = (g, d) => [...gates].every(t => Math.max(Math.abs(t.x - g.x), Math.abs(t.y - g.y)) >= d);
-  for (const r of state.routes) for (const t of r.path) {
+  for (const r of [...state.routes, ...(state.villages || []).map(v => v.track), ...(state.treks || [])]) for (const t of r ? r.path : []) { // (first the roads, then the tracks of the villages and the ways of settlers)
     const k = wallSet.get(t);
     if (k === undefined) continue;
     const gx = t % size, gy = (t / size) | 0;
@@ -205,10 +213,10 @@ function rebuildCastleMaps(state) {
   for (const c of state.cities) {
     const cs = c.castle;
     if (!cs) continue;
-    for (const g of cs.segs) if (g.type !== 'gate') { if (!g.on) site.add(g.i); else if (g.hp > 0) block.add(g.i); }
+    for (const g of cs.segs) if (g.type !== 'gate') { if (g.on && g.hp > 0) block.add(g.i); else site.add(g.i); }
     if (castleBuilt(c)) for (const t of cs.region) zone.set(t, c);
   }
-  state.wallBlock = block; state.wallSite = site; /* where a wall is going up: no new road there */ state.castleZone = zone;
+  state.wallBlock = block; state.wallSite = site; /* where a wall is going up, or a breach waits to be closed: no new road there */ state.castleZone = zone;
 }
 
 // Corps of enemies that stand near a castle (they are the besiegers)
@@ -333,10 +341,12 @@ function stepCastles(world, state) {
       c.castle = plan;
       have.set(id, (have.get(id) || 0) + 1);
       logEvent(state, plan.open ? `${c.name} (${n.name}) builds a castle round its heart` : `${c.name} (${n.name}) begins to build castle walls`);
-      dropRoadsThroughWall(state, c);
+      roadsOffWalls(world, state);
       changed = true;
     }
   }
+
+  if (state.year % 25 === 0) roadsOffWalls(world, state);
 
   // 2. Existing castles: construction, repair, siege, owner changes
   for (const c of cities) {
@@ -357,7 +367,7 @@ function stepCastles(world, state) {
         if (!plan) cs.noGrow = state.year; // no room to grow: the city stays within the old walls
         else {
           c.gold -= cost * 0.6; nations[id].gold -= cost * 0.4;
-          c.castle = plan; dropRoadsThroughWall(state, c);
+          c.castle = plan; roadsOffWalls(world, state);
           logEvent(state, `${c.name} (${nations[id].name}) has outgrown its walls and builds new ones`);
           rebuildCastleMaps(state); changed = true; continue;
         }
