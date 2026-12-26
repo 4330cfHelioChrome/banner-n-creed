@@ -5,6 +5,35 @@
 const Settlers = (() => {
   const { h2 } = Pix3D, A = TOWN_ART, CANVAS = [0xb8a582, 0xa8906a, 0xc4b494], CARTS = [['cover', 0.55], ['timber', 1.45], ['cover', 2.35]], LENGTH = 4.2;
   const clamp = (v, a = 0, b = 1) => (v < a ? a : v > b ? b : v);
+  // ---- nothing is there before those who found it (the owner's wish) ----
+  // The drawn ships and trains lag behind the simulation. A place whose people are still on their way in the picture is `held`: `coming(c)` is true and nobody draws
+  // it (no camp, name, trodden ground, and no colour of its nation on the new land: `owners`) until they have arrived; its tents go up from that year on (`pitched`)
+  const HOLD_MS = 45000, held = new Map(), known = new WeakSet(), pitched = new WeakMap(); let ver = 0, seenState = null, seenCount = -1, mask = null, maskKey = '';
+  const thing = (c) => c.village || c, coming = (c) => held.size > 0 && held.has(thing(c));
+  function release(c) { held.delete(c); pitched.set(c, state.year); ver++; }
+  function watch(now) { // once a frame, before anything is drawn
+    if (seenState !== state) { seenState = state; seenCount = -1; if (held.size) ver++; held.clear(); for (const c of state.cities) known.add(c); for (const v of state.villages || []) known.add(v); }
+    if (lodOf(cam.scale) < 2) trains = []; else step(now); // (no trains are drawn on the far map)
+    for (const e of trains) { const c = e.t.city; if (c && !known.has(c)) { known.add(c); if (short(e)) { held.set(c, { e, at: now }); ver++; } } }
+    if (seenCount !== state.cities.length) {
+      seenCount = state.cities.length; for (const c of state.cities) if (!known.has(c)) {
+        known.add(c); const sh = c.landed && state.year - c.born < 40 && state.ships.find(s => s.id === c.landed.ship), m = sh && shipMoves.get(sh); if (!m) continue;
+        m.land = { x: sh.x, y: sh.y, u: undefined }; held.set(c, { sh, at: now }); ver++;
+      }
+    }
+    for (const [c, h] of [...held]) if (now - h.at > HOLD_MS || (h.e ? !trains.includes(h.e) || !short(h.e) : !state.ships.includes(h.sh) || !shipMoves.get(h.sh).land)) { if (h.sh && shipMoves.get(h.sh)) shipMoves.get(h.sh).land = null; release(c); }
+  }
+  const short = (e) => e.d < e.t.path.length - 1.6; // its head has not reached the place yet
+  function owners() { // whose land each tile is in the picture
+    let any = false; for (const c of held.keys()) if (c.landed && c.landed.tiles.length) any = true; if (!any) return state.owner; const key = ver + '|' + state.year; if (mask && maskKey === key) return mask;
+    maskKey = key; mask = state.owner.slice(); const N = world.size;
+    for (const c of held.keys()) if (c.landed && c.landed.tiles.length) { // the new land with what has been added since; when it touches older land of the nation only the tiles they took
+      const o = state.owner[c.y * N + c.x], seen = new Set(c.landed.tiles.filter(i => state.owner[i] === o)), list = [...seen]; let wide = false;
+      for (let q = 0; q < list.length && !wide; q++) { const x = list[q] % N, y = (list[q] / N) | 0; for (const [dx, dy] of DIRS) { const X = x + dx, Y = y + dy, j = Y * N + X; if (X < 0 || Y < 0 || X >= N || Y >= N || seen.has(j) || state.owner[j] !== o) continue; seen.add(j); list.push(j); if (list.length > 220) wide = true; } }
+      for (const i of wide ? c.landed.tiles : list) if (state.owner[i] === o) mask[i] = -1;
+    }
+    return mask;
+  }
   let trains = [], forState = null, last = -1, seed = 0;
   // Everybody in the train: [how far behind its head, aside, what]
   const crowd = Array.from({ length: 24 }, (_, k) => { const h = h2(k, 1, 301); return [k < 3 ? k * 0.12 : 0.3 + k * 0.155 + h * 0.08, (k & 1 ? 1 : -1) * (0.1 + h2(k, 2, 301) * 0.08), k > 19 ? (k & 1 ? 'cow' : 'goat') : h < 0.36 ? 'woman' : h < 0.54 ? 'child' : 'man']; });
@@ -14,7 +43,7 @@ const Settlers = (() => {
   // How many tiles of the way lie in the old town (they are not drawn among its houses)
   function edge(t) { const c = t.from, own = new Set(c.footprint.slice(0, c.size).concat((c.castle && c.castle.region) || [])); let k = 0; for (let i = 0; i < t.path.length - 6; i++) if (own.has(t.path[i])) k = i; return k; }
   function step(now) { // the picture follows the simulation softly; whoever has arrived in it still walks the rest of the way in the picture
-    if (now === last && forState === state) return; const dt = Math.min(0.4, Math.max(0, (now - last) / 1000)); last = now; if (forState !== state) { forState = state; trains = []; }
+    if (now === last && forState === state) return; if (now - last > 1500 && forState === state) trains = trains.filter(e => { e.d = e.t.i; e.v = 0; return !e.t.city; }); /* (nobody has looked for a while) */ const dt = Math.min(0.4, Math.max(0, (now - last) / 1000)); last = now; if (forState !== state) { forState = state; trains = []; }
     const live = new Set(state.treks || []); for (const t of live) if (!trains.some(e => e.t === t)) trains.push({ t, out: edge(t), id: seed = (seed + 37) % 9973, d: t.i > 1.5 ? t.i : 0, v: 0, gone: 0, al: 1 });
     trains = trains.filter(e => {
       const n = e.t.path.length - 1, on = live.has(e.t); if (!on && !e.t.city) { e.al -= dt * 0.8; return e.al > 0; }
@@ -44,7 +73,7 @@ const Settlers = (() => {
   }
   // The camp: it is pitched tent by tent when they arrive and taken down again one by one as the houses are finished
   const UP = 55, DOWN = 190, year = () => state.year;
-  const since = (c) => c.fort ? c.camp : c.camp ?? (c.level < 3 && c.born > 0 ? c.born : undefined), first = (c) => (since(c) === 0 ? UP : 0); // (saves from before camps were noted; when the world begins the tents stand already)
+  const since = (c) => pitched.has(thing(c)) ? pitched.get(thing(c)) : c.fort ? c.camp : c.camp ?? (c.level < 3 && c.born > 0 ? c.born : undefined), first = (c) => (since(c) === 0 ? UP : 0); // (saves from before camps were noted; when the world begins the tents stand already)
   const camping = (c) => since(c) !== undefined && c.gone === undefined && year() - since(c) < DOWN && !c.ruins.size;
   // Where the camp lies: on the square of a town; in a village where there is most room between its houses
   const spots = new WeakMap();
@@ -85,5 +114,5 @@ const Settlers = (() => {
     }
     ctx.globalAlpha = 1;
   }
-  return { draw, far, camping, get trains() { return trains; } };
+  return { draw, far, camping, watch, coming, owners, get version() { return ver; }, get trains() { return trains; } };
 })();
