@@ -741,45 +741,56 @@ function routePoint(pts, u) {
 
 // Roads between cities (with bridges where they cross a river): soft curves (routeCurve); in the close-up a worn dirt track of
 // pixels (a faint trodden verge, the road, a lighter middle where the wheels and feet go)
+const routeDrawn = new WeakMap(); // road that settlers are treading -> how far `drawRoutes` has painted it (its layer stands still for a while; settlers.js draws the rest live)
 function drawRoutes(lod, now) {
   const lines = (lod === 2 ? roadLines().filter(r => !r.rural) : roadLines().slice()).sort((a, b) => fadeOf(a) - fadeOf(b)); // the faint ones first
   if (lod < 2 || !lines.length) return;
   const W = canvas.width, H = canvas.height, s = cam.scale;
   const X0 = cam.x - W / 2 / s - 2, X1 = cam.x + W / 2 / s + 2, Y0 = cam.y - H / 2 / s - 2, Y1 = cam.y + H / 2 / s + 2;
-  if (lod === 4) for (const [wd, colr] of [[4, 'rgba(120,98,60,0.3)'], [3, '#8f7a52'], [2, '#b79f6e']]) {
-    ctx.fillStyle = colr;
-    for (const r of lines) {
-      const pts = routeCurve(r); ctx.globalAlpha = fadeOf(r) * (r.old && wd === 4 ? 0.5 : 1);
-      for (const [u0, u1] of roadSpans(r)) {
-        let last = null;
-        for (let u = u0; ; u = Math.min(u1, u + 0.25)) {
-          const pt = routePoint(pts, u);
-          if (pt[0] < X0 || pt[0] > X1 || pt[1] < Y0 || pt[1] > Y1) last = null;
-          else {
-            const ax = Math.round(pt[0] * ART), ay = Math.round(pt[1] * ART);
-            if (last && (last[0] !== ax || last[1] !== ay)) pixSeg(last[0], last[1], ax, ay, wd, s);
-            last = [ax, ay];
-          }
-          if (u >= u1) break;
-        }
-      }
-    }
-  }
+  for (const r of lines) if (r.trod) { const l = routeSpans(r); routeDrawn.set(r, l.length ? l[l.length - 1][1] : 0); }
+  if (lod === 4) for (const layer of WAY_LAYERS) for (const r of lines) pixWay(r, routeSpans(r), layer, X0, X1, Y0, Y1);
   ctx.globalAlpha = 1; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
   ctx.strokeStyle = lod === 2 ? 'rgba(176,152,104,0.9)' : '#b79f6e'; ctx.lineWidth = lod === 2 ? 1 : Math.min(8, Math.max(1.5 * PX, s * 0.17));
   if (lod >= 3) farmTracks(s);
-  if (lod < 4) for (const r of lines) {
-    ctx.lineWidth = lod === 2 ? 1 : Math.min(8, Math.max(1.5 * PX, s * 0.17)) * (r.rural ? 0.75 : 1); ctx.globalAlpha = fadeOf(r);
-    const pts = routeCurve(r), st = lod === 2 ? 1 : 1 / 3;
-    for (const [u0, u1] of roadSpans(r)) {
-      ctx.beginPath();
-      for (let u = u0, first = true; ; u = Math.min(u1, u + st), first = false) {
-        const pt = routePoint(pts, u), x = (pt[0] - cam.x) * s + W / 2, y = (pt[1] - cam.y) * s + H / 2;
-        if (first) ctx.moveTo(x, y); else ctx.lineTo(x, y);
-        if (u >= u1) break;
+  if (lod < 4) for (const r of lines) strokeWay(r, lod, routeSpans(r), fadeOf(r));
+  ctx.globalAlpha = 1;
+}
+const WAY_LAYERS = [[4, 'rgba(120,98,60,0.3)'], [3, '#8f7a52'], [2, '#b79f6e']];
+// The stretches of a road that show: what is laid, but no farther than the settlers who tread it have come in the picture
+function routeSpans(r) {
+  const out = roadSpans(r); if (!Settlers.ahead(r, 0) && !Settlers.ahead(r, r.path.length - 1)) return out;
+  return out.map(([a, b]) => { a = Math.ceil(a); b = Math.floor(b); while (a <= b && Settlers.ahead(r, a)) a++; while (b >= a && Settlers.ahead(r, b)) b--; return [a, b]; }).filter(p => p[1] > p[0]);
+}
+function pixWay(r, spans, [wd, colr], X0, X1, Y0, Y1) { // a worn track of pixels (LOD 4), one of its layers
+  const pts = routeCurve(r); ctx.fillStyle = colr; ctx.globalAlpha = fadeOf(r) * (r.old && wd === 4 ? 0.5 : 1);
+  for (const [u0, u1] of spans) {
+    let last = null;
+    for (let u = u0; ; u = Math.min(u1, u + 0.25)) {
+      const pt = routePoint(pts, u);
+      if (pt[0] < X0 || pt[0] > X1 || pt[1] < Y0 || pt[1] > Y1) last = null;
+      else {
+        const ax = Math.round(pt[0] * ART), ay = Math.round(pt[1] * ART);
+        if (last && (last[0] !== ax || last[1] !== ay)) pixSeg(last[0], last[1], ax, ay, wd, cam.scale);
+        last = [ax, ay];
       }
-      ctx.stroke();
+      if (u >= u1) break;
     }
+  }
+}
+function strokeWay(r, lod, spans, al) { // a road at LOD 2-4
+  const s = cam.scale, W = canvas.width, H = canvas.height;
+  if (lod === 4) { for (const l of WAY_LAYERS) pixWay(r, spans, l, cam.x - W / 2 / s - 2, cam.x + W / 2 / s + 2, cam.y - H / 2 / s - 2, cam.y + H / 2 / s + 2); ctx.globalAlpha = 1; return; }
+  ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.strokeStyle = lod === 2 ? 'rgba(176,152,104,0.9)' : '#b79f6e';
+  ctx.lineWidth = lod === 2 ? 1 : Math.min(8, Math.max(1.5 * PX, s * 0.17)) * (r.rural ? 0.75 : 1); ctx.globalAlpha = al;
+  const pts = routeCurve(r), st = lod === 2 ? 1 : 1 / 3;
+  for (const [u0, u1] of spans) {
+    ctx.beginPath();
+    for (let u = u0, first = true; ; u = Math.min(u1, u + st), first = false) {
+      const pt = routePoint(pts, u), x = (pt[0] - cam.x) * s + W / 2, y = (pt[1] - cam.y) * s + H / 2;
+      if (first) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+      if (u >= u1) break;
+    }
+    ctx.stroke();
   }
   ctx.globalAlpha = 1;
 }
@@ -814,6 +825,7 @@ function roadDecks(r) {
 const DECK_KEEP = 0.35;
 const deckLaid = (r, d) => { for (let k = Math.floor(d.a); k <= Math.ceil(d.b); k++) if (!roadTileLaid(r, k)) return false; return true; };
 function roadShown(r, k) {
+  if (Settlers.ahead(r, k)) return false; // the settlers who tread it have not come so far in the picture
   if (r.old) { roadDecks(r); const m = bridgeDecks.get(r); return k >= m.from && k <= m.to; }
   return roadDone(r) || (roadTileLaid(r, k) && !roadDecks(r).some(d => k > d.a - 0.5 && k < d.b + 0.5 && !deckLaid(r, d)));
 }
@@ -969,7 +981,7 @@ function drawRoadWorks(lod, now) {
 }
 // A wagon with its team in the pixel-art layer (x, y on the screen, going `a` radians): a little bigger than life, else it could not be seen
 function drawFarCart(cargo, load, a, x, y, gone) { const f = 0.24 * Math.min(1, cam.scale / ART), sp = spriteScaled(Wagons.small(cargo, a, load, Math.floor(gone * 6) & 1), f); drawSprite(sp, x - sp.w * PX / 2, y - sp.h * PX * 0.62, PX, false); }
-function drawCaravans(lod, now) { if (lod >= 2) { Traffic.far(lod, now); Settlers.far(lod, now); } } // the wagons on the roads (traffic.js)
+function drawCaravans(lod, now) { if (lod >= 2) { Settlers.trail(lod); Traffic.far(lod, now); Settlers.far(lod, now); } } // the wagons on the roads (traffic.js)
 
 // Armies that landed from the sea camp on the beachhead
 function drawLandings(lod, now) {
