@@ -22,7 +22,7 @@ const Pix3D = (() => {
   // Broken buildings: while `wreck` runs, everything that is drawn comes out as a ruin of itself. Walls stand in short pieces as high as o.high(x, y)
   // says, with some thickness, roofs only where the walls below still reach them; o.col ages the colours (o.base, o.panes: the colour of the walls and of glass). `plan` draws nothing and only notes the
   // ground plan: parts = boxes {f, x0, y0, x1, y1, z0, z1} and round ones {f, cx, cy, r, z0, z1}, roofs = saddle roofs, cones and domes,
-  // posts = [foot, head] of what stands on thin legs, heaps = mounds of rock (o.plants: the trees and bushes of the place are drawn after all)
+  // posts = [foot, head] of what stands on thin legs, heaps = mounds of rock (o.plants: the trees and bushes of the place are drawn after all). o.fresh: it is not broken but not finished yet
   let brk = null;
   function wreck(o, fn) { const b = brk; brk = Object.assign(o, { parts: [], roofs: [], posts: [], heaps: [], up: 0, free: false }); try { fn(); } finally { brk = b; } return o; }
   const plan = (fn) => wreck({ plan: true }, fn), mode = () => brk;
@@ -130,6 +130,7 @@ const Pix3D = (() => {
   function wreckBox(f, x0, y0, x1, y1, z0, z1, wall, top) {
     const w = x1 - x0, d = y1 - y0, low = Math.min(w, d), all = () => z1;
     if (brk.plan) { if (low >= 4.5 && wall !== null && z1 - z0 > 2.5) brk.parts.push({ f, x0, y0, x1, y1, z0, z1 }); else if (Math.max(w, d) < 4.5 && z1 - z0 > 5 && z0 < 10) { const p = pt(f, (x0 + x1) / 2, (y0 + y1) / 2, z0); brk.posts.push([p, [p[0], p[1], z1]]); } return; }
+    if (brk.fresh && z0 < 1 && z1 < 6 && w * d < 45) return; // (goods, benches and the like come when the house is finished)
     if (wall === null) { if (z1 < 2 + brk.up) whole(() => block(f, x0, y0, x1, y1, z0, z1, null, top)); return; }
     if (top !== undefined && top !== null && z1 - z0 < 9.4 && z0 < 1 && w * d > 100 && brk.big) { whole(() => block(f, x0, y0, x1, y1, z0, z1, wall, top)); brk.up = z1; return; } // a platform with everything else on it
     if (low < 4.5) { if (w > 7) run(f, x0, y0, x1, y1, d, z0, all, side(wall, 0)); else if (d > 7) run(f, x0, y0, x1, y1, w, z0, all, side(wall, 1)); else { const p = pt(f, (x0 + x1) / 2, (y0 + y1) / 2, 0), h = Math.min(z1, brk.high(p[0], p[1])); if (h > z0 + 0.6) whole(() => block(f, x0, y0, x1, y1, z0, h, wall, top ?? mul(shade(side(wall, 0), 0.5, 0.5), 1.1))); } return; }
@@ -142,6 +143,7 @@ const Pix3D = (() => {
     const heap = r1 < 0.5 && z0 < 1, roof = r1 < r0 * 0.8 && z0 >= 1; // (a cone on the ground is a mound of rock, one cut off at the top a kiln or a chimney)
     if (brk.plan) { if (heap) { if (r0 >= 3) brk.heaps.push(part); } else if (roof) { if (r0 >= 3) brk.roofs.push({ f, cx, cy, r: r0, z0, rise: z1 - z0 }); } else if (z1 - z0 > (r0 >= 3 ? 2.5 : 10)) brk.parts.push(part); return true; }
     if (heap) { whole(() => drum(f, cx, cy, r0, r1, n, z0, z1, tex, top)); return true; } if (roof || z1 - z0 < 3) return false; // (a cone: cut off like any roof; a rim or basin: as it is)
+    if (brk.fresh && z0 < 1 && z1 < 6 && r0 < 3.4) return true;
     const mid = pt(f, cx, cy, 0), lift = 1.35; if (r0 < 2.6) { const h = Math.min(z1, brk.high(mid[0], mid[1]) * lift); if (h > z0 + 0.6) whole(() => drum(f, cx, cy, r0, r0 + (r1 - r0) * (h - z0) / (z1 - z0), n, z0, h, tex, top ?? mul(shade(tex, 0.5, 0.5), 1.1))); return true; }
     if (z0 <= brk.up + 0.5) { brk.parts.push(part); const ring = []; for (let k = 0; k < n; k++) ring.push(P(r0, k, z0 + 0.4, r0 * Math.cos(k * st), r0 * Math.sin(k * st))); whole(() => poly(ring, brk.floor)); }
     const cuts = Math.max(1, Math.round(2 * r0 * Math.sin(st / 2) / 2.6)), sg = 2 * r0 * Math.sin(st / 2) / cuts;
@@ -200,7 +202,7 @@ const Pix3D = (() => {
   function dome(f, cx, cy, r, z0, h, tex, bulb = 0) {
     const n = 5; if (brk && brk.plan) { brk.roofs.push({ f, cx, cy, r, z0, rise: h, dome: true }); return; }
     if (brk && !brk.free) { // the dome has come down: pieces of its shell lie in the room below, one still stands on edge
-      const p = pt(f, cx, cy, 0); if (brk.high(p[0], p[1]) < z0 + h * 0.4) { const z = brk.up + 0.4, sd = brk.seed | 0, P = (q, a) => { const R = r * 0.86 * Math.cos(a) * (1 + bulb * Math.sin(2 * a)); return pt(f, cx + R * Math.cos(q * Math.PI / 6), cy + R * Math.sin(q * Math.PI / 6), z + h * 0.62 * brk.keep * Math.sin(a), q * r * 0.5, a * r); };
+      const p = pt(f, cx, cy, 0); if (brk.high(p[0], p[1]) < z0 + h * 0.4) { if (brk.fresh) return; /* (not built yet) */ const z = brk.up + 0.4, sd = brk.seed | 0, P = (q, a) => { const R = r * 0.86 * Math.cos(a) * (1 + bulb * Math.sin(2 * a)); return pt(f, cx + R * Math.cos(q * Math.PI / 6), cy + R * Math.sin(q * Math.PI / 6), z + h * 0.62 * brk.keep * Math.sin(a), q * r * 0.5, a * r); };
         whole(() => { for (let q = 0; q < 12; q++) { const t = Math.floor((0.1 + h2(q >> 1, 5, sd) * 0.9 + h2(q, 6, sd) * 0.3) * 4); for (let k = 0; k < Math.min(4, t); k++) { const a = k * 0.33, b = a + 0.33; poly([P(q, a), P(q + 1, a), P(q + 1, b), P(q, b)], tex); } } }); return; }
     }
     for (let k = 0; k < n; k++) { const a = k / n * Math.PI / 2, b = (k + 1) / n * Math.PI / 2; drum(f, cx, cy, r * Math.cos(a) * (1 + bulb * Math.sin(2 * a)), r * Math.cos(b) * (1 + bulb * Math.sin(2 * b)), 14, z0 + h * Math.sin(a), z0 + h * Math.sin(b), tex); }
