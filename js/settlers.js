@@ -13,7 +13,7 @@ const Settlers = (() => {
   function release(c) { held.delete(c); pitched.set(c, state.year); ver++; }
   function watch(now) { // once a frame, before anything is drawn
     if (seenState !== state) { seenState = state; seenCount = -1; if (held.size) ver++; held.clear(); for (const c of state.cities) known.add(c); for (const v of state.villages || []) known.add(v); }
-    if (lodOf(cam.scale) < 2) trains = []; else step(now); // (no trains are drawn on the far map)
+    if (lodOf(cam.scale) < 2) trains = []; else step(now); tread(now); // (no trains are drawn on the far map)
     for (const e of trains) { const c = e.t.city; if (c && !known.has(c)) { known.add(c); if (short(e)) { held.set(c, { e, at: now }); ver++; } } }
     if (seenCount !== state.cities.length) {
       seenCount = state.cities.length; for (const c of state.cities) if (!known.has(c)) {
@@ -50,6 +50,50 @@ const Settlers = (() => {
       let to = on ? e.t.i : n + LENGTH; if (e.t.road && !e.t.back) for (const d of roadDecks(e.t.road)) if (d.a > e.d + 0.05 && d.a < to + 0.5 && !deckOpen(d)) to = Math.min(to, Math.max(e.d, d.a - 0.3)); // (they wait on the bank until the bridge is finished)
       const want = clamp((to - e.d) * 1.6, -3, 3); e.v += (want - e.v) * Math.min(1, dt * 2.5); e.d += e.v * dt; e.gone += Math.min(Math.abs(e.v), 0.45 / Math.max(1, playRate())) * dt; return on || e.d < n + LENGTH - 0.05;
     });
+  }
+  // ---- the way they tread ----
+  // The painted ground follows the simulation some seconds late (morph.js), and the road once came into being ten tiles behind the people. So the way is drawn live
+  // under their feet, up to the head of the train, in the very pixels the ground will show (townground.js `seg`), and only where the ground does not show it yet.
+  // `ahead` is the other half: no picture of the road goes farther than the drawn train, which lags behind the simulation at high speed.
+  const ways = new Map(), reach = new Map(), KEEP = 40000, WEAR = 0.7; let waysOf = null; // ways: train -> { e, d: trodden up to here, end: when it arrived, bits }; reach: path of a road -> [train, does it run the other way]
+  function tread(now) {
+    if (waysOf !== state) { waysOf = state; ways.clear(); } reach.clear();
+    for (const e of trains) {
+      const r = e.t.road; if (!r) continue; let w = ways.get(e.t); if (!w) ways.set(e.t, w = { e, r, d: 0, end: 0, bits: [] }); w.d = Math.max(w.d, Math.min(e.t.path.length - 1, e.d)); if (e.t.back) continue;
+      reach.set(r.path, [w, false]); const v = e.t.city; if (v && v.track) reach.set(v.track.path, [w, v.track.path[0] !== r.path[0]]);
+    }
+    for (const [t, w] of ways) if (!trains.includes(w.e)) { w.end ||= now; if (now - w.end > KEEP || (!t.city && now - w.end > 6000)) ways.delete(t); }
+  }
+  const ahead = (r, k) => { const q = reach.size && reach.get(r.path); return !!q && (q[1] ? r.path.length - 1 - k : k) > q[0].d; }; // has nobody been there yet in the picture?
+  const worn = (w, u) => (w.end ? WEAR : Math.min(WEAR, Math.floor(clamp((w.d - u) / LENGTH + 0.45) * 5 + 0.01) / 5)); // each cart and each foot treads it a little more
+  function bit(w, k, v) { // one tile of the way as a picture
+    const key = Math.round(v * 10), have = w.bits[k]; if (have && have.key === key) return have; const cv = routeCurve(w.r), n = cv.length - 1, pts = []; for (let i = 0; i <= 4; i++) { const p = routePoint(cv, Math.min(n, k + i / 4)); pts.push([p[0] * A, p[1] * A]); }
+    const hw = 5.5, x0 = Math.floor(Math.min(...pts.map(p => p[0])) - 8), y0 = Math.floor(Math.min(...pts.map(p => p[1])) - 8), W = Math.ceil(Math.max(...pts.map(p => p[0])) + 8) - x0, H = Math.ceil(Math.max(...pts.map(p => p[1])) + 8) - y0, c = new Uint32Array(W * H);
+    const N = world.size, t0 = w.r.path[0], col = world.tiles[(t0 / N) | 0][t0 % N] === T.DESERT ? 0xcfae72 : 0xb59d6e, al = Math.round((0.35 + v * 0.6) * 255);
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+      const X = x + x0, Y = y + y0; let d = 99, side = 0; for (let i = 0; i < 4; i++) { const [ax, ay] = pts[i], dx = pts[i + 1][0] - ax, dy = pts[i + 1][1] - ay, l2 = dx * dx + dy * dy || 1, qx = X + 0.5 - ax, qy = Y + 0.5 - ay, u = clamp((qx * dx + qy * dy) / l2), q = Math.hypot(qx - dx * u, qy - dy * u); if (q < d && !(k < n - 1 && i === 3 && u === 1) && !(k > 0 && i === 0 && u === 0)) { d = q; side = Math.abs((qx * dy - qy * dx) / Math.sqrt(l2)); } }
+      if (d > hw + (h2(X >> 1, Y >> 1, 62) - 0.6) * 2.4 || h2(X >> 1, Y >> 1, 64) * 0.55 + h2(X >> 3, Y >> 3, 65) * 0.45 > v * 1.15 + (Math.abs(side - 11 * 0.27) < 1.3 ? 0.22 : -0.05)) continue; if (TownGround.wetness(X, Y) > 0.5 || TownGround.river(X, Y, 0)) continue;
+      const r = h2(X, Y, 61), m = Math.abs(side - 11 * 0.24) < 0.8 ? 0.84 : r < 0.08 ? 0.88 : r > 0.95 ? 1.1 : 1, f = (s) => Math.min(255, ((col >> s) & 255) * m) | 0; c[y * W + x] = (al << 24 | f(0) << 16 | f(8) << 8 | f(16)) >>> 0;
+    }
+    const pic = document.createElement('canvas'); pic.width = W; pic.height = H; pic.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(c.buffer), W, H), 0, 0); return w.bits[k] = { key, pic, x: x0, y: y0, W, H };
+  }
+  const painted = (w, k) => { const N = world.size, t = w.r.path[k]; return TownGround.roadSeen(t % N, (t / N) | 0); }, live = (t, k) => { const w = ways.get(t); return !!w && k >= w.e.out && k <= w.d; };
+  function trail(lod) { // drawn under everybody, LOD 2-5
+    if (!ways.size) return; const s = cam.scale, ox = canvas.width / 2 - cam.x * s, oy = canvas.height / 2 - cam.y * s, N = world.size, q = s / A; let bakes = 12;
+    for (const w of ways.values()) {
+      const n = w.r.path.length - 1, end = w.end ? n : w.d, from = Math.max(0, w.e.out);
+      if (lod < 5) { // the ground of these levels holds the road up to `routeDrawn`: the rest of it
+        const u0 = Math.max(from, routeDrawn.get(w.r) || 0); if (w.end || end - u0 < 0.05) continue; strokeWay(w.r, lod, [[u0, end]], fadeOf(w.r)); continue;
+      }
+      for (let k = from; k < end; k++) {
+        const t = w.r.path[k], x = (t % N + 0.5) * s + ox, y = (((t / N) | 0) + 0.5) * s + oy; if (x < -2 * s || y < -2 * s || x > canvas.width + 2 * s || y > canvas.height + 2 * s || painted(w, k)) continue; const v = worn(w, k + 0.5); if (v <= 0) continue;
+        if (!w.bits[k] && bakes-- <= 0) continue; const b = bit(w, k, v), X = Math.round(b.x * q + ox), Y = Math.round(b.y * q + oy); let part = Math.min(1, end - k);
+        if (part >= 1) ctx.drawImage(b.pic, X, Y, Math.round((b.x + b.W) * q + ox) - X, Math.round((b.y + b.H) * q + oy) - Y);
+        else { const a = routePoint(routeCurve(w.r), k), e = routePoint(routeCurve(w.r), end), c = routePoint(routeCurve(w.r), Math.min(n, k + 1)), dx = c[0] - a[0], dy = c[1] - a[1], l = Math.hypot(dx, dy) || 1, ux = dx / l * s, uy = dy / l * s, ex = e[0] * s + ox, ey = e[1] * s + oy; // (as far as the first of them has come)
+          ctx.save(); ctx.beginPath(); ctx.moveTo(ex - uy, ey + ux); ctx.lineTo(ex + uy, ey - ux); ctx.lineTo(ex + uy - ux * 3, ey - ux - uy * 3); ctx.lineTo(ex - uy - ux * 3, ey + ux - uy * 3); ctx.clip(); ctx.drawImage(b.pic, X, Y, Math.round((b.x + b.W) * q + ox) - X, Math.round((b.y + b.H) * q + oy) - Y); ctx.restore(); }
+      }
+    }
+    ctx.globalAlpha = 1;
   }
   // A place u tiles along the way
   const at = (e, u) => routePoint(routeCurve(e.t.road || e.t), clamp(u, 0, e.t.path.length - 1)), near = (e, seen) => { const p = at(e, e.d); return seen(p[0], p[1], LENGTH + 1); };
@@ -114,5 +158,5 @@ const Settlers = (() => {
     }
     ctx.globalAlpha = 1;
   }
-  return { draw, far, camping, watch, coming, owners, get version() { return ver; }, get trains() { return trains; } };
+  return { draw, far, trail, ahead, live, camping, watch, coming, owners, get version() { return ver; }, get trains() { return trains; } };
 })();
