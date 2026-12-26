@@ -98,7 +98,7 @@ const TownGround = (() => {
       add(WoodView.sig(i)); const hm = Homes.tile(i); if (hm) add(i * 3 + hm.town * 272 + hm.wild * 16); const rm = roadMark(i); if (rm) add(i * 3 ^ rm);
     }
     for (const p of plansIn(x0 * A, y0 * A, (x0 + CH) * A, (y0 + CH) * A)) {
-      const c = p.c; add(planPart(p, cx, cy)); add((c.size > 34) * 2 + TownPlan.grade(p) * 4 + (c.castle ? TownPlan.grade(p, 8) * 16 : 0)); { let gs = 0; for (const s of p.streets) { const [sx, sy] = s.pts[4]; if (sx > (x0 - 1.5) * A && sy > (y0 - 1.5) * A && sx < (x0 + CH + 1.5) * A && sy < (y0 + CH + 1.5) * A) gs += TownPlan.grade(p, s.k, s.main) * (s.e % 97 + 1); } add(gs); } // (what its streets are made of)
+      const c = p.c; add(planPart(p, cx, cy)); add((Homes.sizeOf(c) > 34) * 2 + TownPlan.grade(p) * 4 + (c.castle ? TownPlan.grade(p, 8) * 16 : 0)); { let gs = 0; for (const s of p.streets) { const [sx, sy] = s.pts[4]; if (sx > (x0 - 1.5) * A && sy > (y0 - 1.5) * A && sx < (x0 + CH + 1.5) * A && sy < (y0 + CH + 1.5) * A) gs += TownPlan.grade(p, s.k, s.main) * (s.e % 97 + 1); } add(gs); } // (what its streets are made of)
       const o = state.nations[state.owner[c.y * N + c.x]]; add(o ? o.id + (parseInt(o.color.slice(1), 16) || o.color.charCodeAt(2)) * 32 : 0);
       if (c.castle) for (const s of c.castle.segs) if (s.x >= x0 - 1 && s.y >= y0 - 1 && s.x <= x0 + CH && s.y <= y0 + CH + 1) { const g = TownCastle.left(c, s); add(g.i * 16 + (g.on ? 1 + (g.hp <= 0 ? 0 : Math.ceil(g.hp / g.max * 4)) : 6 + TownCastle.stage(c, s))); }
     }
@@ -132,7 +132,7 @@ const TownGround = (() => {
     const plans = plansIn(ox - 60, oy - 60, ox + S + 60, oy + S + 60), farms = TownPlan.farmland();
     // tile facts, with a border of two tiles
     const D = CH + 4, kind = new Uint8Array(D * D), town = new Float32Array(D * D), farm = new Array(D * D).fill(null), hgt = new Float32Array(D * D);
-    const townSet = new Map(); for (const p of plans) for (let k = 0; k < p.c.size && k < p.c.footprint.length; k++) townSet.set(p.c.footprint[k], p); const yards = plans.filter(p => p.c.fort && p.c.castle), yardAt = (x, y) => yards.find(p => { const a = ((x - p.ox) / 2) | 0, b = ((y - p.oy) / 2) | 0; return x >= p.ox && y >= p.oy && a < p.gw && b < p.gh && p.occ[b * p.gw + a] < 5; }); // the yard of a small castle: trodden from wall to wall
+    const townSet = new Map(); for (const p of plans) for (let k = 0, n = Homes.sizeOf(p.c); k < n && k < p.c.footprint.length; k++) townSet.set(p.c.footprint[k], p); const yards = plans.filter(p => p.c.fort && p.c.castle), yardAt = (x, y) => yards.find(p => { const a = ((x - p.ox) / 2) | 0, b = ((y - p.oy) / 2) | 0; return x >= p.ox && y >= p.oy && a < p.gw && b < p.gh && p.occ[b * p.gw + a] < 5; }); // the yard of a small castle: trodden from wall to wall
     let anyWet = false, anyLand = false, anyTown = false, anyFarm = false, anyMtn = false;
     for (let y = 0; y < D; y++) for (let x = 0; x < D; x++) {
       const X = clamp(ctw + x - 2, 0, N - 1), Y = clamp(cth + y - 2, 0, N - 1), i = Y * N + X, t = WoodView.landAt(i), q = y * D + x;
@@ -502,7 +502,7 @@ const TownGround = (() => {
   // Nothing else to do: chunks that will be wanted soon, those in the middle of the screen for whoever zooms in from the level before, and
   // in the town view a ring round the screen. True while some are missing
   function ahead(ms) {
-    if (cam.scale >= TOWN_ZOOM && (batch || !whole)) return false; // what is on the screen comes first: there is one job at a time, and the two would throw away each other's half-painted chunk for ever
+    if (cam.scale >= TOWN_ZOOM && (batch || !whole || waitFrom)) return false; // what is on the screen comes first: there is one job at a time, and the two would throw away each other's half-painted chunk for ever
     ready(); if (chunks.state !== state) { chunks.clear(); chunks.state = state; batch = null; } stamp++; const t0 = performance.now(), near = cam.scale < TOWN_ZOOM, v = visible(near ? 56 : cam.scale, near ? 0 : 1), todo = [];
     for (let y = v.y0; y <= v.y1; y++) for (let x = v.x0; x <= v.x1; x++) { const key = y * 1024 + x, ch = chunks.get(key); if (ch) { ch.used = stamp; if (near && !ch.stale && t0 - (ch.asked || 0) > 12000) { ch.asked = t0; ch.stale = signature(x, y) !== ch.sig; } } if ((!ch || ch.stale) && !(failed.get(key) > t0)) todo.push([Math.hypot((x + 0.5) * CH - cam.x, (y + 0.5) * CH - cam.y), x, y, key]); }
     todo.sort((a, b) => (job && b[3] === job.key) - (job && a[3] === job.key) || a[0] - b[0]); if (!todo.length) return false; if (job && job.key !== todo[0][3]) job = null;
@@ -512,6 +512,7 @@ const TownGround = (() => {
   // behind the scenes, all of them at the same moment of the shared clock (WoodView.hold), and shown together: were they shown one by one,
   // a tree or house that stands on the edge of two chunks would be old in one half and new in the other
   // Shown does not mean replaced: from then on every tree and house changes at its own moment (`turn`, morph.js), while the next ones are painted
+  const WAIT = 9000; let waitFrom = 0, askAt = 0;
   const spare = [], SOON = 17; let ups = 0, batch = null, batchAt = 0, seenVer = -1, turnAt = 0;
   function turnOn(t0) { // goes with every frame
     const step = t0 - turnAt > (drawMs > 20 ? 220 : 90); let going = false; const touch = (ch) => { ch.v = ++ver; }; if (step) turnAt = t0;
@@ -545,7 +546,10 @@ const TownGround = (() => {
       const again = checkedYear !== state.year || seenVer !== WoodView.ver, all = again && t0 - checkedAt > 500; if (all) { checkedYear = state.year; seenVer = WoodView.ver; checkedAt = t0; }
       let old = false; for (const [x, y, , ch] of here) if (ch) { if (all || ch.look) { ch.look = false; ch.old = outdated(x, y) !== ch.sig; } if (ch.old) old = true; }
       if (all && !old && !missing) { WoodView.forget(); Homes.settled(); } // (all pictures show the present)
-      if (old && !missing && t0 - batchAt > 1800) { batch = { round: 0 }; for (const p of plansIn(v.x0 * S, v.y0 * S, (v.x1 + 1) * S, (v.y1 + 1) * S)) { if (p.c.castle) TownCastle.visit(p.c); Homes.wind(p.c); } }
+      if (old && !missing && t0 - batchAt > 1800 && t0 >= askAt) { // the towns go on to the year for which their far pictures are ready (townmini.js); who has none yet stays as it is, and after WAIT ms it goes on all the same
+        const L = plansIn(v.x0 * S, v.y0 * S, (v.x1 + 1) * S, (v.y1 + 1) * S).map(p => [p.c, TownMini.next(p.c)]); waitFrom = waitFrom || t0; askAt = t0 + 250;
+        const late = t0 - waitFrom > WAIT; if (late || L.every(e => e[1]) || (t0 - waitFrom > WAIT / 3 && L.some(e => e[1]))) { waitFrom = 0; batch = { round: 0, back: L.map(([c, to]) => [c, Homes.moment(c), to && to.pic]) }; for (const [c, to] of L) { if (c.castle) TownCastle.visit(c); if (to) { Homes.wind(c, false, to.clock, to.plan, to.note); if (to.pic) { to.pic.clock = to.clock; to.pic.note = to.note; } } else if (late) Homes.wind(c); } for (const [x, y, , ch] of here) if (ch && ch.old && signature(x, y) === ch.sig) ch.old = false; }
+      } else if (!old) waitFrom = 0;
     }
     for (const [x, y, key, ch] of here) if ((!ch || ch.stale || (batch && ch.old && !ch.next)) && !(failed.get(key) > t0)) todo.push([ch && !ch.stale ? 1 : 0, Math.hypot((x + 0.5) * CH - cam.x, (y + 0.5) * CH - cam.y), x, y, key]);
     todo.sort((a, b) => a[0] - b[0] || a[1] - b[1]); if (todo.length || batch) WoodView.hold('ground'); else WoodView.free('ground');
@@ -568,6 +572,8 @@ const TownGround = (() => {
     for (const [, , , ch] of here) if (ch) { const n = ch.next; ch.next = null; if (!n) continue; any = true; n.at = at; const past = ch.turn; if (ch.turn && ch.play) (ch.olds ||= []).push({ open: ch.turn.open, at: ch.play.at }); ch.turn = n; ch.left = ch.play && ch.play.layers; ch.play = null; ch.surf = n.surf; ch.wet = n.wet; ch.sig = n.sig; ch.old = false; if (past) keep(past); }
     batch = null; batchAt = t0; WoodView.free('ground'); WoodView.forget(); Homes.settled(); if (any) showSoon();
   }
+  // The player has zoomed out while the next pictures were being painted: nobody has seen them, so the towns go back to the moment that showed on the screen
+  function drop() { if (!batch) return; for (const [c, m, pic] of batch.back) if (m) { Homes.show(c, m.year, m.plan, m.note); if (pic) { pic.clock = m.year; pic.note = m.note; } } for (const ch of chunks.values()) if (ch.next) { keep(ch.next); ch.next = null; } batch = null; job = null; WoodView.free('ground'); Homes.settled(); }
   const recheck = () => { for (const ch of chunks.values()) ch.look = true; }; // something in the background has been finished
   function gaps() { // the part of the screen without pictures yet, as a path
     const v = visible(), s = cam.scale, bx = canvas.width / 2 - cam.x * s, by = canvas.height / 2 - cam.y * s, z = CH * s, p = new Path2D(); for (let y = v.y0; y <= v.y1; y++) for (let x = v.x0; x <= v.x1; x++) if (!chunks.get(y * 1024 + x)?.g || chunks.get(y * 1024 + x).stale) p.rect(Math.floor(bx + x * z), Math.floor(by + y * z), Math.ceil(z) + 1, Math.ceil(z) + 1); return p;
@@ -582,5 +588,5 @@ const TownGround = (() => {
     ctx.imageSmoothingEnabled = s < 50; ctx.imageSmoothingQuality = 'medium'; // shrunk pictures are smoothed, or thin lines break up
     for (let y = v.y0; y <= v.y1; y++) for (let x = v.x0; x <= v.x1; x++) { const ch = chunks.get(y * 1024 + x); if (!ch || !ch.g || (since >= 0 && !(ch.v > since))) continue; if (ch.stale) { if (since >= 0) { const X = Math.round(bx + x * z), Y = Math.round(by + y * z); ctx.clearRect(X, Y, Math.round(bx + (x + 1) * z) - X, Math.round(by + (y + 1) * z) - Y); } continue; } const pic = layer === 'surf' ? ch.surf && ch.surf[3 - fr] : ch[layer]; if (!pic) continue; const X = Math.round(bx + x * z), Y = Math.round(by + y * z), w = Math.round(bx + (x + 1) * z) - X, h = Math.round(by + (y + 1) * z) - Y; if (since >= 0) ctx.clearRect(X, Y, w, h); ctx.drawImage(pic, X, Y, w, h); }
   }
-  return { h2, prepare, painted: (x, y) => { const ch = chunks.get(y * 1024 + x); return ch && ch.g && !ch.stale ? ch : null; }, update, ahead, draw, gaps, recheck, top, heights, canopy, taiga, watery, version: () => ver, get whole() { return whole; }, wet, wetness, river, roadSeen, wears, shows, works, hides, ready, visible, chunks, hexOf, CH, plant, trodden, grassy, STEP, snowNear, hotNear, footOf, FOOT, flank };
+  return { h2, prepare, painted: (x, y) => { const ch = chunks.get(y * 1024 + x); return ch && ch.g && !ch.stale ? ch : null; }, update, ahead, drop, draw, gaps, recheck, top, heights, canopy, taiga, watery, version: () => ver, get whole() { return whole; }, get busy() { return !!batch; }, get waiting() { return waitFrom > 0; }, wet, wetness, river, roadSeen, wears, shows, works, hides, ready, visible, chunks, hexOf, CH, plant, trodden, grassy, STEP, snowNear, hotNear, footOf, FOOT, flank };
 })();
