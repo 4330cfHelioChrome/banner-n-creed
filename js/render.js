@@ -1351,7 +1351,7 @@ function draw() {
   const W = canvas.width, H = canvas.height, s = cam.scale, size = world.size, now = playNow();
   ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = 1; // start clean even if an earlier frame failed half-way
   ctx.fillStyle = '#0f1316'; ctx.fillRect(0, 0, W, H);
-  stillFrame(); paintUsed = 0; safeDraw(Settlers.watch, now); WoodView.look();
+  stillFrame(); paintUsed = 0; safeDraw(Settlers.watch, now); WoodView.look(); safeDraw(Homes.rest);
   const lod = lodOf(s), step = lod === 1 ? 4 : s < 3 ? 2 : 1, bs = step * s, half = step >> 1, bt = bs < 5 ? 1 : 2;
   const x0 = Math.max(0, Math.floor(cam.x - W / 2 / s)), x1 = Math.min(size, Math.ceil(cam.x + W / 2 / s));
   const y0 = Math.max(0, Math.floor(cam.y - H / 2 / s)), y1 = Math.min(size, Math.ceil(cam.y + H / 2 / s));
@@ -1796,7 +1796,7 @@ function drawCities(lod, now, pass) { // pass: 'ground' (built-up ground and str
     if (px < -m || py < -m || px > W + m || py > H + m) continue;
     const col = state.nations[id].color;
     if (lod === 1) {
-      const sz = Math.max(3, s * (1 + Math.sqrt(c.size) * 0.45) + (c.level >= 3 ? 1 : 0)), cx = px + s / 2, cy = py + s / 2;
+      const sz = Math.max(3, s * (1 + Math.sqrt(homesDone(state, c)) * 0.45) + (c.level >= 3 ? 1 : 0)), cx = px + s / 2, cy = py + s / 2;
       ctx.fillStyle = '#000'; ctx.fillRect(cx - sz / 2 - 1, cy - sz / 2 - 1, sz + 2, sz + 2);
       ctx.fillStyle = col; ctx.fillRect(cx - sz / 2, cy - sz / 2, sz, sz);
       continue;
