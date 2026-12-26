@@ -271,10 +271,10 @@ const TownPlan = (() => {
     return c.x + ',' + c.y + ',' + c.footprint.length + ',' + c.footprint[c.footprint.length - 1] + ',' + c.streets.length + ',' + (c.castle ? c.castle.segs.length + (c.castle.open ? 'o' : '') : 0) + ',' + (suburb(c)?.h || 0) + ',' + touch + ',' + (c.capital ? (stately(c) ? 2 : 1) : 0) + ',' + c.industry + ',' + (c.dock ? c.dock.x + '/' + c.dock.y : c.lakeDock ? 'l' + c.lakeDock.x + '/' + c.lakeDock.y : '');
   }
   function get(c) {
-    let p = plans.get(c);
+    adopt(c); let p = plans.get(c);
     if (p && (p.year === state.year || p.world !== world)) { if (p.world === world) return p; p = null; }
     const key = planKey(c);
-    for (let q = 0; (!p || p.key !== key) && q < 2; q++) { const d = start(c, key); while (!d.run.next().done); p = plans.get(c); } // (the first may be one begun in an earlier year)
+    for (let q = 0; (!p || p.key !== key) && q < 2; q++) { const d = start(c, key); while (!d.run.next().done); adopt(c); p = plans.get(c); } // (the first may be one begun in an earlier year)
     p.year = state.year;
     return p;
   }
@@ -283,10 +283,10 @@ const TownPlan = (() => {
   // finished, though its town has changed meanwhile: begun anew every time, it was never ready while the years ran.
   const doing = new WeakMap();
   function start(c, key) { let d = doing.get(c); if (!d || d.world !== world) doing.set(c, d = { world, run: build(c, key) }); d.want = key; d.year = state.year; return d; }
-  function* build(c, key) { const w = world, p = yield* make(c); p.key = key; p.world = w; p.at = performance.now(); p.rev = ++revs; if (w === world) { compare(c, p); plans.set(c, p); } doing.delete(c); }
+  function* build(c, key) { const w = world, p = yield* make(c); p.key = key; p.world = w; p.at = performance.now(); p.rev = ++revs; if (w === world) { compare(c, p); if (shownPlan(c) && Homes.known(c) !== undefined) coming.set(c, p); else { coming.delete(c); plans.set(c, p); } } doing.delete(c); }
   // What a new plan has that was not in the one before (or in that of a town that has just grown into this one) is new in the town, too: it is built (Homes.anew)
   function compare(c, p) {
-    const q = old(c); p.fresh = p.items.filter(i => i.own && state.year - i.since < 360); if (!q) return; const id = (i) => i.t + (i.kind || '') + '|' + Math.round(i.x) + '|' + Math.round(i.y), had = new Map(), year = state.year - (q.year || 0) < 60 ? state.year : q.year;
+    const q = newest(c); p.fresh = p.items.filter(i => i.own && state.year - i.since < 360); if (!q) return; const id = (i) => i.t + (i.kind || '') + '|' + Math.round(i.x) + '|' + Math.round(i.y), had = new Map(), year = state.year - (q.year || 0) < 60 ? state.year : q.year;
     const cells = new Map(), cell = (x, y) => Math.floor(x / 16) * 4096 + Math.floor(y / 16); // (the same kind of thing a few steps away is the old one)
     for (const o of [...lately, q]) for (const i of o.items) { had.set(id(i), i); const k = cell(i.x, i.y), l = cells.get(k); if (l) l.push(i); else cells.set(k, [i]); }
     const many = [], near = (i) => { for (let a = -16; a <= 16; a += 16) for (let b = -16; b <= 16; b += 16) for (const o of cells.get(cell(i.x + a, i.y + b)) || []) if (o.t === i.t && o.kind === i.kind && Math.abs(o.x - i.x) + Math.abs(o.y - i.y) < 16) return o; };
@@ -300,13 +300,17 @@ const TownPlan = (() => {
     return p.harbor ? h + TownHarbor.mark(p) | 0 : h;
   }
   function current(c) { // is the plan of this town up to date? (else its new key)
-    const p = plans.get(c); if (p && p.world === world && p.year === state.year) return true; const d = doing.get(c); if (d && d.world === world && d.year === state.year) return d.want;
+    const p = newest(c); if (p && p.world === world && p.year === state.year) return true; const d = doing.get(c); if (d && d.world === world && d.year === state.year) return d.want;
     const key = planKey(c); if (p && p.world === world && p.key === key) { p.year = state.year; return true; } start(c, key); return key;
   }
-  const old = (c) => { const p = plans.get(c); return p && p.world === world ? p : null; };
+  // A new plan waits (`coming`) until the pictures of its town go on to a newer year, far and near ones together (Homes.show, Homes.wind): with the plan of the day in
+  // one of them, some houses stood elsewhere as soon as one zoomed in. Whoever paints for the new year (Homes.as) gets the new one already
+  const coming = new WeakMap(), valid = (p) => (p && p.world === world ? p : null), shownPlan = (c) => valid(plans.get(c)), newest = (c) => valid(coming.get(c)) || shownPlan(c);
+  const old = (c) => (Homes.ahead(c) ? newest(c) : shownPlan(c));
+  function adopt(c, p = valid(coming.get(c))) { if (!p || p.world !== world) return; if (coming.get(c) === p) coming.delete(c); plans.set(c, p); }
   function* finish(c) { for (let tries = 0; ;) { let d = doing.get(c); if (!d || d.world !== world) { const key = current(c); if (key === true) return; d = start(c, key); } /* (one that has been begun goes on: its key is not worked out anew at every step) */ try { if (d.run.next().done) return; } catch (e) { doing.delete(c); if (++tries > 3) throw e; } yield; } } // (a town that merged in the middle of it: once more)
   function* need(c) { while (!old(c)) yield* finish(c); }
-  function peek(c) { const q = old(c); const now = performance.now(); if (q && (now - q.at < 14000 || now - q.seen < 1500)) return q; if (current(c) !== true) later(c, () => finish(c)); else if (q) q.seen = now; return old(c); } // (looked at once in a while: the key goes over all tiles of the town and its roads)
+  function peek(c) { const q = newest(c); const now = performance.now(); if (q && (now - q.at < 14000 || now - q.seen < 1500)) return old(c); if (current(c) !== true) later(c, () => finish(c)); else if (q) q.seen = now; return old(c); } // (looked at once in a while: the key goes over all tiles of the town and its roads)
   let revs = 0;
   // where the streets of a city cross on footprint tile k (art pixels)
   function corner(c, k) { const N = world.size, t = c.footprint[k], seed = (c.x * 977 + c.y * 31) | 0, st = c.styles[k], j = k === 0 || world.river[t] || (c.castle && c.castle.segs.some(g => g.i === t)) ? 0 : st === 'G' ? 4 : st === 'R' ? 12 : 26; return [(t % N + 0.5) * A + (h2(t, 1, seed) - 0.5) * j, (((t / N) | 0) + 0.5) * A + (h2(t, 2, seed) - 0.5) * j]; }
@@ -438,7 +442,7 @@ const TownPlan = (() => {
     if (mid) { take(); closeLanes(mid[0], mid[1], MODELS.keep[0] - 6, MODELS.keep[1] - 6, true, true); }
     for (let gy = Math.max(0, ((plaza.y - plaza.ry - oy) / Q) | 0); gy < Math.min(gh, (plaza.y + plaza.ry - oy) / Q); gy++) for (let gx = Math.max(0, ((cx - plaza.rx - ox) / Q) | 0); gx < Math.min(gw, (cx + plaza.rx - ox) / Q); gx++) if (Math.abs((ox + gx * Q - cx) / plaza.rx) ** 3 + Math.abs((oy + gy * Q - plaza.y) / plaza.ry) ** 3 <= 1 && occ[gy * gw + gx] < SOLID) occ[gy * gw + gx] = ROAD;
     const centre = c.fort ? 'keep' : (c.capital && stately(c)) || c.castle ? 'palace' : 'townhall', cands = guard ? [...new Set(['palace', 'keep'])] : [centre]; let cm = MODELS[centre], seat = centre;
-    { const o = old(c), m = o && !c.fort && !guard && o.mid && o.items.find(i => i.t === 'lm' && i.x === o.mid[0] && i.y === o.mid[1]); if (m) { const M = MODELS[centre]; if (Math.hypot(m.x - cx, m.y - cy) < 300 && fits(m.x, m.y, 0, M[0] + 2, M[1] + 2, MAIN) && closeLanes(m.x, m.y, M[0] + 2, M[1] + 2, true)) { cm = M; mid = [m.x, m.y]; } } } // (the town hall stays where it is)
+    { const o = newest(c), m = o && !c.fort && !guard && o.mid && o.items.find(i => i.t === 'lm' && i.x === o.mid[0] && i.y === o.mid[1]); if (m) { const M = MODELS[centre]; if (Math.hypot(m.x - cx, m.y - cy) < 300 && fits(m.x, m.y, 0, M[0] + 2, M[1] + 2, MAIN) && closeLanes(m.x, m.y, M[0] + 2, M[1] + 2, true)) { cm = M; mid = [m.x, m.y]; } } } // (the town hall stays where it is)
     for (const kind of cands) for (const [allow, from, to] of [[FREE, 0, 92], [STREET, 0, 92], [MAIN, 0, 92], [STREET, 92, 460]]) for (let q = from; q < to && !mid; q++) { // from the north side round the square, then further out
       cm = MODELS[seat = kind];
       const r = 1 + (q / 23 | 0) * 0.16, j = q % 23, an = -Math.PI / 2 + (j & 1 ? 1 : -1) * ((j + 1) >> 1) * 0.273, x = cx + Math.cos(an) * (34 + cm[0] / 2) * r, y = plaza.y + Math.sin(an) * (22 + cm[1] / 2) * r;
@@ -487,7 +491,7 @@ const TownPlan = (() => {
       fits(best[0], best[1], 0, m[0] + 2, m[1] + 2, STREET); take(); put(kind, best[0], best[1], 0, Math.max(best[2], 0)); if (c.fort) items[items.length - 1].min = 0;
     };
     // What stood there under the plan before (this town's, or that of a town that has grown into it) stays where it can: houses do not move because a road came or two towns became one
-    const before = [old(c), ...lately].filter(p => p && p.items.length && p.box[0] < x1 * A && p.box[2] > x0 * A && p.box[1] < y1 * A && p.box[3] > y0 * A), same = before[0] && before[0].c === c && before[0].last === fp[n - 1] && before[0].n === n, spare = new Map();
+    const before = [newest(c), ...lately].filter(p => p && p.items.length && p.box[0] < x1 * A && p.box[2] > x0 * A && p.box[1] < y1 * A && p.box[3] > y0 * A), same = before[0] && before[0].c === c && before[0].last === fp[n - 1] && before[0].n === n, spare = new Map();
     for (const p of before) for (const i of p.items) if (i.t === 'lm' && !i.sub) { if (!spare.has(i.kind)) spare.set(i.kind, []); spare.get(i.kind).push(i); }
     const keepHouses = function* (standing) { if (!c.fort) for (const p of before) { const own = p === before[0] && p.c === c; let q = 0; for (const i of p.items) if (i.t === 'house' && !i.sub && (own && i.k >= c.size) !== standing) { if ((++q & 63) === 0) yield; if (fits(i.x, i.y, i.a, i.w + 1, i.d + 1, FREE)) { take(); items.push(Object.assign({}, i, { k: same ? Math.max(i.k, top) : top })); } } } };
     // First the public buildings that stay where they are, then the houses that stand, and only then what is new or has lost its place: a church that had to
@@ -563,7 +567,7 @@ const TownPlan = (() => {
     const add = (it) => { items.push(it); return true; };
     // the places of work, the first in the middle of things
     const work = (c.village.town ? MINE_WORKS : WORKPLACES[c.village.kind].map((kind, q) => [kind, q ? 2 : 0])).concat(c.village.town ? [[env === 'desert' ? 'mosque' : 'church', 4]] : [['well', 1], [env === 'desert' ? 'mosque' : 'church', 4]]);
-    const was = old(c), kept = new Set(); // what stood there under the plan before stays where it can, as in a town
+    const was = newest(c), kept = new Set(); // what stood there under the plan before stays where it can, as in a town
     let door = null; work.forEach(([kind, from], q) => { const m = MODELS[kind]; let best = null, bv = 1e9; const o1 = was && was.items.find(i => i.t === 'lm' && i.kind === kind && !kept.has(i)); if (o1) { kept.add(o1); if (at(o1.x, o1.y) >= 0 && fits(o1.x, o1.y, 0, m[0] + 3, m[1] + 4, FREE)) best = [o1.x, o1.y, Math.max(from, o.topOf())]; } if (!best) for (let t = 0; t < (c.village.town ? 420 : 130); t++) { const k = c.village.town ? (h2(t, q, seed + 2) * n) | 0 : Math.min(n - 1, from + (h2(t, q, seed + 2) * 2 | 0)), x = P[k][0] + (h2(t, q, seed + 3) - 0.5) * 100, y = P[k][1] + (h2(t, q, seed + 4) - 0.5) * 100, v = Math.hypot(x - P[k][0], y - P[k][1]) + k * 20; if (v < bv && at(x, y) >= 0 && fits(x, y, 0, m[0] + 4, m[1] + 5, FREE)) { bv = v; best = [x, y, Math.max(from, o.topOf())]; } } if (!best || (!c.village.town && best[2] > from + 2)) return; fits(best[0], best[1], 0, m[0] + 3, m[1] + 4, FREE); take(); put(kind, best[0], best[1], 0, best[2]); items[items.length - 1].min = 0; if (!q) door = [best[0], best[1] + m[1] / 2 + 6]; });
     const home = (x, y, a, sd, dist) => {
       const w = 13 + (h2(sd, 1, seed) * 7 | 0), d = 12 + (h2(sd, 2, seed) * 5 | 0); if (at(x, y) < 0 || !fits(x, y, a, w + 5, d + 5, FREE)) return; take(); const k = Math.max(at(x, y), o.topOf()), r = [h2(sd, 1), h2(sd, 2), h2(sd, 3), 0.2, h2(sd, 5)]; add({ t: 'house', x, y, a, w, d, k, sd, r, sh: (h2(sd, 6) * SHAPES) | 0, dist: 9, big: Math.max(w, d), h: 24 });
@@ -615,7 +619,8 @@ const TownPlan = (() => {
   const levels = new WeakMap();
   // (n = the level, up / off = since when each one is being built or given up, as far as it was seen here; at = when it changed last)
   const NOLEVEL = { n: 0, up: [], off: [], at: -1e9 };
-  function levelOf(c) {
+  function levelOf(c) { return Homes.levelOf(c) || levelNow(c); } // (the pictures of a town keep the level of their moment)
+  function levelNow(c) {
     if (!c.castle || c.castle.open || c.fort) return NOLEVEL; const l = levels.get(c), v = c.castle.progress < c.castle.segs.length * 0.9 ? 0 : clamp((c.pop - 40000) / 25000, 1, 6); if (l && (v ? l.n && Math.abs(v - l.n - 0.5) < 0.8 : !l.n)) return l; const n = Math.floor(v);
     if (!l) { const m = { n, up: [], off: [], at: -1e9 }; levels.set(c, m); return m; } if (n === l.n) return l;
     for (let s = l.n + 1; s <= n; s++) { l.up[s] = state.year + (s - l.n - 1) * 14; l.off[s] = undefined; } for (let s = n + 1; s <= l.n; s++) { l.off[s] = state.year; l.up[s] = undefined; } l.n = n; l.at = state.year; return l;
@@ -737,5 +742,5 @@ const TownPlan = (() => {
   function grade(p, k = 0, main = true) { const n = grown(p.c); return !main ? (n >= 40 + k * 0.7 ? 1 : 0) : n >= 50 + k * 0.7 ? 3 : n >= 31 + k * 0.55 ? 2 : n >= 17 + k * 0.4 ? 1 : 0; }
   const between = (a, b, q) => [16, 8, 0].reduce((v, z) => v | Math.round(((a >> z) & 255) + (((b >> z) & 255) - ((a >> z) & 255)) * q) << z, 0);
   const surface = (p, g, main = true) => (g === 0 ? mul(p.dirt, main ? 1.04 : 1.06) : between(p.dirt, p.pave, g === 1 ? 0.4 : g === 2 ? 0.8 : 1));
-  return { tall, get, old, peek, need, grade, surface, towns, hamlet, corner, laneShown, laneSeen, drawItem, taken, farmland, get farmAge() { return farmAge; }, seedOf: (c) => farmSeeds.get(c), level, levelOf, rising, shown, burnt, suburb, all, stage, MODELS, STYLES };
+  return { tall, get, old, adopt, shownPlan, peek, need, grade, surface, towns, hamlet, corner, laneShown, laneSeen, drawItem, taken, farmland, get farmAge() { return farmAge; }, seedOf: (c) => farmSeeds.get(c), level, levelOf, levelNow, rising, shown, burnt, suburb, all, stage, MODELS, STYLES };
 })();
