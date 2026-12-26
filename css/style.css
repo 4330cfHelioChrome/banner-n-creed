@@ -24,7 +24,7 @@
   button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px solid var(--gold); outline-offset: 1px; }
   label { font-size: 13px; color: var(--dim); display: flex; align-items: center; gap: 6px; }
   .layout { display: grid; grid-template-columns: minmax(0, 1fr) 310px; gap: 12px; align-items: start; }
-  @media (max-width: 800px) { .layout { grid-template-columns: 1fr; } }
+  @media (max-width: 479px), (max-width: 800px) and (min-height: 501px), (max-width: 1100px) and (orientation: portrait) { .layout { grid-template-columns: 1fr; } }
   #stage { border: 1px solid var(--line); border-radius: 8px; overflow: hidden; background: #000; position: relative; }
   #tip { position: absolute; display: none; pointer-events: none; z-index: 5; background: rgba(15,19,22,.93); border: 1px solid var(--line); border-radius: 6px; padding: 6px 9px; font-size: 12px; line-height: 1.5; color: var(--text); white-space: nowrap; box-shadow: 0 2px 8px rgba(0,0,0,.5); }
   #tip b { color: #e8d9a8; }
@@ -32,7 +32,7 @@
   canvas { display: block; width: 100%; cursor: grab; touch-action: none; }
   canvas:active { cursor: grabbing; }
   aside { max-height: calc(100vh - 24px); overflow: hidden auto; position: sticky; top: 8px; display: flex; flex-direction: column; gap: 10px; padding-right: 2px; }
-  @media (max-width: 800px) { aside { position: static; max-height: none; } }
+  @media (max-width: 479px), (max-width: 800px) and (min-height: 501px), (max-width: 1100px) and (orientation: portrait) { aside { position: static; max-height: none; } }
   .card { min-width: 0; overflow-x: hidden; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; }
   .card > h4 { margin: 0 0 6px; font-size: 11px; font-weight: 600; letter-spacing: 1.2px; text-transform: uppercase; color: var(--dim); }
   #info { line-height: 1.55; min-height: 120px; font-size: 13px; overflow-x: hidden; overflow-wrap: anywhere; }
@@ -69,9 +69,13 @@
   ::-webkit-scrollbar-thumb:hover { background: #55636d; }
   ::-webkit-scrollbar-track { background: transparent; }
 
-/* Desktop: the page fits the window (no page scroll); only the nation list, info card and log scroll inside their cards */
-@media (min-width: 801px) {
-  html, body { height: 100%; }
+/* Two layouts, and every window has exactly one of them (the two lists of @media are each other's opposite: change them together):
+   side by side = map and side panel fill the window (desktop, tablets and phones held sideways); stacked = the panels lie below the map and the page scrolls (phones and tablets held upright).
+   main.js asks --fit which one it is. */
+/* Side by side: the page fits the window (no page scroll); only the nation list, info card and log scroll inside their cards */
+@media (min-width: 1101px), (min-width: 801px) and (orientation: landscape), (min-width: 480px) and (max-height: 500px) and (orientation: landscape) {
+  :root { --fit: 1; }
+  html, body { height: 100%; height: 100dvh; }
   body { display: flex; flex-direction: column; overflow: hidden; }
   .topbar, footer { flex: none; }
   .layout { flex: 1; min-height: 0; align-items: stretch; }
@@ -88,6 +92,27 @@
   #log { height: 20vh; min-height: 90px; flex: none; }
   footer { margin-top: 8px; padding: 6px 0 0; }
   footer .help { margin: 0 0 2px; }
+}
+
+/* A phone held sideways: one slim row of buttons (it can be pushed sideways), a narrow panel that scrolls as a whole, all the rest is map */
+@media (min-width: 480px) and (max-height: 500px) and (orientation: landscape) {
+  body { padding: 4px 6px; }
+  .topbar { flex-wrap: nowrap; gap: 6px; margin-bottom: 4px; padding: 4px 6px; overflow: auto hidden; scrollbar-width: none; }
+  .topbar::-webkit-scrollbar { display: none; }
+  .brand, .row label > span, footer { display: none; }
+  .row { flex-wrap: nowrap; gap: 5px; }
+  .row > * { flex: none; }
+  .row .grow { flex: 1; }
+  .row button, .row input, .row select { padding: 7px 8px; min-height: 32px; white-space: nowrap; }
+  .row #seed { width: 84px; }
+  .chip { position: sticky; right: -6px; padding: 3px 8px; } /* the year stays in sight */
+  .layout { grid-template-columns: minmax(0, 1fr) clamp(170px, 28vw, 250px); gap: 6px; }
+  aside { overflow: hidden auto; gap: 6px; }
+  .card { padding: 6px 8px; }
+  .card:nth-child(n) { flex: none; min-height: 0; }
+  #legend { max-height: none; }
+  #info { min-height: 0; overflow: visible; }
+  #log { height: 140px; }
 }
 
 /* Settings panel */
@@ -113,7 +138,9 @@
 #settingsForm .set.check { flex-direction: row; align-items: center; gap: 8px; cursor: pointer; }
 #settingsForm input[type=range] { width: 100%; padding: 0; border: 0; background: none; accent-color: var(--gold); }
 #settingsForm input[type=checkbox] { flex: none; width: auto; padding: 0; margin: 0; accent-color: var(--gold); }
-#settings .actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
+#settings .actions { display: flex; justify-content: flex-end; gap: 8px; position: sticky; bottom: -16px; margin: 6px 0 -16px; padding: 8px 0 16px; background: var(--panel); } /* always in reach */
+#settingsForm .set.head { flex-direction: row; flex-wrap: wrap; justify-content: space-between; margin: 4px 0 0; padding-top: 8px; border-top: 1px solid var(--line); }
+#settingsForm .set.head b { font-weight: 400; color: #e8d9a8; }
 
 /* Drawing a map (js/mapdraw.js) */
 .dialog { position: fixed; inset: 0; z-index: 20; background: rgba(0,0,0,.55); display: flex; align-items: center; justify-content: center; padding: 16px; }
@@ -141,7 +168,7 @@
 #drawWorld { grid-column: 1 / -1; }
 
 /* Phones and narrow windows */
-@media (max-width: 800px) {
+@media (max-width: 479px), (max-width: 800px) and (min-height: 501px), (max-width: 1100px) and (orientation: portrait) {
   body { padding: 8px; font-size: 14px; }
   .topbar { padding: 10px; gap: 8px; flex-direction: column; align-items: stretch; }
   .brand { margin: 0; }
@@ -173,6 +200,16 @@
 }
 
 
+/* A tablet held upright: the cards below the map stand two abreast */
+@media (min-width: 700px) and (max-width: 1100px) and (orientation: portrait) {
+  aside { display: grid; grid-template-columns: 1fr 1fr; }
+  aside .card:nth-child(3) { grid-column: 1 / -1; }
+}
+button, .chip { word-break: keep-all; } /* Korean words are not broken in two */
+@media (max-height: 640px) { #mapdraw .actions { position: sticky; bottom: -16px; padding: 8px 0 16px; margin-bottom: -16px; background: var(--panel); } } /* a low window: the buttons stay in reach */
+@media (pointer: coarse) { #drawShapes button { padding: 9px 0; } } /* big enough for a finger */
+@supports (-webkit-touch-callout: none) { #seed, select { font-size: 16px !important; } } /* iPhone: Safari zooms the whole page into smaller fields */
+
 /* Pixel skin: the same layout, colours and sizes as above, drawn in pixels. A bitmap font (Galmuri, with Hangul; bundled in fonts/) at its own pixel sizes (Galmuri11 12px for 12-14px text, Galmuri9 10px for small headings,
    Galmuri14 15px for titles), no font smoothing, and stepped pixel corners (clip-path) in place of rounded ones. */
 :root { --pxfont: Galmuri11, ui-monospace, Consolas, monospace; --corner: polygon(0px 4px, 1px 4px, 1px 2px, 2px 2px, 2px 1px, 4px 1px, 4px 0px, calc(100% - 4px) 0px, calc(100% - 4px) 1px, calc(100% - 2px) 1px, calc(100% - 2px) 2px, calc(100% - 1px) 2px, calc(100% - 1px) 4px, calc(100% - 0px) 4px, calc(100% - 0px) calc(100% - 4px), calc(100% - 1px) calc(100% - 4px), calc(100% - 1px) calc(100% - 2px), calc(100% - 2px) calc(100% - 2px), calc(100% - 2px) calc(100% - 1px), calc(100% - 4px) calc(100% - 1px), calc(100% - 4px) calc(100% - 0px), 4px calc(100% - 0px), 4px calc(100% - 1px), 2px calc(100% - 1px), 2px calc(100% - 2px), 1px calc(100% - 2px), 1px calc(100% - 4px), 0px calc(100% - 4px)); --corner-s: polygon(0px 2px, 1px 2px, 1px 1px, 2px 1px, 2px 0px, calc(100% - 2px) 0px, calc(100% - 2px) 1px, calc(100% - 1px) 1px, calc(100% - 1px) 2px, calc(100% - 0px) 2px, calc(100% - 0px) calc(100% - 2px), calc(100% - 1px) calc(100% - 2px), calc(100% - 1px) calc(100% - 1px), calc(100% - 2px) calc(100% - 1px), calc(100% - 2px) calc(100% - 0px), 2px calc(100% - 0px), 2px calc(100% - 1px), 1px calc(100% - 1px), 1px calc(100% - 2px), 0px calc(100% - 2px)); }
@@ -192,4 +229,4 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline-offset
 #stage .gear { display: flex; align-items: center; justify-content: center; }
 #stage .gear svg { width: 20px; height: 20px; }
 ::-webkit-scrollbar-thumb { box-shadow: inset 1px 1px 0 #55636d; }
-@media (max-width: 800px) { body, #info, #info .citybox { font-size: 12px; } }
+@media (max-width: 479px), (max-width: 800px) and (min-height: 501px), (max-width: 1100px) and (orientation: portrait) { body, #info, #info .citybox { font-size: 12px; } }
