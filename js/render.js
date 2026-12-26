@@ -2355,7 +2355,8 @@ const TACTIC_SLOTS = {
 // How fast a ship may be seen to sail (tiles a second): the simulation takes it over five a second, which close by looks like a dash. It stays behind then,
 // and leaves out what it cannot make up: a loop in its course (it is where it will be again), or, far behind, it takes the straight way to where the ship
 // is now (`reroute`). It never fades or leaps while it is under way
-const shipPace = () => 2.6 * (1 + clamp(Math.log2(40 / cam.scale) / 2.3, 0, 1)); let sailMost = 9;
+const shipPace = () => 2.8 * (1 + 0.4 * clamp(Math.log2(40 / cam.scale) / 2.3, 0, 1)), SHIP_GAIN = 0.8; // (tiles a second; SHIP_GAIN = how much faster it may get within a second)
+let sailMost = 9; // (a ship far behind once went at twice its speed, all at once)
 const SHIP_WAY = 3.2, SHIP_TURN = 1.15, shipMoves = new WeakMap();         // stiffness of the spring (1/s), quickest turn (rad/s)
 const shipBerths = new WeakMap();                                          // ship -> its berth in the port it lies in { x, y, a } (set by TownLife)
 const shipSpeed = (o) => (shipMoves.get(o) || { v: 0 }).v;                 // tiles per second a ship or an escort is making on screen
@@ -2401,7 +2402,7 @@ function sail(r, x, y, gx, gy, dt) { // moves r.x, r.y from x, y
   const dx = gx - x, dy = gy - y, d = Math.hypot(dx, dy), g = Math.hypot(r.gx, r.gy); r.under = r.under ? d > 0.25 || g > 0.2 : d > 0.75 || g > 0.45;
   const ux = r.gx + dx * 1.3, uy = r.gy + dy * 1.3, u = r.under ? Math.hypot(ux, uy) : 0, most = Math.max(SHIP_TURN, Math.min(9, g / 3.2)); let way = 0;
   if (u > 0.05) { const to = Math.atan2(uy, ux), e = angleOff(to, r.a); steer(r, to, dt, most); way = Math.min(u, g * 1.7 + 2.2, sailMost) * Math.max(0.16, Math.cos(e)); } else steer(r, r.a, dt, 1);
-  r.v += (way - r.v) * (1 - Math.exp(-dt * 3)); if (r.v < 0.01) r.v = 0;
+  r.v += Math.min(SHIP_GAIN * 1.2 * dt, (way - r.v) * (1 - Math.exp(-dt * 3))); if (r.v < 0.01) r.v = 0;
   r.x = x + Math.cos(r.a) * r.v * dt; r.y = y + Math.sin(r.a) * r.v * dt;
 }
 // A sea battle in the picture. The simulation lets two ships fight as soon as they are within two tiles of each other, but the drawn ships lag behind
@@ -2471,9 +2472,9 @@ function updateShipVisual(sh, now) {
   // way along it: a point runs along the trail like a mass on a spring, the ship steers after it
   let L = tr[tr.length - 1]; if (bt && sh.vx !== undefined) { if (m.fb !== bt) { m.fb = bt; m.fl = L; } L = Math.min(L, m.fl); } // (whatever the ship does after the battle: in the picture it stays till that is over)
   if (m.land) L = Math.min(L, m.land.u);
-  const close = near && lodOf(cam.scale) >= 3, pace = close ? shipPace() * (bt ? 1.9 : 1 + 0.6 * clamp((L - m.u - 5) / 10, 0, 1)) : 99; let most = pace; sailMost = pace * 1.3;
+  const close = near && lodOf(cam.scale) >= 3, pace = close ? shipPace() * (1 + 0.15 * clamp((L - m.u - 5) / 10, 0, 1)) : 99; let most = pace; sailMost = pace * 1.12;
   if (close && !bt && !fresh) { trailAt(tr, m.u, shipQ); const d = Math.hypot(shipQ[0] - m.x, shipQ[1] - m.y); most *= clamp((6 - d) / 3, 0, 1); m.astray = d > 4.5 ? m.astray || now : 0; } else m.astray = 0; // (its place on the course waits for it)
-  for (let left = dt; left > 0; left -= 0.05) { const h = Math.min(0.05, left); m.gv = Math.min(most, m.gv + (SHIP_WAY * SHIP_WAY * (L - m.u) - 2 * SHIP_WAY * m.gv) * h); m.u += m.gv * h; }
+  for (let left = dt; left > 0; left -= 0.05) { const h = Math.min(0.05, left); m.gv = Math.min(most, m.gv + Math.min(close ? SHIP_GAIN : 1e9, SHIP_WAY * SHIP_WAY * (L - m.u) - 2 * SHIP_WAY * m.gv) * h); m.u += m.gv * h; }
   if (m.u > L) { m.u = L; m.gv = 0; } if (!close) { if (m.u < L - 14) m.u = L - 14; }
   else {
     if (L - m.u > 5 && now > (m.cut || 0)) { m.cut = now + 400; trailAt(tr, m.u, shipQ); for (let i = tr.length - 3; i > 0 && tr[i + 2] > m.u + 3; i -= 3) if (tr[i + 2] <= L && Math.hypot(tr[i] - shipQ[0], tr[i + 1] - shipQ[1]) < 0.7) { m.u = tr[i + 2]; break; } }
@@ -2512,7 +2513,7 @@ function updateShipVisual(sh, now) {
   } else if (bt && Math.hypot(m.sx - m.x, m.sy - m.y) < 1.1) { // in the line of battle: broadside to the enemy, drifting along
     steer(m, head + 0.2 * Math.sin(now / 3100 + id * 2), dt, 0.9); m.v *= Math.exp(-dt * 1.5); m.x += Math.cos(m.a) * m.v * dt; m.y += Math.sin(m.a) * m.v * dt; slip(m, m.sx, m.sy, 0.3); m.idle = true;
   } else if (bt && Math.hypot(m.sx - m.x, m.sy - m.y) < 4) sail(m, m.x, m.y, m.sx, m.sy, dt); else sail(m, m.x, m.y, x, y, dt);
-  const ashore = (r, u, sc) => { r.off = (r.off || 0) + ((swims(r.x, r.y, sc) ? 0 : 1) - (r.off || 0)) * (1 - Math.exp(-dt / 0.35)); if (r.off > 0.02) { trailAt(tr, u, shipR); slip(r, shipR[0], shipR[1], (0.8 + r.v * 0.6) * r.off); } }; // too near the shore: eased off it, softly on and off
+  const ashore = (r, u, sc) => { r.off = (r.off || 0) + ((swims(r.x, r.y, sc) ? 0 : 1) - (r.off || 0)) * (1 - Math.exp(-dt / 0.35)); if (r.off > 0.02) { trailAt(tr, u, shipR); slip(r, shipR[0], shipR[1], (0.6 + r.v * 0.2) * r.off); } }; // too near the shore: eased off it, softly on and off
   if (!ties) ashore(m, m.u, 1);
   x = sh.vx = m.x; y = sh.vy = m.y; sh.hx = Math.cos(m.a); sh.hy = Math.sin(m.a);
   const ang = m.a, cur = sh.vdir; if (cur === undefined || Math.abs(angleOff(ang, cur * Math.PI / 4)) > Math.PI / 8 + 0.12) sh.vdir = dir8(sh.hx, sh.hy); // a little past the half-way angle, so it does not flip back and forth
