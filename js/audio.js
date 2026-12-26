@@ -269,7 +269,7 @@ function lifeStep() {
     if (plan) { // close up: a building that stands on the screen, and houses that fall down
       let L = placesOf.get(plan); if (!L) placesOf.set(plan, L = plan.items.filter(i => i.t === 'lm' && PLACE_SOUND[i.kind])); const l = siege ? [] : L.filter(i => inV(i.x / 64, i.y / 64, 0.5) && !TownPlan.burnt(c, i));
       if (l.length && sndRand() < 0.3) { const i = sndPick(l); go(sndPick(PLACE_SOUND[i.kind]), i.x / 64, i.y / 64); }
-      for (const i of plan.items) { if (i.t !== 'house' && i.t !== 'lm') continue; const s = Homes.stage(c, i) & 15, was = houseWas.get(i); houseWas.set(i, s); if (was !== undefined && was !== s && (s === Homes.FALLEN || s === Homes.HEAP) && was !== Homes.FALLEN && inV(i.x / 64, i.y / 64, 0)) playSound('collapse', i.x / 64, i.y / 64); }
+      for (const i of plan.items) { if (i.t !== 'house' && i.t !== 'lm') continue; const s = Homes.stage(c, i) & 15, was = houseWas.get(i); houseWas.set(i, s); if (was !== undefined && was !== s && (s === Homes.FALLEN || s === Homes.HEAP || s === Homes.SPARS) && was !== Homes.FALLEN && inV(i.x / 64, i.y / 64, 0)) playSound('collapse', i.x / 64, i.y / 64); }
     } else if (!siege && sndRand() < 0.3 * near && c.size > 0 && c.footprint && c.kinds) { const n = (sndRand() * Math.min(c.size, c.footprint.length)) | 0, t = c.footprint[n], list = KIND_SOUND[c.kinds[n]]; if (list) go(sndPick(list), (t % size) + 0.5, ((t / size) | 0) + 0.5); }
     if (c.dock && inV(c.x, c.y, 1) && sndRand() < 0.13 * near) go(sndPick(['gull', 'gull', 'creak', 'shipbell', 'splash', 'row', 'crate', 'shiphorn']), c.x + 0.5, c.y + 0.5);
     if (c.recruits > 1 && z < 16 && sndRand() < 0.08 * near) go('drill', c.x + 0.5, c.y + 0.5);
