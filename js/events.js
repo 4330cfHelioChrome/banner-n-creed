@@ -290,7 +290,7 @@ function makeColony(world, state, weak, lord, list, key) {
   logEvent(state, `${w.name} surrenders to ${l.name} and becomes its colony (${terms}); it must keep paying tribute`);
 }
 
-function stepEvents(world, state) {
+function stepEvents(world, state, woods = true) { // woods = false: the life of the woods is done as a task of its own (main.js)
   const rnd = Math.random;
   const { nations, owner, size } = state;
   const { edges, any } = scanBorders(state);
@@ -374,7 +374,7 @@ function stepEvents(world, state) {
   }
 
   stepWarEffects(world, state, edges);
-  if (typeof Forest !== 'undefined') Forest.step(world, state);
+  if (woods && typeof Forest !== 'undefined') Forest.step(world, state);
 
   // Alliances between neighbors (more likely against a common enemy)
   for (const [key] of edges) {
