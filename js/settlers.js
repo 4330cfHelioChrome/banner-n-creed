@@ -40,11 +40,11 @@ const Settlers = (() => {
         else stand(figure((h2(e.id, k, 302) * 160) | 0, view, st, what === 'child' ? '' : ['staff', 'pack', 'sack', 'basket', 'wood'][k % 5], what), x, y, 0, view === 0 && dx < 0);
       });
     }
-    ctx.globalAlpha = 1; for (const p of plans) if (!p.c.fort) camp(p, now, tools);
+    ctx.globalAlpha = 1; for (const p of plans) camp(p, now, tools);
   }
   // The camp: it is pitched tent by tent when they arrive and taken down again one by one as the houses are finished
   const UP = 55, DOWN = 190, year = () => state.year;
-  const since = (c) => c.camp ?? (c.level < 3 && c.born > 0 ? c.born : undefined), first = (c) => (since(c) === 0 ? UP : 0); // (saves from before camps were noted; when the world begins the tents stand already)
+  const since = (c) => c.fort ? c.camp : c.camp ?? (c.level < 3 && c.born > 0 ? c.born : undefined), first = (c) => (since(c) === 0 ? UP : 0); // (saves from before camps were noted; when the world begins the tents stand already)
   const camping = (c) => since(c) !== undefined && c.gone === undefined && year() - since(c) < DOWN && !c.ruins.size;
   // Where the camp lies: on the square of a town; in a village where there is most room between its houses
   const spots = new WeakMap();
@@ -76,7 +76,7 @@ const Settlers = (() => {
   function far(lod, now) {
     step(now); const s = cam.scale, W = canvas.width / 2, H = canvas.height / 2;
     for (const c of TownPlan.towns()) { // the camps: a few tents
-      if (c.fort || !camping(c)) continue; const y0 = year() - since(c) + first(c), al = clamp((y0 - 6) / 10) * clamp((DOWN - 30 - y0 + first(c)) / 30), x = (c.x + 0.5 - cam.x) * s + W, y = (c.y + 0.5 - cam.y) * s + H; if (al <= 0 || x < -20 || y < -20 || x > W * 2 + 20 || y > H * 2 + 20) continue;
+      if (!camping(c)) continue; const y0 = year() - since(c) + first(c), al = clamp((y0 - 6) / 10) * clamp((DOWN - 30 - y0 + first(c)) / 30), x = (c.x + 0.5 - cam.x) * s + W, y = (c.y + 0.5 - cam.y) * s + H; if (al <= 0 || x < -20 || y < -20 || x > W * 2 + 20 || y > H * 2 + 20) continue;
       ctx.globalAlpha = al; const d = Math.max(2, Math.round(s * 0.3)); [[-1.3, -0.9], [0.6, -1.1], [-0.4, 0.5]].forEach(([a, b], k) => { const X = Math.round(x + a * d), Y = Math.round(y + b * d); ctx.fillStyle = '#4a3826'; ctx.beginPath(); ctx.moveTo(X - 1, Y + d); ctx.lineTo(X + d / 2, Y - 1); ctx.lineTo(X + d + 1, Y + d); ctx.fill(); ctx.fillStyle = ['#d8c49c', '#c4a878', '#e2d2ac'][k]; ctx.beginPath(); ctx.moveTo(X, Y + d); ctx.lineTo(X + d / 2, Y); ctx.lineTo(X + d, Y + d); ctx.fill(); });
     }
     for (const e of trains) for (const [cargo, off] of carts(e.t)) {
