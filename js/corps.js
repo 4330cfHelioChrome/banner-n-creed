@@ -50,7 +50,7 @@ function landMask(world) {
   return world.landMask;
 }
 let homeQueue = new Int32Array(0); // (working space, used again by every call)
-function homeField(world, state, id, only, noBarracks) { // only: a field that leads to just this one city (for troop transfers); noBarracks: real cities only
+function homeField(world, state, id, only, noBarracks) { // only: a field that leads to just this one city (for troop transfers) or to a list of them; noBarracks: real cities only
   // (the hottest loop of the simulation: plain typed arrays and unrolled neighbour offsets, same visiting order as DIRS8)
   const { size, owner } = state, N = size * size, dist = new Int16Array(N).fill(-1), foreign = new Uint8Array(N).fill(255), last = size - 1;
   const friend = new Uint8Array(128); friend[id] = 1;
@@ -58,7 +58,7 @@ function homeField(world, state, id, only, noBarracks) { // only: a field that l
   for (const [v, o] of state.vassals) { if (v === id) friend[o.lord] = 1; if (o.lord === id) friend[v] = 1; }
   const land = landMask(world), cityAt = new Map(), queue = homeQueue.length === N ? homeQueue : (homeQueue = new Int32Array(N)), rim = [], O = DX8.map((d, k) => d + DY8[k] * size);
   let qh = 0, qt = 0;
-  for (const c of only ? [only] : (state.byNation.get(id) || []).filter(q => !noBarracks || !q.barracks)) { const t = c.y * size + c.x; cityAt.set(t, c); dist[t] = 0; foreign[t] = 0; queue[qt++] = t; }
+  for (const c of only ? (Array.isArray(only) ? only : [only]) : (state.byNation.get(id) || []).filter(q => !noBarracks || !q.barracks)) { const t = c.y * size + c.x; cityAt.set(t, c); dist[t] = 0; foreign[t] = 0; queue[qt++] = t; }
   while (qh < qt) { // own, free and friendly land first
     const i = queue[qh++], x = i % size, y = (i - x) / size, di = dist[i] + 1, home = foreign[i] === 0;
     if (x > 0 && y > 0 && x < last && y < last) { // away from the edge of the map: no bounds to check
@@ -98,11 +98,24 @@ function homeField(world, state, id, only, noBarracks) { // only: a field that l
 // The field of a nation at war is used for up to FIELD_KEEP years: making them all anew every year was a quarter of the simulation, and land changes hands
 // slowly. It is made anew at once when its cities, camps or friends are not the same any more. (Kept outside of `state`: it can always be worked out again.)
 const FIELD_KEEP = 3, fieldStore = new WeakMap();
-function keptField(world, state, id) {
+// Soldiers go home where there is a roof for them (the owner's wish: 7000 men once came home to a town of tents): only towns with enough finished houses
+// (`homesDone`, tiles) take them in, the more men the more houses. A small castle takes small troops, once it is built; a beachhead camp takes its own
+const QUARTERS = [[1200, 5], [3500, 12], [Infinity, 20]]; // up to so many men: tiles full of finished houses
+const quarters = (state, c) => (c.barracks ? 99 : c.fort ? (c.castle && state.year - c.castle.since >= CASTLE_YEARS ? 5 : 0) : homesDone(state, c));
+// The way to such towns: `c.lodge` (0-2, the step of QUARTERS) is settled when the army sets out for home, and lowered only when no town of that kind can be reached
+function lodgeField(world, state, c, fld, idx) {
+  if (c.sortie) return fld; const all = state.byNation.get(c.nation) || []; if (c.lodge === undefined) c.lodge = QUARTERS.findIndex(q => c.troops <= q[0]);
+  for (; c.lodge >= 0; c.lodge--) {
+    const list = all.filter(q => quarters(state, q) >= QUARTERS[c.lodge][1]); if (list.length === all.length) return fld; if (!list.some(q => !q.barracks)) continue;
+    const f = keptField(world, state, c.nation, list, c.lodge); if (f.dist[idx] >= 0 && f.foreign[idx] <= Math.max(3, fld.foreign[idx])) return f;
+  }
+  return fld; // (no house anywhere: tents will have to do)
+}
+function keptField(world, state, id, some, step) { // some: only these towns (lodgeField)
   let m = fieldStore.get(state); if (!m) fieldStore.set(state, m = new Map());
-  const list = state.byNation.get(id) || [], was = m.get(id); let friends = alliesOf(state, id).sort().join(); for (const [v, o] of state.vassals) if (v === id || o.lord === id) friends += '|' + v + '>' + o.lord;
+  const list = some || state.byNation.get(id) || [], key = some ? id + '|' + step : id, was = m.get(key); let friends = alliesOf(state, id).sort().join(); for (const [v, o] of state.vassals) if (v === id || o.lord === id) friends += '|' + v + '>' + o.lord;
   if (was && was.ref === state.nations[id] && state.year >= was.year && state.year - was.year < FIELD_KEEP && was.friends === friends && was.at.length === list.length && list.every((c, k) => was.at[k][0] === c && was.at[k][1] === c.x && was.at[k][2] === c.y)) return was.field;
-  const field = homeField(world, state, id); m.set(id, { ref: state.nations[id], year: state.year, friends, at: list.map(c => [c, c.x, c.y]), field }); return field;
+  const field = homeField(world, state, id, some); m.set(key, { ref: state.nations[id], year: state.year, friends, at: list.map(c => [c, c.x, c.y]), field }); return field;
 }
 
 // Walk one year along the way home (downhill in the distance field). Returns the city reached, if any.
@@ -156,8 +169,8 @@ function walkHome(world, state, c, fld, budget) {
       if (bx >= 0) { tx = bx + 0.5; ty = by + 0.5; }
       else if (riverStep) { // a river without a bridge or a castle wall is in the way: find a route to the nearest city over bridges
         let goal = -1, gd = Infinity;
-        for (const [t, city] of fld.cityAt) { const d = Math.hypot(city.x - c.x, city.y - c.y); if (d < gd) { gd = d; goal = t; } }
-        const r = goal >= 0 && !(c.noRoute === goal && state.year - c.noRouteYear < 6) ? corpsRoute(world, state, c, goal, fld) || corpsRoute(world, state, c, goal, null) : null;
+        for (const [t, city] of fld.cityAt) { if (t === c.noRoute && state.year - c.noRouteYear < 6) continue; /* (no way to that one: the next) */ const d = Math.hypot(city.x - c.x, city.y - c.y); if (d < gd) { gd = d; goal = t; } }
+        const r = goal >= 0 ? corpsRoute(world, state, c, goal, fld) || corpsRoute(world, state, c, goal, null) : null;
         if (r && r.length) { c.hroute = r; c.hi = 0; continue; }
         if (goal >= 0) { c.noRoute = goal; c.noRouteYear = state.year; }
         return null; // (nothing left to try this year)
@@ -432,7 +445,7 @@ function corpsRoute(world, state, c, goal, fld) {
 const RW = {}; // (working space of the search)
 function findCorpsRoute(world, state, c, goal, fld, roads = false) { // roads: they are liked much better than open country
   const size = world.size, N = size * size, start = Math.floor(c.y) * size + Math.floor(c.x), gx = goal % size, gy = (goal / size) | 0, at = townMask(state).at, town = at.get(goal);
-  if (start === goal || (town ? corpsWalled(state, c, gx, gy) : corpsBlocked(state, c, gx, gy))) return null;
+  /* (a town of its own is reached at its first houses: it does not matter that a wall stands on its middle) */ if (start === goal || (town ? state.owner[goal] !== c.nation && corpsWalled(state, c, gx, gy) : corpsBlocked(state, c, gx, gy))) return null;
   if (!RW.g || RW.g.length !== N) { RW.g = new Float64Array(N); RW.from = new Int32Array(N); RW.seen = new Uint32Array(N); RW.done = new Uint32Array(N); RW.known = new Uint32Array(N); RW.step = new Float64Array(N); RW.like = new Float64Array(N); RW.run = 0; }
   const heap = new MinHeap(), { g, from, seen, done, known, step, like } = RW, run = ++RW.run, no = townMask(state).no, mine = town ? no[goal] : -1, river = world.river, D = DIRS.length;
   const look = (j, nx, ny) => { // what a tile costs to enter (-1: closed), worked out once per search: every tile is a neighbour of eight
@@ -607,7 +620,7 @@ function transferInfo(state, n, list) {
       if (o >= 0 && !friend.has(o)) { exposed = true; break; }
     }
     const target = c.pop * 0.02 * (c.capital ? 1.5 : 1) * (1 - 0.7 * (c.damage || 0)), want = target * (exposed ? 1.4 : 0.85);
-    return { c, spare: c.army - want * 1.1, need: want * 0.85 - c.army };
+    return { c, spare: c.army - want * 1.1, need: homesDone(state, c) >= QUARTERS[0][1] ? want * 0.85 - c.army : 0 }; // (nobody is sent to a town of tents)
   });
 }
 
@@ -966,10 +979,12 @@ function stepCorps(world, state, edges) {
       continue;
     }
     if (c.mode === 'home') {
-      const city = walkHome(world, state, c, fld, CORPS_SPEED * g.speed);
+      const wx = c.x, wy = c.y, city = walkHome(world, state, c, lodgeField(world, state, c, fld, idx), CORPS_SPEED * g.speed);
+      if (city || Math.hypot(c.x - wx, c.y - wy) > 0.02) c.idle = 0; else if ((c.idle = (c.idle || 0) + 1) > 3 && c.lodge >= 0) { c.lodge--; c.idle = 0; c.hroute = null; c.noRoute = undefined; } // no way through to that town: a smaller one will do
       if (city) { city.army += c.troops; c.home = city; addFade(state, c, ...intoTown(c, city), 2600, false, { city }); c.dead = true; }
       continue;
     }
+    c.lodge = undefined;
     if (Math.hypot(c.tx - c.x, c.ty - c.y) >= 0.8) { c.fx = c.tx - c.x; c.fy = c.ty - c.y; }
     else if (c.nx !== undefined) { c.fx = c.nx * 5; c.fy = c.ny * 5; } // at its post: face the enemy
     const mx = c.x, my = c.y;
