@@ -15,17 +15,23 @@ const cam = { x: MAP_SIZE / 2, y: MAP_SIZE / 2, scale: 5 }; // x,y = tile at scr
 // clamp() comes from map.js
 const minScale = () => Math.min(canvas.width, canvas.height) / MAP_SIZE;
 
+// How many screen pixels wide one pixel of the map is: 1, but 2 on a very big screen (4K at 100%), where drawing every pixel by itself is too much work.
+// Everything in the canvas is reckoned in map pixels; `dotAt` turns a place of the mouse into them
+const MOST_DOTS = 4.5e6; let DOT = 1;
+function dotAt(cx, cy) { const r = canvas.getBoundingClientRect(); return [(cx - r.left) / DOT, (cy - r.top) / DOT]; }
+const fits = () => getComputedStyle(document.documentElement).getPropertyValue('--fit').trim() === '1'; // does the page fit the window (side panel beside the map), or is it stacked and scrolls? css/style.css decides
 function resize() {
-  canvas.width = stage.clientWidth;
-  if (window.matchMedia('(min-width: 801px)').matches) { // desktop: the stage fills the window (see css/style.css)
-    canvas.style.height = '100%';
-    canvas.height = Math.max(360, stage.clientHeight);
+  if (fits()) { // the page fits the window and the stage takes what is left of it (see css/style.css)
+    const w = stage.clientWidth, h = Math.max(1, stage.clientHeight); DOT = w * h > MOST_DOTS ? 2 : 1;
+    canvas.width = Math.ceil(w / DOT); canvas.style.width = canvas.width * DOT + 'px'; canvas.style.height = Math.ceil(h / DOT) * DOT + 'px';
+    canvas.height = Math.ceil(h / DOT); // (never more than there is: the picture would be squeezed and clicks would miss)
   } else { // phones: fill the visible window below the controls so the bottom of the map frame is never cut off
+    DOT = 1; canvas.width = stage.clientWidth; canvas.style.width = '100%';
     const top = stage.getBoundingClientRect().top + window.scrollY;
-    canvas.height = Math.max(360, Math.min(1000, window.innerHeight - top - 20));
+    canvas.height = Math.max(240, Math.min(1400, window.innerHeight - top - 20));
     canvas.style.height = canvas.height + 'px';
   }
-  cam.scale = clamp(cam.scale, minScale(), MAX_SCALE);
+  cam.scale = clamp(cam.scale, minScale(), MAX_SCALE); setLods(canvas.width, canvas.height);
 }
 
 function seedFrom(text) {
@@ -250,10 +256,10 @@ canvas.addEventListener('mousedown', e => {
 window.addEventListener('mousemove', e => {
   if (BoxSelect.dragging) { if (e.buttons) BoxSelect.move(e.clientX, e.clientY); else BoxSelect.end(); return; } // (no button: it was let go outside the window)
   if (!drag) return;
-  const dx = Math.round(e.clientX - drag.x), dy = Math.round(e.clientY - drag.y); // whole pixels, so that the pictures on the screen can be moved along (`drawStill`)
+  const dx = Math.round((e.clientX - drag.x) / DOT), dy = Math.round((e.clientY - drag.y) / DOT); // whole pixels, so that the pictures on the screen can be moved along (`drawStill`)
   cam.x = clamp(cam.x - dx / cam.scale, 0, MAP_SIZE);
   cam.y = clamp(cam.y - dy / cam.scale, 0, MAP_SIZE);
-  drag.x += dx; drag.y += dy;
+  drag.x += dx * DOT; drag.y += dy * DOT;
   requestDraw();
 });
 window.addEventListener('mouseup', e => {
@@ -313,7 +319,7 @@ function corpsTip(a) {
 }
 function hoverAt(e) {
   if (!SETTINGS.tooltips) { hideTip(); return; }
-  const r = canvas.getBoundingClientRect(), mx = e.clientX - r.left, my = e.clientY - r.top, s = cam.scale;
+  const [mx, my] = dotAt(e.clientX, e.clientY), s = cam.scale;
   const wx = (mx - canvas.width / 2) / s + cam.x, wy = (my - canvas.height / 2) / s + cam.y, near = s >= 6;
   let best = null, bd = Math.max(0.7, 9 / s), html = '';
   for (const sh of state.ships) {
@@ -331,17 +337,17 @@ function hoverAt(e) {
   tipEl.innerHTML = html === 'corps' ? corpsTip(best) : shipTip(best);
   tipEl.style.display = 'block';
   const tw = tipEl.offsetWidth, th = tipEl.offsetHeight; // keep it inside the map
-  tipEl.style.left = Math.min(mx + 14, canvas.width - tw - 4) + 'px';
-  tipEl.style.top = (my + 16 + th > canvas.height ? my - th - 10 : my + 16) + 'px';
+  tipEl.style.left = Math.min(mx * DOT + 14, canvas.width * DOT - tw - 4) + 'px';
+  tipEl.style.top = (my * DOT + 16 + th > canvas.height * DOT ? my * DOT - th - 10 : my * DOT + 16) + 'px';
 }
 canvas.addEventListener('mousemove', e => { if (drag || BoxSelect.dragging) hideTip(); else hoverAt(e); });
 canvas.addEventListener('mouseleave', hideTip);
 
 function selectAt(cx, cy) {
   BoxSelect.clear();
-  const r = canvas.getBoundingClientRect();
-  const tx = Math.floor((cx - r.left - canvas.width / 2) / cam.scale + cam.x);
-  const ty = Math.floor((cy - r.top - canvas.height / 2) / cam.scale + cam.y);
+  const [mx, my] = dotAt(cx, cy);
+  const tx = Math.floor((mx - canvas.width / 2) / cam.scale + cam.x);
+  const ty = Math.floor((my - canvas.height / 2) / cam.scale + cam.y);
   if (tx >= 0 && ty >= 0 && tx < MAP_SIZE && ty < MAP_SIZE) {
     const t = ty * MAP_SIZE + tx;
     selectedCity = state.cities.find(c => c.footprint.slice(0, c.size).includes(t)) || null; // clicking a city shows the city
@@ -367,14 +373,14 @@ canvas.addEventListener('touchmove', e => {
   if (BoxSelect.dragging) { BoxSelect.move(t[0].clientX, t[0].clientY); return; }
   if (!touch) return;
   if (t.length === 2 && touch.pinch) {
-    const r = canvas.getBoundingClientRect(), d = touchDist(t);
-    zoomAt((t[0].clientX + t[1].clientX) / 2 - r.left, (t[0].clientY + t[1].clientY) / 2 - r.top, d / touch.pinch);
+    const d = touchDist(t);
+    zoomAt(...dotAt((t[0].clientX + t[1].clientX) / 2, (t[0].clientY + t[1].clientY) / 2), d / touch.pinch);
     touch.pinch = d;
   } else if (t.length === 1 && !touch.pinch && touch.x !== undefined) {
-    const dx = Math.round(t[0].clientX - touch.x), dy = Math.round(t[0].clientY - touch.y); // (whole pixels, see mousemove)
+    const dx = Math.round((t[0].clientX - touch.x) / DOT), dy = Math.round((t[0].clientY - touch.y) / DOT); // (whole pixels, see mousemove)
     cam.x = clamp(cam.x - dx / cam.scale, 0, MAP_SIZE);
     cam.y = clamp(cam.y - dy / cam.scale, 0, MAP_SIZE);
-    touch.x += dx; touch.y += dy;
+    touch.x += dx * DOT; touch.y += dy * DOT;
     if (Math.hypot(touch.x - touch.sx, touch.y - touch.sy) > 8) touch.moved = true;
     requestDraw();
   }
@@ -387,12 +393,16 @@ canvas.addEventListener('touchend', e => {
 }, { passive: false });
 canvas.addEventListener('wheel', e => {
   e.preventDefault();
-  const r = canvas.getBoundingClientRect();
-  zoomAt(e.clientX - r.left, e.clientY - r.top, e.deltaY < 0 ? SETTINGS.zoomStep : 1 / SETTINGS.zoomStep);
+  zoomAt(...dotAt(e.clientX, e.clientY), e.deltaY < 0 ? SETTINGS.zoomStep : 1 / SETTINGS.zoomStep);
 }, { passive: false });
 window.addEventListener('error', e => { if (state) logEvent(state, 'ERROR: ' + e.message); });
-window.addEventListener('resize', () => { resize(); draw(); });
-if (window.ResizeObserver) new ResizeObserver(() => { if (state && (canvas.width !== stage.clientWidth || (window.matchMedia('(min-width: 801px)').matches && canvas.height !== stage.clientHeight))) { resize(); requestDraw(); } }).observe(stage); // the stage also changes size when the side panels reflow
+let sizeW = window.innerWidth, sizeH = window.innerHeight;
+window.addEventListener('resize', () => {
+  const w = window.innerWidth, h = window.innerHeight, typing = document.activeElement && document.activeElement.id === 'seed';
+  if (!fits() && w === sizeW && window.matchMedia('(pointer: coarse)').matches && (typing || Math.abs(h - sizeH) < 130)) return; // (a phone: only its address bar or keyboard came or went)
+  sizeW = w; sizeH = h; resize(); draw();
+});
+if (window.ResizeObserver) new ResizeObserver(() => { if (state && (canvas.width !== Math.ceil(stage.clientWidth / DOT) || (fits() && canvas.height !== Math.ceil(stage.clientHeight / DOT)))) { resize(); requestDraw(); } }).observe(stage); // the stage also changes size when the side panels reflow
 
 document.getElementById('generate').addEventListener('click', () => newWorld(document.getElementById('seed').value));
 document.getElementById('seed').addEventListener('keydown', e => { // Enter in the seed box builds that world
@@ -453,14 +463,15 @@ legendEl.addEventListener('click', e => {
 
 // ---- settings panel (values in js/settings.js, kept in localStorage) ----
 const settingsEl = document.getElementById('settings'), settingsForm = document.getElementById('settingsForm');
+const lodNow = () => t('lodNow', { n: +cam.scale.toFixed(1), l: lodOf(cam.scale) }); // how near the camera is right now
 function buildSettingsForm() {
   settingsForm.innerHTML = SETTING_DEFS.map(d => {
     const v = SETTINGS[d.key], id = 'set-' + d.key;
-    const label = t('s_' + d.key);
+    const label = t('s_' + d.key), head = d.head ? `<p class="set head"><b>${t(d.head)}</b><output id="lodNow">${lodNow()}</output></p>` : '';
     if (d.type === 'check') return `<label class="set check" for="${id}"><input type="checkbox" id="${id}" data-key="${d.key}"${v ? ' checked' : ''}> ${label}</label>`;
     const out = `<output id="${id}-v">${d.fmt(v)}</output>`;
     if (d.type === 'select') return `<label class="set sel" for="${id}"><span>${label}</span><select id="${id}" data-key="${d.key}">${d.options.map(o => `<option value="${o}"${o === v ? ' selected' : ''}>${d.fmt(o)}</option>`).join('')}</select></label>`;
-    return `<label class="set" for="${id}"><span>${label} ${out}</span><input type="range" id="${id}" data-key="${d.key}" min="${d.min}" max="${d.max}" step="${d.step}" value="${v}"></label>`;
+    return head + `<label class="set" for="${id}"><span>${label} ${out}</span><input type="range" id="${id}" data-key="${d.key}" min="${d.min}" max="${d.max}" step="${d.step}" value="${v}"></label>`;
   }).join('');
 }
 function applySettings() { // everything that has to follow a changed setting at once
@@ -468,6 +479,7 @@ function applySettings() { // everything that has to follow a changed setting at
   lastLine = null; updateLog();
   if (!SETTINGS.tooltips) hideTip();
   applySound();
+  if (setLods(canvas.width, canvas.height)) { dropStill(); const el = document.getElementById('lodNow'); if (el) el.textContent = lodNow(); }
   requestDraw();
 }
 function openSettings() { buildSettingsForm(); settingsEl.hidden = false; }
@@ -476,8 +488,11 @@ settingsForm.addEventListener('input', e => {
   const d = SETTING_DEFS.find(d => d.key === e.target.dataset.key);
   if (!d) return;
   SETTINGS[d.key] = settingValue(d, d.type === 'check' ? e.target.checked : d.type === 'select' ? d.options.find(o => String(o) === e.target.value) : Number(e.target.value));
-  const out = document.getElementById('set-' + d.key + '-v');
-  if (out) out.textContent = d.fmt(SETTINGS[d.key]);
+  if (/^lod/.test(d.key)) orderLods(d.key);
+  for (const q of SETTING_DEFS) { // (a level may have pushed its neighbours)
+    const out = document.getElementById('set-' + q.key + '-v'), el = document.getElementById('set-' + q.key); if (!out) continue;
+    out.textContent = q.fmt(SETTINGS[q.key]); if (q !== d) el.value = SETTINGS[q.key];
+  }
   saveSettings(); applySettings();
   if (d.key === 'lang') { buildSettingsForm(); document.getElementById('set-lang').focus(); } // the panel itself changes language too
 });
