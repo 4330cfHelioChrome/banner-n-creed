@@ -26,7 +26,11 @@ const TownGround = (() => {
     return false;
   }
   function ready() { ensureTerrainCache(); landReady(); if (fineGround.world !== world) ensureFineGround(); fields(); }
-  function fields() { if (gen.world !== world) { gen.world = world; const N = world.size, sd = world.seed | 0; gen.a = noiseGrid(N, 2.3, sd + 41); gen.b = noiseGrid(N, 8, sd + 43); gen.c = noiseGrid(N, 0.9, sd + 47); gen.d = noiseGrid(N, 19, sd + 53); gen.stand = noiseGrid(N * 2, 0.2, sd + 59); gen.grove = noiseGrid(N * 2, 0.5, sd + 61); gen.snow = noiseGrid(N, 0.07, sd + 67); gen.drift = noiseGrid(N, 0.24, sd + 71); /* (cells per tile: fields some 14 and 4 tiles wide) */ gen.cold = snowline(); climate(); chunks.clear(); } else if (gen.seen !== WoodView.ver) { gen.seen = WoodView.ver; if (world.eco && world.eco.types - gen.types > 40 && performance.now() - gen.climAt > 45000) { climate(); gen.clim = (gen.clim | 0) + 1; } } } // (only when the shared clock moves on, never while a picture is being painted)
+  // The fields of noise and the maps of the country round a place, for a new world. A generator, so that the ground can be got ready piece by piece (render.js `buildGround`)
+  function* prepare() {
+    if (gen.world === world) return; const w = world, N = world.size, sd = world.seed | 0; yield; gen.a = noiseGrid(N, 2.3, sd + 41); yield; gen.b = noiseGrid(N, 8, sd + 43); yield; gen.c = noiseGrid(N, 0.9, sd + 47); yield; gen.d = noiseGrid(N, 19, sd + 53); yield; gen.stand = noiseGrid(N * 2, 0.2, sd + 59); yield; gen.grove = noiseGrid(N * 2, 0.5, sd + 61); yield; gen.snow = noiseGrid(N, 0.07, sd + 67); yield; gen.drift = noiseGrid(N, 0.24, sd + 71); /* (cells per tile: fields some 14 and 4 tiles wide) */ yield; if (w !== world) return; gen.cold = snowline(); yield; if (w !== world) return; climate(); chunks.clear(); gen.world = world;
+  }
+  function fields() { if (gen.world !== world) { for (const _ of prepare()); } else if (gen.seen !== WoodView.ver) { gen.seen = WoodView.ver; if (world.eco && world.eco.types - gen.types > 40 && performance.now() - gen.climAt > 45000) { climate(); gen.clim = (gen.clim | 0) + 1; } } } // (only when the shared clock moves on, never while a picture is being painted)
   const gen = { world: null }, chunks = new Map();
   // How much soil a mountain has at a place (tiles), 0-1: deep at the foot, thinning out in clumps up to the tree line. Trees grow only
   // where there is SOIL or more (`woodland`), and hardly any do by a desert (`dryness`); next to open meadow the wood begins loosely.
@@ -306,7 +310,7 @@ const TownGround = (() => {
       if (c.castle) { TownCastle.draw(p, ox, oy, S, castBox, na); TownCastle.note(c, open); }
     }
     for (const t of anyFarm ? Farm.objects(ox - 40, oy - 40, ox + S + 40, oy + S + 60) : []) { // farmsteads, orchards, avenues, hay
-      Pix3D.own(Morph.owner(t.x, t.y, false, !!t.it && Homes.busy(t.st & 15))); if (t.it) { const c = t.f.city, p = TownPlan.get(c), it = Object.assign({ x: t.x, y: t.y }, t.it); castBox(t.x, t.y, it.a, it.w, it.d, [1, Homes.WORN, Homes.SCAFFOLD].includes(t.st & 15) ? 14 : 4, ox, oy); TownPlan.drawItem(p, it, { size: 1 }, null, t.st); }
+      Pix3D.own(Morph.owner(t.x, t.y, false, !!t.it && Homes.busy(t.st & 15))); if (t.it) { const c = t.f.city, p = TownPlan.old(c) || TownPlan.get(c), it = Object.assign({ x: t.x, y: t.y }, t.it); castBox(t.x, t.y, it.a, it.w, it.d, [1, Homes.WORN, Homes.SCAFFOLD].includes(t.st & 15) ? 14 : 4, ox, oy); TownPlan.drawItem(p, it, { size: 1 }, null, t.st); }
       else { const sp = Flora.put(t.kind, t.sd, t.x, t.y); if (sp.h > 8) fillShadow(ovalAt(t.x + sp.shadow * 0.8, t.y - 1, sp.shadow, sp.shadow * 0.45), ox, oy); }
     }
     yield; aim(); yield* wild(ctw, cth, plans, farms, ox, oy, dab, way, aim); yield;
@@ -535,7 +539,7 @@ const TownGround = (() => {
     const v = visible(), t0 = performance.now(), todo = [], here = []; let missing = false; stamp++; ups++;
     for (let y = v.y0; y <= v.y1; y++) for (let x = v.x0; x <= v.x1; x++) { const key = y * 1024 + x, ch = chunks.get(key); here.push([x, y, key, ch]); if (ch) {
         // It was off the screen for a while: is it out of date? Then it counts as missing. Shown next to new ones it would cut trees and houses in half at the edge
-        if (ch.on !== ups - 1 && t0 - (ch.last || 0) > 1500 && !ch.stale) { if (ch.turn) end(ch, true); ch.stale = WoodView.past(() => signature(x, y)) !== ch.sig; } ch.on = ups; ch.last = t0; ch.used = stamp; } if (!ch || ch.stale) missing = true; }
+        if (ch.on !== ups - 1 && t0 - (ch.last || 0) > 1500 && !ch.stale) { if (ch.turn) { end(ch, true); ch.v = ++ver; } ch.stale = WoodView.past(() => signature(x, y)) !== ch.sig; if (ch.stale) ch.v = ++ver; /* (it may be in the picture of the layer already, which is painted a little ahead) */ } ch.on = ups; ch.last = t0; ch.used = stamp; } if (!ch || ch.stale) missing = true; }
     turnOn(t0);
     if (!batch) {
       const again = checkedYear !== state.year || seenVer !== WoodView.ver, all = again && t0 - checkedAt > 500; if (all) { checkedYear = state.year; seenVer = WoodView.ver; checkedAt = t0; }
@@ -576,7 +580,7 @@ const TownGround = (() => {
   function draw(layer, now, since = -1) { // 'g' ground, 'o' objects, 'surf'; since: only the chunks that changed after that `version`, in place of what is there
     const v = visible(), s = cam.scale, bx = canvas.width / 2 - cam.x * s + 1e-4, by = canvas.height / 2 - cam.y * s + 1e-4 /* (a place just between two pixels falls to the same one while the map is dragged) */, z = CH * s, fr = Math.floor(now / 420) % 4;
     ctx.imageSmoothingEnabled = s < 50; ctx.imageSmoothingQuality = 'medium'; // shrunk pictures are smoothed, or thin lines break up
-    for (let y = v.y0; y <= v.y1; y++) for (let x = v.x0; x <= v.x1; x++) { const ch = chunks.get(y * 1024 + x); if (!ch || !ch.g || ch.stale || (since >= 0 && !(ch.v > since))) continue; const pic = layer === 'surf' ? ch.surf && ch.surf[3 - fr] : ch[layer]; if (!pic) continue; const X = Math.round(bx + x * z), Y = Math.round(by + y * z), w = Math.round(bx + (x + 1) * z) - X, h = Math.round(by + (y + 1) * z) - Y; if (since >= 0) ctx.clearRect(X, Y, w, h); ctx.drawImage(pic, X, Y, w, h); }
+    for (let y = v.y0; y <= v.y1; y++) for (let x = v.x0; x <= v.x1; x++) { const ch = chunks.get(y * 1024 + x); if (!ch || !ch.g || (since >= 0 && !(ch.v > since))) continue; if (ch.stale) { if (since >= 0) { const X = Math.round(bx + x * z), Y = Math.round(by + y * z); ctx.clearRect(X, Y, Math.round(bx + (x + 1) * z) - X, Math.round(by + (y + 1) * z) - Y); } continue; } const pic = layer === 'surf' ? ch.surf && ch.surf[3 - fr] : ch[layer]; if (!pic) continue; const X = Math.round(bx + x * z), Y = Math.round(by + y * z), w = Math.round(bx + (x + 1) * z) - X, h = Math.round(by + (y + 1) * z) - Y; if (since >= 0) ctx.clearRect(X, Y, w, h); ctx.drawImage(pic, X, Y, w, h); }
   }
-  return { h2, painted: (x, y) => { const ch = chunks.get(y * 1024 + x); return ch && ch.g && !ch.stale ? ch : null; }, update, ahead, draw, gaps, recheck, top, heights, canopy, taiga, watery, version: () => ver, get whole() { return whole; }, wet, wetness, river, roadSeen, wears, shows, works, hides, ready, visible, chunks, hexOf, CH, plant, trodden, grassy, STEP, snowNear, hotNear, footOf, FOOT, flank };
+  return { h2, prepare, painted: (x, y) => { const ch = chunks.get(y * 1024 + x); return ch && ch.g && !ch.stale ? ch : null; }, update, ahead, draw, gaps, recheck, top, heights, canopy, taiga, watery, version: () => ver, get whole() { return whole; }, wet, wetness, river, roadSeen, wears, shows, works, hides, ready, visible, chunks, hexOf, CH, plant, trodden, grassy, STEP, snowNear, hotNear, footOf, FOOT, flank };
 })();
