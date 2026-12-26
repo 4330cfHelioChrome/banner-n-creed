@@ -31,8 +31,8 @@ const Homes = (() => {
       rem.forEach((r, q) => { for (const p of rem) if (p !== r && p.born > r.gone) for (const t of p.homes.keys()) if (r.homes.has(t)) { const l = r.under || (r.under = new Map()); if (!l.has(t)) l.set(t, p.born); } });
     }
     const note = (c, t) => { const l = holders.get(t); if (l) l.push(c); else holders.set(t, [c]); }; // whose tile it is or was
-    for (const c of state.cities) if (c.homes) for (const t of c.homes.keys()) note(c, t);
-    for (const v of state.villages || []) if (v.homes) for (const t of v.homes.keys()) note(v, t);
+    for (const c of state.cities) if (c.homes && !Settlers.coming(c)) for (const t of c.homes.keys()) note(c, t);
+    for (const v of state.villages || []) if (v.homes && !Settlers.coming(v)) for (const t of v.homes.keys()) note(v, t);
     for (const r of rem) for (const t of r.homes.keys()) if (!over.has(t)) note(r, t);
   }
   const clamp = (v) => (v < 0 ? 0 : v > 1 ? 1 : v);
