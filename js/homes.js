@@ -18,6 +18,15 @@ const Homes = (() => {
   // goes on only when that picture shows on the screen (`show`): till then whoever zooms in still finds the town as it looks from afar
   let mine = null, mineYear = 0; const as = (c, y, fn) => { mine = src(c); mineYear = y; infos[3].clear(); try { return fn(); } finally { mine = null; } };
   const show = (c, y) => { const o = src(c); if (clocks.get(o) !== y) { clocks.set(o, y); winds++; } }, known = (c) => clocks.get(src(c));
+  // Nobody has looked at a place for a while (off the screen, or too far away for its picture): its clock is let go, so that it shows the present when it is
+  // seen again. Before this a town that had long been finished was still being built when one came back to it
+  const seenAt = new WeakMap(); let restAt = 0;
+  function rest() {
+    const t = performance.now(); if (t - restAt < 400) return; restAt = t; const lod = lodOf(cam.scale), w = canvas.width / 2 / cam.scale + 12, h = canvas.height / 2 / cam.scale + 12;
+    for (const c of TownPlan.all()) { const o = src(c); if (lod > 1 && !(c.village && cam.scale < 5 && c.gone === undefined) && Math.abs(c.x - cam.x) < w && Math.abs(c.y - cam.y) < h) seenAt.set(o, t); else if (clocks.has(o) && !(t - (seenAt.get(o) ?? -1e9) < 1500)) { clocks.delete(o); was.delete(o); winds++; } }
+  }
+  // Seen from very far, before a place has its picture: is there a finished roof (1), bare timber (0.5) or nothing yet (0) on this part of a tile?
+  const roofed = (c, t, q) => { const m = c.homes && c.homes.get(t); if (!m || m[1] !== HOME_UP) return 1; const w = homeWear(m, yearOf(c)) + (h2(t, q, 79) - 0.5) * 0.3; return w > 0.72 ? 0 : w > 0.1 ? 0.5 : 1; };
   const now = (fn) => { live = true; try { return fn(); } finally { live = false; } }; // what fn would find if all clocks were right (is a picture out of date?)
   function when(x, y, year = WoodView.year) { const s = STEP * (typeof speed === 'number' ? Math.max(1, speed) : 1); pace = s; const o = Math.floor(h2(Math.floor(x), Math.floor(y), 77) * s); return Math.floor((year + o) / s) * s - o; }
   // the tiles where something else stands now (a town over an old village, a village in the ruins of a town): since when
@@ -224,5 +233,5 @@ const Homes = (() => {
   }
   const isLive = () => live;
   const busy = (s) => s >= SITE && s <= DOWN; // is a house at this stage being built, done up or taken down?
-  return { fate, taken, garden: over2, live: isLive, busy, stage, farm, street, tile, wild, cover, when, yearOf, wind, show, known, as, settled, now, look: look2, age, site, beams, scaffold, fallen, heap, weeds, torn, patch, step: () => pace, NONE, WHOLE, BURNT, WORN, FALLEN, HEAP, WEEDS, SITE, FRAME, SCAFFOLD, DOWN };
+  return { fate, taken, garden: over2, live: isLive, busy, stage, farm, street, tile, wild, cover, when, yearOf, wind, show, known, rest, roofed, as, settled, now, look: look2, age, site, beams, scaffold, fallen, heap, weeds, torn, patch, step: () => pace, NONE, WHOLE, BURNT, WORN, FALLEN, HEAP, WEEDS, SITE, FRAME, SCAFFOLD, DOWN };
 })();
