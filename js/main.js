@@ -471,7 +471,7 @@ function buildSettingsForm() {
     if (d.type === 'check') return `<label class="set check" for="${id}"><input type="checkbox" id="${id}" data-key="${d.key}"${v ? ' checked' : ''}> ${label}</label>`;
     const out = `<output id="${id}-v">${d.fmt(v)}</output>`;
     if (d.type === 'select') return `<label class="set sel" for="${id}"><span>${label}</span><select id="${id}" data-key="${d.key}">${d.options.map(o => `<option value="${o}"${o === v ? ' selected' : ''}>${d.fmt(o)}</option>`).join('')}</select></label>`;
-    return head + `<label class="set" for="${id}"><span>${label} ${out}</span><input type="range" id="${id}" data-key="${d.key}" min="${d.min}" max="${d.max}" step="${d.step}" value="${v}"></label>`;
+    return head + `<label class="set" for="${id}"><span>${label} ${out}</span><input type="range" id="${id}" data-key="${d.key}" ${d.log ? `min="0" max="${LOG_STEPS}" step="1" value="${logPlace(d, v)}" aria-valuetext="${d.fmt(v)}"` : `min="${d.min}" max="${d.max}" step="${d.step}" value="${v}"`}></label>`;
   }).join('');
 }
 function applySettings() { // everything that has to follow a changed setting at once
@@ -487,13 +487,13 @@ function closeSettings() { settingsEl.hidden = true; }
 settingsForm.addEventListener('input', e => {
   const d = SETTING_DEFS.find(d => d.key === e.target.dataset.key);
   if (!d) return;
-  SETTINGS[d.key] = settingValue(d, d.type === 'check' ? e.target.checked : d.type === 'select' ? d.options.find(o => String(o) === e.target.value) : Number(e.target.value));
+  SETTINGS[d.key] = settingValue(d, d.type === 'check' ? e.target.checked : d.type === 'select' ? d.options.find(o => String(o) === e.target.value) : d.log ? logValue(d, Number(e.target.value)) : Number(e.target.value));
   if (/^lod/.test(d.key)) orderLods(d.key);
+  saveSettings(); applySettings();
   for (const q of SETTING_DEFS) { // (a level may have pushed its neighbours)
     const out = document.getElementById('set-' + q.key + '-v'), el = document.getElementById('set-' + q.key); if (!out) continue;
-    out.textContent = q.fmt(SETTINGS[q.key]); if (q !== d) el.value = SETTINGS[q.key];
+    out.textContent = q.fmt(SETTINGS[q.key]); if (q !== d) el.value = q.log ? logPlace(q, SETTINGS[q.key]) : SETTINGS[q.key]; if (q.log) el.setAttribute('aria-valuetext', out.textContent);
   }
-  saveSettings(); applySettings();
   if (d.key === 'lang') { buildSettingsForm(); document.getElementById('set-lang').focus(); } // the panel itself changes language too
 });
 document.getElementById('settingsBtn').addEventListener('click', openSettings);
