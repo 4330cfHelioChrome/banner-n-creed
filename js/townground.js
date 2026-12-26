@@ -81,7 +81,7 @@ const TownGround = (() => {
         const h = p.harbor, one = (x, y, m, q) => put(x, y, m, q.min, (x * 31 + y * 1009) | 0, -3, q); TownHarbor.pieces(h); for (const q of h.piers) one(q.x, q.y, q.l + 46, q); for (const q of h.quay) one(q.x, q.y, 66, q); for (const q of h.decor) one(q.x, q.y, 34, q); for (const q of h.slips) one(q.x + Math.cos(q.a) * q.l / 2, q.y + Math.sin(q.a) * q.l / 2, 75, q); if (h.mole) for (const q of h.mole.parts) one(q.x, q.y, 70, q);
       }
     }
-    let h = 1; const l = g.get(cy * 1024 + cx); if (l) for (const [, id, e, it] of l) { const v = e === -3 ? TownHarbor.grown(p.c, it) * 16 : e === -1 ? TownPlan.stage(p.c, it) : e === -2 ? TownPlan.laneShown(p.c, it) * 20 : Homes.street(p.c, it.k, it.pts[4][0], it.pts[4][1], laneLaid(p.c, e) > 0.05) * 20; if (v) h = Math.imul(h ^ id + v * 7919, 16777619) | 0; }
+    let h = 1; const l = g.get(cy * 1024 + cx); if (l) for (const [, id, e, it] of l) { const v = e === -3 ? TownHarbor.grown(p.c, it) * 16 : e === -1 ? TownPlan.stage(p.c, it) : e === -2 ? TownPlan.laneSeen(p.c, it) * 20 : Homes.street(p.c, it.k, it.pts[4][0], it.pts[4][1], laneLaid(p.c, e) > 0.05) * 20; if (v) h = Math.imul(h ^ id + v * 7919, 16777619) | 0; }
     return h;
   }
   const outdated = (cx, cy) => Homes.now(() => signature(cx, cy)); // the signature a picture would have if it were painted now with all clocks right
@@ -278,7 +278,7 @@ const TownGround = (() => {
     // streets, squares and shadows of the towns
     for (const p of plans) {
       yield;      const c = p.c, list = []; for (const s of p.streets) { const v = Homes.street(c, s.k, s.pts[4][0], s.pts[4][1], laneLaid(c, s.e * 3) > 0.05); if (v) list.push([s, v]); }
-      for (const l of p.lanes) { const v = TownPlan.laneShown(c, l); const gr = l.gate ? TownPlan.grade(p, 8) : 0; if (v) seg(l.pts, l.w, l.gate ? TownPlan.surface(p, gr) : 0x9a8156, gr, v); }
+      for (const l of p.lanes) { const v = TownPlan.laneSeen(c, l); const gr = l.gate ? TownPlan.grade(p, 8) : 0; if (v) seg(l.pts, l.w, l.gate ? TownPlan.surface(p, gr) : 0x9a8156, gr, v); }
       for (const main of [false, true]) for (let g = 0; g < 4; g++) for (const [s, v] of list) if (s.main === main && TownPlan.grade(p, s.k, main) === g) seg(s.pts, s.w, TownPlan.surface(p, g, main), g, v);
       const z = p.plaza, zg = TownPlan.grade(p), zc = TownPlan.surface(p, zg), zk = z ? Homes.street(c, 0, z.x, z.y) : 0; if (!zk) continue;
       for (let y = Math.max(0, Math.floor(z.y - z.ry - oy)); y <= Math.min(S - 1, z.y + z.ry - oy); y++) for (let x = Math.max(0, Math.floor(z.x - z.rx - ox)); x <= Math.min(S - 1, z.x + z.rx - ox); x++) {
