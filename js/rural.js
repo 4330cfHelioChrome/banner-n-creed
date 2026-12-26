@@ -39,7 +39,7 @@ function makeVillage(world, state, x, y, city, tiles, trade, want = 6, trek = nu
   for (let q = 0; q < ground.length && ground.length < want; q++) for (const [dx, dy] of DIRS8) { const j = ground[q] + dy * N + dx; if (ground.length >= want || seen.has(j)) continue; seen.add(j); if (villageLand(world, state, j) && !state.roadTiles.has(j) && state.owner[j] === own && !(taken && taken.has(j))) ground.push(j); }
   if (ground.length < 2) return null;
   const v = { id: state.villageId = (state.villageId || 0) + 1, x, y, kind: t.kind, res: t.res, rich: t.rich, city, pop: 60, born: state.year, ground, path: null, track: null, stock: 0, cart: null, ruin: 0 };
-  let way = null; if (trek) { v.pop = trek.people; v.camp = state.year; if (city === trek.from && trek.road && !trek.path.some(t => state.wallBlock.has(t))) { way = trek.path.slice().reverse(); v.track = { path: way.slice(), laid: trek.road.laid, way: -1, rural: true, city }; } } // the way they have trodden becomes the track of the village
+  let way = null; if (trek) { v.pop = trek.people; v.camp = state.year; if (city === trek.from && trek.road && !trek.path.some(t => walledTile(state, t))) { way = trek.path.slice().reverse(); v.track = { path: way.slice(), laid: trek.road.laid, way: -1, rural: true, city }; } } // the way they have trodden becomes the track of the village
   if (!villageWay(world, state, v, way)) return null; if (trek && !way && trek.road) leaveTrace(state, trek.road);
   // a village at the edge of a town is built like the town
   const by = state.cities.find(c => !c.fort && c.landStyle && Math.hypot(c.x - x, c.y - y) < 7 + Math.sqrt(c.footprint.length)); v.landStyle = by ? by.landStyle : landStyle(world, x, y, ground, false);
@@ -113,7 +113,7 @@ function stepRural(world, state) {
       if (b !== v.city) { v.city = b; stale = true; }
     }
     counts.set(v.city, (counts.get(v.city) || 0) + 1);
-    if (!stale && (state.year + v.id) % 5 === 0) { const own = v.track.path.length - 1; const e = v.track.path[own], cs = v.city.castle; if (own > 1 && main[v.track.path[own - 1]]) stale = true; if (own === v.path.length - 1 && !built.has(e) && !(cs && cs.segs.some(s => s.i === e))) stale = true; /* (the town has drawn back from its end) */ for (let k = 0; k < v.path.length && !stale; k++) { const t = v.path[k]; if ((state.wallBlock.has(t) && k < v.path.length - 1) || (k > own && k < v.path.length - 1 && !state.roadTiles.has(t)) || (k > 0 && k < v.path.length - 1 && built.get(t) === v.city)) stale = true; } }
+    if (!stale && (state.year + v.id) % 5 === 0) { const own = v.track.path.length - 1; const e = v.track.path[own], cs = v.city.castle; if (own > 1 && main[v.track.path[own - 1]]) stale = true; if (own === v.path.length - 1 && !built.has(e) && !(cs && cs.segs.some(s => s.i === e))) stale = true; /* (the town has drawn back from its end) */ for (let k = 0; k < v.path.length && !stale; k++) { const t = v.path[k]; if ((walledTile(state, t) && k < v.path.length - 1) || (k > own && k < v.path.length - 1 && !state.roadTiles.has(t)) || (k > 0 && k < v.path.length - 1 && built.get(t) === v.city)) stale = true; } }
     if (stale && !villageWay(world, state, v)) { v.dead = true; continue; }
     if (v.track.laid < v.track.path.length) layOn(world, state, v.track, 1);
     // people and harvest
