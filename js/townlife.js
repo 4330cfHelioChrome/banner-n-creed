@@ -58,27 +58,40 @@ const TownLife = (() => {
     if (S >= TOWN_ZOOM) return TownGround.top(x, y); let v = 0;
     for (const m of close) { const X = Math.floor((x - m.x0) / m.f), Y = Math.floor((y - m.y0) / m.f); if (X >= 0 && Y >= 0 && X < m.W && Y < m.H) v = m.z[Y * m.W + X] || v; } return v;
   }
+  // The parts of a figure (w x h screen pixels at X, Y) that nothing in front of it covers, as rectangles. Every screen pixel asks the very pixel of the town that lies
+  // under it: a figure moves by less than a pixel of the town, so cells counted from its own corner never lay exactly on those of a house, and gaps were left at its edge
+  const colsOf = [], rowsOf = []; // (where a new pixel of the town begins, and which one it is)
+  function cells(out, from, n, c0) {
+    out.length = 0; let last = null; const near = S >= TOWN_ZOOM, C = TownGround.CH * A, z = TownGround.CH * S, b = c0 + 1e-4;
+    for (let k = 0; k < n; k++) {
+      const s = from + k + 0.5; let u; if (near) { let q = Math.floor((s - b) / z); if (s < Math.round(b + q * z)) q--; else if (s > Math.round(b + (q + 1) * z)) q++; const a = Math.round(b + q * z), e = Math.round(b + (q + 1) * z); u = Math.floor(q * C + (s - a) * C / (e - a)); } else u = Math.floor((s - c0) / Q); // (as the chunks are laid out on the screen, townground.js `draw`)
+      if (u !== last) out.push(k, last = u);
+    }
+    out.push(n);
+  }
+  let spans = [], before = [];
+  function openParts(X, Y, w, h, foot, draw) {
+    cells(colsOf, X, w, CX); cells(rowsOf, Y, h, CY); const nc = colsOf.length - 1, nr = rowsOf.length - 1; before.length = 0; let top = 0;
+    const lay = (to) => { for (let k = 0; k < before.length; k += 2) draw(before[k], top, before[k + 1], to); };
+    for (let r = 0; r < nr; r += 2) { // rows that show the same are drawn as one
+      const v = rowsOf[r + 1]; let from = -1; spans.length = 0;
+      for (let c = 0; c < nc; c += 2) { const t = topAt(colsOf[c + 1], v); if (t > 0 && v + t > foot) { if (from >= 0) { spans.push(from, colsOf[c]); from = -1; } } else if (from < 0) from = colsOf[c]; }
+      if (from >= 0) spans.push(from, w); let same = spans.length === before.length; for (let k = 0; same && k < spans.length; k++) same = spans[k] === before[k];
+      if (!same) { lay(rowsOf[r]); top = rowsOf[r]; [spans, before] = [before, spans]; }
+    }
+    lay(h);
+  }
   function drawStood() {
     minis = S >= TOWN_ZOOM ? [] : TownPlan.all().filter(c => seen(c.x, c.y, c.village ? 5 : 18)).map(c => TownMini.get(c)).filter(m => m && m.z); stood.sort((a, b) => a.y - b.y);
     for (const { p, x, y, z, flip, al, ghost, far, k } of stood) {
       ctx.globalAlpha = al; K = k; if (k > 1.02) { if (!far && minis.length) { close = minis; const t = topAt(x * A, y * A - 4); if (t > 6) { if (!ghost) continue; ctx.globalAlpha = al * SHINE; } } put(p, x, y, z, flip); continue; } if (close === minis) close = []; if (far) { put(p, x, y, z, flip); continue; } const foot = y * A + 1.5, x0 = Math.round(x * A - (flip ? p.w - p.ax : p.ax)), y0 = Math.round(y * A - p.ay - z), hid = (px, py) => { const t = topAt(px, py); return t > 0 && py + t > foot; };
       if (S < TOWN_ZOOM) { close.length = 0; for (const m of minis) if (x0 + p.w > m.x0 && x0 < m.x0 + m.W * m.f && y0 + p.h > m.y0 && y0 < m.y0 + m.H * m.f) close.push(m); if (!close.length) { put(p, x, y, z, flip); continue; } }
-      let any = false; const sx = Math.max(3, p.w / 5), sy = Math.max(3, p.h / 6); for (let v = p.h - 2; v > 0 && !any; v -= sy) for (let u = sx / 2; u < p.w; u += sx) if (hid(x0 + u, y0 + v)) { any = true; break; }
+      let any = false; const nx = Math.max(2, Math.ceil(p.w / 3)), ny = Math.max(2, Math.ceil(p.h / 3)); for (let v = ny; v >= 0 && !any; v--) for (let u = 0; u <= nx; u++) if (hid(x0 + Math.round((p.w - 1) * u / nx), y0 + Math.round((p.h - 1) * v / ny))) { any = true; break; } // (up to the edges: what covers a figure comes in from a side)
       if (!any) { put(p, x, y, z, flip); continue; }
       if (ghost) { ctx.globalAlpha = al * SHINE; put(p, x, y, z, flip); ctx.globalAlpha = al; }
-      const X = Math.round(CX + x * S - (flip ? p.w - p.ax : p.ax) * Q), Y = Math.round(CY + y * S - (p.ay + z) * Q), cv = flip ? mirror(p) : p.cv, kx = Math.ceil(p.w * Q) / p.w, ky = Math.ceil(p.h * Q) / p.h, H2 = Q < 0.7 ? 4 : 2, W2 = Q < 0.7 ? (drawLoad > 1 && p.w <= 20 ? p.w : p.w > 40 ? 6 : p.w > 16 ? 7 : p.w) : p.w > 40 || Q < 1.4 ? 3 : 2; // (every strip is a picture of its own to draw: at 2 px a crowd among houses took 1300 of them a frame)
-      if (Batch.on && p.px) { // half hidden: cell by cell
-        const fine = Q < 0.7 ? 3 : 2, cw = p.w > 40 ? fine + 1 : fine, ch = p.h > 60 ? fine + 1 : fine; for (let v = 0; v < p.h; v += ch) { let from = -1; const v1 = Math.min(p.h, v + ch); for (let u = 0; u < p.w; u += cw) { const h = hid(x0 + u + cw / 2, y0 + v + ch / 2); if (!h && from < 0) from = u; else if (h && from >= 0) { Batch.part(p, Q, flip, S < 50, X, Y, al, from, v, u, v1); from = -1; } } if (from >= 0) Batch.part(p, Q, flip, S < 50, X, Y, al, from, v, p.w, v1); }
-        continue;
-      }
-      Batch.flush(); const sm = small(p, flip, Q), flush = (u0, u1, a, b) => { if (a < 0) return; const dx = Math.round(X + u0 * kx), dy = Math.round(Y + a * ky); if (sm) { const w = Math.min(sm.width, Math.max(1, Math.round(X + u1 * kx) - dx)), h = Math.max(1, Math.round(Y + b * ky) - dy); ctx.drawImage(sm, dx - X, dy - Y, w, h, dx, dy, w, h); return; } ctx.drawImage(cv, u0, a, u1 - u0, b - a, dx, dy, Math.max(1, Math.round(X + u1 * kx) - dx), Math.max(1, Math.round(Y + b * ky) - dy)); };
-      let u0 = 0, a0 = -1, b0 = -1; // strips side by side that show the same rows are drawn as one
-      for (let u = 0; u < p.w; u += W2) {
-        const uw = Math.min(W2, p.w - u); let from = -1, a = -1, b = -1, extra = null;
-        for (let v = 0; ; v += H2) { const end = v >= p.h; if (!end && !hid(x0 + u + uw / 2, y0 + v + H2 / 2)) { if (from < 0) from = v; } else if (from >= 0) { const to = Math.min(v, p.h); if (a < 0) { a = from; b = to; } else (extra ||= []).push(from, to); from = -1; } if (end) break; }
-        if (a !== a0 || b !== b0) { flush(u0, u, a0, b0); u0 = u; a0 = a; b0 = b; } if (extra) for (let q = 0; q < extra.length; q += 2) flush(u, u + uw, extra[q], extra[q + 1]);
-      }
-      flush(u0, p.w, a0, b0);
+      const X = Math.round(CX + x * S - (flip ? p.w - p.ax : p.ax) * Q), Y = Math.round(CY + y * S - (p.ay + z) * Q), inBatch = Batch.on && !!p.px; if (!inBatch) Batch.flush();
+      const w = Math.ceil(p.w * Q), h = Math.ceil(p.h * Q), sm = inBatch ? null : small(p, flip, Q), cv = flip && !sm && !inBatch ? mirror(p) : p.cv, kx = p.w / w, ky = p.h / h;
+      openParts(X, Y, w, h, foot, inBatch ? (u0, v0, u1, v1) => Batch.part(p, Q, flip, S < 50, X, Y, al, u0, v0, u1, v1) : (u0, v0, u1, v1) => { if (sm) ctx.drawImage(sm, u0, v0, u1 - u0, v1 - v0, X + u0, Y + v0, u1 - u0, v1 - v0); else ctx.drawImage(cv, u0 * kx, v0 * ky, (u1 - u0) * kx, (v1 - v0) * ky, X + u0, Y + v0, u1 - u0, v1 - v0); });
     }
     stood = []; K = 1; close = []; ctx.globalAlpha = 1;
   }
