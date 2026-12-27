@@ -27,7 +27,7 @@ const TownMini = (() => {
   const signature = (c) => Homes.now(() => sign(c)); // what a picture painted now would have
   function sign(c) {
     let h = (c.village ? c.village.id * 64 : 0) + Homes.sizeOf(c) + TownPlan.level(c) * 1000 + (TownPlan.suburb(c)?.h || 0) | 0; const add = (v) => { h = Math.imul(h ^ v, 16777619) + 13 | 0; }, n = state.nations[state.owner[c.y * world.size + c.x]];
-    add(n ? n.id * 997 + (parseInt(n.color.slice(1), 16) || 0) * 7 : 0); add(c.dock ? c.dock.x * 256 + c.dock.y : c.lakeDock ? 1 : 0); const H = Homes.homesOf(c); if (H && H.size) { const y = Homes.when(c.x, c.y, Homes.yearOf(c)), s = Homes.step() * 2; for (const [t, m] of H) add(t + m[1] * 7 + (m[1] === HOME_BURNT ? 0 : Math.floor((y - m[0]) / s) * 31)); } if (Homes.goneOf(c) !== undefined) add(Math.floor((Homes.yearOf(c) - c.gone) / 24));
+    add(n ? n.id * 997 + (parseInt(n.color.slice(1), 16) || 0) * 7 : 0); add(c.dock ? c.dock.x * 256 + c.dock.y : c.lakeDock ? 1 : 0); const H = Homes.homesOf(c); if (H && H.size) { const y = Homes.when(c.x, c.y, Homes.yearOf(c)), s = Homes.step() * 2; for (const [t, m] of H) add(t + m[1] * 7 + (m[1] === HOME_BURNT ? 0 : Math.floor((m[1] === HOME_UP ? Math.min(168, Homes.shownAge(c, m[0], y)) : y - m[0]) / s) * 31)); } if (Homes.goneOf(c) !== undefined) add(Math.floor((Homes.yearOf(c) - c.gone) / 24));
     { const p = TownPlan.peek(c); if (p) { add(p.rev || 0); add(TownPlan.rising(c, p)); } } if (c.laneLaid) { let l = 0; for (const v of c.laneLaid) l += v > 0.5 ? 1 : 0; add(l); }
     if (c.castle) for (const s of c.castle.segs) { const g = TownCastle.left(c, s); add(g.i * 16 + (g.on ? 1 + (g.hp <= 0 ? 0 : Math.ceil(g.hp / g.max * 3)) : 6 + TownCastle.stage(c, s))); } return h;
   }
@@ -39,7 +39,7 @@ const TownMini = (() => {
     let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9; const grow = (x, y, a, up = a) => { x0 = Math.min(x0, x - a); x1 = Math.max(x1, x + a); y0 = Math.min(y0, y - up); y1 = Math.max(y1, y + a); };
     for (let k = 0; k < Homes.sizeOf(c) && k < c.footprint.length; k++) { const t = c.footprint[k]; grow((t % N + 0.5) * A, (((t / N) | 0) + 0.5) * A, 42); }
     for (const i of list) grow(i.x, i.y, i.big * 0.7 + 4, Math.max(i.big * 0.7 + i.h + 26, TownPlan.tall(i))); if (c.castle) for (const q of TownCastle.geo(c).P) grow(q[0], q[1], 34, 100);
-    if (p.harbor) { for (const q of p.harbor.piers) if (q.min <= TownHarbor.portSize(c)) { const more = TownHarbor.grown(c, q) < 1 ? 32 : 0; grow(q.x, q.y, 14, 34); grow(q.x + Math.cos(q.a) * q.l, q.y + Math.sin(q.a) * q.l, 14 + more, 34 + more); } if (p.harbor.mole && p.harbor.mole.min <= c.size) for (const q of p.harbor.mole.parts) grow(q.x, q.y, TownHarbor.grown(c, q) < 1 ? 44 : 20); }
+    if (p.harbor) { for (const q of p.harbor.piers) if (q.min <= TownHarbor.portSize(c)) { const more = TownHarbor.grown(c, q) < 1 ? 32 : 0; grow(q.x, q.y, 14, 34); grow(q.x + Math.cos(q.a) * q.l, q.y + Math.sin(q.a) * q.l, 14 + more, 34 + more); } if (p.harbor.mole && p.harbor.mole.min <= Homes.sizeOf(c)) for (const q of p.harbor.mole.parts) grow(q.x, q.y, TownHarbor.grown(c, q) < 1 ? 44 : 20); }
     x0 = Math.floor(x0 / 4) * 4; y0 = Math.floor(y0 / 4) * 4; const w = Math.ceil((x1 - x0) / 4) * 4, h = Math.ceil((y1 - y0) / 4) * 4, S = Math.max(w, h); if (BO.length < w * h) { BO = new Uint32Array(w * h); BZ = new Float32Array(w * h); BW = new Uint32Array(w * h); }
     const o = BO.subarray(0, w * h), z = BZ.subarray(0, w * h), bw = BW.subarray(0, w * h), aim = () => target(w, h, x0, y0, o, z, bw); bw.fill(0); o.fill(0); z.fill(-1e9); yield; aim(); let nr = 0; const raw = new Set(), open = new Map(); // which building is in the picture, and how far it is
     for (const it of list) { if ((++nr & 15) === 0) { yield; aim(); } const st = TownPlan.stage(c, it); if (it.t !== 'prop') open.set(it.x + '|' + it.y, st & 15); if (it.t !== 'prop' && ((st & 15) === Homes.SITE || (st & 15) === Homes.FRAME || ((st & 15) === Homes.BARE && st >> 7 < 2))) raw.add(Morph.owner(it.x, it.y) & 65535); Pix3D.own(Morph.owner(it.x, it.y, (st & 15) === Homes.BURNT, Homes.busy(st & 15))); TownPlan.drawItem(p, it, c, na, st); }
@@ -112,7 +112,9 @@ const TownMini = (() => {
   }
   function next(c) { // town view: what the clock of this town may go on to: { clock, plan }, or null while the far picture is not ready
     if (soon.size || land.size) handOver(true); const k = key(c), q = soon.get(k), p = now0(k); if (q) return q; if (state.owner[c.y * world.size + c.x] < 0 && c.gone === undefined) return { clock: WoodView.year }; if (!p || !p.g || p.turn || !same(c, p) || signature(c) !== p.sig) return null;
-    return { clock: WoodView.year, plan: p.plan, note: Homes.noteNow(c), pic: p }; // (nothing has changed: the picture there is will do for the new year, too)
+    const to = { clock: WoodView.year, plan: p.plan, note: Homes.noteNow(c, WoodView.year), pic: p }; // nothing has changed: the picture there is will do for the new year, too
+    if (p.plan && Homes.as(c, to.clock, () => p.plan.items.some(i => i.t !== 'prop' && (p.open.get(i.x + '|' + i.y) || 0) !== (TownPlan.stage(c, i) & 15)), true, to)) { p.sig = NaN; return null; } // (the signature counts in steps of 24 years and knows nothing of houses that are done up: so every building is looked at, or the ground would show another stage than the picture from afar)
+    return to;
   }
   function choose(now, check) { // town view: which far picture has to be painted, and for which year?
     let best = null, bd = 1e9; const N = world.size;
@@ -137,7 +139,7 @@ const TownMini = (() => {
     }
     if (job && (job.state !== state || job.world !== world || !sees(job.c))) job = null;
     if (!job && best && (now >= waitTill || (urgent && now >= soonTill))) { // the year it is painted for: the present, or the one that shows close up
-      const c = near ? best.c : best, had = pics.get(key(c)), seen = !near && !(had && had.g) ? Homes.known(c) : undefined, /* (seen close up, but without a far picture so far: first the town just as it was there) */ year = near ? best.year : seen ?? WoodView.year, fresh = near ? best.fresh : seen === undefined, run = near ? bake(c) : work(c, key(c)); job = { near, c, key: key(c), run: { next: () => Homes.as(c, year, () => run.next(), fresh) }, cost: 0, state, world };
+      const c = near ? best.c : best, had = pics.get(key(c)), seen = !near && !(had && had.g) ? Homes.known(c) : undefined, /* (seen close up, but without a far picture so far: first the town just as it was there) */ year = near ? best.year : seen ?? WoodView.year, fresh = near ? best.fresh : seen === undefined, run = near ? bake(c) : work(c, key(c)), hold = { note: null }; job = { near, c, key: key(c), run: { next: () => Homes.as(c, year, () => run.next(), fresh, hold) }, cost: 0, state, world };
     }
     let done = false; if (job && (ms || missing || renewPaint())) {
       const limit = ms || share(paintTime() * (missing ? 0.9 : 0.6), missing > 0); try { let r; do r = job.run.next(); while (!r.done && performance.now() - now < limit); if (r.done) { done = true; r.value.used = r.value.big = stamp; r.value.c = job.c; r.value.last = now; if (r.value.turn) r.value.turn.next.c = job.c; if (near && Homes.known(job.c) !== undefined && !same(job.c, r.value)) soon.set(job.key, r.value); else { pics.set(job.key, r.value); appear(r.value); } } } catch (e) { done = true; pics.set(job.key, { bad: true, sig: NaN, at: now, used: stamp }); // (tried again after a while)
