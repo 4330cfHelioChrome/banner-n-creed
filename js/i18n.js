@@ -5,7 +5,7 @@ function withTerms(dict, words) { RES_TERMS.forEach((k, i) => { dict['r_' + k] =
 const I18N = {
   en: withTerms({
     drawMap: 'Draw map', drawMapTitle: 'Draw a map and make a world of it', drawTitle: 'Draw a map', drawSize: 'Brush size', drawFill: 'Fill', drawUndo: 'Undo', drawClear: 'Clear', drawWorld: 'Copy this world', drawMake: 'Create world', drawNote: 'Coasts, rivers, ores and woods come by themselves. On “Any land” nature decides what grows.', drawFew: 'Draw a little more land.', d_land: 'Any land', d_grass: 'Grassland', d_forest: 'Forest', d_desert: 'Desert', drawShape: 'Brush shape', d_snow: 'Snow, mixed', d_snowbare: 'Bare snow', d_snowwood: 'Snowy woods', b_round: 'Round', b_square: 'Square', b_diamond: 'Diamond', b_flat: 'Flat stroke', b_upright: 'Upright stroke', b_slant: 'Slanted stroke', b_ragged: 'Ragged', b_spray: 'Spray', d_mountain: 'Mountains', d_sea: 'Sea',
-    seedPh: 'Seed (number or text)', generate: 'Generate', random: 'Random', pause: 'Pause', resume: 'Resume', save: 'Save', load: 'Load', speed: 'Speed',
+    seedPh: 'Seed (number or text)', generate: 'Generate', making: 'Creating the world...', random: 'Random', pause: 'Pause', resume: 'Resume', save: 'Save', load: 'Load', speed: 'Speed',
     saveTitle: 'Download the world as a file', loadTitle: 'Open a saved world', settingsBtn: 'Settings',
     nations: 'Nations', tilesHead: '(tiles)', selected: 'Selected', eventLog: 'Event log',
     help: 'Drag to pan · right-drag or Shift + drag to select an area · wheel or pinch to zoom · click a nation, city or the list · Space pause · + / − speed · N new world · Esc clear',
@@ -31,7 +31,7 @@ const I18N = {
   }, ['None', 'Fish', 'Timber', 'Grain', 'Cattle', 'Iron', 'Gold', 'Spice', 'Crafts', 'Trade']),
   ko: withTerms({
     drawMap: '지도 그리기', drawMapTitle: '지도를 그려 세계 만들기', drawTitle: '지도 그리기', drawSize: '붓 크기', drawFill: '채우기', drawUndo: '되돌리기', drawClear: '지우기', drawWorld: '지금 세계 가져오기', drawMake: '세계 만들기', drawNote: '해안선, 강, 광물, 숲은 저절로 생긴다. “땅”으로 그린 곳은 자연이 지형을 정한다.', drawFew: '땅을 조금 더 그려야 한다.', d_land: '땅', d_grass: '초원', d_forest: '숲', d_desert: '사막', drawShape: '붓 모양', d_snow: '설원 (섞임)', d_snowbare: '나무 없는 설원', d_snowwood: '나무 있는 설원', b_round: '원', b_square: '네모', b_diamond: '마름모', b_flat: '가로 붓', b_upright: '세로 붓', b_slant: '빗금 붓', b_ragged: '울퉁불퉁', b_spray: '스프레이', d_mountain: '산', d_sea: '바다',
-    seedPh: '시드 (숫자 또는 글자)', generate: '생성', random: '랜덤', pause: '일시정지', resume: '재개', save: '저장', load: '불러오기', speed: '속도',
+    seedPh: '시드 (숫자 또는 글자)', generate: '생성', making: '세계를 만드는 중...', random: '랜덤', pause: '일시정지', resume: '재개', save: '저장', load: '불러오기', speed: '속도',
     saveTitle: '월드를 파일로 내려받기', loadTitle: '저장된 월드 열기', settingsBtn: '설정',
     nations: '나라', tilesHead: '(타일)', selected: '선택', eventLog: '사건 기록',
     help: '드래그: 이동 · 오른쪽 버튼 드래그 또는 Shift + 드래그: 범위 선택 · 휠/핀치: 확대·축소 · 나라, 도시, 목록 클릭 · Space 일시정지 · + / − 속도 · N 새 월드 · Esc 선택 해제',
@@ -57,7 +57,7 @@ const I18N = {
   }, ['없음', '생선', '목재', '곡물', '가축', '철', '금', '향신료', '수공업', '무역']),
   es: withTerms({
     drawMap: 'Dibujar', drawMapTitle: 'Dibuja un mapa y crea un mundo con él', drawTitle: 'Dibujar un mapa', drawSize: 'Tamaño del pincel', drawFill: 'Rellenar', drawUndo: 'Deshacer', drawClear: 'Borrar', drawWorld: 'Copiar este mundo', drawMake: 'Crear mundo', drawNote: 'Las costas, los ríos, los minerales y los bosques surgen solos. En «Tierra libre» decide la naturaleza.', drawFew: 'Dibuja un poco más de tierra.', d_land: 'Tierra libre', d_grass: 'Pradera', d_forest: 'Bosque', d_desert: 'Desierto', drawShape: 'Forma del pincel', d_snow: 'Nieve mixta', d_snowbare: 'Nieve sin árboles', d_snowwood: 'Nieve con bosque', b_round: 'Redondo', b_square: 'Cuadrado', b_diamond: 'Rombo', b_flat: 'Trazo horizontal', b_upright: 'Trazo vertical', b_slant: 'Trazo inclinado', b_ragged: 'Irregular', b_spray: 'Aerosol', d_mountain: 'Montañas', d_sea: 'Mar',
-    seedPh: 'Semilla (número o texto)', generate: 'Generar', random: 'Aleatorio', pause: 'Pausa', resume: 'Continuar', save: 'Guardar', load: 'Cargar', speed: 'Velocidad',
+    seedPh: 'Semilla (número o texto)', generate: 'Generar', making: 'Creando el mundo...', random: 'Aleatorio', pause: 'Pausa', resume: 'Continuar', save: 'Guardar', load: 'Cargar', speed: 'Velocidad',
     saveTitle: 'Descargar el mundo como archivo', loadTitle: 'Abrir un mundo guardado', settingsBtn: 'Ajustes',
     nations: 'Naciones', tilesHead: '(casillas)', selected: 'Selección', eventLog: 'Registro de eventos',
     help: 'Arrastra para mover · botón derecho o Mayús + arrastrar para seleccionar una zona · rueda o pellizco para hacer zoom · haz clic en una nación, una ciudad o la lista · Espacio pausa · + / − velocidad · N mundo nuevo · Esc borrar',
@@ -83,7 +83,7 @@ const I18N = {
   }, ['Ninguno', 'Pescado', 'Madera', 'Grano', 'Ganado', 'Hierro', 'Oro', 'Especias', 'Artesanía', 'Comercio']),
   ja: withTerms({
     drawMap: '地図を描く', drawMapTitle: '地図を描いて世界を作る', drawTitle: '地図を描く', drawSize: 'ブラシの大きさ', drawFill: '塗りつぶし', drawUndo: '元に戻す', drawClear: '消去', drawWorld: '今の世界を写す', drawMake: '世界を作る', drawNote: '海岸、川、鉱石、森は自然にできる。「陸地」は地形が自然に決まる。', drawFew: 'もう少し陸地が必要です。', d_land: '陸地', d_grass: '草原', d_forest: '森', d_desert: '砂漠', drawShape: 'ブラシの形', d_snow: '雪原（混合）', d_snowbare: '木のない雪原', d_snowwood: '木のある雪原', b_round: '丸', b_square: '四角', b_diamond: 'ひし形', b_flat: '横長', b_upright: '縦長', b_slant: '斜め', b_ragged: 'ギザギザ', b_spray: 'スプレー', d_mountain: '山', d_sea: '海',
-    seedPh: 'シード(数字または文字)', generate: '生成', random: 'ランダム', pause: '一時停止', resume: '再開', save: '保存', load: '読み込み', speed: '速度',
+    seedPh: 'シード(数字または文字)', generate: '生成', making: '世界を作成中...', random: 'ランダム', pause: '一時停止', resume: '再開', save: '保存', load: '読み込み', speed: '速度',
     saveTitle: 'ワールドをファイルとしてダウンロード', loadTitle: '保存したワールドを開く', settingsBtn: '設定',
     nations: '国家', tilesHead: '(タイル)', selected: '選択中', eventLog: 'イベントログ',
     help: 'ドラッグで移動 · 右ドラッグまたは Shift + ドラッグで範囲選択 · ホイール/ピンチでズーム · 国・都市・リストをクリック · Space 一時停止 · + / − 速度 · N 新しいワールド · Esc 選択解除',
@@ -109,7 +109,7 @@ const I18N = {
   }, ['なし', '魚', '木材', '穀物', '家畜', '鉄', '金', '香辛料', '工芸', '交易']),
   fr: withTerms({
     drawMap: 'Dessiner', drawMapTitle: 'Dessiner une carte et en faire un monde', drawTitle: 'Dessiner une carte', drawSize: 'Taille du pinceau', drawFill: 'Remplir', drawUndo: 'Annuler', drawClear: 'Effacer', drawWorld: 'Copier ce monde', drawMake: 'Créer le monde', drawNote: 'Côtes, rivières, minerais et forêts viennent d’eux-mêmes. Sur « Terre libre », la nature décide.', drawFew: 'Dessinez un peu plus de terre.', d_land: 'Terre libre', d_grass: 'Prairie', d_forest: 'Forêt', d_desert: 'Désert', drawShape: 'Forme du pinceau', d_snow: 'Neige mixte', d_snowbare: 'Neige sans arbres', d_snowwood: 'Neige boisée', b_round: 'Rond', b_square: 'Carré', b_diamond: 'Losange', b_flat: 'Trait horizontal', b_upright: 'Trait vertical', b_slant: 'Trait oblique', b_ragged: 'Irrégulier', b_spray: 'Aérosol', d_mountain: 'Montagnes', d_sea: 'Mer',
-    seedPh: 'Graine (nombre ou texte)', generate: 'Générer', random: 'Aléatoire', pause: 'Pause', resume: 'Reprendre', save: 'Enregistrer', load: 'Charger', speed: 'Vitesse',
+    seedPh: 'Graine (nombre ou texte)', generate: 'Générer', making: 'Création du monde...', random: 'Aléatoire', pause: 'Pause', resume: 'Reprendre', save: 'Enregistrer', load: 'Charger', speed: 'Vitesse',
     saveTitle: 'Télécharger le monde dans un fichier', loadTitle: 'Ouvrir un monde enregistré', settingsBtn: 'Paramètres',
     nations: 'Nations', tilesHead: '(cases)', selected: 'Sélection', eventLog: 'Journal des événements',
     help: 'Glisser pour déplacer · bouton droit ou Maj + glisser pour sélectionner une zone · molette ou pincement pour zoomer · cliquer sur une nation, une ville ou la liste · Espace pause · + / − vitesse · N nouveau monde · Échap effacer',
@@ -135,7 +135,7 @@ const I18N = {
   }, ['Aucune', 'Poisson', 'Bois', 'Céréales', 'Bétail', 'Fer', 'Or', 'Épices', 'Artisanat', 'Commerce']),
   de: withTerms({
     drawMap: 'Karte malen', drawMapTitle: 'Eine Karte malen und daraus eine Welt machen', drawTitle: 'Eine Karte malen', drawSize: 'Pinselgröße', drawFill: 'Füllen', drawUndo: 'Rückgängig', drawClear: 'Leeren', drawWorld: 'Diese Welt übernehmen', drawMake: 'Welt erschaffen', drawNote: 'Küsten, Flüsse, Erze und Wälder entstehen von selbst. Bei „Land“ entscheidet die Natur.', drawFew: 'Etwas mehr Land malen.', d_land: 'Land', d_grass: 'Grasland', d_forest: 'Wald', d_desert: 'Wüste', drawShape: 'Pinselform', d_snow: 'Schnee, gemischt', d_snowbare: 'Schnee ohne Bäume', d_snowwood: 'Schnee mit Wald', b_round: 'Rund', b_square: 'Quadrat', b_diamond: 'Raute', b_flat: 'Quer', b_upright: 'Hoch', b_slant: 'Schräg', b_ragged: 'Ausgefranst', b_spray: 'Sprühen', d_mountain: 'Berge', d_sea: 'Meer',
-    seedPh: 'Seed (Zahl oder Text)', generate: 'Erzeugen', random: 'Zufällig', pause: 'Pause', resume: 'Weiter', save: 'Speichern', load: 'Laden', speed: 'Tempo',
+    seedPh: 'Seed (Zahl oder Text)', generate: 'Erzeugen', making: 'Die Welt entsteht...', random: 'Zufällig', pause: 'Pause', resume: 'Weiter', save: 'Speichern', load: 'Laden', speed: 'Tempo',
     saveTitle: 'Die Welt als Datei herunterladen', loadTitle: 'Eine gespeicherte Welt öffnen', settingsBtn: 'Einstellungen',
     nations: 'Nationen', tilesHead: '(Felder)', selected: 'Auswahl', eventLog: 'Ereignisprotokoll',
     help: 'Ziehen zum Verschieben · mit rechter Maustaste oder Umschalt ziehen, um ein Gebiet auszuwählen · Mausrad oder Zwei-Finger-Geste zum Zoomen · Nation, Stadt oder Liste anklicken · Leertaste Pause · + / − Tempo · N neue Welt · Esc Auswahl aufheben',
@@ -161,7 +161,7 @@ const I18N = {
   }, ['Keine', 'Fisch', 'Holz', 'Getreide', 'Vieh', 'Eisen', 'Gold', 'Gewürze', 'Handwerk', 'Handel']),
   pt: withTerms({
     drawMap: 'Desenhar', drawMapTitle: 'Desenhe um mapa e crie um mundo com ele', drawTitle: 'Desenhar um mapa', drawSize: 'Tamanho do pincel', drawFill: 'Preencher', drawUndo: 'Desfazer', drawClear: 'Limpar', drawWorld: 'Copiar este mundo', drawMake: 'Criar mundo', drawNote: 'Costas, rios, minérios e florestas surgem sozinhos. Em “Terra livre” a natureza decide.', drawFew: 'Desenhe um pouco mais de terra.', d_land: 'Terra livre', d_grass: 'Campo', d_forest: 'Floresta', d_desert: 'Deserto', drawShape: 'Forma do pincel', d_snow: 'Neve mista', d_snowbare: 'Neve sem árvores', d_snowwood: 'Neve com floresta', b_round: 'Redondo', b_square: 'Quadrado', b_diamond: 'Losango', b_flat: 'Traço horizontal', b_upright: 'Traço vertical', b_slant: 'Traço inclinado', b_ragged: 'Irregular', b_spray: 'Spray', d_mountain: 'Montanhas', d_sea: 'Mar',
-    seedPh: 'Semente (número ou texto)', generate: 'Gerar', random: 'Aleatório', pause: 'Pausar', resume: 'Continuar', save: 'Salvar', load: 'Carregar', speed: 'Velocidade',
+    seedPh: 'Semente (número ou texto)', generate: 'Gerar', making: 'Criando o mundo...', random: 'Aleatório', pause: 'Pausar', resume: 'Continuar', save: 'Salvar', load: 'Carregar', speed: 'Velocidade',
     saveTitle: 'Baixar o mundo como arquivo', loadTitle: 'Abrir um mundo salvo', settingsBtn: 'Configurações',
     nations: 'Nações', tilesHead: '(casas)', selected: 'Seleção', eventLog: 'Registro de eventos',
     help: 'Arraste para mover · botão direito ou Shift + arrastar para selecionar uma área · roda ou pinça para zoom · clique numa nação, cidade ou na lista · Espaço pausa · + / − velocidade · N novo mundo · Esc limpar',
@@ -187,7 +187,7 @@ const I18N = {
   }, ['Nenhum', 'Peixe', 'Madeira', 'Grãos', 'Gado', 'Ferro', 'Ouro', 'Especiarias', 'Artesanato', 'Comércio']),
   zh: withTerms({
     drawMap: '绘制地图', drawMapTitle: '画一张地图并生成世界', drawTitle: '绘制地图', drawSize: '画笔大小', drawFill: '填充', drawUndo: '撤销', drawClear: '清空', drawWorld: '复制当前世界', drawMake: '创建世界', drawNote: '海岸、河流、矿产和森林会自动生成。“陆地”的地形由自然决定。', drawFew: '请再多画一些陆地。', d_land: '陆地', d_grass: '草原', d_forest: '森林', d_desert: '沙漠', drawShape: '画笔形状', d_snow: '雪原（混合）', d_snowbare: '无树雪原', d_snowwood: '有树雪原', b_round: '圆形', b_square: '方形', b_diamond: '菱形', b_flat: '横向', b_upright: '纵向', b_slant: '斜向', b_ragged: '不规则', b_spray: '喷洒', d_mountain: '山地', d_sea: '海洋',
-    seedPh: '种子(数字或文字)', generate: '生成', random: '随机', pause: '暂停', resume: '继续', save: '保存', load: '读取', speed: '速度',
+    seedPh: '种子(数字或文字)', generate: '生成', making: '正在创建世界...', random: '随机', pause: '暂停', resume: '继续', save: '保存', load: '读取', speed: '速度',
     saveTitle: '将世界下载为文件', loadTitle: '打开已保存的世界', settingsBtn: '设置',
     nations: '国家', tilesHead: '(格)', selected: '已选择', eventLog: '事件记录',
     help: '拖动平移 · 右键拖动或 Shift + 拖动选择区域 · 滚轮或双指缩放 · 点击国家、城市或列表 · 空格 暂停 · + / − 速度 · N 新世界 · Esc 取消选择',
