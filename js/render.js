@@ -1157,7 +1157,7 @@ function stillFrame() { // once per frame, before the layers
 }
 let stillTimer = 0;
 // wait: ms a picture is kept at least when only its content changed. parts (if the layer can tell which parts of it changed): { now(): a counter, paint(since): paints
-// what changed after that count }
+// what changed after that count, due(since): is there something that must not wait? }
 // The picture is STILL_ROOM pixels bigger than the screen on every side. A strip that comes into view is painted that much wider at once (`valid` = what is painted), so most
 // frames of a drag only copy. For that `paint` is called with the camera moved aside: it has to go by `cam` alone, never by bounds worked out before. (Layers with `parts` have no such room: their strips cost next to nothing)
 const STILL_ROOM = 160, STILL_AHEAD = new Set(['ground', 'yards', 'towns', 'tall', 'before']); let stillAside = false, stillDone = false; // aside: painting outside of the screen; done: a layer has been painted anew in this frame (the others wait for the next one)
@@ -1189,7 +1189,7 @@ function drawStill(name, key, paint, wait = 0, parts = null) {
     }
     if (X < v[0]) { const x = Math.max(0, Math.min(X, v[0] - M)); fill(paint, x, v[1], v[0], v[3]); v[0] = x; } if (X + W > v[2]) { const x = Math.min(CW, Math.max(X + W, v[2] + M)); fill(paint, v[2], v[1], x, v[3]); v[2] = x; }
     if (Y < v[1]) { const y = Math.max(0, Math.min(Y, v[1] - M)); fill(paint, v[0], y, v[2], v[1]); v[1] = y; } if (Y + H > v[3]) { const y = Math.min(CH, Math.max(Y + H, v[3] + M)); fill(paint, v[0], v[3], v[2], y); v[3] = y; }
-    if (late && parts && now - l.at >= Math.min(wait, 200)) { const mark = parts.now(); fill(() => parts.paint(l.mark), ...v); l.mark = mark; l.key = key; l.at = now; }
+    if (late && parts && (now - l.at >= Math.min(wait, 200) || parts.due(l.mark))) { const mark = parts.now(); fill(() => parts.paint(l.mark), ...v); l.mark = mark; l.key = key; l.at = now; }
     else if (late && !stillTimer && lodOf(s) < 3) stillTimer = setTimeout(() => { stillTimer = 0; requestDraw(); }, Math.max(wait, 30));
   }
   const sm = ctx.imageSmoothingEnabled; ctx.imageSmoothingEnabled = false; ctx.drawImage(l.cv, X, Y, W, H, 0, 0, W, H); ctx.imageSmoothingEnabled = sm;
