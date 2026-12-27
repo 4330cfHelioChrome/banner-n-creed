@@ -7,29 +7,37 @@
 const VILLAGE_TRADES = { // res: what the cart brings, land: tiles of farmland round the village, cap: people it feeds at best
   rice: { res: 3, land: 34, cap: 620 }, grain: { res: 3, land: 32, cap: 520 }, orchard: { res: 3, land: 22, cap: 420 }, cattle: { res: 4, land: 28, cap: 360 }, spice: { res: 7, land: 20, cap: 420 },
   timber: { res: 2, land: 0, cap: 300 }, charcoal: { res: 2, land: 0, cap: 220 }, fish: { res: 1, land: 0, cap: 460 }, salt: { res: 7, land: 0, cap: 260 }, quarry: { res: 5, land: 0, cap: 300 }, mine: { res: 5, land: 0, cap: 380 },
+  // trades of one kind of country: hills and plains, warm lands, deserts, cold woods and snow, rivers and bogs, shores
+  wool: { res: 4, land: 28, cap: 340 }, horse: { res: 4, land: 30, cap: 320 }, cheese: { res: 4, land: 0, cap: 280 }, wine: { res: 7, land: 20, cap: 420 }, tea: { res: 7, land: 20, cap: 400 }, silk: { res: 7, land: 16, cap: 420 }, olive: { res: 3, land: 22, cap: 400 },
+  date: { res: 3, land: 0, cap: 380 }, camel: { res: 4, land: 0, cap: 260 }, incense: { res: 7, land: 0, cap: 260 }, honey: { res: 3, land: 0, cap: 260 }, tar: { res: 2, land: 0, cap: 240 }, fur: { res: 4, land: 0, cap: 220 }, reindeer: { res: 4, land: 0, cap: 240 },
+  clay: { res: 5, land: 0, cap: 320 }, peat: { res: 2, land: 0, cap: 260 }, oyster: { res: 1, land: 0, cap: 340 }, kelp: { res: 1, land: 0, cap: 300 },
 };
+const WOODLAND = new Set(['timber', 'charcoal', 'tar', 'fur', 'honey', 'reindeer']); // these live from the woods and let them stand (forest.js)
 const VILLAGE_MAX = 230, VILLAGE_GAP = 5.5, VILLAGE_YIELD = 1 / 1100; // goods per head and year
 const CART_SPEED = 0.5, CART_LOADING = 24; // tiles a year; years for the way to the fields, the loading there and the way back
 
 function villageLimit(c) { if (c.fort) return 2; return Math.min(5, 1 + Math.floor(c.pop / 9000)); }
 const MINE_TOWN = 1700; // people of a mining town
-const villageSize = (v) => Math.min(v.ground.length, 1 + Math.floor(v.pop / 110)); // tiles with houses on them
+const villageSize = (v) => Math.min(v.ground.length, 1 + Math.floor(v.pop / 80)); // tiles with houses on them
 const villageOwner = (state, v) => state.owner[v.y * state.size + v.x];
 
 // What could a village on this tile live from? One trade is drawn, weighted by the land within 3 tiles
 function villageTrade(world, state, x, y, others) {
   const N = world.size, n = new Array(16).fill(0), res = new Array(8).fill(0); let river = 0, water = 0;
   for (let dy = -3; dy <= 3; dy++) for (let dx = -3; dx <= 3; dx++) { const X = x + dx, Y = y + dy, i = Y * N + X; if (X < 0 || Y < 0 || X >= N || Y >= N) continue; const t = world.tiles[Y][X]; n[t]++; res[world.res[i]]++; if (world.river[i]) river++; if (t <= T.SHALLOW && Math.abs(dx) < 2 && Math.abs(dy) < 2) water++; }
-  const here = world.tiles[y][x], plain = here === T.PLAIN ? n[T.PLAIN] : 0, rock = n[T.MOUNTAIN] + n[T.SNOW];
+  const at = y * N + x, warm = world.temp[at], wet = world.moist[at], hills = Math.min(8, n[T.MOUNTAIN] + n[T.SNOW]), here = world.tiles[y][x], plain = here === T.PLAIN ? n[T.PLAIN] : 0, rock = n[T.MOUNTAIN] + n[T.SNOW];
   const w = {
     rice: plain > 16 && n[T.DESERT] < 6 ? (river ? 5 : 1.1) + res[3] * 0.4 : 0, grain: plain > 16 ? 1.5 + res[3] * 0.4 : 0, orchard: plain > 11 ? 1.1 : 0, cattle: plain > 16 ? 0.9 + res[4] * 0.6 : 0, spice: plain > 11 ? res[7] * 0.9 + (n[T.DESERT] ? 0.5 : 0) : 0,
     timber: n[T.FOREST] > 14 ? 1.1 + res[2] * 0.2 : 0, charcoal: n[T.FOREST] > 12 ? 0.6 : 0, fish: water > 1 ? 2.4 + res[1] * 0.4 : 0, salt: water > 1 && (here === T.BEACH || here === T.DESERT) ? 0.9 : 0,
     quarry: rock > 5 ? 1.6 : 0, mine: rock > 3 ? (res[5] + res[6]) * 0.9 : 0,
+    wool: plain > 14 ? 0.9 + hills * 0.15 : 0, horse: plain > 28 ? 1.1 : 0, cheese: rock > 7 ? 1 : 0, wine: plain > 11 && warm > 0.42 && warm < 0.72 ? 0.8 + hills * 0.1 + (wet < 0.46 ? 0.4 : 0) : 0, tea: plain > 9 && wet > 0.42 && warm > 0.36 && (rock || n[T.FOREST] > 8) ? 1.2 : 0, silk: plain > 11 && warm > 0.46 && (river || water) ? 1.3 : 0, olive: plain > 11 && warm > 0.52 ? 0.7 + (n[T.BEACH] + n[T.SHALLOW] > 3 ? 0.7 : 0) + (n[T.DESERT] ? 0.3 : 0) : 0,
+    date: here === T.DESERT ? (river || water ? 2.2 : 0.9) : 0, camel: n[T.DESERT] > 22 ? 1.1 : 0, incense: n[T.DESERT] > 20 ? 0.5 + res[7] * 0.15 : 0, honey: n[T.FOREST] > 7 && n[T.PLAIN] > 5 ? 0.8 : 0, tar: n[T.FOREST] > 18 && warm < 0.5 ? 0.8 : 0, fur: (n[T.FOREST] > 14 && warm < 0.42) || here === T.SNOW ? 1.2 : 0, reindeer: here === T.SNOW || n[T.SNOW] > 12 ? 1.6 : 0,
+    clay: river > 2 && (here === T.PLAIN || here === T.FOREST) ? 0.7 : 0, peat: here !== T.DESERT && here !== T.BEACH && wet > 0.48 && warm < 0.55 && (river || n[T.SHALLOW]) ? 0.7 : 0, oyster: water > 1 && warm > 0.42 ? 0.9 : 0, kelp: water > 1 && warm < 0.52 ? 0.9 : 0,
   };
   let sum = 0; for (const k in w) { w[k] /= 1 + others.filter(v => v.kind === k).length * 1.5; sum += w[k]; } // a city's villages differ
-  let r = Math.random() * sum; if (!sum) return null; for (const k in w) if (w[k] && (r -= w[k]) <= 0) return { kind: k, res: k === 'mine' && res[6] > res[5] ? 6 : VILLAGE_TRADES[k].res, rich: Math.min(1, sum / 5) }; return null;
+  let r = Math.random() * sum; if (!sum) return null; for (const k in w) if (w[k] && (r -= w[k]) <= 0) return { kind: k, res: k === 'mine' && res[6] > res[5] ? 6 : VILLAGE_TRADES[k].res, rich: Math.min(1, sum / 8) }; return null;
 }
-const villageLand = (world, state, i) => { const N = world.size, t = world.tiles[(i / N) | 0][i % N]; return (t === T.PLAIN || t === T.FOREST || t === T.BEACH || t === T.DESERT) && !world.river[i] && !(state.wallBlock && state.wallBlock.has(i)) && !(state.castleZone && state.castleZone.has(i)); };
+const villageLand = (world, state, i) => { const N = world.size, t = world.tiles[(i / N) | 0][i % N]; return (t === T.PLAIN || t === T.FOREST || t === T.BEACH || t === T.DESERT || (t === T.SNOW && world.height[i] < 0.66)) && !world.river[i] && !(state.wallBlock && state.wallBlock.has(i)) && !(state.castleZone && state.castleZone.has(i)); };
 
 // A village on a given place: `trek` = the settlers who found it (none: what is left of a town that has wasted away). `want`: how many tiles its houses may take.
 function makeVillage(world, state, x, y, city, tiles, trade, want = 6, trek = null) {
