@@ -1,5 +1,5 @@
 const MAP_SIZE = 256;
-const TICK_MS = 100; // 1 tick = 1 year
+const TICK_MS = 200; // 1 tick = 1 month (yearNo in map.js). At 100 the ships of the simulation were twice as fast as a ship can be drawn, and the picture lagged behind
 const MAX_SCALE = 320; // zoom range reaches the town view (LOD 5)
 
 const canvas = document.getElementById('map');
@@ -71,10 +71,10 @@ let lastLegend = '', lastUi = 0;
 function updateLegend() {
   const sorted = state.nations.filter(n => n.tiles > 0).sort((a, b) => b.tiles - a.tiles);
   const html = sorted.map(n => {
-    return `<li data-id="${n.id}"${n.id === selected ? ' class="sel"' : ''}${n.rebel ? ` title="${t('inRevolt', { n: n.rebel.of.name, y: n.rebel.since })}"` : ''}><img class="flag" src="${n.url}" alt=""><span>${n.name}${n.rebel ? ' &#9876;' : ''}</span><b>${n.tiles}</b></li>`;
+    return `<li data-id="${n.id}"${n.id === selected ? ' class="sel"' : ''}${n.rebel ? ` title="${t('inRevolt', { n: n.rebel.of.name, y: yearNo(n.rebel.since) })}"` : ''}><img class="flag" src="${n.url}" alt=""><span>${n.name}${n.rebel ? ' &#9876;' : ''}</span><b>${n.tiles}</b></li>`;
   }).join('');
   if (html !== lastLegend) { lastLegend = html; legendEl.innerHTML = html; } // only touch the page when something changed
-  document.getElementById('year').textContent = t('year', { n: state.year });
+  document.getElementById('year').textContent = t('year', { n: yearNo(state.year) }) + ' · ' + monthName(state.year);
 }
 
 // Population trend: average of the last 10 ticks compared with the 10 ticks before
@@ -117,7 +117,7 @@ function updateInfo() {
     return `<div class="citybox"><h3>${c.name}${c.capital ? ' &#9813; ' + t('capital') : ''}${c.merged ? ' (' + t('metropolis') + ')' : ''}${c.decline ? ' (' + t('declining') + ')' : ''}</h3>` +
       `<div>${t('population')}: ${Math.round(c.pop).toLocaleString()} &middot; ${t('army')}: ${Math.round(c.army).toLocaleString()}</div>` +
       `<div>${t('training', { n: Math.round(c.recruits || 0).toLocaleString(), k: trainingYards(c) })}</div>` +
-      `<div>${t('cityTreasury', { g: Math.round(c.gold).toLocaleString(), i: Math.round(c.income).toLocaleString() })}</div>` +
+      `<div>${t('cityTreasury', { g: Math.round(c.gold).toLocaleString(), i: Math.round(c.income * TICKS_A_YEAR).toLocaleString() })}</div>` +
       `<div>${t('mainIndustry')}: ${term(c.industry)}${c.dock ? ', ' + t('harbor') : c.lakeDock ? ', ' + t('fishingHarbor') : ''}${c.rdock ? ', ' + t('riverPort') : ''}</div>` +
       `<div>${t('goods')}: ${goods.length ? goods.join(', ') : t('none')}</div>` +
       (c.damage > 0.05 ? `<div>${t('warDamage')}: ${Math.round(c.damage * 100)}%</div>` : '') +
@@ -129,13 +129,13 @@ function updateInfo() {
   }
   function revoltLine() {
     const r = rebelsOf(state, n.id).map(q => q.name);
-    return (n.rebel ? `<div><b>${t('inRevolt', { n: n.rebel.of.name, y: n.rebel.since })}</b></div>` : '') + (r.length ? `<div><b>${t('civilWar')}: ${r.join(', ')}</b></div>` : '');
+    return (n.rebel ? `<div><b>${t('inRevolt', { n: n.rebel.of.name, y: yearNo(n.rebel.since) })}</b></div>` : '') + (r.length ? `<div><b>${t('civilWar')}: ${r.join(', ')}</b></div>` : '');
   }
   function vassalLine() {
     const v = state.vassals.get(n.id);
     const subjects = [...state.vassals].filter(([, o]) => o.lord === n.id).map(([vid]) => state.nations[vid].name);
     let out = '';
-    if (v) out += `<div>${t('colonyOf', { lord: state.nations[v.lord].name, y: v.since, g: Math.round(v.rate || 0).toLocaleString() })}${n.industry && n.industry !== 'None' ? ' (+ ' + term(n.industry) + ')' : ''}</div>`;
+    if (v) out += `<div>${t('colonyOf', { lord: state.nations[v.lord].name, y: yearNo(v.since), g: Math.round((v.rate || 0) * TICKS_A_YEAR).toLocaleString() })}${n.industry && n.industry !== 'None' ? ' (+ ' + term(n.industry) + ')' : ''}</div>`;
     if (subjects.length) out += `<div>${t('colonies')}: ${subjects.join(', ')}</div>`;
     return out;
   }
@@ -148,11 +148,14 @@ function updateInfo() {
   function mine(keys) { return [...keys].filter(k => pairIds(k).includes(n.id)).map(k => pairIds(k).find(i => i !== n.id)); }
 }
 
+// The month of a tick, short, in the language of the page
+const monthName = (tick) => new Date(2000, tick % TICKS_A_YEAR, 15).toLocaleString(SETTINGS.lang || 'en', { month: 'short' });
+
 // ---- event log text box ----
 // One line per event: the year is dimmed, wars and disasters are red, treaties and growth are green
 const escapeHtml = (t) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-function logHtml(line) {
-  const m = /^\[Year (\d+)\] (.*)$/.exec(line), year = m ? m[1] : '', raw = m ? m[2] : line, text = escapeHtml(translateLog(raw)); // stored in English, shown in the chosen language
+function logHtml(line) { // (the number in the line counts ticks)
+  const m = /^\[Year (\d+)\] (.*)$/.exec(line), year = m ? String(yearNo(+m[1])) : '', raw = m ? m[2] : line, text = escapeHtml(translateLog(raw)); // stored in English, shown in the chosen language
   const cls = /war|battle|siege|sinks|storm|revolt|rising|decline|deserted|desert spreads|give way|burns|pulls down|exhausted|plague|famine|overrun|surrender|falls|razed|ERROR/i.test(raw) ? 'bad' : /peace|alliance|trad|road|harbor|founded|colony|merge|castle|finished|turns green|Woods spread/i.test(raw) ? 'good' : '';
   return `<div class="ln ${cls}">${year ? `<span class="yr">${year}</span>` : ''}${text}</div>`;
 }
@@ -173,7 +176,7 @@ function updateLog() {
 }
 
 // ---- simulation loop ----
-// One year per (100 / speed) ms. Every year is a task of its own at any speed: eight of them in one go kept the page from drawing for 100 ms and more
+// One tick per (TICK_MS / speed) ms. Every tick (called a year here) is a task of its own at any speed: eight of them in one go kept the page from drawing for 100 ms and more
 let speed = 1;
 function restartTimer() {
   clearTimeout(timer);
@@ -300,7 +303,7 @@ function shipGoal(sh) { // where it is going, or what it does
 function shipTip(sh) {
   const n = state.nations[sh.nation], trade = sh.kind === 'trade';
   const bt = sh.battle, tac = bt ? (sh === bt.a ? bt.ta : bt.tb) : '';
-  return tipRows(shipType(sh), n, [[t('tactic'), tac && !trade ? t('st_' + tac) : null], [t('formation'), !bt && !trade && sh.path ? t('f_' + fleetForm(state, sh)) : null], [t('soldiers'), trade ? null : Math.round(sh.troops || 0)], [t('from'), shipFrom(sh)], [t('to'), shipGoal(sh)], [t('built'), sh.born !== undefined ? t('builtYear', { y: sh.born }) : null]]);
+  return tipRows(shipType(sh), n, [[t('tactic'), tac && !trade ? t('st_' + tac) : null], [t('formation'), !bt && !trade && sh.path ? t('f_' + fleetForm(state, sh)) : null], [t('soldiers'), trade ? null : Math.round(sh.troops || 0)], [t('from'), shipFrom(sh)], [t('to'), shipGoal(sh)], [t('built'), sh.born !== undefined ? t('builtYear', { y: yearNo(sh.born) }) : null]]);
 }
 function corpsGoal(a) {
   const enemy = state.nations[a.enemy];
@@ -418,7 +421,7 @@ async function saveToFile() {
   const blob = gzipOk ? await new Response(new Blob([text]).stream().pipeThrough(new CompressionStream('gzip'))).blob() : new Blob([text], { type: 'application/json' });
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
-  a.download = `banner-and-creed-year-${state.year}.json${gzipOk ? '.gz' : ''}`;
+  a.download = `banner-and-creed-year-${yearNo(state.year)}.json${gzipOk ? '.gz' : ''}`;
   document.body.appendChild(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(a.href), 4000);
 }
@@ -438,7 +441,7 @@ async function loadFromFile(file) {
     history.replaceState(null, '', worldAddress());
     if (extra.cam) { cam.x = extra.cam.x; cam.y = extra.cam.y; cam.scale = clamp(extra.cam.scale, minScale(), MAX_SCALE); }
     if (SPEEDS.includes(extra.speed)) { speed = extra.speed; document.getElementById('speed').value = String(speed); }
-    logEvent(state, `Game loaded (year ${state.year})`);
+    logEvent(state, 'Game loaded');
     draw(); updateLegend(); updateInfo(); updateLog(); restartTimer();
   } catch (e) { alert(t('loadFail', { msg: e.message })); }
 }
