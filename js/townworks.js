@@ -95,12 +95,12 @@ const TownHarbor = (() => {
   }
   const outer = (p) => { roads(p); return chart(p).outer; }; // farther out: for the escorts
   const DECK = MAT.planks(0xa9855a), FACE = (u, v) => (Math.floor(u) % 9 < 2 ? 0x4b3522 : 0x2f2a28);
-  const portSize = (c) => (c.gone === undefined ? Homes.sizeOf(c) : Math.max(0, Math.min(c.size, Math.floor(c.size * (1 - (Homes.yearOf(c) - c.gone - 40) / 110))))); // the piers of a port that was given up go one after another
+  const portSize = (c) => (Homes.goneOf(c) === undefined ? Homes.sizeOf(c) : Math.max(0, Math.min(c.size, Math.floor(c.size * (1 - (Homes.yearOf(c) - Homes.goneOf(c) - 40) / 110))))); // the piers of a port that was given up go one after another
   // How far a piece of the port is, 0 (not begun) - 1 (finished), by the clock of the town: q = { x, y, min, wait, time }. It is begun when the town has grown big
   // enough for it or when the harbor was founded (c.portAt), whichever was later, `wait` years after that, and takes `time` years. What is older than the notes of the
   // tiles (c.homes) stands. A finished pier stays while its town shrinks and grows again.
   function grown(c, q) {
-    const y = Homes.yearOf(c), size = Homes.sizeOf(c), H = Homes.homesOf(c); if (q.gy === y && q.gs === size && q.gc === H) return q.gv; q.gy = y; q.gs = size; q.gc = H; if (c.gone !== undefined) return q.gv = q.min <= portSize(c) ? 1 : 0; if (q.min > size) return q.gv = 0;
+    const y = Homes.yearOf(c), size = Homes.sizeOf(c), H = Homes.homesOf(c); if (q.gy === y && q.gs === size && q.gc === H) return q.gv; q.gy = y; q.gs = size; q.gc = H; if (Homes.goneOf(c) !== undefined) return q.gv = q.min <= portSize(c) ? 1 : 0; if (q.min > size) return q.gv = 0;
     const m = H && H.get(c.footprint[Math.min(Math.max(1, Math.ceil(q.min)), c.footprint.length) - 1]); let from = -1e9; if (m && m[1] === HOME_UP && m[2] > 0.6) from = m[0]; if (c.portAt !== undefined) from = Math.max(from, c.portAt);
     const v = (Homes.when(q.x / A, q.y / A, y) - from - q.wait) / q.time; return q.gv = v >= 1 ? 1 : v <= 0 ? 0 : Math.max(1, Math.floor(v * 16)) / 16;
   }
