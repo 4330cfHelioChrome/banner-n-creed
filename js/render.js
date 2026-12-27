@@ -933,7 +933,7 @@ function cartWay(v) {
   while (pts.length > 3 && pts.length > own.length && !lines.some(r => r.path.includes(v.path[pts.length - 1]))) pts.pop(); // (the last steps to the middle of the town, where no road runs: he stops at its edge)
   cartWays.set(v, { path: v.path, pts, till: state.year + 10 }); return pts;
 }
-const VILLAGE_CARGO = { rice: 'grain', grain: 'grain', orchard: 'fruit', cattle: 'cattle', spice: 'spice', timber: 'timber', charcoal: 'charcoal', fish: 'fish', salt: 'salt', quarry: 'stone', mine: 'iron' };
+const VILLAGE_CARGO = { rice: 'grain', grain: 'grain', orchard: 'fruit', cattle: 'cattle', spice: 'spice', timber: 'timber', charcoal: 'charcoal', fish: 'fish', salt: 'salt', quarry: 'stone', mine: 'iron', wool: 'wool', horse: 'hay', cheese: 'jars', wine: 'casks', tea: 'bales', silk: 'bales', olive: 'jars', honey: 'jars', date: 'fruit', camel: 'cattle', incense: 'jars', tar: 'casks', fur: 'furs', reindeer: 'furs', clay: 'jars', peat: 'turf', oyster: 'fish', kelp: 'kelp' };
 // What a caravan carries on this leg (render-only): the good the city it leaves has most to spare and the other city is short of; a covered wagon when there is nothing in particular
 function caravanGoods(from, to) {
   let best = 0, bs = 1; if (from.stock && to.stock) for (let k = 1; k < 8; k++) { const sc = (from.stock[k] - stockTarget(from, k)) - Math.max(0, to.stock[k] - stockTarget(to, k)); if (sc > bs) { bs = sc; best = k; } }
