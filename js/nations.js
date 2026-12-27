@@ -71,7 +71,7 @@ function makeCanvas(fn, w, h) {
   return cv;
 }
 
-function createNations(world) {
+function createNations(world, starts = null) { // starts: how many nations a drawn map has and where they begin (js/sketch.js)
   const size = world.size;
   const rng = mulberry32(world.seed + 5000); // same seed -> same names, flags, capitals
   const owner = new Int8Array(size * size).fill(-1);
@@ -80,35 +80,42 @@ function createNations(world) {
   for (let y = 0; y < size; y++)
     for (let x = 0; x < size; x++) {
       const t = world.tiles[y][x];
-      if (t === T.PLAIN || t === T.FOREST) spots.push({ x, y });
+      if ((t === T.PLAIN || t === T.FOREST) && !(starts && world.river[y * size + x])) spots.push({ x, y });
     }
 
-  if (world.drawn && spots.length < 400) for (const kinds of [[T.DESERT, T.SNOW, T.BEACH], [T.MOUNTAIN]]) if (spots.length < 400) for (let i = 0; i < size * size; i++) { const x = i % size, y = (i / size) | 0; if (kinds.includes(world.tiles[y][x])) spots.push({ x, y }); } // a drawn land may be all desert or ice
+  if (world.drawn && spots.length < 400) for (const kinds of [[T.DESERT, T.SNOW, T.BEACH], [T.MOUNTAIN]]) if (spots.length < 400) for (let i = 0; i < size * size; i++) { const x = i % size, y = (i / size) | 0; if (kinds.includes(world.tiles[y][x]) && !(starts && world.river[i])) spots.push({ x, y }); } // a drawn land may be all desert or ice
 
   // Nations: capitals far apart, relax the distance if the map is crowded
   const usedNames = new Set();
   const nations = [];
   const sc = size / 128;
+  const found = (s) => {
+    const id = nations.length;
+    const color = pickNationColor(rng, nations);
+    const flag = makeFlag(rng, color);
+    const n = {
+      id, name: uniqueName(rng, usedNames, SYL_A, SYL_B, ''), color, flag,
+      capital: s, gold: 100,
+    };
+    n.canvas = makeFlagCanvas(flag);
+    n.url = n.canvas ? n.canvas.toDataURL() : '';
+    nations.push(n);
+    owner[s.y * size + s.x] = id;
+  };
+  const count = starts ? starts.count : NATION_COUNT, far = (s, d) => nations.every(n => Math.hypot(n.capital.x - s.x, n.capital.y - s.y) >= d);
+  if (starts) for (const cell of starts.at) { const s = startTile(world, cell, nations.map(n => n.capital)); if (s) found(s); } // the places the player chose; the others look for theirs
   let minDist = Math.round(24 * sc);
-  while (nations.length < NATION_COUNT && minDist >= Math.round(4 * sc)) {
-    for (let tries = 0; tries < 400 && nations.length < NATION_COUNT; tries++) {
+  const least = world.drawn ? START_GAP : Math.round(4 * sc);
+  while (nations.length < count) {
+    for (let tries = 0; tries < 400 && nations.length < count; tries++) {
       const s = spots[Math.floor(rng() * spots.length)];
       if (!s) break;
-      if (!nations.every(n => Math.hypot(n.capital.x - s.x, n.capital.y - s.y) >= minDist)) continue;
-      const id = nations.length;
-      const color = pickNationColor(rng, nations);
-      const flag = makeFlag(rng, color);
-      const n = {
-        id, name: uniqueName(rng, usedNames, SYL_A, SYL_B, ''), color, flag,
-        capital: s, gold: 100,
-      };
-      n.canvas = makeFlagCanvas(flag);
-      n.url = n.canvas ? n.canvas.toDataURL() : '';
-      nations.push(n);
-      owner[s.y * size + s.x] = id;
+      if (far(s, minDist)) found(s);
     }
-    minDist -= Math.round(4 * sc);
+    if (minDist <= least) break;
+    minDist = Math.max(least, minDist - Math.round(4 * sc));
   }
+  if (world.drawn && spots.length) for (let i = Math.floor(rng() * spots.length), n = spots.length; n > 0 && nations.length < count; n--, i = (i + 1) % spots.length) if (far(spots[i], least)) found(spots[i]); // a small land: every place is looked at
 
   const state = { nations, owner, size, year: 0, usedNames, alliances: new Map(), wars: new Set(), trades: new Set(), log: [], cities: [], ships: [], effects: [], armies: [], corps: [], fights: [], fades: [], wallBlock: new Set(), castleZone: new Map(), freeIds: [], loss: new Map(), fires: new Map(), battles: [], wrecks: [], routes: [], roadTiles: new Map(), caravans: [], villages: [], warStart: new Map(), landings: [], byNation: new Map(), vassals: new Map(), seaWars: new Map(), holdUntil: new Map() };
   for (const n of nations) addCity(world, state, n.capital.x, n.capital.y, 1); // the first town of every nation begins as a camp; all other places come from it (realm.js)
