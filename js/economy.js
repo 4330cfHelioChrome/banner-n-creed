@@ -257,7 +257,9 @@ function stepCaravans(world, state) {
 }
 
 // ---------- rivers ----------
-// River boats follow river tiles from one city's river dock to another's (cities on the same river)
+// River boats follow river tiles from one city's river dock to another's (cities on the same river), always the way the water runs: two tiles side by side
+// need not be the same stretch of water (the bends of a river, two valleys next to each other), and boats once sailed over the land between them
+const riverLink = (world, i, j) => world.riverDown[i] === j || world.riverDown[j] === i;
 function riverPath(world, from, to) {
   const size = world.size, start = from.y * size + from.x, goal = to.y * size + to.x;
   if (start === goal) return [start];
@@ -268,7 +270,7 @@ function riverPath(world, from, to) {
       const nx = x + dx, ny = y + dy;
       if (nx < 0 || ny < 0 || nx >= size || ny >= size) continue;
       const j = ny * size + nx;
-      if (!world.river[j] || prev.has(j)) continue;
+      if (!world.river[j] || prev.has(j) || !riverLink(world, i, j)) continue;
       prev.set(j, i);
       if (j === goal) { const path = [j]; for (let k = j; k !== start; k = prev.get(k)) path.push(prev.get(k)); return path.reverse(); }
       queue.push(j);
