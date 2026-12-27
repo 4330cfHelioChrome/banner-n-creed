@@ -53,6 +53,46 @@ function riverNear(world, x, y, r) {
   return c;
 }
 
+// How good a place is for a new town or village as far as rivers go: 0 = none within 7 tiles, about 1 = a fine place, below 0 = floods or no room.
+// Best is dry ground a few steps from the water: a big river (boats, fields) more than a brook, where two rivers meet or one reaches the sea more
+// still, and in dry country any river. The low bank of a big river is flooded, and in a narrow loop there is no room for houses.
+const riverFacts = new WeakMap(); // world -> { lo, hi: least and most water of its rivers, forks: tiles where rivers meet, mouths: their last tiles before the sea }
+function riverFactsOf(world) {
+  let f = riverFacts.get(world); if (f) return f;
+  const N = world.size, { river, riverDown: down, riverFlow: flow } = world, into = new Map(); f = { lo: Infinity, hi: 0, forks: new Set(), mouths: [] };
+  for (const i of world.riverList) {
+    const d = down[i]; f.lo = Math.min(f.lo, flow[i]); f.hi = Math.max(f.hi, flow[i]); if (d < 0) continue;
+    if (river[d]) { into.set(d, (into.get(d) || 0) + 1); if (into.get(d) > 1) f.forks.add(d); } else if (isWater(world, d % N, (d / N) | 0) && world.waterSize[world.waterComp[d]] >= MIN_SEA) f.mouths.push(i);
+  }
+  riverFacts.set(world, f); return f;
+}
+const riverBig = (world, i) => { const f = riverFactsOf(world); return f.hi > f.lo ? Math.log(world.riverFlow[i] / f.lo) / Math.log(f.hi / f.lo) : 0; }; // 0 = the smallest river of the world, 1 = the biggest
+function riverside(world, x, y) {
+  const N = world.size, river = world.river, f = riverFactsOf(world); let best = -1, bd = 7.5, fork = false;
+  for (let dy = -7; dy <= 7; dy++) for (let dx = -7; dx <= 7; dx++) {
+    const X = x + dx, Y = y + dy, i = Y * N + X; if (X < 0 || Y < 0 || X >= N || Y >= N || !river[i]) continue;
+    const d = Math.hypot(dx, dy); if (d < bd) { bd = d; best = i; } if (d <= 4.5 && f.forks.has(i)) fork = true;
+  }
+  if (best < 0) return 0;
+  const big = riverBig(world, best), low = clamp(1 - (world.height[y * N + x] - world.height[best]) / 0.02, 0, 1); // (low: hardly higher than the river)
+  let v = (bd < 1.5 ? 0.85 : bd <= 3.2 ? 1 : 1 - (bd - 3.2) / 4.6) * (0.65 + 0.35 * big);
+  if (fork) v += 0.15; if (bd <= 6 && f.mouths.some(m => Math.hypot(m % N - x, ((m / N) | 0) - y) <= 6)) v += 0.25;
+  if (world.tiles[y][x] === T.DESERT) v *= 1.3;
+  if (bd < 1.5) v -= low * big * 1.1;
+  if (bd < 3.5) { // room on their own side of the river, within 4 tiles
+    const seen = new Set([y * N + x]), list = [y * N + x];
+    for (let q = 0; q < list.length; q++) for (const [dx, dy] of DIRS) { const X = list[q] % N + dx, Y = ((list[q] / N) | 0) + dy, j = Y * N + X; if (Math.abs(X - x) > 4 || Math.abs(Y - y) > 4 || X < 0 || Y < 0 || X >= N || Y >= N || seen.has(j) || river[j] || isWater(world, X, Y)) continue; seen.add(j); list.push(j); }
+    if (list.length < 36) v -= (36 - list.length) / 36 * 1.2;
+  }
+  return v;
+}
+
+// Scouts who follow the rivers: a place 2 or 3 tiles beside one of these river tiles (tile number, or -1)
+function byRiver(world, list, rnd) {
+  if (!list.length) return -1; const N = world.size, i = list[Math.floor(rnd() * list.length)], a = rnd() * 6.283, d = 2 + rnd() * 1.4, x = Math.round(i % N + Math.cos(a) * d), y = Math.round(((i / N) | 0) + Math.sin(a) * d);
+  return x < 0 || y < 0 || x >= N || y >= N ? -1 : y * N + x;
+}
+
 // How good the land around a city is for living (0-100): flat fertile land and rivers are best
 const SUIT = { [T.PLAIN]: 1, [T.BEACH]: 0.8, [T.FOREST]: 0.5, [T.DESERT]: 0.3 };
 function citySuit(world, x, y) {
