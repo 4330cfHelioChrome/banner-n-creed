@@ -20,7 +20,7 @@ Plain HTML + JavaScript + Canvas. **No build step, no npm, no libraries.**
 | Hover over a ship or an army | a tooltip: ship type (trade ship, warship, settler ship, invasion ship ...), soldiers, where it comes from, where it goes, the year it was built; for armies the soldiers, home city and goal |
 | Click or tap | select a nation (and the city under the cursor); details show in the side panel |
 | **Pause** / **Resume** | stop or continue time |
-| **Speed** | 0.25x to 8x. One tick is one year |
+| **Speed** | 0.25x to 8x. One tick is one month; at 1x five months pass in a second |
 | **Save** / **Load** | download the world as a file, or open a saved one |
 | Gear button (top right of the map) | settings: language (English, 한국어, Español, 日本語, Français, Deutsch, Português, 中文), wheel zoom step, zoom where single trees appear, nation colour strength, speed of a new world, event log length, and on/off for city names, nation labels, army numbers, effects and tooltips. Saved in the browser (localStorage); they never change what happens in the world |
 
@@ -36,7 +36,7 @@ allies, wars, trade partners, colony ties), the list of nations with their flags
 - **Diplomacy:** wars, peace, alliances, trade deals, land deals, colonies (vassals that pay tribute), revolts and mergers.
   Nations can die and new ones appear (at most 24 live at once).
 - **War:** when two nations fight, nearby cities send real armies (corps) to the border. A nation at war on several fronts
-  shares its soldiers between them by need. Corps march 1.6 tiles a year; when enemy corps meet they fight a battle, the
+  shares its soldiers between them by need. Corps march 1 tile a month; when enemy corps meet they fight a battle, the
   winner presses on and takes border land, the loser loses land. Mountains, snow, desert and thick forest slow the march and
   kill soldiers, and an army far from its own land starves. After the war the soldiers walk home over friendly land and
   rejoin their city; an army cut off from home starves or surrenders. Frontier towns get
@@ -75,7 +75,7 @@ Every sound is made live in the browser (Web Audio, no sound files). Land battle
 | 5 | 56 and more | whole towns with streets, squares, churches, town halls, courts, markets and some 40 kinds of public buildings, farmland, forests with animals, harbours full of ships, castles with moats, and armies of hundreds of soldiers |
 
 The extra detail is decoration drawn from simulation results. It never changes the outcome of the simulation.
-LOD 1 and 2 use one cached picture of the whole map that is rebuilt once per simulated year, which keeps them fast.
+LOD 1 and 2 use one cached picture of the whole map that is rebuilt once per simulated month, which keeps them fast.
 
 ## Project layout
 ```
@@ -159,7 +159,7 @@ eval(src + `
   console.log(s.nations.filter(n => n.tiles > 0).length, 'nations alive');
 `);
 ```
-Good checks: no two ships on one tile, no ship moves more than one tile per year, alive nations at most 24,
+Good checks: no two ships on one tile, no ship moves more than one tile per tick, alive nations at most 24,
 about 10 ms per tick or less.
 
 ## Credits
