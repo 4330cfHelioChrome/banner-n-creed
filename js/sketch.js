@@ -14,6 +14,22 @@ function decodeSketch(text) { // null if it is none
   for (const run of text.match(/[A-I][0-9a-z]*/g)) { const n = run.length > 1 ? parseInt(run.slice(1), 36) : 1; if (at + n > sk.length) return null; sk.fill(run.charCodeAt(0) - 65, at, at + n); at += n; }
   return at === sk.length ? sk : null;
 }
+// Where the nations of a drawn map start: {count, at}: how many there are (1 to MAX_NATIONS) and the cells of the first ones; the others find a place by themselves.
+// As text: the count, "_", and three signs in base 36 for each cell. null = as ever (NATION_COUNT nations, all by themselves)
+const START_GAP = 11; // tiles between two starts at least: a town never stands closer to another one (addCity)
+const encodeStarts = (st) => (st ? st.count + '_' + st.at.map(i => i.toString(36).padStart(3, '0')).join('') : '');
+function decodeStarts(text) { // null if it is none
+  const m = /^(\d{1,2})_((?:[0-9a-z]{3})*)$/.exec(text || ''); if (!m) return null; const count = Number(m[1]), at = (m[2].match(/.{3}/g) || []).map(q => parseInt(q, 36));
+  return count >= 1 && count <= MAX_NATIONS && at.length <= count && at.every(i => i < SKETCH_SIZE * SKETCH_SIZE) ? { count, at } : null;
+}
+// The tile of the world for a chosen cell: the nearest dry land (coasts fray, rivers come by themselves), rather no mountain; null when there is none near by
+function startTile(world, cell, others) {
+  const N = world.size, k = N / SKETCH_SIZE, cx = ((cell % SKETCH_SIZE) + 0.5) * k, cy = (Math.floor(cell / SKETCH_SIZE) + 0.5) * k; let best = null, bv = 40;
+  for (let y = Math.max(0, Math.floor(cy - 40)); y < Math.min(N, cy + 40); y++) for (let x = Math.max(0, Math.floor(cx - 40)); x < Math.min(N, cx + 40); x++) {
+    const q = world.tiles[y][x]; if (q === T.DEEP || q === T.SHALLOW || world.river[y * N + x]) continue; const v = Math.hypot(x + 0.5 - cx, y + 0.5 - cy) + (q === T.MOUNTAIN ? 6 : 0);
+    if (v < bv && others.every(o => Math.hypot(o.x - x, o.y - y) >= START_GAP)) { bv = v; best = { x, y }; }
+  } return best;
+}
 const sketchLand = (sk) => { let n = 0; for (const v of sk) if (v !== SKETCH.SEA) n++; return n / sk.length; }; // share of land
 const SKETCH_MIN_LAND = 0.02; // less land than this holds no nations
 function sketchHash(sk) { let h = 2166136261; for (const v of sk) h = Math.imul(h ^ v, 16777619); return h >>> 1; }
