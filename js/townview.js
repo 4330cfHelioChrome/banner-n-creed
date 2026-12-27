@@ -22,7 +22,7 @@ const TownView = (() => {
     drawStill('tall', TownGround.version(), () => TownGround.draw('o', now), wait, parts('o', now));
     safeDraw(TownLife.over, now);
   }
-  const parts = (layer, now) => ({ now: TownGround.version, paint: (since) => TownGround.draw(layer, now, since) });
+  const parts = (layer, now) => ({ now: TownGround.version, due: (since) => TownGround.whole && TownGround.came() > since /* (nothing lies under the gaps any more: a chunk that filled one has to show at once, or the place is black) */, paint: (since) => TownGround.draw(layer, now, since) });
   function before(s, now) { drawGroundCache(0); safeDraw(drawRoutes, 4, now); safeDraw(forest, s); safeDraw(TownMini.draw, 'm'); }
   function forest(s) { const w = canvas.width / 2 / s, h = canvas.height / 2 / s, N = world.size; if (s >= SETTINGS.treeZoom) drawForest(Math.max(0, Math.floor(cam.x - w) - 1), Math.min(N - 1, Math.ceil(cam.x + w)), Math.max(0, Math.floor(cam.y - h) - 1), Math.min(N - 1, Math.ceil(cam.y + h)), s, 4, null); } // the woods of the level before, until the chunks are ready
   function borders(s) { // borders between two nations as rows of painted stones (not along the sea or free land)
