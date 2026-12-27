@@ -38,7 +38,7 @@ const Batch = (() => {
   }
   // Put a whole picture down; false: it has no pixels of its own (then it is drawn by itself, after `flush`)
   function put(p, q, flip, soft, X, Y, al) { if (!on || !p.px) return false; const m = scaled(p, q, flip, soft); blit(flip ? m.b : m.a, m.w, 0, 0, m.w, m.h, X, Y, al); count++; return true; }
-  function part(p, q, flip, soft, X, Y, al, u0, v0, u1, v1) { const m = scaled(p, q, flip, soft), kx = m.w / p.w, ky = m.h / p.h; blit(flip ? m.b : m.a, m.w, Math.round(u0 * kx), Math.round(v0 * ky), Math.round(u1 * kx), Math.round(v1 * ky), X, Y, al); count++; } // the part (u0, v0)-(u1, v1), in pixels of the picture itself
+  function part(p, q, flip, soft, X, Y, al, u0, v0, u1, v1) { const m = scaled(p, q, flip, soft); blit(flip ? m.b : m.a, m.w, u0, v0, Math.min(m.w, u1), Math.min(m.h, v1), X, Y, al); count++; } // the part (u0, v0)-(u1, v1), in screen pixels
   function flush() { // everything that has been put down so far goes to the screen
     if (!on || !count) return; count = 0; const al = ctx.globalAlpha, sm = ctx.imageSmoothingEnabled; ctx.globalAlpha = 1; ctx.imageSmoothingEnabled = false;
     let x0 = W, x1 = 0, y0 = H, y1 = 0; for (let b = 0; b < lo.length; b++) if (hi[b] >= 0) { x0 = Math.min(x0, lo[b]); x1 = Math.max(x1, hi[b]); y0 = Math.min(y0, b * BAND); y1 = Math.min(H, (b + 1) * BAND); }
