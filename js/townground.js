@@ -98,7 +98,7 @@ const TownGround = (() => {
       add(WoodView.sig(i)); const hm = Homes.tile(i); if (hm) add(i * 3 + hm.town * 272 + hm.wild * 16); const rm = roadMark(i); if (rm) add(i * 3 ^ rm);
     }
     for (const p of plansIn(x0 * A, y0 * A, (x0 + CH) * A, (y0 + CH) * A)) {
-      const c = p.c; add(planPart(p, cx, cy)); add((Homes.sizeOf(c) > 34) * 2 + (Homes.sizeOf(c) > 9) * 1024 + TownPlan.grade(p) * 4 + (c.castle ? TownPlan.grade(p, 8) * 16 : 0)); { let gs = 0; for (const s of p.streets) { const [sx, sy] = s.pts[4]; if (sx > (x0 - 1.5) * A && sy > (y0 - 1.5) * A && sx < (x0 + CH + 1.5) * A && sy < (y0 + CH + 1.5) * A) gs += TownPlan.grade(p, s.k, s.main) * (s.e % 97 + 1); } add(gs); } // (what its streets are made of)
+      const c = p.c; add(planPart(p, cx, cy)); if (Homes.goneOf(c) !== undefined) add(trod(p) * 20 + 7 | 0); add((Homes.sizeOf(c) > 34) * 2 + (Homes.sizeOf(c) > 9) * 1024 + TownPlan.grade(p) * 4 + (c.castle ? TownPlan.grade(p, 8) * 16 : 0)); { let gs = 0; for (const s of p.streets) { const [sx, sy] = s.pts[4]; if (sx > (x0 - 1.5) * A && sy > (y0 - 1.5) * A && sx < (x0 + CH + 1.5) * A && sy < (y0 + CH + 1.5) * A) gs += TownPlan.grade(p, s.k, s.main) * (s.e % 97 + 1); } add(gs); } // (what its streets are made of)
       const o = state.nations[state.owner[c.y * N + c.x]]; add(o ? o.id + (parseInt(o.color.slice(1), 16) || o.color.charCodeAt(2)) * 32 : 0);
       if (c.castle) for (const s of c.castle.segs) if (s.x >= x0 - 1 && s.y >= y0 - 1 && s.x <= x0 + CH && s.y <= y0 + CH + 1) { const g = TownCastle.left(c, s); add(g.i * 16 + (g.on ? 1 + (g.hp <= 0 ? 0 : Math.ceil(g.hp / g.max * 4)) : 6 + TownCastle.stage(c, s))); }
     }
@@ -132,7 +132,7 @@ const TownGround = (() => {
     const plans = plansIn(ox - 60, oy - 60, ox + S + 60, oy + S + 60), farms = TownPlan.farmland();
     // tile facts, with a border of two tiles
     const D = CH + 4, kind = new Uint8Array(D * D), town = new Float32Array(D * D), farm = new Array(D * D).fill(null), hgt = new Float32Array(D * D);
-    const townSet = new Map(); for (const p of plans) for (let k = 0, n = Homes.sizeOf(p.c); k < n && k < p.c.footprint.length; k++) townSet.set(p.c.footprint[k], p); const yards = plans.filter(p => p.c.fort && p.c.castle), yardAt = (x, y) => yards.find(p => { const a = ((x - p.ox) / 2) | 0, b = ((y - p.oy) / 2) | 0; return x >= p.ox && y >= p.oy && a < p.gw && b < p.gh && p.occ[b * p.gw + a] < 5; }); // the yard of a small castle: trodden from wall to wall
+    const townSet = new Map(); for (const p of plans) for (let k = 0, n = Homes.sizeOf(p.c); k < n && k < p.c.footprint.length; k++) townSet.set(p.c.footprint[k], p); const yardOf = new Map(plans.filter(p => p.c.fort && p.c.castle).map(p => [p, trod(p)])), yards = [...yardOf.keys()].filter(p => yardOf.get(p) > 0), yardAt = (x, y) => yards.find(p => { const a = ((x - p.ox) / 2) | 0, b = ((y - p.oy) / 2) | 0; return x >= p.ox && y >= p.oy && a < p.gw && b < p.gh && p.occ[b * p.gw + a] < 5; }); // the yard of a small castle: trodden from wall to wall
     let anyWet = false, anyLand = false, anyTown = false, anyFarm = false, anyMtn = false;
     for (let y = 0; y < D; y++) for (let x = 0; x < D; x++) {
       const X = clamp(ctw + x - 2, 0, N - 1), Y = clamp(cth + y - 2, 0, N - 1), i = Y * N + X, t = WoodView.landAt(i), q = y * D + x;
@@ -213,7 +213,7 @@ const TownGround = (() => {
         }
         const tw = anyTown ? f(3) + (n2 - 0.5) * 0.45 : 0;
         if (anyFarm) { const q = farm[((y / A | 0) + 2) * D + (x / A | 0) + 2], v = q ? Farm.pixel(q, wx, wy, r, n1, false) : 0; if (q && Farm.row) ch.soon[p] = Farm.row; if (v) { G[p] = v; land[p] = 3; continue; } }
-        const yd = yards.length ? yardAt(wx, wy) : null; if (yd) { G[p] = n1 + n2 * 0.5 > 1.08 ? shade(col, m * 0.97) : pack(yd.dirt, 0.94 + lv * 0.025 + (n2 - 0.5) * 0.08 + (r < 0.05 ? -0.1 : r > 0.96 ? 0.08 : 0)); continue; }
+        const yd = yards.length ? yardAt(wx, wy) : null; if (yd && (yardOf.get(yd) === 1 || n2 * 0.7 + r * 0.3 < yardOf.get(yd))) { G[p] = n1 + n2 * 0.5 > 1.08 ? shade(col, m * 0.97) : pack(yd.dirt, 0.94 + lv * 0.025 + (n2 - 0.5) * 0.08 + (r < 0.05 ? -0.1 : r > 0.96 ? 0.08 : 0)); continue; }
         if (tw > 0.5) { // trodden town ground
           const pl = plans.length === 1 ? plans[0] : townSet.get(clamp((wy / A) | 0, 0, N - 1) * N + clamp((wx / A) | 0, 0, N - 1)) || plans[0], g = tw > 0.72 || h2(wx >> 1, wy >> 1, 3) < (tw - 0.5) * 4 ? 1 : 0;
           if (g) { const green = n1 + n2 * 0.5 > 0.86; G[p] = green ? shade(col, m * 0.97) : pack(pl.dirt, 0.94 + lv * 0.025 + (r < 0.05 ? -0.1 : r > 0.96 ? 0.08 : 0)); continue; }
@@ -431,6 +431,14 @@ const TownGround = (() => {
   }
   // Trees, bushes, rocks, haystacks... outside the towns; every spot is decided by its own tile, so chunks agree
   const STEP = (t) => (t === T.FOREST ? 11 : t === T.PLAIN ? 14 : 18);
+  // Nothing grows here: the port, the ditch and walls of a castle, the town hall, the square. When a place is given up the wood takes them back, spot by spot (`trod`: 1 =
+  // people live there, falling to 0). The woods of LOD 2-4 ask the very same (treesInto): the yard of a ruined castle once stayed bare for ever here, while a wood stood there from afar
+  const trod = (p) => (Homes.goneOf(p.c) === undefined ? 1 : Homes.street(p.c, 0, p.c.x * A, p.c.y * A));
+  const onPlan = (p, x, y, part) => { const o = TownPlan.taken(p, x, y); return o === 4 ? trod(p) > 0 : !!o && part < 0.8; }; // on a street or under a house of a town of which `1 - part` is left
+  function barred(p, x, y) {
+    if (!((p.harbor && TownHarbor.near(p, x, y)) || (p.c.castle && TownCastle.close(p.c, x, y, 24)) || (p.mid && Math.abs(x - p.mid[0]) < p.mid[2] && Math.abs(y - p.mid[1]) < p.mid[3]) || (p.plaza && Math.abs(x - p.plaza.x) < 36 && Math.abs(y - p.plaza.y) < 28))) return false;
+    const v = trod(p); return v === 1 || h2(Math.round(x), Math.round(y), 97) < v;
+  }
   function* wild(tx0, ty0, plans, farms, ox, oy, dab, way, aim) {
     const N = world.size, built = housedTiles();
     const spots = [];
@@ -439,7 +447,7 @@ const TownGround = (() => {
       const i = ty * N + tx, t = WoodView.landAt(i); const part = built.has(i) ? Homes.wild(i) : 1; if (t <= T.SHALLOW || !part) continue;
       yield; const cold = snowNear(tx, ty), hot = hotNear(tx, ty), step = STEP(t);
       for (let gy = 0; gy < A; gy += step) for (let gx = 0; gx < A; gx += step) {
-        if (part < 1 && h2(i, gy * A + gx, 78) >= part) continue; const v = plant(i, tx, ty, t, gx, gy, step, cold, hot); if (!v || (built.has(i) && plans.some(p => { const o = TownPlan.taken(p, v.x, v.y); return o === 4 || (o && part < 0.8); }))) continue;
+        if (part < 1 && h2(i, gy * A + gx, 78) >= part) continue; const v = plant(i, tx, ty, t, gx, gy, step, cold, hot); if (!v || (built.has(i) && plans.some(p => onPlan(p, v.x, v.y, part)))) continue;
         const { s, x, y } = v; let kind = v.kind; if ((t === T.PLAIN && Farm.covers(x, y))) continue; const idle = part < 1 ? part - h2(i, gy * A + gx, 78) : t === T.PLAIN ? Farm.idle(x, y) : 1; if (idle < 1) { if (!kind && v.kind === null) { const u = h2(i, gy * A + gx, 79) * 0.5; if (idle > 0.1 + u) kind = u < 0.06 ? 'bush' : u < 0.13 ? 'fern' : u < 0.17 ? 'oak1' : null; } kind = Flora.young(kind, idle); }
         if ((t === T.FOREST || t === T.PLAIN || v.verge) && (!kind || kind === 'fern')) for (let j = 0; j < (t === T.PLAIN || v.verge ? 3 : 1); j++) { // tufts and flowers right on the ground
           const X = x + (h2(s, j, 81) - 0.5) * 12, Y = y + (h2(s, j, 82) - 0.5) * 12, m = h2(s >> 4, j, 83), fl = h2(i, j, 84) < 0.4 && m < 0.55;
@@ -458,7 +466,7 @@ const TownGround = (() => {
       }
     }
     spots.sort((a, b) => a[3] - b[3]); aim(); let nr = 0;
-    for (const [kind, s, x, y] of spots) { if ((++nr & 31) === 0) { yield; aim(); } let ok = true; for (const p of plans) if ((p.harbor && TownHarbor.near(p, x, y)) || (p.c.castle && TownCastle.close(p.c, x, y, 24)) || (p.mid && Math.abs(x - p.mid[0]) < p.mid[2] && Math.abs(y - p.mid[1]) < p.mid[3]) || (p.plaza && Math.abs(x - p.plaza.x) < 36 && Math.abs(y - p.plaza.y) < 28)) { ok = false; break; } if (!ok || way.some(q => Math.abs(q[0] - x) < 9 && Math.abs(q[1] - y) < 9)) continue; Pix3D.own(Morph.owner(x, y)); const sp = Flora.put(kind, s, x, y); if (sp.h > 8) fillShadow(ovalAt(x + sp.shadow * 0.8, y - 1, sp.shadow, sp.shadow * 0.45), ox, oy); }
+    for (const [kind, s, x, y] of spots) { if ((++nr & 31) === 0) { yield; aim(); } if (plans.some(p => barred(p, x, y)) || way.some(q => Math.abs(q[0] - x) < 9 && Math.abs(q[1] - y) < 9)) continue; Pix3D.own(Morph.owner(x, y)); const sp = Flora.put(kind, s, x, y); if (sp.h > 8) fillShadow(ovalAt(x + sp.shadow * 0.8, y - 1, sp.shadow, sp.shadow * 0.45), ox, oy); }
   }
   const near = (x, y, f) => { const N = world.size; for (let dy = -2; dy <= 2; dy += 2) for (let dx = -2; dx <= 2; dx += 2) { const X = x + dx, Y = y + dy; if (X >= 0 && Y >= 0 && X < N && Y < N && f(world.tiles[Y][X])) return true; } return false; };
   const snowNear = (x, y) => near(x, y, t => t === T.SNOW), hotNear = (x, y) => near(x, y, t => t === T.DESERT);
@@ -594,5 +602,5 @@ const TownGround = (() => {
     ctx.imageSmoothingEnabled = s < 50; ctx.imageSmoothingQuality = 'medium'; // shrunk pictures are smoothed, or thin lines break up
     for (let y = v.y0; y <= v.y1; y++) for (let x = v.x0; x <= v.x1; x++) { const ch = chunks.get(y * 1024 + x); if (!ch || !ch.g || (since >= 0 && !(ch.v > since))) continue; if (ch.stale) { if (since >= 0) { const X = Math.round(bx + x * z), Y = Math.round(by + y * z); ctx.clearRect(X, Y, Math.round(bx + (x + 1) * z) - X, Math.round(by + (y + 1) * z) - Y); } continue; } const pic = layer === 'surf' ? ch.surf && ch.surf[3 - fr] : ch[layer]; if (!pic) continue; const X = Math.round(bx + x * z), Y = Math.round(by + y * z), w = Math.round(bx + (x + 1) * z) - X, h = Math.round(by + (y + 1) * z) - Y; if (since >= 0) ctx.clearRect(X, Y, w, h); ctx.drawImage(pic, X, Y, w, h); }
   }
-  return { h2, prepare, painted: (x, y) => { const ch = chunks.get(y * 1024 + x); return ch && ch.g && !ch.stale ? ch : null; }, update, ahead, drop, draw, gaps, recheck, top, heights, canopy, taiga, watery, brokenAt, version: () => ver, came: () => came, get whole() { return whole; }, get turnedAt() { return turnedAt; }, get busy() { return !!batch; }, get waiting() { return waitFrom > 0; }, wet, wetness, river, roadSeen, wears, shows, works, hides, ready, visible, chunks, hexOf, CH, plant, trodden, grassy, STEP, snowNear, hotNear, footOf, FOOT, flank };
+  return { h2, prepare, barred, trod, onPlan, painted: (x, y) => { const ch = chunks.get(y * 1024 + x); return ch && ch.g && !ch.stale ? ch : null; }, update, ahead, drop, draw, gaps, recheck, top, heights, canopy, taiga, watery, brokenAt, version: () => ver, came: () => came, get whole() { return whole; }, get turnedAt() { return turnedAt; }, get busy() { return !!batch; }, get waiting() { return waitFrom > 0; }, wet, wetness, river, roadSeen, wears, shows, works, hides, ready, visible, chunks, hexOf, CH, plant, trodden, grassy, STEP, snowNear, hotNear, footOf, FOOT, flank };
 })();
