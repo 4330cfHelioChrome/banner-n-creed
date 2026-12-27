@@ -98,7 +98,7 @@ const TownGround = (() => {
       add(WoodView.sig(i)); const hm = Homes.tile(i); if (hm) add(i * 3 + hm.town * 272 + hm.wild * 16); const rm = roadMark(i); if (rm) add(i * 3 ^ rm);
     }
     for (const p of plansIn(x0 * A, y0 * A, (x0 + CH) * A, (y0 + CH) * A)) {
-      const c = p.c; add(planPart(p, cx, cy)); add((Homes.sizeOf(c) > 34) * 2 + TownPlan.grade(p) * 4 + (c.castle ? TownPlan.grade(p, 8) * 16 : 0)); { let gs = 0; for (const s of p.streets) { const [sx, sy] = s.pts[4]; if (sx > (x0 - 1.5) * A && sy > (y0 - 1.5) * A && sx < (x0 + CH + 1.5) * A && sy < (y0 + CH + 1.5) * A) gs += TownPlan.grade(p, s.k, s.main) * (s.e % 97 + 1); } add(gs); } // (what its streets are made of)
+      const c = p.c; add(planPart(p, cx, cy)); add((Homes.sizeOf(c) > 34) * 2 + (Homes.sizeOf(c) > 9) * 1024 + TownPlan.grade(p) * 4 + (c.castle ? TownPlan.grade(p, 8) * 16 : 0)); { let gs = 0; for (const s of p.streets) { const [sx, sy] = s.pts[4]; if (sx > (x0 - 1.5) * A && sy > (y0 - 1.5) * A && sx < (x0 + CH + 1.5) * A && sy < (y0 + CH + 1.5) * A) gs += TownPlan.grade(p, s.k, s.main) * (s.e % 97 + 1); } add(gs); } // (what its streets are made of)
       const o = state.nations[state.owner[c.y * N + c.x]]; add(o ? o.id + (parseInt(o.color.slice(1), 16) || o.color.charCodeAt(2)) * 32 : 0);
       if (c.castle) for (const s of c.castle.segs) if (s.x >= x0 - 1 && s.y >= y0 - 1 && s.x <= x0 + CH && s.y <= y0 + CH + 1) { const g = TownCastle.left(c, s); add(g.i * 16 + (g.on ? 1 + (g.hp <= 0 ? 0 : Math.ceil(g.hp / g.max * 4)) : 6 + TownCastle.stage(c, s))); }
     }
