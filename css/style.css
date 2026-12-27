@@ -150,15 +150,24 @@
 .dialog .actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 12px; }
 #mapdraw .box { display: grid; grid-template-columns: auto 256px; column-gap: 16px; }
 #mapdraw h3, #mapdraw .actions { grid-column: 1 / -1; }
-#drawCanvas { position: static; display: block; height: auto; width: min(512px, calc(94vh - 130px), calc(100vw - 346px)); aspect-ratio: 1; touch-action: none; cursor: crosshair; background: #2c6394; }
+#drawStage { position: sticky; top: 0; z-index: 1; align-self: start; width: min(512px, calc(94vh - 180px), calc(100vw - 346px)); background: var(--panel); } /* stays in view while the tools are scrolled */
+#drawStage .sheet { position: relative; }
+#drawNote { min-height: 54px; margin: 8px 0 0; } /* room for three lines: the map must not move under the mouse when the text changes */
+#drawCanvas { position: static; display: block; height: auto; width: 100%; aspect-ratio: 1; touch-action: none; -webkit-tap-highlight-color: transparent; cursor: crosshair; background: #2c6394; }
 #mapdraw .tools { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
 #drawBrushes { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; }
-#drawBrushes button { display: flex; align-items: center; gap: 8px; padding: 6px 8px; text-align: left; }
+#drawBrushes button { overflow-wrap: anywhere; display: flex; align-items: center; gap: 8px; padding: 6px 8px; text-align: left; }
 #drawBrushes i { flex: none; width: 16px; height: 16px; }
 #mapdraw button[aria-pressed=true] { background: #4a4430; border-color: var(--gold); color: var(--gold); }
 #mapdraw button:disabled { opacity: .45; cursor: default; }
 #mapdraw label { flex-direction: column; align-items: stretch; gap: 4px; }
-#drawSize { width: 100%; padding: 0; border: 0; background: none; accent-color: var(--gold); }
+#drawCanvas.placing { cursor: pointer; }
+#drawPins { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
+#drawPins b { position: absolute; transform: translate(-1px, -100%); min-width: 20px; padding: 2px 4px 3px; margin-top: -8px; background: #c0392b; color: #fff; font-size: 12px; line-height: 12px; text-align: center; box-shadow: 0 0 0 1px #17120c; } /* a flag; its pole stands on the chosen place */
+#drawPins i { position: absolute; left: -1px; top: -1px; width: 2px; height: calc(100% + 10px); background: #17120c; }
+#drawPins .held { background: #d9a521; }
+#drawPins .wet { opacity: .5; }
+#drawSize, #drawCount { width: 100%; padding: 0; border: 0; background: none; accent-color: var(--gold); }
 #mapdraw .field { display: flex; flex-direction: column; gap: 4px; }
 #drawShapes { display: grid; grid-template-columns: repeat(8, 1fr); gap: 3px; }
 #drawShapes button { display: grid; place-items: center; min-width: 0; padding: 5px 0; }
@@ -179,7 +188,9 @@
   #mapdraw .box { grid-template-columns: minmax(0, 1fr); row-gap: 8px; width: 100%; }
   #mapdraw h3, #mapdraw .actions { margin: 0; }
   #mapdraw .actions { position: sticky; bottom: -10px; padding: 8px 0 10px; margin-bottom: -10px; background: var(--panel); } /* always in reach */
-  #drawCanvas { width: min(100%, calc(94vh - 380px)); min-width: 200px; justify-self: center; }
+  #drawStage { top: -10px; display: grid; justify-items: center; width: 100%; }
+  #drawStage .sheet { width: min(100%, calc(94vh - 400px)); min-width: 200px; }
+  #drawNote { width: 100%; min-height: 90px; margin: 6px 0; }
   #mapdraw .tools { gap: 8px; }
   #drawBrushes { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); }
   #mapdraw .acts { display: flex; flex-wrap: wrap; }
@@ -235,3 +246,4 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline-offset
 #stage #settingsBtn svg { width: 22px; height: 22px; } /* 11 x 11 pixels, two screen pixels each */
 ::-webkit-scrollbar-thumb { box-shadow: inset 1px 1px 0 #55636d; }
 @media (max-width: 479px), (max-width: 800px) and (min-height: 501px), (max-width: 1100px) and (orientation: portrait) { body, #info, #info .citybox { font-size: 12px; } }
+@media (max-height: 500px) and (min-width: 801px) { #drawStage { width: min(calc(94vh - 130px), calc(100vw - 346px)); } } /* a phone held sideways: the map as big as it can be */
