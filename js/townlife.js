@@ -4,7 +4,7 @@
 // Positions follow from the simulation (streets, corps, ships ...) and the clock with fixed hashes: render-only, no Math.random.
 // `under` runs before the object chunks (people walk behind roofs and trees), `over` after them.
 const TownLife = (() => {
-  const A = TOWN_ART, { h2, mul, mix, hex, box, gable, hip, drum, dome, frame, pt, line, dot, poly, target, outline, MAT } = Pix3D;
+  const A = TOWN_ART, { h2, mul, mix, hex, box, gable, hip, drum, dome, frame, pt, line, dot, flat, poly, target, outline, MAT } = Pix3D;
   const pics = new Map(), TAU = Math.PI * 2; let frameNo = 0;
   let S = 64, Q = 1, CX = 0, CY = 0, W = 0, H = 0, X0 = 0, Y0 = 0, X1 = 0, Y1 = 0; // this frame's view, in tiles
   function view() { ctx.imageSmoothingQuality = 'low'; S = cam.scale; steady = S === lastS ? steady + 1 : 0; lastS = S; bakes = 50; Q = S / A; W = canvas.width; H = canvas.height; CX = W / 2 - cam.x * S; CY = H / 2 - cam.y * S; X0 = cam.x - W / 2 / S; X1 = cam.x + W / 2 / S; Y0 = cam.y - H / 2 / S; Y1 = cam.y + H / 2 / S; ctx.imageSmoothingEnabled = S < 50; ctx.imageSmoothingQuality = 'medium'; frameNo++; if (pics.size > 2200) for (const [k, p] of pics) if (p.t < frameNo - 900 || (pics.size > 4000 && p.t < frameNo - 2)) pics.delete(k); } // drop pictures not used for a while
@@ -177,7 +177,7 @@ const TownLife = (() => {
   }
 
   // ---- streets: townsfolk, dogs and carts (townfolk.js) ----
-  const plans = [], tools = { stand, seen, beast, put, lay, tent: (...q) => tent(...q), smoke: (...q) => smoke(...q), glow: (...q) => glow(...q), around: (...q) => around(...q), open: (x, y) => open(x, y), spot: () => spot };
+  const plans = [], tools = { stand, seen, beast, put, lay, tent: (...q) => tent(...q), campfire: (...q) => campfire(...q), smoke: (...q) => smoke(...q), glow: (...q) => glow(...q), around: (...q) => around(...q), open: (x, y) => open(x, y), spot: () => spot };
   // The training grounds: recruits in rows that thrust and step in time (not quite together), men at the dummies, archers at the butts,
   // a drill master and a drummer. How many there are comes from the recruits of the city.
   function drills(now) {
@@ -747,13 +747,35 @@ const TownLife = (() => {
   }
   // ---- camps ----
   // Everything in a camp is put up piece by piece: st 0 = pegs and a roll of canvas, 1 = the poles, 2 = half covered, 3 = it stands
+  // The round tent is plain canvas: seams, a trodden hem, a door with its flaps thrown back; the colour shows at the eaves, the tip and the pennant only (stripes looked like a circus)
+  const roundTent = (f, x, y, col, roof) => {
+    const cloth = mix(col, 0xddcfae, 0.74), seam = mul(cloth, 0.8), trim = mix(col, 0x8a7a5e, 0.25), worn = (u, v, k) => (h2(u / 3 | 0, v / 2 | 0, k) < 0.16 ? mul(cloth, 0.94) : cloth);
+    drum(f, 0, 0, 10, 10, 12, 0, 9, (u, v) => (v < 1.6 ? mul(cloth, 0.72) : Math.floor(u) % 10 === 0 ? seam : worn(u, v, 91)));
+    for (let z = 0; z < 8; z++) { const w = 2.6 * (1 - z / 9); for (let k = -4; k <= 4; k++) { const d = Math.abs(k) - w; if (d < 0) dot(x + k, y + 10.4, z, 0x2e241b); else if (d < 1) dot(x + k, y + 10.8, z, mul(cloth, 1.06)); } }
+    if (!roof) return; const L = Math.hypot(13, 12); drum(f, 0, 0, 12, 0, 12, 9, 22, (u, v) => (v > L - 2.4 || v < 3.4 ? trim : worn(u, v, 92)));
+    for (let k = 0; k < 6; k++) { const a = k * TAU / 6 + 0.26, q = pt(f, Math.cos(a) * 11, Math.sin(a) * 11, 10.2); if (q[1] > y - 4) line([x, y, 21.4], q, seam); }
+    line([x, y, 22], [x, y, 28], 0x4a3a2a); for (let k = 1; k < 6; k++) for (let j = 0; j < (k < 4 ? 2 : 1); j++) dot(x + k, y, 28 - j, trim);
+  };
+  // A campfire: a ring of stones, ash and embers, logs leaned together, the flame between the back ones and the front ones; `spare` = firewood lying beside it
+  const hearth = (front) => solid('hearth' + front, 24, 24, 12, 14, (x, y) => {
+    const W = [0x7a5531, 0x5c4026, 0x8a6236], log = (a, b, c) => { line(a, b, c, 2); dot(a[0], a[1], a[2] + 0.6, 0xc49a62, 2); };
+    if (!front) for (let j = -5; j <= 5; j++) for (let k = -6; k <= 6; k++) { const d = Math.hypot(k / 6.5, j / 5.5), h = h2(k, j, 93); if (d < 1) flat(x + k, y + j, d < 0.6 && h < 0.4 ? [0xe8701e, 0xc23c12, 0xf0a030][(h * 7.5) | 0] : h < 0.6 ? 0x3a322c : 0x5a524a); }
+    for (let k = 0; k < 11; k++) { const a = k * TAU / 11 + 0.2, b = Math.sin(a); if (b > 0 !== !!front) continue; dot(x + Math.cos(a) * 7, y + b * 5.4, 1, [0x8c877c, 0xa29c8f, 0x77726a][k % 3], 2); dot(x + Math.cos(a) * 7 - 0.5, y + b * 5.4, 1.6, 0xb8b2a4); }
+    if (front) { log([x - 5, y + 2.5, 0], [x + 1, y + 1.5, 3], W[0]); log([x + 5, y + 2.5, 0], [x - 1, y + 1.5, 3], W[2]); } else { log([x - 6, y - 1.5, 1], [x + 1, y - 1, 5], W[1]); log([x + 6, y - 1.5, 1], [x - 1, y - 1, 5], W[0]); log([x, y - 4, 1], [x, y, 4], W[2]); }
+  });
+  const woodpile = () => solid('woodpile', 20, 20, 10, 15, (x, y) => { // (split logs, their pale ends to the front)
+    const all = []; for (let j = 0; j < 2; j++) for (let q = 0; q < 3 - j; q++) all.push([x + (q - (2 - j) / 2) * 4, 1 + j * 3, (q + j * 2) % 3]);
+    for (const [X, z, k] of all) for (let v = 2; v >= 0; v--) dot(X, y - v, z, v === 0 ? 0x4a331d : [0x7a5531, 0x64452a, 0x8d673c][k], 4);
+    for (const [X, z] of all) { dot(X, y, z + 0.1, 0xc49a62, 2); dot(X - 0.5, y, z + 0.2, 0xe0c08a); }
+  });
+  function campfire(x, y, now, sd) { stand(hearth(0), x, y); stand(HouseFire.flame(0, Math.floor(now / 62) + sd), x, y + 0.0005, 3); stand(hearth(1), x, y + 0.001); stand(woodpile(), x + 0.02, y + 0.29); }
   const tent = (col, v, st = 3) => solid('tent' + col + v + (st < 3 ? '_' + st : ''), 44, 44, 22, 32, (x, y) => {
     const f = frame(x, y, v === 1 ? 0.3 : 0), pale = mix(col, 0xe8dcc0, 0.5), P = 0x6b4b2c; if (st < 3) {
       const g = { ...f, c: -f.s, s: f.c }; for (const [a, b] of [[-9, -7], [9, -7], [-9, 7], [9, 7]]) line(pt(g, a, b, 0), pt(g, a, b, 2), P); if (st < 2) { box(f, -6, 8, 5, 11, 0, 2.6, pale, mix(pale, 0xffffff, 0.2)); line(pt(f, -12, 6, 0.6), pt(f, -12, -8, 0.6), P); }
-      if (v === 2) { if (st > 0) { line([x, y, 0], [x, y, 27], P, 2); for (let k = 0; k < 8; k++) { const q = pt(f, Math.cos(k * TAU / 8) * 10, Math.sin(k * TAU / 8) * 10, 0); line(q, [q[0], q[1], 9], P); line([q[0], q[1], 9], [x, y, 22], 0x9a8058); } } else line([x - 2, y + 1, 0], [x + 9, y - 6, 1], P, 2); if (st > 1) drum(f, 0, 0, 10, 10, 12, 0, 9, MAT.stripes(col, 0xf0e8d4, 4)); return; }
+      if (v === 2) { if (st > 0) { line([x, y, 0], [x, y, 27], P, 2); for (let k = 0; k < 8; k++) { const q = pt(f, Math.cos(k * TAU / 8) * 10, Math.sin(k * TAU / 8) * 10, 0); line(q, [q[0], q[1], 9], P); line([q[0], q[1], 9], [x, y, 22], 0x9a8058); } } else line([x - 2, y + 1, 0], [x + 9, y - 6, 1], P, 2); if (st > 1) roundTent(f, x, y, col, false); return; }
       if (st > 0) { for (const a of [-9, 0, 9]) { line(pt(g, a, -7, 0), pt(g, a, 0, 12), P); line(pt(g, a, 7, 0), pt(g, a, 0, 12), P); } line(pt(g, -9, 0, 12), pt(g, 9, 0, 12), P); } if (st > 1) gable(g, -9, -7, 1, 7, 0, 12, 0, MAT.stripes(mix(col, 0xe8dcc0, 0.55), mix(col, 0xe8dcc0, 0.4), 3), 0xd8ccb0); return;
     }
-    if (v === 2) { drum(f, 0, 0, 10, 10, 12, 0, 9, MAT.stripes(col, 0xf0e8d4, 4)); drum(f, 0, 0, 12, 0, 12, 9, 22, MAT.stripes(col, 0xf0e8d4, 5)); line([x, y, 22], [x, y, 29], 0x4a3a2a); for (let k = 1; k < 7; k++) for (let j = 0; j < 3; j++) dot(x + k, y, 29 - j, col); } else { gable({ ...f, c: -f.s, s: f.c }, -9, -7, 9, 7, 0, 12, 0, MAT.stripes(mix(col, 0xe8dcc0, 0.55), mix(col, 0xe8dcc0, 0.4), 3), 0xd8ccb0); }
+    if (v === 2) { roundTent(f, x, y, col, true); } else { gable({ ...f, c: -f.s, s: f.c }, -9, -7, 9, 7, 0, 12, 0, MAT.stripes(mix(col, 0xe8dcc0, 0.55), mix(col, 0xe8dcc0, 0.4), 3), 0xd8ccb0); }
   });
   const hut = (st = 4) => solid('camphut' + st, 60, 50, 30, 36, (x, y) => { // st 0-4: logs, low walls, walls, rafters, finished
     const f = frame(x, y), LW = MAT.wall({ k: 'log', base: 0x8d643c, trim: 0x4a331d, w: 40, door: 2 }); if (st < 4) for (let k = 0; k < 5 - st; k++) box(f, -16 + (k > 2 ? 3 : 0), 10 + (k % 3) * 2.6, 8, 12.2 + (k % 3) * 2.6, k > 2 ? 2.2 : 0, k > 2 ? 4.4 : 2.2, 0x7a5531, 0xa97b45);
@@ -848,8 +870,8 @@ const TownLife = (() => {
     for (const e of encamped(now)) {
       const v = e.v; if (!seen(v.x + 0.5, v.y + 0.5, 2)) continue; const col = e.col, X = v.x + 0.5, Y = v.y + 0.5, sd = v.x * 131 + v.y;
       const bits = [], raise = (k, n, make, x, y) => { const u = raised(e, now, k); if (u > 0) { bits.push([make(Math.min(n, Math.floor(u * (n + 0.999)))), x, y]); if (u < 1 && k % 2 === 0) bits.push([soldier('axe', col, Math.floor(now / 240 + k) & 1), x + 0.24, y + 0.1]); } }; raise(0, 3, (st) => tent(col, 2, st), X, Y - 0.35); for (let k = 0; k < (v.big ? 9 : 5); k++) { const a = k / (v.big ? 9 : 5) * TAU + 0.4; raise(1 + k, 3, (st) => tent(col, k & 1, st), X + Math.cos(a) * 0.95, Y + Math.sin(a) * 0.7); } if (v.big) raise(5, 4, hut, X + 0.1, Y - 0.95); if (v.beach) for (let k = 0; k < 5; k++) raise(3 + k, 3, stakes, X - 1.2 + k * 0.6, Y + 1.05);
-      const men = e.end === undefined ? clamp((now - e.t0) / 3000) : 0; for (let k = 0; k < 12 * men; k++) { const m = roam(sd + k * 7, now, 1.3, 0.7); bits.push([soldier(['gun', 'pike', 'sword', 'bow'][k & 3], col, m.go ? Math.floor(now / 190) & 1 : 0), X + m.x, Y + 0.1 + m.y * 0.7]); } for (let k = 0; k < 3 * men; k++) bits.push([beast('horse', 0), X + 0.6 + k * 0.12, Y + 0.45 + k * 0.1]); const lit = men >= 1; if (lit) bits.push([HouseFire.flame(0, Math.floor(now / 62) + sd), X, Y + 0.2]);
-      bits.sort((p, q) => p[2] - q[2]); for (const [p, x, y] of bits) if (TownGround.wetness(x * A, y * A) < 0.5 && !TownGround.river(x * A, y * A, 2) && (p.w < 34 || !builtTiles().has((y | 0) * world.size + (x | 0)))) stand(p, x, y); if (lit) smoke(X, Y + 0.2, 14, (now / 2600) % 1);
+      const men = e.end === undefined ? clamp((now - e.t0) / 3000) : 0; for (let k = 0; k < 12 * men; k++) { const m = roam(sd + k * 7, now, 1.3, 0.7); bits.push([soldier(['gun', 'pike', 'sword', 'bow'][k & 3], col, m.go ? Math.floor(now / 190) & 1 : 0), X + m.x, Y + 0.1 + m.y * 0.7]); } for (let k = 0; k < 3 * men; k++) bits.push([beast('horse', 0), X + 0.6 + k * 0.12, Y + 0.45 + k * 0.1]); const lit = men >= 1;
+      bits.sort((p, q) => p[2] - q[2]); for (const [p, x, y] of bits) if (TownGround.wetness(x * A, y * A) < 0.5 && !TownGround.river(x * A, y * A, 2) && (p.w < 34 || !builtTiles().has((y | 0) * world.size + (x | 0)))) stand(p, x, y); if (lit && TownGround.wetness(X * A, (Y + 0.2) * A) < 0.5 && !TownGround.river(X * A, (Y + 0.2) * A, 2)) { campfire(X, Y + 0.2, now, sd); smoke(X, Y + 0.2, 14, (now / 2600) % 1); }
     }
   }
   // ---- sea ----
