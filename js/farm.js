@@ -39,8 +39,8 @@ const Farm = (() => {
   function blockOf(f, tw, c, r) {
     const key = (c + 9000) * 20000 + r + 9000; let b = tw.blocks.get(key); if (b) return b;
     const n = smooth(c / 1.8, r / 1.8, f.seed + 5), h = h2(c, r, f.seed + 6), sd = (Math.imul(c, 7919) ^ Math.imul(r, 104729) ^ f.seed) | 0;
-    let kind = f.ind === 'Rice' ? (h < 0.82 ? PADDY : h < 0.92 ? GARDEN : STRIP) : f.ind === 'Orchard' ? (h < 0.72 ? ORCHARD : h < 0.86 ? GARDEN : PASTURE) : f.ind === 'Corn' ? (h < 0.72 ? STRIP : h < 0.84 ? GARDEN : PASTURE) : f.wet && n < (f.ind === 'Grain' ? 0.6 : 0.3) ? PADDY : f.ind === 'Cattle' && h < 0.6 ? PASTURE : f.ind === 'Spice' && h < 0.55 ? SPICE : h < 0.56 ? STRIP : h < 0.72 ? GARDEN : h < 0.85 ? PASTURE : ORCHARD;
-    b = { kind, sd, c, r, stage: 0, U: null, V: null, ep: tw.ep, raw: new Uint8Array(96), ok: new Uint8Array(96), mid: new Int32Array(96) }; // (cells: row j x 12 + column i)
+    let kind = f.ind === 'Rice' ? (h < 0.82 ? PADDY : h < 0.92 ? GARDEN : STRIP) : f.ind === 'Orchard' ? (h < 0.72 ? ORCHARD : h < 0.86 ? GARDEN : PASTURE) : f.ind === 'Corn' ? (h < 0.72 ? STRIP : h < 0.84 ? GARDEN : PASTURE) : f.ind === 'Sheep' || f.ind === 'Horse' ? (h < 0.82 ? PASTURE : h < 0.92 ? STRIP : GARDEN) : f.ind === 'Vine' || f.ind === 'Tea' ? (h < 0.8 ? SPICE : h < 0.92 ? GARDEN : ORCHARD) : f.ind === 'Olive' || f.ind === 'Mulberry' ? (h < 0.8 ? ORCHARD : h < 0.92 ? GARDEN : STRIP) : f.wet && n < (f.ind === 'Grain' ? 0.6 : 0.3) ? PADDY : f.ind === 'Cattle' && h < 0.6 ? PASTURE : f.ind === 'Spice' && h < 0.55 ? SPICE : h < 0.56 ? STRIP : h < 0.72 ? GARDEN : h < 0.85 ? PASTURE : ORCHARD;
+    b = { kind, ind: f.ind, sd, c, r, stage: 0, U: null, V: null, ep: tw.ep, raw: new Uint8Array(96), ok: new Uint8Array(96), mid: new Int32Array(96) }; // (cells: row j x 12 + column i)
     const cut = (len, n2, j, s) => { const l = [0]; for (let k = 1; k < n2; k++) l.push((k + (h2(s, k, 8) - 0.5) * j) * len / n2); l.push(len); return l; };
     if (kind === PADDY) { const q = h2(sd, 9); b.stage = q < 0.12 ? 0 : q < 0.36 ? 1 : q < 0.68 ? 2 : q < 0.8 ? 3 : q < 0.94 ? 4 : 5; b.V = cut(PH, 5, 0.35, sd); b.U = b.V.map((_, k) => cut(PW, 4 + (h2(sd, k, 10) * 2 | 0), 0.55, sd + k * 31)); }
     else if (kind === STRIP) { b.tall = h2(sd, 11) < 0.45; b.V = b.tall ? cut(PH, 3, 0, sd) : cut(PH, 6, 0.5, sd); b.U = b.V.map(() => (b.tall ? cut(PW, 8, 0.5, sd) : cut(PW, 4, 0, sd))); }
@@ -183,6 +183,14 @@ const Farm = (() => {
       const q = Math.floor(P.d) % 5; return q > 0 && q < 4 && Math.floor(P.a + (Math.floor(P.d / 5) & 1) * 2) % 5 < 3 ? pack(q === 1 ? c[2] : c[1], 0.95 + r * 0.1) : pack(0x7a5a3c, q === 0 ? 0.86 : 0.97);
     }
     const edge = Math.min(P.p, P.q, PW - P.p, PH - P.q);
+    if (b.kind === SPICE && b.ind === 'Vine') { // vines in rows, a stake now and then, dark grapes among the leaves
+      if (far) return pack(0x77854a, 1); if (edge < 2) return pack(0x8cb259, 0.9 + r * 0.12); const q = Math.floor(P.q) % 8;
+      return q < 4 ? pack(Math.floor(P.p) % 13 === 0 ? 0x7a5a38 : r < 0.2 && q > 0 ? 0x6a2f58 : q === 0 ? 0x8ab552 : q < 3 ? 0x659a40 : 0x46702c, 0.95 + r * 0.1) : pack(0xb0905e, q === 4 ? 0.76 : 0.95 + r * 0.07);
+    }
+    if (b.kind === SPICE && b.ind === 'Tea') { // round hedges, close together, pale young leaves on top
+      if (far) return pack(0x5b8f45, 1); if (edge < 2) return pack(0x8cb259, 0.9 + r * 0.12); const q = Math.floor(P.q) % 8, l = Math.floor(P.p) % 6;
+      return q === 7 ? pack(0x6f5a3a, 0.95 + r * 0.08) : pack(q === 0 ? 0x9acb62 : q < 3 ? (r < 0.3 ? 0x8cc05a : 0x6fa84c) : q < 5 ? 0x4f8a3e : 0x37682f, (l === 0 ? 0.88 : 0.96) + r * 0.08);
+    }
     if (b.kind === SPICE) { // hedge rows of bushes in flower or berry
       const c = BERRY[(h2(b.sd, 4) * 4) | 0]; if (far) return pack(Pix3D.mix(0x6d8f4a, c, 0.4), 1); if (edge < 2) return pack(0x8cb259, 0.9 + r * 0.12);
       const q = Math.floor(P.q) % 9; return q < 5 ? pack(r < 0.22 && q < 4 ? c : q === 0 ? 0x86b456 : q < 3 ? 0x5f9440 : 0x44702f, 0.95 + r * 0.1) : pack(0xa98a5a, q === 5 ? 0.78 : 0.95 + r * 0.06);
@@ -211,7 +219,7 @@ const Farm = (() => {
       add('barn', 54, 24, { it: { t: 'house', a: axisAngle(f) + Math.PI, w: 22, d: 15, r: [r[1], r[0], r[2], 0.1, 0.4], sh: 0, sd: sd + 9, dist: 9, h: 24, big: 22 } }); add('hay', 14, 48); add('hay', 24, 51); add('apple', 66, 48); add('oak', 4, 6);
     }
     const free = (p, q) => ok(p, q) && !(yd && p > yd.p - 8 && p < yd.p + YW + 8 && q > yd.q - 8 && q < yd.q + YH + 8);
-    if (b.kind === ORCHARD) { const t = h2(sd, 15) < 0.3 ? 'cherry' : 'apple'; for (let q = 16; q < PH - 4; q += 27) for (let p = 14; p < PW - 4; p += 27) if (free(p, q) && h2(p, q, sd) < 0.93) add(t, p, q); }
+    if (b.kind === ORCHARD) { const t = b.ind === 'Olive' ? 'olive' : b.ind === 'Mulberry' ? 'mulberry' : h2(sd, 15) < 0.3 ? 'cherry' : 'apple'; for (let q = 16; q < PH - 4; q += 27) for (let p = 14; p < PW - 4; p += 27) if (free(p, q) && h2(p, q, sd) < 0.93) add(t, p, q); }
     else if (b.kind === PASTURE) { for (let k = 0; k < 4; k++) { const p = 20 + h2(sd, k, 16) * (PW - 40), q = 24 + h2(sd, k, 17) * (PH - 40); if (free(p, q)) add(k < 1 ? 'oak' : k < 2 ? 'bush' : 'hay', p, q); } }
     else for (let j = 0; j < b.V.length - 1; j++) for (let i = 0; i < b.U[j].length - 1; i++) { // sheaves on stubble, scarecrows among the ripe corn
       const h = h2(i, j, sd + 18), p = (b.U[j][i] + b.U[j][i + 1]) / 2, q = (b.V[j] + b.V[j + 1]) / 2; if (!free(p, q)) continue;
