@@ -217,7 +217,7 @@ function arrive(world, state, s) {
 
 // A war ship that is back in port takes on soldiers again from its home city
 // War ships wear out: after SHIP_LIFE years, shortened by every naval battle the ship has been through, a ship sails home and is retired
-const SHIP_LIFE = 95, BATTLE_AGING = 15, SHIP_LIFE_MIN = 20;
+const SHIP_LIFE = 180, BATTLE_AGING = 24, SHIP_LIFE_MIN = 48; // (months: 15 years, 2 less for every battle, at least 4)
 const WRECK_LIFE = 12000; // ms a sinking ship and what floats up from it are shown
 const shipLife = (s) => Math.max(SHIP_LIFE_MIN, SHIP_LIFE - BATTLE_AGING * (s.battles || 0));
 // How many war ships a harbor can hold: its dock and berths, at least two
