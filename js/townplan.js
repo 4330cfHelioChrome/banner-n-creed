@@ -321,7 +321,7 @@ const TownPlan = (() => {
   // a number that changes with everything in this town that is being built apart from the growth of its tiles (for the far picture)
   function rising(c, p) {
     let h = 5; const add = (i) => { h = Math.imul(h ^ Homes.stage(c, i), 16777619) + 7 | 0; }; for (const i of p.fresh || []) if (!i.sub) add(i);
-    if (c.castle && c.gone === undefined) { const l = levelOf(c); if (state.year - l.at < 260) { for (const i of p.items) if (i.sub) add(i); } else for (const i of p.fresh || []) if (i.sub) add(i); }
+    if (c.castle && Homes.goneOf(c) === undefined) { const l = levelOf(c); if (state.year - l.at < 260) { for (const i of p.items) if (i.sub) add(i); } else for (const i of p.fresh || []) if (i.sub) add(i); }
     return p.harbor ? h + TownHarbor.mark(p) | 0 : h;
   }
   function current(c) { // is the plan of this town up to date? (else its new key)
@@ -614,7 +614,7 @@ const TownPlan = (() => {
   }
   const outerLane = (c, s) => { const l = levelOf(c), y = Homes.yearOf(c); return s <= l.n ? (l.up[s] === undefined || y > l.up[s] ? 1 : 0) : l.off[s] === undefined ? 0 : Math.round(clamp(1 - (y - l.off[s] - 60) / 120) * 20) / 20; };
   const laneSeen = (c, l) => (l.court && Homes.yearOf(c) < c.castle.since - 40 ? 0 : laneShown(c, l)); // as it is painted: the paving round a keep comes with the keep (an empty square looked like a castle begun before the houses)
-  const laneShown = (c, l) => (l.gate && c.gone === undefined && !TownCastle.stage(c, l.gate) ? 0 : l.sub === undefined || c.gone !== undefined ? Homes.street(c, l.sub === undefined ? l.k : 0, l.pts[4][0], l.pts[4][1]) : outerLane(c, l.sub)); // how well kept it is, 0 = not there
+  const laneShown = (c, l) => (l.gate && Homes.goneOf(c) === undefined && !TownCastle.stage(c, l.gate) ? 0 : l.sub === undefined || Homes.goneOf(c) !== undefined ? Homes.street(c, l.sub === undefined ? l.k : 0, l.pts[4][0], l.pts[4][1]) : outerLane(c, l.sub)); // how well kept it is, 0 = not there
   // The suburbs: cottages with gardens strung along the roads from the gates, a few back lanes, an inn and a mill, thinner with every step from
   // the wall. Everything carries `sub`, the level (see `level`) from which it stands.
   function suburbPlan(c, sub, { N, seed, e, env, disc, fits, take, items, put, house }) {
