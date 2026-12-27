@@ -29,16 +29,18 @@ const TownLife = (() => {
   // A crowd is a thousand and more pictures a frame, and shrinking each of them anew was most of the cost of a battle. While the zoom stays, every picture
   // is shrunk once to the size it has on the screen and only copied from then on (about a quarter of the time, and the same pixels)
   let steady = 0, lastS = 0, bakes = 0;
-  function small(p, flip) {
+  function small(p, flip, Q) {
     if (steady < 6 || p.t === undefined || p.w * p.h > 30000) return null; let m = p.sm; if (!m || m.q !== Q) m = p.sm = { q: Q, n: 0, a: null, b: null }; // (pictures without `t` are painted anew all the time)
     const have = flip ? m.b : m.a; if (have) return have; if (++m.n < 4 || bakes <= 0) return null; bakes--;
     const cv = document.createElement('canvas'); cv.width = Math.ceil(p.w * Q); cv.height = Math.ceil(p.h * Q); const c = cv.getContext('2d'); c.imageSmoothingEnabled = S < 50; c.imageSmoothingQuality = 'medium'; c.drawImage(flip ? mirror(p) : p.cv, 0, 0, cv.width, cv.height); return flip ? m.b = cv : m.a = cv;
   }
+  // LOD 3 shows the very same armies, camps and engines. At their true size a man would be one or two pixels there, so figures are drawn K times as big, and fewer of them (`thin`)
+  let K = 1, thin = 1; const FIG = 0.3; let figK = 1, bigK = 1;
   function put(p, x, y, z = 0, flip = false) { // stand a picture on the map (tiles), z art pixels above the ground
-    const X = Math.round(CX + x * S - (flip ? p.w - p.ax : p.ax) * Q), Y = Math.round(CY + y * S - (p.ay + z) * Q);
+    const Q = S / A * K, X = Math.round(CX + x * S - (flip ? p.w - p.ax : p.ax) * Q), Y = Math.round(CY + y * S - (p.ay + z) * Q);
     if (X > W || Y > H || X + p.w * Q < 0 || Y + p.h * Q < 0) return;
     if (Batch.on) { if (Batch.put(p, Q, flip, S < 50, X, Y, ctx.globalAlpha)) return; Batch.flush(); } // (one picture for all of them, see batch.js)
-    const m = small(p, flip); if (m) ctx.drawImage(m, X, Y); else ctx.drawImage(flip ? mirror(p) : p.cv, X, Y, Math.ceil(p.w * Q), Math.ceil(p.h * Q));
+    const m = small(p, flip, Q); if (m) ctx.drawImage(m, X, Y); else ctx.drawImage(flip ? mirror(p) : p.cv, X, Y, Math.ceil(p.w * Q), Math.ceil(p.h * Q));
   }
   // People, soldiers, carts and tents stand in the same space as houses, trees and walls. They wait here (`stand`) until those are drawn and
   // are drawn after them, back to front, without the parts that something in front of them (its foot is further south) hides.
@@ -51,15 +53,15 @@ const TownLife = (() => {
     const t = world.tiles, b = builtTiles(), X = x | 0, Y = y | 0; v = (t[Y]?.[X] === T.FOREST && !b.has(i)) || (low === 1 && t[Y + 1]?.[X] === T.FOREST && !b.has(i + N)); woodAt.set(k, v); return v;
   }
   let shines = false; // the men of an army in a wood shine faintly through the crowns above them (else a whole army would be gone in a forest)
-  function stand(p, x, y, z = 0, flip = false) { const w = woods(x, y); if (S < TOWN_ZOOM && w) { put(p, x, y, z, flip); if (shines) stood.push({ p, x, y, z, flip, al: ctx.globalAlpha * SHINE, far: true }); } else stood.push({ p, x, y, z, flip, al: ctx.globalAlpha, ghost: shines && w }); } // (the small trees of LOD 4 have no heights: they cover who walks among them)
+  function stand(p, x, y, z = 0, flip = false) { const w = woods(x, y); if (S < TOWN_ZOOM && w) { put(p, x, y, z, flip); if (shines) stood.push({ p, x, y, z, flip, k: K, al: ctx.globalAlpha * SHINE, far: true }); } else stood.push({ p, x, y, z, flip, k: K, al: ctx.globalAlpha, ghost: shines && w }); } // (the small trees of LOD 4 have no heights: they cover who walks among them)
   function topAt(x, y) { // the height of what is drawn at a place (art pixels)
     if (S >= TOWN_ZOOM) return TownGround.top(x, y); let v = 0;
     for (const m of close) { const X = Math.floor((x - m.x0) / m.f), Y = Math.floor((y - m.y0) / m.f); if (X >= 0 && Y >= 0 && X < m.W && Y < m.H) v = m.z[Y * m.W + X] || v; } return v;
   }
   function drawStood() {
     minis = S >= TOWN_ZOOM ? [] : TownPlan.all().filter(c => seen(c.x, c.y, c.village ? 5 : 18)).map(c => TownMini.get(c)).filter(m => m && m.z); stood.sort((a, b) => a.y - b.y);
-    for (const { p, x, y, z, flip, al, ghost, far } of stood) {
-      ctx.globalAlpha = al; if (far) { put(p, x, y, z, flip); continue; } const foot = y * A + 1.5, x0 = Math.round(x * A - (flip ? p.w - p.ax : p.ax)), y0 = Math.round(y * A - p.ay - z), hid = (px, py) => { const t = topAt(px, py); return t > 0 && py + t > foot; };
+    for (const { p, x, y, z, flip, al, ghost, far, k } of stood) {
+      ctx.globalAlpha = al; K = k; if (k > 1.02) { if (!far && minis.length) { close = minis; const t = topAt(x * A, y * A - 4); if (t > 6) { if (!ghost) continue; ctx.globalAlpha = al * SHINE; } } put(p, x, y, z, flip); continue; } if (close === minis) close = []; if (far) { put(p, x, y, z, flip); continue; } const foot = y * A + 1.5, x0 = Math.round(x * A - (flip ? p.w - p.ax : p.ax)), y0 = Math.round(y * A - p.ay - z), hid = (px, py) => { const t = topAt(px, py); return t > 0 && py + t > foot; };
       if (S < TOWN_ZOOM) { close.length = 0; for (const m of minis) if (x0 + p.w > m.x0 && x0 < m.x0 + m.W * m.f && y0 + p.h > m.y0 && y0 < m.y0 + m.H * m.f) close.push(m); if (!close.length) { put(p, x, y, z, flip); continue; } }
       let any = false; const sx = Math.max(3, p.w / 5), sy = Math.max(3, p.h / 6); for (let v = p.h - 2; v > 0 && !any; v -= sy) for (let u = sx / 2; u < p.w; u += sx) if (hid(x0 + u, y0 + v)) { any = true; break; }
       if (!any) { put(p, x, y, z, flip); continue; }
@@ -69,7 +71,7 @@ const TownLife = (() => {
         const fine = Q < 0.7 ? 3 : 2, cw = p.w > 40 ? fine + 1 : fine, ch = p.h > 60 ? fine + 1 : fine; for (let v = 0; v < p.h; v += ch) { let from = -1; const v1 = Math.min(p.h, v + ch); for (let u = 0; u < p.w; u += cw) { const h = hid(x0 + u + cw / 2, y0 + v + ch / 2); if (!h && from < 0) from = u; else if (h && from >= 0) { Batch.part(p, Q, flip, S < 50, X, Y, al, from, v, u, v1); from = -1; } } if (from >= 0) Batch.part(p, Q, flip, S < 50, X, Y, al, from, v, p.w, v1); }
         continue;
       }
-      Batch.flush(); const sm = small(p, flip), flush = (u0, u1, a, b) => { if (a < 0) return; const dx = Math.round(X + u0 * kx), dy = Math.round(Y + a * ky); if (sm) { const w = Math.min(sm.width, Math.max(1, Math.round(X + u1 * kx) - dx)), h = Math.max(1, Math.round(Y + b * ky) - dy); ctx.drawImage(sm, dx - X, dy - Y, w, h, dx, dy, w, h); return; } ctx.drawImage(cv, u0, a, u1 - u0, b - a, dx, dy, Math.max(1, Math.round(X + u1 * kx) - dx), Math.max(1, Math.round(Y + b * ky) - dy)); };
+      Batch.flush(); const sm = small(p, flip, Q), flush = (u0, u1, a, b) => { if (a < 0) return; const dx = Math.round(X + u0 * kx), dy = Math.round(Y + a * ky); if (sm) { const w = Math.min(sm.width, Math.max(1, Math.round(X + u1 * kx) - dx)), h = Math.max(1, Math.round(Y + b * ky) - dy); ctx.drawImage(sm, dx - X, dy - Y, w, h, dx, dy, w, h); return; } ctx.drawImage(cv, u0, a, u1 - u0, b - a, dx, dy, Math.max(1, Math.round(X + u1 * kx) - dx), Math.max(1, Math.round(Y + b * ky) - dy)); };
       let u0 = 0, a0 = -1, b0 = -1; // strips side by side that show the same rows are drawn as one
       for (let u = 0; u < p.w; u += W2) {
         const uw = Math.min(W2, p.w - u); let from = -1, a = -1, b = -1, extra = null;
@@ -78,7 +80,7 @@ const TownLife = (() => {
       }
       flush(u0, p.w, a0, b0);
     }
-    stood = []; ctx.globalAlpha = 1;
+    stood = []; K = 1; close = []; ctx.globalAlpha = 1;
   }
   const rect = (set, x, y, w, h, c) => { for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) set(x + i, y + j, c); };
   const ln = (set, x0, y0, x1, y1, c) => { const n = Math.max(1, Math.round(Math.max(Math.abs(x1 - x0), Math.abs(y1 - y0)))); for (let k = 0; k <= n; k++) set(x0 + (x1 - x0) * k / n, y0 + (y1 - y0) * k / n, c); };
@@ -321,6 +323,7 @@ const TownLife = (() => {
     const m = w.m, k = i * MF, h = h2(a.id, i, 21), g = h2(a.id, i, 22), ep = Math.floor(now / (o.every * (0.6 + g)) + h * 9);
     tx += ((h2(a.id, i, 23) - 0.5) + (h2(i, ep, 24) - 0.5) * 0.8) * o.loose; ty += ((h2(a.id, i, 25) - 0.5) + (h2(i, ep, 26) - 0.5) * 0.8) * o.loose;
     if (!open(tx, ty)) { tx = spot[0]; ty = spot[1]; } // his place is inside a house or a wall: he stands beside it
+    if (!m[k + 6] && i < 600 && w.many && i >= w.many && !w.come) (w.since0 ||= new Float64Array(MEN))[i] = now;
     if (!m[k + 6]) { const J = joining.get(a), from = J && J.men.length && J.men.pop(); m[k] = from ? from.x : tx; m[k + 1] = from ? from.y : ty; // (a man of an army that joins this one walks over from where he is)
       m[k + 2] = m[k + 3] = 0; m[k + 4] = h * 8; m[k + 5] = left ? 1 : 0; m[k + 6] = 1;
       if (w.back && w.since0[i] > now - 60) return k; if (!from && w.come) { w.since0 ||= new Float64Array(MEN); w.since0[i] = now; if (w.lead) { const q = w.lead.spots[(h * w.lead.spots.length) | 0]; m[k] = q[0] + (g - 0.5) * 0.06; m[k + 1] = q[1]; if (w.lead.gate) m[k + 6] = 2; } } return k; }
@@ -504,7 +507,7 @@ const TownLife = (() => {
   // slow, and half of the men were gone from the open field), and the number goes down only when men fall before one's eyes, one after the other: on open
   // country and in towns, where hardly anybody dies, it waits until the army is in a battle or on harsh ground
   function strength(w, a, col) {
-    if (!w.men) w.share = crowd; else if (a.fight && w.share > crowd) w.share = Math.max(crowd, w.share - w.dt * 0.02);
+    if (!w.men) { w.share = crowd; w.at = S; } else if (crowd > w.share && S > w.at * 1.25) { w.share = Math.min(crowd, w.share + w.dt * 0.3); if (w.share === crowd) w.at = S; } /* (whoever zooms in sees more of its men, by and by) */ else if (a.fight && w.share > crowd) w.share = Math.max(crowd, w.share - w.dt * 0.02);
     const old = w.men || 0, want = Math.round(clamp(Math.sqrt(a.vtr) * 12, 14, 500) * w.share); return w.men = fewer(w, a, col, 'fall', old, want, 0, 'pike', old > want && !gentle(a));
   }
   function fewer(w, a, col, key, old, want, base, kind, may) { // from `old` to `want` men (their places in w.m begin at `base`): who goes, falls
@@ -522,6 +525,7 @@ const TownLife = (() => {
     const col = colOf(a.nation), fx = a.vfx, fy = a.vfy, nx = -fy, ny = fx, fight = a.fight, w = walker(a, now), moving = w.go = Math.hypot(w.dx, w.dy) > (w.go ? 0.1 : 0.3) * w.dt, line = a.front && a.mode === 'march' && !a.sortie && a.nx !== undefined, mixr = MIXES[a.nation % 3], left = fx < -0.05 || (Math.abs(fx) <= 0.05 && a.id & 1);
     const total = strength(w, a, col), G = 5.2 / A, D = 6.4 / A; let width = 11 * G, shift = 0;
     if (line || fight) { const own = line ? a.front * clamp(a.vtr / Math.max(a.vtr, a.peak || a.vtr), 0.15, 1) : 2.2, want = fight ? Math.max(own, Math.min(4.2, Math.sqrt(total) * 0.19)) : own, rm = lineRoom(a.vx, a.vy, nx, ny, want / 2, a.nation, a.enemy ?? -1); width = Math.max(1, rm[0] + rm[1]); shift = (rm[1] - rm[0]) / 2; }
+    w.many = w.came === undefined || w.men < w.came ? w.men : w.came; w.came = w.men;
     let ahead = 0; if (fight) { const e = fight.a === a ? fight.b : fight.a; ahead = Math.max(0, Math.hypot((e.vx ?? e.x) - a.vx, (e.vy ?? e.y) - a.vy) / 2 - 0.1); }
     if (!w.cols) { w.width = width; w.shift = shift; w.ahead = ahead; } const ease = 1 - Math.exp(-w.dt / 0.7); width = w.width += (width - w.width) * ease; shift = w.shift += (shift - w.shift) * ease; ahead = w.ahead += (ahead - w.ahead) * ease; // the shape changes, it does not switch
     // the formation (tactics.js): each man's place in the plain line is moved by it; the men walk there themselves
@@ -551,6 +555,7 @@ const TownLife = (() => {
     lastMen.set(a.id, { men: all, m: w.m, way: snake, t: now, v: w.dt ? Math.hypot(w.dx, w.dy) / w.dt : 0, x: a.vx, y: a.vy, a });
     all.sort((p, q) => p[1] - q[1]);
     for (const [x, y, kind, hh, r, k] of all) {
+      if (thin < 1 && kind !== 'cannon' && kind !== 'banner' && h2(k, a.id, 57) > thin) continue;
       if (!seen(x, y, 0.5) || TownGround.wetness(x * A, y * A) > 0.5 || (floods.length && inStream(x, y))) continue;
       if (kind === 'cannon') { stand(cannon(head16(fx, fy)), x, y); if (fight) { const u = (now / 3800 + hh) % 1; if (u < 0.03) late.push(() => put(flash(), x + fx * 0.2, y + fy * 0.2, 7, left)); late.push(() => { smoke(x + fx * 0.22, y + fy * 0.22, 8, u * 2.4); shoot(x + fx * 0.2, y + fy * 0.2, x + fx * 3.4 + nx * (hh - 0.5), y + fy * 3.4 + ny * (hh - 0.5), 8, u * 6, 14, 3); if (u > 0.166 && u < 0.36) put(boom(Math.floor((u - 0.166) * 60), Math.floor(hh * 3)), x + fx * 3.4 + nx * (hh - 0.5), y + fy * 3.4 + ny * (hh - 0.5)); }); } continue; }
       const walks = Math.hypot(w.m[k + 2], w.m[k + 3]) > 0.045, step = Math.floor(w.m[k + 4]) & 1, blow = Math.floor(now / (170 + hh * 150) + hh * 9);
@@ -560,8 +565,8 @@ const TownLife = (() => {
     }
     if (tac === 'night') for (let q = 0; q < Math.min(14, total / 8); q++) { const k = q * 7 * MF; if (q * 7 < total && w.m[k + 6]) { const x = w.m[k], y = w.m[k + 1]; late.push(() => { put(tongue(0, Math.floor(now / 75 + q) % 8), x + 0.05, y, 12); }); } } // torches of the night raid
     ctx.globalAlpha = 1;
-    if (a.engines) siegeCrew(a, now, late);
-    if (SETTINGS.armyCounts) textJobs.push({ size: 15, text: Math.round(a.vtr).toString(), x: CX + a.vx * S, y: CY + (a.vy - 0.65) * S });
+    if (a.engines) { K = bigK; siegeCrew(a, now, late); K = figK; }
+    if (SETTINGS.armyCounts && S >= 7) textJobs.push({ size: S < 16 && S < TOWN_ZOOM ? 10 : 15, text: Math.round(a.vtr).toString(), x: CX + a.vx * S, y: CY + (a.vy - 0.65) * S });
   }
   // A marching column on the way the army has come: a point for every 0.1 tiles behind its head, [x, y, direction, room]. Among houses it draws in.
   function column(a) {
@@ -686,7 +691,7 @@ const TownLife = (() => {
       let P = parks.get(f.into); if (!P) parks.set(f.into, P = {}); let B = building.get(f.into); if (!B) building.set(f.into, B = { at: now, m: new Map() }); const free = []; for (const t of ['cat', 'ram', 'bal']) for (let k = 0; k < Math.min(3, f.into.engines[t] || 0); k++) if (!P[t + k] || now - (B.m.get(t + k) || { t0: now }).t0 < 400) free.push(t + k); free.push(...['cat9', 'tower'].filter(k => !P[k]));
       for (const e of rigs) { let q = free.findIndex(k => k.replace(/\d$/, '') === e.t); if (q < 0) continue; const [k] = free.splice(q, 1); P[k] = { x: e.x, y: e.y, t: now }; B.m.set(k, { t0: -1e9 }); }
     }
-    if (f.into) { const men = g.men.map((q, i) => ({ x: q[0], y: q[1], kind: q[2], u: h2(f.id, i, 33) - 0.5, w: h2(f.id, i, 34) - 0.5, v: 0.85 + h2(f.id, i, 35) * 0.4, st: 0 })), J = { into: f.into, men, col: colOf(f.nation), t: now }; for (let i = men.length - 1; i > 0; i--) { const j = (h2(f.id, i, 36) * (i + 1)) | 0; [men[i], men[j]] = [men[j], men[i]]; } joining.set(f.into, J); homing.push(J); return; }
+    if (f.into) { const men = g.men.map((q, i) => ({ x: q[0], y: q[1], kind: q[2], u: h2(f.id, i, 33) - 0.5, w: h2(f.id, i, 34) - 0.5, v: 0.85 + h2(f.id, i, 35) * 0.4, st: 0 })), J = { into: f.into, men, col: colOf(f.nation), t: now }; for (let i = men.length - 1; i > 0; i--) { const j = (h2(f.id, i, 36) * (i + 1)) | 0; [men[i], men[j]] = [men[j], men[i]]; } joining.set(f.into, J); J.of = f; homing.push(J); return; }
     const rest = f.off ? wayOff(f) || [] : g.ahead || [], [ex, ey] = rest.length ? rest[rest.length - 1] : [hx, hy], c = f.city, p = c && TownPlan.peek(c), net = p && TownFolk.net(p), gate = c && gateWay(c, ex, ey), keepIn = gate && castleInside(c), within = (x, y) => !keepIn || keepIn.has(Math.floor(y) * world.size + Math.floor(x)), [ix, iy] = gate && gate.length ? gate[gate.length - 1] : [ex, ey]; // (gate: the way in through the walls, when the town has any: then they go to houses inside. rest: the way the army had not gone yet in the picture. From its end) where they go: up to 7 places not far from where they come in
     if (net) {
       let a0 = net.near(ix * A, iy * A, 420); if (keepIn && a0 >= 0 && !within(net.pts[a0][0] / A, net.pts[a0][1] / A)) { let bd = 1e9; net.pts.forEach((q, k) => { if (!net.part[k] || !within(q[0] / A, q[1] / A)) return; const d = Math.hypot(q[0] / A - ix, q[1] / A - iy); if (d < bd) { bd = d; a0 = k; } }); } const yards = (net.works.get('drill') || []).concat(net.works.get('drillS') || [], net.works.get('barracks') || []), far = (o) => (within(o.x / A, o.y / A) ? Math.hypot(o.x / A - ix, o.y / A - iy) : 1e9);
@@ -708,7 +713,7 @@ const TownLife = (() => {
       path.push([hx, hy]); const end = ends[(h2(f.id, i, 41) * ends.length) | 0]; for (const q of end) path.push(q);
       list.push({ x, y, kind, path: floods.length ? roundWater(path, legs) : path, k: 1, off, v: kind.startsWith('rig') ? 0.8 : 0.9 + h2(f.id, i, 42) * 0.22, rig: kind.startsWith('rig') ? kind.slice(4) : null, st: 0, al: 1 });
     }
-    homing.push({ men: list, col: colOf(f.nation), t: now, v: clamp(g.v, PACE, 5) });
+    homing.push({ of: f, men: list, col: colOf(f.nation), t: now, v: clamp(g.v, PACE, 5) });
   }
   function homegoers(now) {
     for (let q = homing.length - 1; q >= 0; q--) {
@@ -726,7 +731,7 @@ const TownLife = (() => {
         }
         g.men = g.men.filter(m => m.al > 0);
       }
-      for (const m of g.men) if (m.rig) { if (seen(m.x, m.y, 2)) { const go = m.k <= m.path.length - 1; ctx.globalAlpha = clamp((m.al ?? 1) * 5); stand(engine(m.rig, head16(m.hx || 1, m.hy || 0), 0, go ? 4 : Math.max(0, Math.min(3, Math.floor(m.al * 4)))), m.x, m.y); for (let k = 0; k < 4 && go; k++) stand(soldier(['axe', 'shield', 'sword'][k % 3], g.col, Math.floor(m.st / 0.05 + k) & 1), m.x - (m.hx || 0) * (0.35 + (k >> 1) * 0.15) + (k & 1 ? 0.16 : -0.16), m.y - (m.hy || 0) * (0.35 + (k >> 1) * 0.15) + 0.05, 0, m.dx < 0); } } else if (seen(m.x, m.y, 0.5)) { ctx.globalAlpha = clamp(m.al ?? 1); stand(m.kind === 'cannon' ? cannon(head16(m.dx || 1, 0)) : soldier(m.kind, g.col, Math.floor(m.st / 0.05) & 1), m.x, m.y, 0, m.dx < 0); } ctx.globalAlpha = 1; shines = false;
+      for (const m of g.men) if (m.rig) { if (seen(m.x, m.y, 2)) { const go = m.k <= m.path.length - 1; ctx.globalAlpha = clamp((m.al ?? 1) * 5); stand(engine(m.rig, head16(m.hx || 1, m.hy || 0), 0, go ? 4 : Math.max(0, Math.min(3, Math.floor(m.al * 4)))), m.x, m.y); for (let k = 0; k < 4 && go; k++) stand(soldier(['axe', 'shield', 'sword'][k % 3], g.col, Math.floor(m.st / 0.05 + k) & 1), m.x - (m.hx || 0) * (0.35 + (k >> 1) * 0.15) + (k & 1 ? 0.16 : -0.16), m.y - (m.hy || 0) * (0.35 + (k >> 1) * 0.15) + 0.05, 0, m.dx < 0); } } else if (seen(m.x, m.y, 0.5) && (thin === 1 || m.kind === 'cannon' || m.kind === 'banner' || (m.lot ??= h2(m.v * 1e6, m.off * 1e6, 58)) < thin)) { ctx.globalAlpha = clamp(m.al ?? 1); stand(m.kind === 'cannon' ? cannon(head16(m.dx || 1, 0)) : soldier(m.kind, g.col, Math.floor(m.st / 0.05) & 1), m.x, m.y, 0, m.dx < 0); } ctx.globalAlpha = 1; shines = false;
       if (!g.men.length) homing.splice(q, 1);
     }
   }
@@ -1443,5 +1448,15 @@ const TownLife = (() => {
   function inOne(fn, many) { if (many) Batch.begin(W, H); safeDraw(fn); Batch.end(); } // all pictures `fn` puts down reach the screen as one (a handful is quicker one by one)
   function over(now) { view(); inOne(() => { safeDraw(drawStood); stood = []; safeDraw(roofs, now); HouseFire.over(now, tools); }, stood.length > 60 || HouseFire.burning.length > 2); stood = []; safeDraw(ships, now); safeDraw(garrisons, now); for (const f of late) f(); late = []; for (const f of late2) f(); late2 = []; ctx.globalAlpha = 1; safeDraw(fires, now); safeDraw(effects, now); if (S >= TOWN_ZOOM) safeDraw(birds, now); }
   function far(now) { view(); plans.length = 0; for (const c of state.cities) if (state.owner[c.y * world.size + c.x] >= 0 && seen(c.x, c.y, 18) && TownMini.get(c)) { const p = TownPlan.peek(c); if (p) plans.push(p); } safeDraw(ships, now); safeDraw((t) => { HouseFire.under(t, plans, { ...tools, stand: put }); HouseFire.over(t, tools, true); fires(t, true); }, now); ctx.globalAlpha = 1; ctx.imageSmoothingEnabled = true; } // LOD 3: ships only
-  return { under, over, far, get fleet() { return fleet; }, sails, pics, lineOf, setOut, encamped, raised };
+  // LOD 3: what lives in the fields is the same as close up (men, engines, camps, the dead, homecomings), step by step and man by man. Before this it had armies of its
+  // own, which looked different and were still on their way home when close up everybody had long been there
+  function field(now) {
+    view(); stood = []; plans.length = 0; figK = Math.max(1, FIG * clamp(S / 7, 0.4, 1) / Q); bigK = 1 + (figK - 1) * 0.22; thin = clamp((S / 18) ** 1.4, 0.12, 1);
+    try {
+      safeDraw(pontoons, now); K = bigK; safeDraw(camps, now); K = figK; safeDraw(fallen, now); late = []; safeDraw((t) => { late = armies(t); }, now); K = 1;
+      inOne(() => safeDraw(drawStood), stood.length > 60); stood = []; K = bigK; for (const f of late) f(); late = []; K = 1; ctx.globalAlpha = 1; safeDraw(effects, now);
+    } finally { K = figK = bigK = thin = 1; ctx.globalAlpha = 1; ctx.imageSmoothingEnabled = true; }
+  }
+  const isHome = (f) => { const g = goers.get(f); return !!g && !f.fell && !homing.some(h => h.of === f); }; // (seen close up its men have come home already)
+  return { under, over, far, field, isHome, get fleet() { return fleet; }, sails, pics, lineOf, setOut, encamped, raised };
 })();
