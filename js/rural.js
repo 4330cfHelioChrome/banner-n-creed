@@ -36,7 +36,13 @@ function makeVillage(world, state, x, y, city, tiles, trade, want = 6, trek = nu
   const taken = trek ? takenLand(state) : null, N = world.size, i0 = y * N + x, own = state.owner[i0], ground = [i0], seen = new Set(ground);
   if (x < 5 || y < 5 || x >= N - 5 || y >= N - 5 || !villageLand(world, state, i0) || state.villages.some(v => Math.hypot(v.x - x, v.y - y) < 4)) return null;
   const t = trade || villageTrade(world, state, x, y, []); if (!t) return null;
-  for (let q = 0; q < ground.length && ground.length < want; q++) for (const [dx, dy] of DIRS8) { const j = ground[q] + dy * N + dx; if (ground.length >= want || seen.has(j)) continue; seen.add(j); if (villageLand(world, state, j) && !state.roadTiles.has(j) && state.owner[j] === own && !(taken && taken.has(j))) ground.push(j); }
+  // the houses keep together; by a river they stand in a row along it, but not on the low bank of a big one
+  const edge = [], look = (i) => { for (const [dx, dy] of DIRS8) {
+    const j = i + dy * N + dx, X = j % N, Y = (j / N) | 0; if (seen.has(j)) continue; seen.add(j); if (!villageLand(world, state, j) || state.roadTiles.has(j) || state.owner[j] !== own || (taken && taken.has(j))) continue;
+    let near = 9, big = 0; for (let b = -2; b <= 2; b++) for (let a = -2; a <= 2; a++) { const r = j + b * N + a, d = Math.max(Math.abs(a), Math.abs(b)); if (world.river[r] && d < near) { near = d; big = riverBig(world, r); } }
+    edge.push([Math.hypot(X - x, Y - y) - (near > 2 ? 0 : near > 1 ? 1.1 : 0.9 - big * 1.6), j]);
+  } }; look(i0);
+  while (ground.length < want && edge.length) { let b = 0; for (let k = 1; k < edge.length; k++) if (edge[k][0] < edge[b][0]) b = k; const j = edge.splice(b, 1)[0][1]; ground.push(j); if (j % N > 3 && j % N < N - 4 && j > N * 4 && j < N * (N - 4)) look(j); }
   if (ground.length < 2) return null;
   const v = { id: state.villageId = (state.villageId || 0) + 1, x, y, kind: t.kind, res: t.res, rich: t.rich, city, pop: 60, born: state.year, ground, path: null, track: null, stock: 0, cart: null, ruin: 0 };
   let way = null; if (trek) { v.pop = trek.people; v.camp = state.year; if (city === trek.from && trek.road && !trek.path.some(t => walledTile(state, t))) { way = trek.path.slice().reverse(); v.track = { path: way.slice(), laid: trek.road.laid, way: -1, rural: true, city }; } } // the way they have trodden becomes the track of the village
@@ -54,7 +60,7 @@ function stepMines(world, state) {
   for (let t = 0; t < 900; t++) {
     const x = 6 + Math.floor(rnd() * (N - 12)), y = 6 + Math.floor(rnd() * (N - 12)), i = y * N + x; if (owner[i] < 0 || state.roadTiles.has(i) || !villageLand(world, state, i)) continue;
     let rock = 0, vein = 0, gold = 0; for (let dy = -4; dy <= 4; dy++) for (let dx = -4; dx <= 4; dx++) { const j = i + dy * N + dx, tt = world.tiles[y + dy][x + dx], near = Math.max(Math.abs(dx), Math.abs(dy)) <= 2; if (near && (tt === T.MOUNTAIN || tt === T.SNOW)) rock++; if (world.res[j] === 5) vein++; if (world.res[j] === 6) { vein++; gold++; } }
-    if (rock < 5) continue; const v = 3 + vein * 2 + rock * 0.2 + rnd() * 4; if (v <= bv) continue;
+    if (rock < 5) continue; const v = 3 + vein * 2 + rock * 0.2 + rnd() * 4 + riverside(world, x, y) * 2; if (v <= bv) continue;
     if (state.cities.some(c => Math.hypot(c.x - x, c.y - y) < 9 + Math.sqrt(c.size) * 0.5) || state.villages.some(o => Math.hypot(o.x - x, o.y - y) < (o.town ? 30 : 5)) || out.some(o => Math.hypot(o.x - x, o.y - y) < 30)) continue;
     let c = null, cd = 34; for (const q of state.cities) { const d = Math.hypot(q.x - x, q.y - y); if (d < cd && canSend(state, q) && owner[q.y * N + q.x] === owner[i]) { cd = d; c = q; } } if (!c) continue;
     bv = v; best = { x, y, c, gold: gold > 0 && gold * 2 >= vein, rich: Math.min(1, 0.5 + vein * 0.1) };
@@ -69,12 +75,14 @@ function takenLand(state) {
 }
 // A town sends some of its people into the country round it (they found their village when they have come there: settleDown in realm.js)
 function sendVillagers(world, state, c, taken) {
-  const N = world.size, own = state.owner[c.y * N + c.x], mine = state.villages.filter(v => v.city === c), near = state.villages.concat((state.treks || []).filter(t => !t.back)), a0 = Math.random() * 6.283; let best = null, bv = 0;
-  for (let k = 0; k < 16; k++) {
-    const a = a0 + k * 2.4, d = 5 + Math.random() * 11 + c.size * 0.04, x = Math.round(c.x + Math.cos(a) * d), y = Math.round(c.y + Math.sin(a) * d), i = y * N + x;
+  const N = world.size, own = state.owner[c.y * N + c.x], mine = state.villages.filter(v => v.city === c), near = state.villages.concat((state.treks || []).filter(t => !t.back)), a0 = Math.random() * 6.283, waters = world.riverList.filter(j => Math.hypot(j % N - c.x, ((j / N) | 0) - c.y) < 16 + c.size * 0.04); let best = null, bv = 0;
+  for (let k = 0; k < 30; k++) {
+    const a = a0 + k * 2.4; let d = 5 + Math.random() * 11 + c.size * 0.04, x = Math.round(c.x + Math.cos(a) * d), y = Math.round(c.y + Math.sin(a) * d), i = y * N + x;
+    if (k % 2 && waters.length) { i = byRiver(world, waters, Math.random); if (i < 0) continue; x = i % N; y = (i / N) | 0; d = Math.hypot(x - c.x, y - c.y); if (d < 5) continue; }
     if (x < 5 || y < 5 || x >= N - 5 || y >= N - 5 || state.owner[i] !== own || taken.has(i) || state.roadTiles.has(i) || !villageLand(world, state, i)) continue;
     if (near.some(v => Math.hypot(v.x - x, v.y - y) < VILLAGE_GAP) || state.cities.some(o => o !== c && Math.hypot(o.x - x, o.y - y) < d - 1)) continue;
-    const t = villageTrade(world, state, x, y, mine); if (!t) continue; const v = t.rich + 0.4 * Math.random() - d * 0.02; if (v > bv) { bv = v; best = { x, y, t }; }
+    const t = villageTrade(world, state, x, y, mine); if (!t) continue; const v = 1 + t.rich + 0.4 * Math.random() - d * 0.02 + riverside(world, x, y) * 0.9; // (they look for water: the way to it is walked every day)
+    if (v > bv) { bv = v; best = { x, y, t }; }
   }
   return best && sendSettlers(world, state, c, best, 55 + Math.floor(Math.random() * 50), { kind: 'country', trade: best.t }, 45);
 }
