@@ -78,7 +78,7 @@ const Forest = (() => {
     const e = world.eco, N = world.size, u = e.use; e.useAt = state.year; u.fill(0);
     const spread = (cx, cy, r, top) => { for (let y = Math.max(0, cy - r); y <= Math.min(N - 1, cy + r); y++) for (let x = Math.max(0, cx - r); x <= Math.min(N - 1, cx + r); x++) { const d = Math.hypot(x - cx, y - cy) / r; if (d < 1) { const v = top * Math.min(1, (1 - d) * 2); if (v > u[y * N + x]) u[y * N + x] = v; } } };
     for (const c of state.cities) { if (!c.fort) spread(c.x, c.y, Math.min(16, 6 + Math.round(Math.sqrt(c.size) * 1.1)), 235); for (const i of c.footprint) u[i] = Math.max(u[i], 240); for (let k = 0; k < c.size && k < c.footprint.length; k++) u[c.footprint[k]] = 255; }
-    for (const v of state.villages || []) { spread(v.x, v.y, 5, v.trade === 'timber' || v.trade === 'charcoal' ? 90 : 225); for (const i of v.ground || []) u[i] = 255; }
+    for (const v of state.villages || []) { spread(v.x, v.y, 5, WOODLAND.has(v.kind) ? 90 : 225); for (const i of v.ground || []) u[i] = 255; }
     if (state.castleZone) for (const i of state.castleZone.keys()) u[i] = 255; for (const i of state.roadTiles.keys()) u[i] = Math.max(u[i], 200);
   }
 
