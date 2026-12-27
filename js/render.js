@@ -978,7 +978,7 @@ function drawRoadWorks(lod, now) {
 }
 // A wagon with its team in the pixel-art layer (x, y on the screen, going `a` radians): a little bigger than life, else it could not be seen
 function drawFarCart(cargo, load, a, x, y, gone) { const f = 0.24 * Math.min(1, cam.scale / ART), sp = spriteScaled(Wagons.small(cargo, a, load, Math.floor(gone * 6) & 1), f); drawSprite(sp, x - sp.w * PX / 2, y - sp.h * PX * 0.62, PX, false); }
-function drawCaravans(lod, now) { if (lod >= 2) { Settlers.trail(lod); Traffic.far(lod, now); Settlers.far(lod, now); } } // the wagons on the roads (traffic.js)
+function drawCaravans(lod, now) { if (lod >= 2) { Traffic.far(lod, now); Settlers.far(lod, now); } } // the wagons on the roads (traffic.js)
 
 // Armies that landed from the sea camp on the beachhead
 function drawLandings(lod, now) {
@@ -1447,7 +1447,8 @@ function draw() {
     safeDraw(drawStill, 'tall', forestVer + '|' + SETTINGS.treeZoom + '|' + TownMini.version(), () => { safeDraw(drawForest, ...inView(), s, woodLod(s)); safeDraw(TownMini.draw, 'o'); safeDraw(drawForestFront, s, false); }, 200); safeDraw(TownLife.over, now); ctx.globalAlpha = 1; ctx.imageSmoothingEnabled = true;
   } else {
     if (lod === 1) safeDraw(drawCities, lod, now); else { safeDraw(TownMini.update, false); safeDraw(drawStill, 'towns', TownMini.version() + roads + (lod === 3 ? '|' + forestVer : ''), () => { drawRoutes(lod, now); TownMini.draw('m'); if (lod === 3) safeDraw(drawForestFront, s, true); }, 400); ctx.imageSmoothingEnabled = true; }
-    if (lod > 1) safeDraw(Bridges.far, now); if (lod === 3) safeDraw(TownLife.far, now);
+    if (lod > 1) { safeDraw(Settlers.trail, lod); safeDraw(Bridges.far, now); } // (never in the pixel-art layer: that puts a dark outline round everything, the fresh road too)
+    if (lod === 3) safeDraw(TownLife.far, now);
     const art = lod === 3; if (art) beginArt(s); // small things go through the pixel-art layer in the near view
     // Every object pass is guarded: a bug in one of them must never leave `ctx` pointing at the pixel-art layer (that froze
     // the map for good, even after a new world, until the page was reloaded). The error is reported once and the rest is drawn.
