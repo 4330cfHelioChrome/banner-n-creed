@@ -56,7 +56,7 @@ const keepLoad = () => { try { localStorage.setItem(LOAD_KEY, String(drawLoad));
 function timedDraw() {
   const t0 = performance.now();
   draw();
-  BoxSelect.place();
+  BoxSelect.place(); if (shownWorld !== world) { lastDrawAt = performance.now(); return; } // (work on a new world says nothing about how slow drawing is)
   const t1 = performance.now();
   drawMs += (Math.min(200, t1 - t0) - drawMs) * 0.25; lastDrawAt = t1;
   if (drawMs > (drawLoad < 2 ? 26 : 42) && drawLoad < 3 && t1 - loadAt > 3000) { drawLoad++; loadAt = t1; keepLoad(); } else if (drawMs < 10 && drawLoad && t1 - loadAt > 60000) { drawLoad--; loadAt = t1; keepLoad(); }
@@ -178,7 +178,7 @@ let speed = 1;
 function restartTimer() {
   clearTimeout(timer);
   const gap = TICK_MS / speed;
-  const run = () => { // the next year is planned after this one ends, so slow years never queue up and the page keeps time to draw and take input
+  const run = () => { if (shownWorld !== world && !document.hidden) { timer = setTimeout(run, 60); return; } /* (the world is still being made) */ // the next year is planned after this one ends, so slow years never queue up and the page keeps time to draw and take input
     const t0 = performance.now(); let spent = 0;
     const part = () => { // the parts of a year are tasks of their own: a whole year in one go made many frames late
       const t = performance.now(); let more = false; // events first, then the cities and ships together with the beginning of the next year: `state.year` changes in the same moment as they do, and the picture looks for what is new or gone once a year
