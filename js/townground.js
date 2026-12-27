@@ -137,7 +137,7 @@ const TownGround = (() => {
     for (let y = 0; y < D; y++) for (let x = 0; x < D; x++) {
       const X = clamp(ctw + x - 2, 0, N - 1), Y = clamp(cth + y - 2, 0, N - 1), i = Y * N + X, t = WoodView.landAt(i), q = y * D + x;
       kind[q] = t; hgt[q] = world.height[i]; if (t <= T.SHALLOW) anyWet = true; else anyLand = true; if (t === T.MOUNTAIN || t === T.SNOW) anyMtn = true;
-      if (townSet.has(i)) { const v = Homes.tile(i); town[q] = v ? v.town : townSet.get(i).c.gone === undefined ? 1 : 0; if (town[q]) anyTown = true; } const f = farms.get(i); if (f) farm[q] = f;
+      if (townSet.has(i)) { const v = Homes.tile(i); town[q] = v ? v.town : Homes.goneOf(townSet.get(i).c) === undefined ? 1 : 0; if (town[q]) anyTown = true; } const f = farms.get(i); if (f) farm[q] = f;
     }
     for (let y = 1; y < D - 1; y++) for (let x = 1; x < D - 1; x++) { const q = y * D + x; if (farm[q] || !anyLand) continue; for (const o of [1, -1, D, -D, D + 1, D - 1, 1 - D, -1 - D]) if (farm[q + o]) { Farm.fresh(); farm[q] = Farm.near(clamp(ctw + x - 2, 0, N - 1), clamp(cth + y - 2, 0, N - 1)); break; } }
     for (const f of farm) if (f) { anyFarm = true; Farm.fresh(); break; }
