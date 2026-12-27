@@ -20,7 +20,7 @@ const Pix3D = (() => {
   const mix = (a, b, t) => ((((a >> 16) & 255) * (1 - t) + ((b >> 16) & 255) * t | 0) << 16) | ((((a >> 8) & 255) * (1 - t) + ((b >> 8) & 255) * t | 0) << 8) | ((a & 255) * (1 - t) + (b & 255) * t | 0);
   const hex = (s) => parseInt(s.slice(1), 16);
   // Broken buildings: while `wreck` runs, everything that is drawn comes out as a ruin of itself. Walls stand in short pieces as high as o.high(x, y)
-  // says, with some thickness, roofs only where the walls below still reach them; o.col ages the colours (o.base, o.panes: the colour of the walls and of glass). `plan` draws nothing and only notes the
+  // says, with some thickness, roofs only where the walls below still reach them; o.col ages the colours (-1: nothing here; o.base, o.panes: the colour of the walls and of glass). `plan` draws nothing and only notes the
   // ground plan: parts = boxes {f, x0, y0, x1, y1, z0, z1} and round ones {f, cx, cy, r, z0, z1}, roofs = saddle roofs, cones and domes,
   // posts = [foot, head] of what stands on thin legs, heaps = mounds of rock (o.plants: the trees and bushes of the place are drawn after all). o.fresh: it is not broken but not finished yet
   let brk = null;
@@ -54,14 +54,14 @@ const Pix3D = (() => {
       let i = y * W + X0, z = zg[0] * (X0 + 0.5) + zg[1] * yc + zg[2];
       for (let x = X0; x <= X1; x++, i++, z += zg[0]) {
         if (z < Z[i]) continue; if (cut && z > 1.6 && z > cut(x + OX, y + OY + z)) continue;
-        if (age) { let c0 = fn ? tex(ug[0] * (x + 0.5) + ug[1] * yc + ug[2], vg[0] * (x + 0.5) + vg[1] * yc + vg[2]) : tex; if (c0 < 0) continue; C[i] = pack(age(c0, x + OX, y + OY + z, z), br); }
+        if (age) { let c0 = fn ? tex(ug[0] * (x + 0.5) + ug[1] * yc + ug[2], vg[0] * (x + 0.5) + vg[1] * yc + vg[2]) : tex; if (c0 < 0) continue; c0 = age(c0, x + OX, y + OY + z, z); if (c0 < 0) continue; C[i] = pack(c0, br); }
         else if (fn) { const c0 = tex(ug[0] * (x + 0.5) + ug[1] * yc + ug[2], vg[0] * (x + 0.5) + vg[1] * yc + vg[2]); if (c0 < 0) continue; C[i] = pack(c0, br); } else C[i] = flat;
         Z[i] = z; if (I) I[i] = who;
       }
     }
   }
   function dot(x, y, z, col, r = 1) { // a small upright pixel square
-    if (brk) { if (brk.plan || (!brk.free && z > 1.6 && z > brk.high(x, y))) return; if (brk.col) col = brk.col(col, x, y, z); }
+    if (brk) { if (brk.plan || (!brk.free && z > 1.6 && z > brk.high(x, y))) return; if (brk.col) { col = brk.col(col, x, y, z); if (col < 0) return; } }
     const X = Math.round(x - OX - r / 2), Y = Math.round(y - z - OY - r / 2), p = pack(col, 1);
     for (let j = 0; j < r; j++) for (let k = 0; k < r; k++) { const a = X + k, b = Y + j; if (a < 0 || b < 0 || a >= W || b >= H) continue; const i = b * W + a; if (z + 0.5 >= Z[i]) { C[i] = p; Z[i] = z + 0.5; if (I) I[i] = who; } }
   }
