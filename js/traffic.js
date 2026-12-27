@@ -54,7 +54,7 @@ const Traffic = (() => {
       if (!r.caravan || !r.active || r.path.length < 5 || !roadOpen(r)) { idle.add(r); continue; } if (!sources.has(r) && !near(Math.min(r.a.x, r.b.x) - 6, Math.min(r.a.y, r.b.y) - 6, Math.max(r.a.x, r.b.x) + 6, Math.max(r.a.y, r.b.y) + 6)) continue;
       if (!sources.has(r) && idle.has(r) && !roadShown(r.path)) continue; const fromTown = idle.has(r); idle.delete(r); // a new road: they set out from its ends
       found(r, r.a.x, r.a.y, r.b.x, r.b.y, (s) => {
-        const trains = Math.max(1, Math.min(3, Math.round(r.path.length / 22))); for (let q = 0; q < trains; q++) { const back = dice() < 0.5, many = 1 + (dice() * 2.6 | 0), id = (dice() * 1000) | 0; let s0 = -1; for (let k = 0; k < many; k++) { const m = add(s, { k, id: id + k, back, way: () => routeCurve(r), goods: (b) => caravanGoods(b ? r.b : r.a, b ? r.a : r.b) }); if (!m) return; if (s0 < 0) s0 = ((q + dice()) / trains) * m.w.L; m.route = r; m.s = Math.max(0.01, s0); if (fromTown) { m.s = 0.01; m.wait = performance.now() + q * 9000 + k * 1700; } s0 -= Wagons.length(m.cargo) + 0.14; } }
+        const trains = Math.max(1, Math.min(3, Math.round(r.path.length / 22))); for (let q = 0; q < trains; q++) { const back = dice() < 0.5, many = 1 + (dice() * 2.6 | 0), id = (dice() * 1000) | 0; let s0 = -1; for (let k = 0; k < many; k++) { const m = add(s, { k, id: id + k, back, way: () => routeCurve(r), goods: (b) => caravanGoods(b ? r.b : r.a, b ? r.a : r.b) }); if (!m) return; if (s0 < 0) s0 = ((q + dice()) / trains) * m.w.L; m.route = r; m.s = Math.max(0.01, s0); if (fromTown) { m.s = 0.01; m.wait = last + q * 9000 + k * 1700; /* (by the play clock: by the other one a whole train came out at once at 8x, and after a pause none for minutes) */ } s0 -= Wagons.length(m.cargo) + 0.14; } }
       });
     }
     for (const v of state.villages || []) {
@@ -91,6 +91,7 @@ const Traffic = (() => {
   // he can go. Those who come the other way are no hindrance as both move over (`meets`). Who comes out of a town waits until there is room (`out`).
   // The carts inside the towns (townfolk.js) take their turns like the others: `join(o, path, s, v)` every frame (art pixels), `free` and `out` tell how it goes on
   let guests = new Map(), coming = new Map(); const known = new WeakMap();
+  const waits = (o, now) => now - o.tail < 1200; // does somebody stand behind this cart?
   function join(o, path, s, v) {
     let g = known.get(o); if (!g) { g = { o, id: o.id, out: false, free: 0, guest: true }; known.set(o, g); } if (g.path !== path) { g.path = path; g.w = measure(path.map(q => [q[0] / TOWN_ART, q[1] / TOWN_ART])); g.w.fixed = true; }
     g.cargo = o.cargo; g.s = s / TOWN_ART; g.v = v / TOWN_ART; coming.set(o, g); return g;
@@ -131,7 +132,7 @@ const Traffic = (() => {
       if (!e) { const da = (R[2] - a.i1) / Math.max(0.05, a.v), db = (R[3] - b.i1) / Math.max(0.05, b.v); e = { a: da === db ? a.n < b.n : da < db, t: 0 }; }
       if (A !== B) e.a = B; // one stands in the way of the other: it has to go first
       const lead = e.a ? a : b; if (lead.v < 0.02 && !A && !B) { e.t = e.t || now; if (now - e.t > 1200) { e.a = !e.a; e.t = 0; } } else e.t = 0; // the first one does not get on: the other one then
-      const F = e.a ? b : a, G = e.a ? a : b, at = e.a ? R[3] : R[2], free = Math.max(0, at * STEP - 1 - F.s - GAP - (guarded(F) ? 0.2 : 0)); if (!(F.pass > now)) { if (free < F.free) { F.free = free; F.by = G; } }
+      const F = e.a ? b : a, G = e.a ? a : b, at = e.a ? R[3] : R[2], free = Math.max(0, at * STEP - 1 - F.s - GAP - (guarded(F) ? 0.2 : 0)); if (!(F.pass > now)) { if (free < F.free) { F.free = free; F.by = G; } if (free < 0.12) (G.guest ? G.o : G).tail = now; }
       let l = firsts.get(a); if (!l) firsts.set(a, l = new Map()); l.set(b, e);
     }
     for (const m of all) { // caught in each other (all of a ring wait): one of them has to squeeze past
@@ -150,7 +151,8 @@ const Traffic = (() => {
     for (const s of [1, -1]) { const w = aside(x, y, null, s, null); if (w && !hit(x + w[0], y + w[1])) { if (keep) keep.side = s; return w; } } v[2] = 1; return v;
   }
   // No room to step aside, between a wall and the wheels: the wagon he has to do with stops for a moment (but not again and again)
-  function giveWay(keep, now) { const o = keep && keep.rig; if (!o) return; if (!(now - o.gave < 9000)) o.gave = now; if (now - o.gave < 2400) o.yield = now + 300; }
+  // (`tail`: when somebody last had to stop behind him. Then he does not stop for people, and a cart that is being unloaded moves on: a long row stood there otherwise)
+  function giveWay(keep, now) { const o = keep && keep.rig; if (!o || (now - o.tail < 1500 && !(now - o.gave < 2400))) return; if (!(now - o.gave < 9000)) o.gave = now; if (now - o.gave < 2400) o.yield = now + 300; }
   function aside(x, y, keep, side, right) { // (right: where his right hand is, he goes to that side)
     let X = 0, Y = 0, on = false; for (const r of around(x, y)) {
       const dx = x + X - r.bx, dy = y + Y - r.by, a = dx * r.hx + dy * r.hy; if (a < -0.14 || a > r.l + r.lead) continue; const b = -dx * r.hy + dy * r.hx; if (b >= r.right || b <= -r.left) continue;
@@ -168,5 +170,5 @@ const Traffic = (() => {
     }
     ctx.globalAlpha = 1;
   }
-  return { squeezed: 0, step, far, guarded, rig, avoid, giveWay, roadShown, join, place, get list() { return list; }, get rigs() { return rigs; }, get fresh() { return fresh; } };
+  return { squeezed: 0, step, far, guarded, rig, avoid, giveWay, roadShown, join, waits, place, get list() { return list; }, get rigs() { return rigs; }, get fresh() { return fresh; } };
 })();
