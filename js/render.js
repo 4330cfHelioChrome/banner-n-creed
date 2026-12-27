@@ -410,7 +410,7 @@ const paintTime = () => (stillFor > 3 ? (cam.scale >= TOWN_ZOOM ? (TownGround.wh
 // so they cannot add up to a long frame when all of them have something to do
 // Is something on the screen without a picture, or is the camera moving? Else painting only brings up to date what is there, and that has to rest
 // three times as long as it worked (less when the pictures fall far behind, or nobody would see anything being built): the world changes all the time, so there is always something to do, and it once took 30-40% of all time
-const REST = () => (lodOf(cam.scale) < 2 ? (TownMini.missing ? 4 : 8) : WoodView.age > 6000 ? 0.4 : WoodView.age > 3000 ? 0.8 : stillFor < 4 ? 8 : cam.scale >= TOWN_ZOOM && TownGround.waiting ? 1 : 3), hungry = () => zooming || fineGround.world !== world || (lodOf(cam.scale) < 2 ? false /* (nothing that is painted shows there: it is only made ready for whoever zooms in) */ : cam.scale >= TOWN_ZOOM ? !TownGround.whole : !!TownMini.missing || !!treeChunks.missing);
+const REST = () => (lodOf(cam.scale) < 2 ? (TownMini.missing ? 4 : 8) : WoodView.age > 6000 ? 0.4 : WoodView.age > 3000 ? 0.8 : stillFor < 4 ? 8 : (cam.scale >= TOWN_ZOOM && TownGround.waiting ? 1 : 3) / (speed > 1 ? 1 + Math.log2(speed) / 3 : 1) /* (fast forward: newer pictures sooner, or a house would take as long as at 1x) */), hungry = () => zooming || fineGround.world !== world || (lodOf(cam.scale) < 2 ? false /* (nothing that is painted shows there: it is only made ready for whoever zooms in) */ : cam.scale >= TOWN_ZOOM ? !TownGround.whole : !!TownMini.missing || !!treeChunks.missing);
 let paintUsed = 0; const share = (ms, first) => { const all = paintTime(); return Math.max(first ? all * 0.6 : 1.2, Math.min(ms, all - paintUsed - (!first && cam.scale < TOWN_ZOOM && TownMini.missing ? all * 0.6 : 0))); }, // (towns that have no picture yet come first)
   spent = (t0) => { const t = performance.now(); paintUsed += t - t0; rested(t - t0); };
 // `mayPaint`: is it time to go on with bringing up to date? Asked by all of them, in the frame and between the frames, so they share one rest
@@ -1816,7 +1816,8 @@ function pixSeg(ax, ay, bx, by, wd, s) {
 
 // Cities occupy a terrain-shaped footprint with roads and different kinds of buildings
 // How much of street piece e (index into c.streets) is laid, 0..1 (layLanes in cities.js)
-const laneLaid = (c, e) => (c.laneLaid && c.laneLaid.length === c.streets.length / 3 ? c.laneLaid[e / 3] ?? 1 : 1); // (streets that only the town plan has are always there)
+// (as far as the pictures of the town show it: `lanes` of its moment, not of today, or far and near differ)
+const laneLaid = (c, e) => { const n = Homes.noteOf(c), l = (n && n.lanes) || c.laneLaid; return l && l.length === c.streets.length / 3 ? l[e / 3] ?? 1 : 1; }; // (streets that only the town plan has are always there)
 // How far a battle line can stretch to each side of (x, y) along (nx, ny), up to `half` tiles, before its soldiers would stand
 // in the sea, in a river, on a castle wall, on mountains or in the land of a third country (neither the corps'
 // own nation nor the enemy it faces): [to the left, to the right]. The line is drawn only over that ground. Where the corps
