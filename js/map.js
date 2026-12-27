@@ -44,6 +44,9 @@ function fbm(noise, x, y, octaves) {
 }
 
 const clamp = (v, lo = 0, hi = 1) => Math.max(lo, Math.min(hi, v));
+// One tick is one month. `state.year` and every number of "years" in the simulation count ticks (they were years once, and so they stand in saves);
+// only what the player reads is turned into years of the calendar
+const TICKS_A_YEAR = 12, yearNo = (tick) => Math.floor(tick / TICKS_A_YEAR);
 // The clock of everything that moves on the map (people, carts, ships, armies, smoke, effects), in ms: it stands still while the game is paused and
 // runs faster at a higher game speed, less than in proportion (8x: 3.5 times), or one would only see flashes. Whatever measures how long the
 // computer works, and the pictures that are painted behind the scenes, go by performance.now()
