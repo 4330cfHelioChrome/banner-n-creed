@@ -484,6 +484,7 @@ function forestChunkSig(cx, cy, built) {
     if (x < 0 || y < 0 || x >= size || y >= size) continue;
     const i = y * size + x; h = (Math.imul(h, 31) + WoodView.sig(i) + roadMark(i) + (built.has(i) ? 9 + Homes.wild(i) * 1600 : farms.has(i) ? 11 + (farms.get(i).m ? farms.get(i).w * 3200 : 0) : 0)) | 0;
   }
+  for (const c of TownPlan.all()) if (c.castle && Homes.goneOf(c) !== undefined && Math.abs(c.x - (cx + 0.5) * TREE_CHUNK) < 24 && Math.abs(c.y - (cy + 0.5) * TREE_CHUNK) < 24) h = Math.imul(h, 31) + (TownGround.trod({ c }) * 20 | 0) + c.x | 0;
   return h + Farm.sig(cx * TREE_CHUNK, cy * TREE_CHUNK, (cx + 1) * TREE_CHUNK, (cy + 1) * TREE_CHUNK) | 0;
 }
 // Trees, orchards and farmsteads of the near views: the very plants of the town view (TownGround.plant, Farm.objects), shrunk
@@ -530,7 +531,10 @@ function drawForest(x0, x1, y0, y1, s, lod, built, prepare, ahead) { // prepare:
   TownGround.ready(); Farm.fresh(); if (tc.world !== world) { tc.map.clear(); tc.world = world; }
   const last = Math.ceil(size / CH) - 1, here = []; let late = false, seen = 0;
   if (!prepare) ctx.imageSmoothingEnabled = s !== R; ctx.imageSmoothingQuality = 'medium';
-  for (let cy = Math.max(0, Math.floor(y0 / CH)); cy <= Math.min(last, Math.floor((y1 + 1) / CH)); cy++) for (let cx = Math.max(0, Math.floor((x0 - 1) / CH)); cx <= Math.min(last, Math.floor((x1 + 1) / CH)); cx++) { const key = lod * 1000000 + cy * 1000 + cx; here.push([cx, cy, key, tc.map.get(key)]); }
+  for (let cy = Math.max(0, Math.floor(y0 / CH)); cy <= Math.min(last, Math.floor((y1 + 1) / CH)); cy++) for (let cx = Math.max(0, Math.floor((x0 - 1) / CH)); cx <= Math.min(last, Math.floor((x1 + 1) / CH)); cx++) { const key = lod * 1000000 + cy * 1000 + cx; let ch = tc.map.get(key);
+    // A picture that was out of sight (another level, another place) and is out of date counts as missing: what showed last stays until it is painted anew. Else the wood of the last visit stood there, burnt long ago or full of trees that are gone
+    if (ch && prepare && !ahead && lod > 2) { if (t0 - (ch.onAt || 0) > 1200 && !ch.stale && ch.ver !== WoodView.ver) { if (forestChunkSig(cx, cy, built) !== ch.sig) { ch.stale = true; ch.turn = ch.play = ch.next = null; } else ch.ver = WoodView.ver; } ch.onAt = t0; }
+    if (ch && ch.stale && prepare) ch = undefined; here.push([cx, cy, key, ch]); }
   // Pictures that are out of date are painted behind the scenes; when all are there (`tc.round`) the trees turn into the new ones, each at its own moment (`forestTurns`, morph.js)
   if (prepare) {
     if (prepare === true) forestTurns(here, t0, dim); const missing = here.some(h => !h[3]); if (tc.round && tc.round.lod !== lod) tc.round = null;
@@ -548,11 +552,11 @@ function drawForest(x0, x1, y0, y1, s, lod, built, prepare, ahead) { // prepare:
     if (!late && !missing && tc.round) { let any = false; const at = Morph.begin(here.length * Math.max(33, drawMs * 2.5)); /* all begin to change together */ for (const [, , , ch] of here) if (ch && ch.next) { ch.next.at = at; ch.turn = ch.next; ch.left = ch.play && ch.play.layer; ch.play = null; ch.sig = ch.next.sig; ch.next = null; any = true; } tc.round = null; tc.nextAt = t0 + (lod === 2 ? 9000 + here.length * 60 : 2500); WoodView.free('woods'); if (any) showSoon(); }
     if (!ahead) tc.missing = missing; if (!ahead) tc.bare = tc.map.size ? here.reduce((n, h) => n + (woodAt(h[0], h[1], lod) ? 0 : 1), 0) : here.length;
   } else {
-    if (!stillAside && tc.shown !== lod && here.every(h => h[3])) tc.shown = lod;
+    if (!stillAside && tc.shown !== lod && here.every(h => h[3] && !h[3].stale)) tc.shown = lod;
     for (const [cx, cy] of here) {
       const at = woodAt(cx, cy, lod), X = (cx * CH - cam.x) * s + W / 2, Y = (cy * CH - cam.y) * s + H / 2; seen++;
       if (at) { const key = at[1] * 1000000 + cy * 1000 + cx; tc.map.delete(key); tc.map.set(key, at[0]); } // most recently used last
-      const Q = at ? woodRes(at[1]) : 0, near = lod === 4 && lodOf(s) === 4 && treeChunks.shown === 5 && (!at || at[1] !== 4); ctx.imageSmoothingEnabled = s !== Q && (at && at[1] === lod || s < Q * 1.6); // (stretched far they stay pixels)
+      const Q = at ? woodRes(at[1]) : 0, near = lod === 4 && lodOf(s) === 4 && treeChunks.shown === 5 && (!at || at[1] !== 4 || at[0].stale); ctx.imageSmoothingEnabled = s !== Q && (at && at[1] === lod || s < Q * 1.6); // (stretched far they stay pixels)
       let town = null; if (near) for (let v = 0; v < 4; v++) for (let u = 0; u < 4; u++) { const p = TownGround.painted(cx * 4 + u, cy * 4 + v); if (p) (town || (town = new Map())).set(v * 4 + u, p); } // zooming out of the town view: its own trees stay
       if (!town) { if (at && at[0].n) ctx.drawImage(at[0].cv, X - s, Y - s, (CH + 2) * s, (CH + 2) * s); continue; }
       for (let v = 0; v < 4; v++) for (let u = 0; u < 4; u++) {
@@ -577,8 +581,8 @@ function* treesInto(px, dim, cx, cy, R, built) { // yields now and then, so that
     const cold = TownGround.snowNear(tx, ty), hot = TownGround.hotNear(tx, ty), step = TownGround.STEP(t);
     for (let gy = 0; gy < A; gy += step) for (let gx = 0; gx < A; gx += step) {
       if ((big > 1 && ((gx / step + gy / step) & 1)) || (part < 1 && TownGround.h2(i, gy * A + gx, 78) >= part)) continue;
-      const v = TownGround.plant(i, tx, ty, t, gx, gy, step, cold, hot); if (!v || !v.kind || TREE_SMALL.has(v.kind) || (big > 1 && v.kind === 'bush')) continue;
-      if (built.has(i) && towns.some(p => { const o = TownPlan.taken(p, v.x, v.y); return o === 4 || (o && part < 0.8); })) continue; if (t >= T.MOUNTAIN && v.kind.endsWith('rock')) continue; if (t === T.PLAIN && Farm.covers(v.x, v.y)) continue;
+      const v = TownGround.plant(i, tx, ty, t, gx, gy, step, cold, hot); if (!v || !v.kind || TREE_SMALL.has(v.kind) || (big > 1 && v.kind === 'bush')) continue; if (towns.some(p => TownGround.barred(p, v.x, v.y))) continue;
+      if (built.has(i) && towns.some(p => TownGround.onPlan(p, v.x, v.y, part))) continue; if (t >= T.MOUNTAIN && v.kind.endsWith('rock')) continue; if (t === T.PLAIN && Farm.covers(v.x, v.y)) continue;
       const idle = part < 1 ? part - TownGround.h2(i, gy * A + gx, 78) : t === T.PLAIN ? Farm.idle(v.x, v.y) : 1; if (idle < 1) { v.kind = Flora.young(v.kind, idle); if (!v.kind || v.kind === 'fern') continue; } spots.push(v);
     }
   }
@@ -905,13 +909,6 @@ function armsOf(i, p) {
   let m = pontoonArms.get(p); if (m && m.n === p.links.length) return m.L; const N = world.size, x = i % N + 0.5, y = ((i / N) | 0) + 0.5;
   const L = p.links.map(j => { const dx = (j % N) + 0.5 - x, dy = ((j / N) | 0) + 0.5 - y; let u = world.river[j] ? 1 : 0.1; if (u < 1) for (let k = 0.05; k <= 1; k += 0.03) if (TownGround.river((x + dx * k) * TOWN_ART, (y + dy * k) * TOWN_ART, 4)) u = k; return [dx, dy, u]; });
   pontoonArms.set(p, { n: p.links.length, L }); return L;
-}
-function drawFarPontoons(s, W, H) {
-  for (const [i, p] of state.pontoons || []) {
-    const x = (i % world.size + 0.5 - cam.x) * s + W / 2, y = (((i / world.size) | 0) + 0.5 - cam.y) * s + H / 2; if (x < -s || y < -s || x > W + s || y > H + s || underDeck(i, p)) continue;
-    const done = clamp((state.year - p.start + 1) / Math.max(1, p.ready - p.start), 0, 1), w = Math.max(1.5, s * 0.17);
-    armsOf(i, p).forEach(([dx, dy, u], k) => { const a = k ? 0 : (1 - Math.min(1, done * 2)) * u, b = k ? Math.max(0, done * 2 - 1) * u : u; if (b <= a) return; ctx.beginPath(); ctx.moveTo(x + dx * a * s, y + dy * a * s); ctx.lineTo(x + dx * b * s, y + dy * b * s); ctx.strokeStyle = '#4a3824'; ctx.lineWidth = w + Math.max(1, s * 0.08); ctx.stroke(); ctx.strokeStyle = '#b08d5a'; ctx.lineWidth = w; ctx.stroke(); });
-  }
 }
 // The tracks from the lanes of the fields to the village or the road (Farm.net)
 function farmTracks(s) {
@@ -1450,19 +1447,20 @@ function draw() {
     safeDraw(drawStill, 'tall', forestVer + '|' + SETTINGS.treeZoom + '|' + TownMini.version(), () => { safeDraw(drawForest, ...inView(), s, woodLod(s)); safeDraw(TownMini.draw, 'o'); safeDraw(drawForestFront, s, false); }, 200); safeDraw(TownLife.over, now); ctx.globalAlpha = 1; ctx.imageSmoothingEnabled = true;
   } else {
     if (lod === 1) safeDraw(drawCities, lod, now); else { safeDraw(TownMini.update, false); safeDraw(drawStill, 'towns', TownMini.version() + roads + (lod === 3 ? '|' + forestVer : ''), () => { drawRoutes(lod, now); TownMini.draw('m'); if (lod === 3) safeDraw(drawForestFront, s, true); }, 400); ctx.imageSmoothingEnabled = true; }
-    if (lod > 1) safeDraw(Bridges.far, now); if (lod === 3) { safeDraw(drawFarPontoons, s, W, H); safeDraw(TownLife.far, now); }
+    if (lod > 1) safeDraw(Bridges.far, now); if (lod === 3) safeDraw(TownLife.far, now);
     const art = lod === 3; if (art) beginArt(s); // small things go through the pixel-art layer in the near view
     // Every object pass is guarded: a bug in one of them must never leave `ctx` pointing at the pixel-art layer (that froze
     // the map for good, even after a new world, until the page was reloaded). The error is reported once and the rest is drawn.
     try {
       if (art) safeDraw(drawRoadWorks, lod, now);
-      safeDraw(drawFires, lod, now); safeDraw(drawCamps, lod, now); safeDraw(drawCaravans, lod, now);
+      safeDraw(drawFires, lod, now); safeDraw(drawCaravans, lod, now);
       if (!art) { safeDraw(drawShips, lod, now); safeDraw(drawWrecks, lod, now); }
-      safeDraw(drawArmies, lod, now); safeDraw(drawFades, lod, now); if (lod === 3 && state.leavings && state.leavings.length) safeDraw(drawLeavings, cam.scale); safeDraw(drawLandings, lod, now); if (SETTINGS.effects) safeDraw(drawEffects, lod, now);
+      if (!art) { safeDraw(drawArmies, lod, now); safeDraw(drawFades, lod, now); safeDraw(drawLandings, lod, now); if (SETTINGS.effects) safeDraw(drawEffects, lod, now); }
     } finally {
       if (artOn) endArt();
       ctx.globalAlpha = 1;
     }
+    if (lod === 3) safeDraw(TownLife.field, now); // the armies, camps and homecomings of the close view, small
   }
   safeDraw(drawStandards, lod); flushText(); if (SETTINGS.cityNames) safeDraw(drawCityNames, lod); if (SETTINGS.nationLabels) safeDraw(drawLabels);
   if (lod === 4) safeDraw(TownView.prebake);
@@ -2129,49 +2127,6 @@ function drawScaffold(px, py, s) {
   ctx.moveTo(px + s * 0.1, py + s * 0.5); ctx.lineTo(px + s * 0.9, py + s * 0.5); ctx.moveTo(px + s * 0.1, py + s * 0.8); ctx.lineTo(px + s * 0.9, py + s * 0.2); ctx.stroke();
 }
 
-// Camps and barricades on the front (state.camps, see corps.js). Camp: tents in the colors of the nation, a barracks hut for a big
-// army, a campfire and a flag. Before them runs a line of field works (kind 'line'), piece beside piece.
-function drawCamps(lod, now) {
-  const camps = state.camps;
-  if (lod < 3 || !camps || !camps.size) return;
-  const W = canvas.width, H = canvas.height, s = cam.scale, fine = lod === 4;
-  for (const v of camps.values()) if (v.kind === 'line') for (const p of TownLife.lineOf(v, now)) {
-    const x = (p.x - cam.x) * s + W / 2, y = (p.y - cam.y) * s + H / 2; if (x < -s || y < -s || x > W + s || y > H + s) continue; const u = Math.cos(p.a) * s * 0.15, w = Math.sin(p.a) * s * 0.15;
-    ctx.globalAlpha = p.al; ctx.strokeStyle = { stone: '#8d877a', sand: '#c2a872', gabion: '#94713f', bank: '#75583a', abatis: '#5c5a32' }[p.kind] || '#6b4a2b'; ctx.lineWidth = Math.max(PX, s * 0.08); ctx.beginPath(); ctx.moveTo(x - u, y - w); ctx.lineTo(x + u, y + w); ctx.stroke();
-    if (p.kind === 'stakes' || p.kind === 'palisade' || p.kind === 'cheval') { ctx.lineWidth = Math.max(PX, s * 0.04); ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x - w * 0.8, y + u * 0.8 - s * 0.1); ctx.stroke(); }
-    ctx.globalAlpha = 1;
-  }
-  for (const e of TownLife.encamped(now)) {
-    const v = e.v; if (v.beach) continue; const px = (v.x - cam.x) * s + W / 2, py = (v.y - cam.y) * s + H / 2;
-    if (px < -s * 2 || py < -s * 2 || px > W + s * 2 || py > H + s * 2) continue;
-    const nat = state.nations[v.nation];
-    if (nat !== v.ref) continue;
-    const up = (k) => TownLife.raised(e, now, k), h = hash(v.x * 131 + v.y * 7); let t = up(0); // (pitched one after the other: how high it stands, 0-1)
-    const col = nat.color;
-    const tent = (cx, by, w, k) => { // a tent
-      if (fine && artOn) { drawSprite(spriteCanvas('tent', col), cx - 4.5 * PX, by - 6 * PX, PX); return; } // pixel tent
-      ctx.fillStyle = col; ctx.beginPath(); ctx.moveTo(cx - w / 2, by); ctx.lineTo(cx, by - w * 0.8 * t); ctx.lineTo(cx + w / 2, by); ctx.closePath(); ctx.fill();
-      ctx.fillStyle = 'rgba(255,255,255,0.35)'; ctx.beginPath(); ctx.moveTo(cx - w * 0.12, by); ctx.lineTo(cx, by - w * 0.8 * t); ctx.lineTo(cx + w * 0.12, by); ctx.closePath(); ctx.fill();
-      ctx.fillStyle = '#1d1a17'; ctx.fillRect(cx - w * 0.07, by - w * 0.28 * t, w * 0.14, w * 0.28 * t);
-    };
-    tent(px + s * 0.22, py + s * 0.62, s * 0.34, 0); t = up(2); tent(px + s * 0.62, py + s * 0.7, s * 0.3, 1); t = up(5);
-    if (v.big && fine && artOn) drawSprite(spriteCanvas('hut'), px + s * 0.5, py + s * 0.24, PX); // pixel barracks hut
-    else if (v.big) { // a barracks hut with a roof
-      const bx = px + s * 0.5, by = py + s * 0.3;
-      ctx.fillStyle = '#7a5a3a'; ctx.fillRect(bx, by, s * 0.42 * t, s * 0.22 * t);
-      if (t > 0.7) ctx.fillStyle = '#4b3320', ctx.fillRect(bx - s * 0.03, by - s * 0.07 * t, s * 0.48 * t, s * 0.09 * t);
-    }
-    ctx.fillStyle = '#4b3320'; ctx.fillRect(px + s * 0.08, py + s * (0.12 + 0.32 * (1 - t)), Math.max(PX, s * 0.03), s * 0.32 * t); if (t < 0.9) continue; // flagpole
-    if (nat.canvas && artOn) { const fw = Math.max(3, Math.round(s * 0.2 * t / PX)), fh = Math.max(2, Math.round(s * 0.13 * t / PX)); drawSprite({ cv: flagPixels(nat.canvas, fw, fh), w: fw, h: fh }, px + s * 0.1, py + s * 0.12, PX); }
-    else if (nat.canvas) ctx.drawImage(nat.canvas, px + s * 0.1, py + s * 0.12, s * 0.2 * t, s * 0.13 * t); else { ctx.fillStyle = col; ctx.fillRect(px + s * 0.1, py + s * 0.12, s * 0.2 * t, s * 0.13 * t); }
-    if (fine) { // campfire and a spear rack
-      const f = 0.7 + 0.3 * Math.sin(now / 90 + h);
-      ctx.fillStyle = '#5a3a22'; ctx.fillRect(px + s * 0.4, py + s * 0.82, s * 0.12, s * 0.04);
-      ctx.fillStyle = '#e8541c'; ctx.beginPath(); ctx.moveTo(px + s * 0.42, py + s * 0.82); ctx.lineTo(px + s * 0.46, py + s * (0.82 - 0.16 * f)); ctx.lineTo(px + s * 0.5, py + s * 0.82); ctx.fill();
-      ctx.strokeStyle = '#c9c9c9'; ctx.lineWidth = Math.max(PX, s * 0.015); ctx.beginPath(); for (let k = 0; k < 3; k++) { ctx.moveTo(px + s * (0.78 + k * 0.05), py + s * 0.9); ctx.lineTo(px + s * (0.8 + k * 0.05), py + s * 0.62); } ctx.stroke();
-    }
-  }
-}
 
 function drawCastles(lod, now) {
   if (lod < 2) return;
@@ -2226,44 +2181,6 @@ function drawCastles(lod, now) {
   }
 }
 
-// Siege engines that a corps brings: rams, catapults and ballistae stand in front of it, facing the castle
-function drawEngines(a, cx0, cy0, fx, fy, s, now, fine) {
-  const e = a.engines;
-  if (!e || s < 6) return;
-  let dx = fx, dy = fy, tx = null, ty = null;
-  for (const c of state.cities) if (c.castle && Math.hypot(c.x + 0.5 - a.x, c.y + 0.5 - a.y) < c.castle.R + 9) { tx = (c.x + 0.5 - cam.x) * s + canvas.width / 2; ty = (c.y + 0.5 - cam.y) * s + canvas.height / 2; dx = c.x + 0.5 - a.x; dy = c.y + 0.5 - a.y; break; }
-  const len = Math.hypot(dx, dy) || 1; dx /= len; dy /= len;
-  const nx = -dy, ny = dx, sign = dx >= 0 ? 1 : -1, list = [];
-  for (const t of ['ram', 'cat', 'bal']) for (let k = 0; k < Math.min(2, e[t] || 0); k++) list.push(t);
-  list.forEach((t, k) => {
-    const lat = (k - (list.length - 1) / 2) * 0.55, x = cx0 + (nx * lat + dx * 0.95) * s, y = cy0 + (ny * lat + dy * 0.95) * s;
-    farEngine(t, x, y, s, sign, ((now / 2600) + (a.id * 7 + k * 3) % 10 / 10) % 1, fine, tx, ty);
-  });
-}
-function drawLeavings(s) { // engines that an army has left behind (corps.js `leaveEngines`)
-  for (const l of state.leavings || []) { const x = (l.x - cam.x) * s + canvas.width / 2 + (hash(l.id * 31 + l.year) % 7) * s * 0.08, y = (l.y - cam.y) * s + canvas.height / 2 + (hash(l.id + l.kind.charCodeAt(0)) % 5) * s * 0.1; if (x < -s || y < -s || x > canvas.width + s || y > canvas.height + s) continue; ctx.globalAlpha = clamp((LEAVING_YEARS - state.year + l.year) / 40); farEngine(l.kind, x, y, s, l.fx < 0 ? -1 : 1, 0.6, false, null, null); }
-  ctx.globalAlpha = 1;
-}
-function farEngine(t, x, y, s, sign, ph, fine, tx, ty) {
-  const u = s * 0.45;
-    ctx.fillStyle = '#2a2a2a'; disc(x - u * 0.4, y + u * 0.05, u * 0.16); disc(x + u * 0.4, y + u * 0.05, u * 0.16); // wheels
-    if (t === 'ram') {
-      ctx.fillStyle = '#7a5230'; ctx.fillRect(x - u * 0.55, y - u * 0.4, u * 1.1, u * 0.45);
-      ctx.fillStyle = '#5a3d22'; tri(x, y - u * 0.95, u * 0.7, u * 0.55);                   // roof
-      const swing = Math.sin(ph * 6.2832) * u * 0.18;
-      ctx.fillStyle = '#4b3320'; ctx.fillRect(x + sign * (u * 0.3 + swing) - u * 0.3, y - u * 0.25, u * 0.9 * (sign > 0 ? 1 : 0.8), u * 0.16); // the log
-    } else if (t === 'cat') {
-      ctx.fillStyle = '#7a5230'; ctx.fillRect(x - u * 0.5, y - u * 0.25, u, u * 0.3);
-      // the arm snaps forward, then is wound back
-      const ang = (ph < 0.15 ? -1.2 + (ph / 0.15) * 2.0 : 0.8 - ((ph - 0.15) / 0.85) * 2.0) * -sign;
-      ctx.strokeStyle = '#4b3320'; ctx.lineWidth = Math.max(2, u * 0.12); ctx.beginPath(); ctx.moveTo(x, y - u * 0.2); ctx.lineTo(x + Math.sin(ang) * u * 0.9, y - u * 0.2 - Math.cos(ang) * u * 0.9); ctx.stroke();
-      if (fine && tx !== null && ph > 0.15 && ph < 0.55) { const q = (ph - 0.15) / 0.4; ctx.fillStyle = '#555'; disc(x + (tx - x) * q, y + (ty - y) * q - Math.sin(Math.PI * q) * s * 1.6, Math.max(2, u * 0.16)); } // a boulder flies at the walls
-    } else {
-      ctx.fillStyle = '#7a5230'; ctx.fillRect(x - u * 0.45, y - u * 0.22, u * 0.9, u * 0.26);
-      ctx.strokeStyle = '#3b2a1a'; ctx.lineWidth = Math.max(1.5 * PX, u * 0.1); ctx.beginPath(); ctx.arc(x + sign * u * 0.25, y - u * 0.35, u * 0.4, sign > 0 ? -1.4 : Math.PI - 1.4 + 0, sign > 0 ? 1.4 : Math.PI + 1.4); ctx.stroke();
-      if (fine && tx !== null && ph > 0.5 && ph < 0.8) { const q = (ph - 0.5) / 0.3; ctx.fillStyle = '#3b2a1a'; ctx.fillRect(x + (tx - x) * q, y + (ty - y) * q - Math.sin(Math.PI * q) * s * 0.5, Math.max(3, u * 0.35), Math.max(PX, u * 0.05)); } // a bolt
-    }
-}
 
 // ---------- ships ----------
 // type: cog / caravel / sloop (merchants), galleon / longship / sloop (war ships)
@@ -2435,6 +2352,23 @@ function stepFights(now) {
 }
 const fightPicture = (sh) => seaFights.get(fighting.get(sh));
 let shipFrame = 0, shipFrameBefore = 0; // the play clock of this frame and of the one before it
+// River barges (render-only) keep to the drawn river, not to the middles of its tiles: their trail is the very curve of `riverCourses`, the hull lies along it, two that meet
+// keep to their right as far as there is room, and at the end of its way a barge turns round before it goes back
+let riverLinks = null, riverLinksOf = null; const BARGE_PACE = 1.5;
+function riverTrail(a, b, add) { // from river tile a to its neighbour b
+  if (riverLinksOf !== world) { riverLinksOf = world; riverLinks = new Map(); for (const c of riverCourses()) for (let k = 0; k < c.tiles.length - 1; k++) { riverLinks.set(c.tiles[k] * 65536 + c.tiles[k + 1], [c, k, 1]); riverLinks.set(c.tiles[k + 1] * 65536 + c.tiles[k], [c, k + 1, -1]); } }
+  const l = riverLinks.get(a * 65536 + b); if (!l) return; for (let j = 0; j <= 4; j++) { const q = routePoint(l[0].pts, l[1] + l[2] * j / 4), k = Math.min(l[0].wd.length - 1, l[1]); add(q[0] - 0.5, q[1] - 0.6, l[0].wd[k]); }
+}
+function bargeSail(sh, m, now, dt, near) {
+  const tr = m.tr, L = tr[tr.length - 1], close = near && lodOf(cam.scale) >= 3, fresh = close && now - m.seen > 1000 && !(m.seen === shipFrameBefore && now - m.seen < 5000); if (close) m.seen = now; if (fresh || !close) m.u = Math.max(m.u, L - 6);
+  const ahead = () => { trailAt(tr, m.u - 0.15, shipR); trailAt(tr, m.u + 0.45, shipQ); return Math.hypot(shipQ[0] - shipR[0], shipQ[1] - shipR[1]) > 0.12 ? Math.atan2(shipQ[1] - shipR[1], shipQ[0] - shipR[0]) : m.a; };
+  if (L - m.u > 5) { trailAt(tr, m.u, shipQ); for (let i = tr.length - 3; i > 0 && tr[i + 2] > m.u + 3; i -= 3) if (Math.hypot(tr[i] - shipQ[0], tr[i + 1] - shipQ[1]) < 0.15) { m.u = tr[i + 2]; break; } } // (it is far behind and will be here again: it leaves the loop out)
+  let to = ahead(); if (fresh || !close) { m.a = to; m.w = 0; } else steer(m, to, dt, 1.5);
+  const want = Math.min(BARGE_PACE * shipPace() / 2.8 * (1 + 0.5 * clamp((L - m.u - 4) / 10, 0, 1)), (L - m.u) * 0.9) * (close ? clamp((Math.cos(angleOff(to, m.a)) - 0.55) / 0.35, 0, 1) : 1); m.gv += clamp(want - m.gv, -2.5 * dt, SHIP_GAIN * dt); m.v = m.gv; m.u = Math.min(L, m.u + m.gv * dt); trailAt(tr, m.u, shipQ);
+  let side = 0; if (close) for (const o of state.ships) if (o !== sh && o.river && o.vx !== undefined && Math.hypot(o.vx - sh.vx, o.vy - sh.vy) < 1.4) { side = Math.max(0.04, Math.min(0.24, (m.wide || 0.4) / 2 - 0.13)); break; }
+  m.lat = (m.lat || 0) + (side - (m.lat || 0)) * (1 - Math.exp(-dt * 2)); m.x = sh.vx = shipQ[0] - Math.sin(m.a) * m.lat; m.y = sh.vy = shipQ[1] + Math.cos(m.a) * m.lat; m.idle = true; m.hide = 0;
+  sh.hx = Math.cos(m.a); sh.hy = Math.sin(m.a); const cur = sh.vdir; if (cur === undefined || Math.abs(angleOff(m.a, cur * Math.PI / 4)) > Math.PI / 8 + 0.12) sh.vdir = dir8(sh.hx, sh.hy);
+}
 function updateShipVisual(sh, now) {
   if (now !== shipFrame) { shipFrameBefore = shipFrame; shipFrame = now; }
   const dt = Math.min(0.35, Math.max(0, (now - (sh.vt || now)) / 1000)); sh.vt = now;
@@ -2460,6 +2394,11 @@ function updateShipVisual(sh, now) {
     for (let i = 3; i < old.length; i += 3) { const a = tr[tr.length - 1]; if (i === old.length - 3 && !shipBerths.get(sh)) rest(old[i], old[i + 1]); else go(old[i], old[i + 1], !fresh || i === old.length - 3); const b = tr[tr.length - 1]; if (U > old[i - 1]) m.u = a + (b - a) * Math.min(1, (U - old[i - 1]) / (old[i + 2] - old[i - 1] || 1)); if (m.land && m.land.u > old[i - 1] && m.land.u <= old[i + 2]) to = b; }
     if (m.land && to >= 0) m.land.u = to;
     m.pv = portVer; m.at = null;
+  }
+  if (sh.river) {
+    const N = world.size, i1 = sh.y * N + sh.x; if (m.li === undefined) { const at = []; for (const b of [world.riverDown[i1], i1 - 1, i1 + 1, i1 - N, i1 + N]) if (b >= 0 && riverLink(world, i1, b)) { riverTrail(i1, b, (x, y, w) => at.push(x, y, w)); if (at.length) break; } if (at.length) { if (!(m.hold > now)) { tr.length = 0; tr.push(at[0], at[1], 0); m.u = 0; } else add(at[0], at[1]); lx = at[0]; ly = at[1]; m.wide = at[2]; } m.li = i1; }
+    if (m.li !== i1) { const P = riverPath(world, { x: m.li % N, y: (m.li / N) | 0 }, { x: sh.x, y: sh.y }) || []; for (let k = 1; k < P.length; k++) riverTrail(P[k - 1], P[k], (x, y, w) => { add(x, y); m.wide = w; }); m.li = i1; if (tr.length > 900) tr.splice(0, 300); }
+    if (m.hold > now) { m.seen = now; return; } bargeSail(sh, m, now, dt, near); return;
   }
   const hx = m.lx ?? lx, hy = m.ly ?? ly; if ((sh.x !== hx || sh.y !== hy) && !(m.land && m.land.re)) {
     if (Math.hypot(sh.x - hx, sh.y - hy) > 1.5 && sh.path) { let i = -1, j = -1; for (let q = Math.max(0, sh.i - 12); q <= Math.min(sh.path.length - 1, sh.i + 1); q++) { const c = sh.path[q]; if (c === hy * world.size + hx) i = q; if (c === sh.y * world.size + sh.x) j = q; } if (i >= 0) for (let q = i + 1; q < j; q++) go(sh.path[q] % world.size, (sh.path[q] / world.size) | 0); }
@@ -2580,7 +2519,7 @@ let crowdT = 0;
 function crowdShips(now) {
   const dt = Math.min(0.1, Math.max(0.001, (now - crowdT) / 1000)), L = [], cells = new Map(), C = CROWD; crowdT = now;
   const add = (o, x, y, fixed, f) => { const m = shipMoves.get(o); if (!m) return; const p = { m, x, y, fixed, f, rho: 0, ax: 0, ay: 0, c: Math.floor(x / C.hOther) + Math.floor(y / C.hOther) * 512 }; const l = cells.get(p.c); if (l) l.push(p); else cells.set(p.c, [p]); L.push(p); };
-  for (const sh of state.ships) if (shipOnView(sh, 6)) { const f = fighting.has(sh); add(sh, sh.vx, sh.vy, f, sh); for (const e of sh.mates) add(e, e.px, e.py, f, sh); }
+  for (const sh of state.ships) if (!sh.river && shipOnView(sh, 6)) { const f = fighting.has(sh); add(sh, sh.vx, sh.vy, f, sh); for (const e of sh.mates) add(e, e.px, e.py, f, sh); }
   const pairs = []; for (const a of L) for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++) for (const b of cells.get(a.c + i + j * 512) || []) { if (b === a || (b.c === a.c ? L.indexOf(b) < L.indexOf(a) : b.c < a.c)) continue; const h = a.f === b.f ? C.hSame : C.hOther, dx = b.x - a.x, dy = b.y - a.y, r = Math.hypot(dx, dy); if (r >= h) continue; const q = 1 - r / h; a.rho += q * q; b.rho += q * q; pairs.push([a, b, r > 0.01 ? dx / r : Math.cos(pairs.length), r > 0.01 ? dy / r : Math.sin(pairs.length), q, h]); }
   for (const [a, b, ux, uy, q, h] of pairs) {
     const f = C.K * (a.fixed !== b.fixed ? 2.5 : 1) * (Math.max(0, a.rho - C.rho0) + Math.max(0, b.rho - C.rho0)) * q / h, n = C.nu * q, vx = (b.m.fx - a.m.fx) * n, vy = (b.m.fy - a.m.fy) * n;
@@ -2875,38 +2814,6 @@ function moveArmies(now) {
   }
 }
 // ---------- armies on the front ----------
-function drawSoldier(x, y, s, col, fx, fy, fine, leader, now, h) {
-  const u = fine ? Math.max(3, s * 0.28) : soldierSize(s);
-  if (fine && artOn) { // close-up: pixel soldier (sprites.js) with a spear toward the enemy, a shield and the leader's banner
-    const q = PX, side = fx >= 0 ? 1 : -1;
-    if (fy < 0) { ctx.strokeStyle = '#8a6a3f'; ctx.lineWidth = q; ctx.beginPath(); ctx.moveTo(x, y - 4 * q); ctx.lineTo(x + fx * 7 * q, y - 4 * q + fy * 7 * q); ctx.stroke(); } // spear behind him
-    drawSprite(spriteCanvas('soldier', col), x - 2.5 * q, y - 8 * q, q);
-    if (fy >= 0) { ctx.strokeStyle = '#8a6a3f'; ctx.lineWidth = q; ctx.beginPath(); ctx.moveTo(x, y - 4 * q); ctx.lineTo(x + fx * 7 * q, y - 4 * q + fy * 7 * q); ctx.stroke(); }
-    ctx.fillStyle = '#d9dde2'; ctx.fillRect(x + fx * 7 * q - q / 2, y - 4.5 * q + fy * 7 * q, q, q); // spear point
-    ctx.fillStyle = '#7a5230'; ctx.fillRect(x + side * 2 * q - (side > 0 ? 0 : 2 * q), y - 5 * q, 2 * q, 3 * q); // shield
-    ctx.fillStyle = '#b8bec6'; ctx.fillRect(x + side * 2 * q - (side > 0 ? 0 : 2 * q) + (side > 0 ? q : 0), y - 4 * q, q, q);
-    if (leader) { // banner on a pole behind him
-      ctx.fillStyle = '#4b3320'; ctx.fillRect(x - side * 4 * q, y - 13 * q, q, 12 * q);
-      ctx.fillStyle = col; ctx.fillRect(x - side * 4 * q + (side > 0 ? q : -4 * q), y - 13 * q, 4 * q, 3 * q);
-    }
-    return;
-  }
-  ctx.fillStyle = col; ctx.fillRect(x - u * 0.3, y - u * 0.7, u * 0.6, u * 0.7);          // body
-  ctx.fillStyle = '#f0d2a8'; ctx.fillRect(x - u * 0.22, y - u * 1.1, u * 0.44, u * 0.4);   // head
-  ctx.strokeStyle = '#d9d9d9'; ctx.lineWidth = Math.max(PX, u * 0.1);                        // spear
-  ctx.beginPath(); ctx.moveTo(x, y - u * 0.4); ctx.lineTo(x + fx * u * 1.3, y - u * 0.4 + fy * u * 1.3); ctx.stroke();
-  if (fine) {
-    ctx.fillStyle = '#9a9a9a'; ctx.fillRect(x - u * 0.28, y - u * 1.15, u * 0.56, u * 0.2);          // helmet
-    ctx.fillStyle = '#7a5230'; ctx.fillRect(x + fx * u * 0.4 - u * 0.18, y - u * 0.55 + fy * u * 0.4, u * 0.36, u * 0.45); // shield
-  }
-  if (leader) { // banner
-    ctx.fillStyle = '#4b3320'; ctx.fillRect(x - u * 0.9, y - u * 1.9, Math.max(PX, u * 0.1), u * 1.6);
-    ctx.fillStyle = col; ctx.fillRect(x - u * 0.8, y - u * 1.9 + Math.sin(now / 250 + h) * u * 0.05, u * 0.7, u * 0.45);
-  }
-}
-// Distance (in tiles) between two pixel soldiers standing along the direction (dx, dy), so their 5 x 8 pixel figures
-// (plus outline) never overlap on screen: 6 art pixels apart across, or 9 up and down
-function pixGap(dx, dy) { return 1.05 / Math.max(Math.abs(dx) * ART / 6, Math.abs(dy) * ART / 9, 0.01); }
 // Corps (field armies from corps.js): they march in a column, and two enemy corps that meet stand face to face and fight.
 // More troops show more soldiers. Positions glide between ticks (render-only fields vx, vy).
 function easedFront(a, now) { // the width of a battle line grows and shrinks, it does not switch
@@ -2927,13 +2834,11 @@ function drawArmyMark(x, y, fx, fy, d, wide, shift, col, glow) {
   ctx.fillStyle = 'rgba(20,14,8,0.45)'; for (let k = 1; k < 3; k++) ctx.fillRect(-wide / 2, d * (0.42 - k * 0.18) - 0.5, wide, 1); // the ranks
   ctx.restore();
 }
-// Near view: men no smaller than this on the screen (`soldierSize`), and so far apart (tiles) that they do not melt together
-const soldierSize = (s) => Math.max(6.5, s * 0.28), rankGap = (s) => Math.max(0.2, 4 / s);
 // Over every army of the near views waves the flag of its nation on a pole, so it is found among trees and houses
 function drawStandards(lod) {
   const s = cam.scale; if (lod < 3 || lod > 4 || !state.corps) return; const W = canvas.width, H = canvas.height, k = lod === 4 ? clamp((TOWN_ZOOM - 2 - s) / 6, 0, 1) : 1; if (!k) return; const sm = ctx.imageSmoothingEnabled; ctx.imageSmoothingEnabled = false; ctx.globalAlpha = k;
   for (const a of state.corps) {
-    const cv = state.nations[a.nation]?.canvas; if (!cv || a.vx === undefined) continue; const x = Math.round((a.vx - cam.x) * s + W / 2), y = Math.round((a.vy - cam.y) * s + H / 2 - (lod === 4 ? 0.65 * s + 19 : (a.vtop || 12) + 11)); if (x < -30 || y < -30 || x > W + 30 || y > H + 40) continue;
+    const cv = state.nations[a.nation]?.canvas; if (!cv || a.vx === undefined) continue; const x = Math.round((a.vx - cam.x) * s + W / 2), y = Math.round((a.vy - cam.y) * s + H / 2 - (0.65 * s + (lod === 4 && s >= 16 ? 19 : 14))); if (x < -30 || y < -30 || x > W + 30 || y > H + 40) continue;
     ctx.fillStyle = '#15110d'; ctx.fillRect(x - 10, y - 14, 3, SETTINGS.armyCounts ? 16 : 26); ctx.fillStyle = '#c9a25e'; ctx.fillRect(x - 9, y - 13, 1, SETTINGS.armyCounts ? 14 : 24); ctx.fillStyle = '#15110d'; ctx.fillRect(x - 8, y - 13, 17, 12); ctx.drawImage(cv, x - 7, y - 12, 15, 10);
   }
   ctx.globalAlpha = 1; ctx.imageSmoothingEnabled = sm;
@@ -2948,55 +2853,12 @@ function drawArmies(lod, now) {
     if (cx0 < -s * 3 || cy0 < -s * 3 || cx0 > W + s * 3 || cy0 > H + s * 3) continue;
     const col = state.nations[a.nation].color, fighting = !!a.fight, stranded = a.mode === 'stranded';
     if (stranded) ctx.globalAlpha = 0.55 + 0.25 * Math.sin(now / 400 + a.id); // starving: pale and flickering
-    if (lod <= 2) {
-      const d = armyMark(a.vtr, s); let wide = d * 1.35, sh = 0;
-      if (lod === 2 && a.front && a.mode === 'march' && !a.sortie && a.nx !== undefined) { // in a battle line: stretched along the border, but only over land
-        const half = easedFront(a, now) * clamp(a.vtr / Math.max(a.vtr, a.peak || a.vtr), 0.15, 1) / 2, rm = lineRoom(a.vx, a.vy, -a.vfy, a.vfx, half, a.nation, a.enemy ?? -1), w = (rm[0] + rm[1]) * s;
-        if (w > wide) { wide = w; sh = (rm[1] - rm[0]) / 2 * s; }
-      }
-      drawArmyMark(cx0, cy0, a.vfx, a.vfy, d, wide, sh, col, fighting ? ((now / 200) % 1 < 0.5 ? '#ff9a2a' : '#fff2b0') : null);
-      ctx.globalAlpha = 1;
-      continue;
+    const d = armyMark(a.vtr, s); let wide = d * 1.35, sh = 0;
+    if (lod === 2 && a.front && a.mode === 'march' && !a.sortie && a.nx !== undefined) { // in a battle line: stretched along the border, but only over land
+      const half = easedFront(a, now) * clamp(a.vtr / Math.max(a.vtr, a.peak || a.vtr), 0.15, 1) / 2, rm = lineRoom(a.vx, a.vy, -a.vfy, a.vfx, half, a.nation, a.enemy ?? -1), w = (rm[0] + rm[1]) * s;
+      if (w > wide) { wide = w; sh = (rm[1] - rm[0]) / 2 * s; }
     }
-    const fx = a.vfx, fy = a.vfy, nx = -fy, ny = fx;
-    const fine = lod === 4;
-    let front = a.front && a.mode === 'march' && !a.sortie && a.nx !== undefined ? easedFront(a, now) : 0; // in a battle line the soldiers stand in long, close rows along the border
-    const shrink = clamp(a.vtr / Math.max(a.vtr, a.peak || a.vtr), 0.15, 1);
-    let fw = front * shrink, shift = 0; // a line that lost men is shorter
-    if (front) { // the line keeps to the land: no soldiers in the sea, in an unbridged river or on a castle wall
-      const rm = lineRoom(a.vx, a.vy, nx, ny, fw / 2, a.nation, a.enemy ?? -1);
-      fw = rm[0] + rm[1]; shift = (rm[1] - rm[0]) / 2;
-      if (fw < 0.5) { front = 0; fw = 0; shift = 0; } // no room for a line here: the corps stands bunched up
-      else front = fw / shrink;
-    }
-    const pix = fine && artOn, gapL = pix ? pixGap(nx, ny) : rankGap(s), gapD = pix ? pixGap(fx, fy) : rankGap(s); // pixel soldiers stand apart, one pixel figure each
-    let count = front ? clamp(Math.round((6 + front * 5 + Math.sqrt(a.vtr) * 0.2) * shrink), 3, fine ? 44 : 30) : clamp(Math.round(3 + Math.sqrt(a.vtr) * (fine ? 0.5 : 0.3)), 3, fine ? 28 : 16);
-    if (!pix) count = Math.min(count, front ? Math.max(5, (Math.floor(fw / gapL) + 1) * 3) : 15); else count = Math.min(count, front ? Math.max(3, (Math.floor(fw / gapL) + 1) * 2) : 16);
-    if (armyLead(a)) { const m = armyMoves.get(a); if (m.way.length < 26 && !m.all) count = Math.max(1, Math.round(count * m.way.length / 26)); else m.all = true; } // (its men come out of the town one after another)
-    const cols = front ? Math.ceil(count / (pix ? (count > 14 ? (count > 26 ? 3 : 2) : 1) : Math.min(3, Math.ceil(count / (Math.floor(fw / gapL) + 1))))) : Math.ceil(Math.sqrt(count * 1.6));
-    const wet = riverNear(world, Math.floor(a.vx), Math.floor(a.vy), 3), h0 = hash(a.id * 977 + a.nation), form = corpsForm(state, a), prog = fighting ? clamp((state.year - a.fight.start) / a.fight.dur, 0, 1) : 0;
-    for (let k2 = 0; k2 < count; k2++) {
-      const hh = hash(h0 + k2), row = Math.floor(k2 / cols), col2 = k2 % cols, inRow = Math.min(cols, count - row * cols);
-      const lat = shift + (col2 - (inRow - 1) / 2) * (front ? (pix ? Math.max(gapL, Math.min(gapL * 1.3, fw / Math.max(1, cols - 1))) : clamp(fw / Math.max(1, cols - 1), gapL * 0.8, gapL * 1.5)) : gapL) + ((hh & 7) - 3.5) * (pix ? 0.004 : 0.01), depth = -row * gapD + ((hh >> 3 & 7) - 3.5) * (pix ? 0.004 : 0.01);
-      const lunge = fighting ? Math.max(0, Math.sin(now / 170 + hh)) * 0.12 : 0, bob = fighting ? 0 : Math.abs(Math.sin(now / 220 + hh)) * 0.025;
-      const o = formShape(form, (col2 - (inRow - 1) / 2) * 2 / Math.max(1, cols), prog, a.id & 1 ? 1 : -1, Math.max(0.3, fw / 2), fighting), la = lat + o[0], de = depth + lunge + (fighting ? 0.25 : 0) + o[1];
-      let mx = a.vx + nx * la + fx * de, my = a.vy + ny * la + fy * de; if (wet && inStream(mx, my)) { let q = 0; for (; q < 6 && inStream(mx, my); q++) { mx += (a.vx - mx) * 0.3; my += (a.vy - my) * 0.3; } if (q === 6) continue; } // nobody stands in the river
-      if (gapL > 0.2 && isWater(world, Math.floor(mx), Math.floor(my))) { mx = a.vx + (mx - a.vx) * 0.35; my = a.vy + (my - a.vy) * 0.35; } // nor in the sea
-      for (let q = 0; q < 5 && corpsBlocked(state, a, Math.floor(mx), Math.floor(my)) && !corpsBlocked(state, a, Math.floor(a.vx), Math.floor(a.vy)); q++) { mx += (a.vx - mx) * 0.35; my += (a.vy - my) * 0.35; } // nor on a wall or among the houses
-      const x = (mx - cam.x) * s + W / 2, y = (my - cam.y - bob) * s + H / 2;
-      drawSoldier(x, y, s, col, fx, fy, fine, k2 === 0, now, hh);
-      if (fighting && fine && (hh & 3) === 0) { // an arrow flying toward the enemy
-        const t = ((now / 900) + (hh >> 4) / 255) % 1, ax = x + fx * s * 0.9 * t, ay = y + fy * s * 0.9 * t - Math.sin(Math.PI * t) * s * 0.25;
-        ctx.fillStyle = '#3b2a1a'; ctx.fillRect(ax, ay, Math.max(2, s * 0.06), Math.max(PX, s * 0.015));
-      }
-    }
-    if (a.engines) drawEngines(a, cx0, cy0, fx, fy, s, now, fine);
-    if (fighting && (now / 260 + a.id) % 1 < 0.35) { ctx.fillStyle = '#fff2b0'; disc(cx0 + fx * s * 0.55, cy0 + fy * s * 0.55 - s * 0.1, Math.max(2, s * 0.1)); } // clash
-    a.vtop = Math.max(s * (0.35 + Math.ceil(count / cols) * 0.1) + 4, 15);
-    if (s >= 7 && SETTINGS.armyCounts) { // troop count
-      const label = Math.round(a.vtr).toString(), ly = cy0 - a.vtop;
-      textJobs.push({ size: clamp(s * 0.28, 9, 14), text: label, x: cx0, y: ly }); // drawn by flushText after the pixel-art layer
-    }
+    drawArmyMark(cx0, cy0, a.vfx, a.vfy, d, wide, sh, col, fighting ? ((now / 200) % 1 < 0.5 ? '#ff9a2a' : '#fff2b0') : null);
     ctx.globalAlpha = 1;
   }
 }
@@ -3052,41 +2914,11 @@ function drawFades(lod, now) {
   for (const f of state.fades) {
     const line = homeLine(f), t = (now - f.t0) / f.dur, col = state.nations[f.nation] ? state.nations[f.nation].color : '#888';
     const moving = !f.fell && (line || f.tx !== f.x || f.ty !== f.y);
-    if (lod <= 2) {
-      const at = line ? alongLine(line, Math.min(1, t * 1.1)) : [f.x + (f.tx - f.x) * t, f.y + (f.ty - f.y) * t], px = (at[0] - cam.x) * s + W / 2, py = (at[1] - cam.y) * s + H / 2, d = armyMark(f.troops, s) * 0.8;
-      if (px < -s || py < -s || px > W + s || py > H + s) continue;
-      if (moving) { ctx.globalAlpha = line ? 1 - clamp((t - 0.88) / 0.12, 0, 1) : 1 - t; ctx.fillStyle = col; ctx.fillRect(px - d / 2, py - d / 2, d, d); }
-      else { ctx.globalAlpha = 1 - clamp((t - 0.6) / 0.4, 0, 1); ctx.fillStyle = t < 0.12 ? col : '#7a1a1a'; ctx.fillRect(px - d / 2, py - d / 2, d, d * (t < 0.12 ? 1 : 0.45)); } // the fallen: the dot turns dark red and flattens
-      ctx.globalAlpha = 1;
-      continue;
-    }
-    const fine = lod === 4, count = clamp(Math.round(3 + Math.sqrt(f.troops) * (fine ? 0.5 : 0.3)), 3, fine ? 28 : 16), cols = Math.ceil(Math.sqrt(count * 1.6));
-    const len = Math.hypot(moving ? f.tx - f.x : f.fx, moving ? f.ty - f.y : f.fy) || 1, fx = (moving ? f.tx - f.x : f.fx) / len, fy = (moving ? f.ty - f.y : f.fy) / len, nx = -fy, ny = fx;
-    const h0 = hash(f.id * 977 + f.nation);
-    for (let k = 0; k < count; k++) {
-      const hh = hash(h0 + k), row = Math.floor(k / cols), c2 = k % cols, inRow = Math.min(cols, count - row * cols);
-      const pix = fine && artOn, lat = (c2 - (inRow - 1) / 2) * (pix ? pixGap(nx, ny) : rankGap(s)), depth = -row * (pix ? pixGap(fx, fy) : rankGap(s));
-      let a, ox, oy, fall = -1; // each soldier has its own moment to vanish: the front rows go first, the rest follow
-      if (line) { // through the gate, one row after the other, and into the houses
-        const u = clamp((t - (k / count) * 0.4) / 0.6, 0, 1); [ox, oy] = alongLine(line, u); a = 1 - clamp((u - 0.94) / 0.06, 0, 1);
-      } else if (moving) {
-        const delay = (k / count) * 0.45, u = clamp((t - delay * 0.5) / 0.55, 0, 1); // walk toward the gate
-        ox = f.x + (f.tx - f.x) * u; oy = f.y + (f.ty - f.y) * u;
-        a = 1 - clamp((t - 0.3 - delay) / 0.25, 0, 1);
-      } else { // fell in battle or starved: the soldier collapses, lies where it fell for a while, then fades away
-        ox = f.x; oy = f.y; fall = clamp((t - (hh & 7) / 24) / 0.14, 0, 1);
-        a = 1 - clamp((t - 0.62 - ((hh >> 3) & 3) / 30) / 0.38, 0, 1);
-      }
-      if (a <= 0) continue;
-      const row1 = line ? 0 : 1, side = line ? ((hh & 7) - 3.5) * 0.05 : 0, x = (ox - cam.x + side) * s + W / 2 + (nx * lat + fx * depth) * s * row1, y = (oy - cam.y + side * 0.6) * s + H / 2 + (ny * lat + fy * depth) * s * row1; // (on the way through a gate they go in a column)
-      if (x < -s || y < -s || x > W + s || y > H + s) continue;
-      ctx.globalAlpha = a;
-      if (fall >= 0) {
-        if (lod >= 3 && fall > 0) { ctx.fillStyle = 'rgba(140,25,25,0.6)'; disc(x + (hh & 1 ? 0.2 : -0.2) * s * 0.3, y + s * 0.03, s * 0.07 * fall); } // blood on the ground
-        ctx.save(); ctx.translate(x, y); ctx.rotate((hh & 1 ? 1 : -1) * fall * Math.PI / 2);
-        drawSoldier(0, 0, s, col, fx, fy, fine, false, now, hh); ctx.restore();
-      } else drawSoldier(x, y, s, col, fx, fy, fine, k === 0, now, hh); // marching home: the leader carries the banner
-    }
+    if (TownLife.isHome(f)) continue;
+    const at = line ? alongLine(line, Math.min(1, t * 1.1)) : [f.x + (f.tx - f.x) * t, f.y + (f.ty - f.y) * t], px = (at[0] - cam.x) * s + W / 2, py = (at[1] - cam.y) * s + H / 2, d = armyMark(f.troops, s) * 0.8;
+    if (px < -s || py < -s || px > W + s || py > H + s) continue;
+    if (moving) { ctx.globalAlpha = line ? 1 - clamp((t - 0.88) / 0.12, 0, 1) : 1 - t; ctx.fillStyle = col; ctx.fillRect(px - d / 2, py - d / 2, d, d); }
+    else { ctx.globalAlpha = 1 - clamp((t - 0.6) / 0.4, 0, 1); ctx.fillStyle = t < 0.12 ? col : '#7a1a1a'; ctx.fillRect(px - d / 2, py - d / 2, d, d * (t < 0.12 ? 1 : 0.45)); } // the fallen: the dot turns dark red and flattens
     ctx.globalAlpha = 1;
   }
 }
