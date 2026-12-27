@@ -87,6 +87,7 @@ function finishLoadedState(state, land = typeof world !== 'undefined' ? world : 
     Object.defineProperty(b, 'army', { get() { return this.troops; }, set(v) { this.troops = v; }, enumerable: true, configurable: true });
   }
   if (land && typeof landStyle !== 'undefined') for (const c of [...state.cities, ...(state.villages || []), ...(state.remains || [])]) if (!c.landStyle) c.landStyle = landStyle(land, c.x, c.y, c.footprint || c.ground, c.dock); // (saves from before it was noted)
+  if (land && typeof riverLink !== 'undefined') state.ships = state.ships.filter(s => !s.river || (s.path && s.path.every((i, k) => !k || riverLink(land, s.path[k - 1], i)))); // (older saves: barges whose way led over land)
   for (const n of state.nations) if (n && n.flag) {
     n.canvas = makeFlagCanvas(n.flag);
     n.url = n.canvas ? n.canvas.toDataURL() : '';
