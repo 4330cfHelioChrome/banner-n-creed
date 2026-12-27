@@ -178,6 +178,7 @@ function freeSpot(c, occ, size) {
   return null;
 }
 
+const RIVER_BOATS = 6; // so many barges at once on one river at the most
 // Where can this ship load goods from the nations' cities by sea or river?
 function merchantRoute(world, state, ports, from, to) {
   const { owner, size } = state, rnd = Math.random, pf = ports.get(from), pt = ports.get(to);
@@ -607,6 +608,7 @@ function stepShips(world, state) {
     startRetiring(world, s);
   }
   const occ = new Map(); // which ship is on which tile: ships never sail through each other
+  const went = new Set(); // river barges that have moved this year already
   for (const s of ships) {
     occ.set(s.y * size + s.x, s);
     if (s.mission) colonizing.add(s.nation);
@@ -674,6 +676,7 @@ function stepShips(world, state) {
         if (!route) continue;
         if (!route.river) { if (!yardRoom(state, route.c)) continue; nations[from].gold -= cost; layDown(state, route.c, 'trade', { to }); merchCount.set(from + '>' + to, 1); continue; }
         if (occ.has(route.start.y * size + route.start.x)) continue;
+        { const on = world.riverComp[route.start.y * size + route.start.x]; if (ships.filter(s => s.river && !s.dead && world.riverComp[s.y * size + s.x] === on).length >= RIVER_BOATS) continue; }
         nations[from].gold -= cost;
         const sh = makeShip(state, { kind: 'trade', nation: from, partner: to, x: route.start.x, y: route.start.y, home: route.start, city: route.c, path: route.path, i: 0, from: route.c, to: route.d, river: route.river });
         ships.push(sh); occ.set(sh.y * size + sh.x, sh);
@@ -754,9 +757,12 @@ function stepShips(world, state) {
         // the harbor mouth stays free: a war ship that comes home makes fast beside it, or farther out when others are in its way (they all once waited for that one tile)
         if (homeward(s) && (j === s.homeTile || (other && other !== s && Math.hypot(s.x - s.home.x, s.y - s.home.y) <= 3))) { makeFast(state, s); continue; }
         if (s.retiring && !s.river && other && other !== s && s.i >= s.path.length - 5) { s.path = null; retireShip(world, state, s); continue; } // an old ship does not queue before a full port: it is broken up from where it is
-        if (other && other !== s) {
+        // two barges that meet on a river, which is one tile wide, pass each other (they once stood bow to bow for centuries, and more and more behind them)
+        if (s.river && other && other !== s && other.river && !other.battle && !went.has(other) && other.path && other.path[other.i + 1] === s.y * size + s.x) {
+          const k = s.y * size + s.x; occ.set(j, s); occ.set(k, other); other.i++; other.x = s.x; other.y = s.y; other.wait = 0; other.acc = (other.acc || 0) - 1; went.add(other); went.add(s); s.i++; s.x = j % size; s.y = (j / size) | 0; s.wait = 0; if (s.i < s.path.length - 1) continue;
+        } else if (other && other !== s) {
           s.wait = (s.wait || 0) + 1; s.acc += 1;
-          if (s.wait >= 3) { // blocked for a while: sidestep onto a free neighboring water tile that is also next to the next route tile
+          if (s.wait >= 3 && !s.river) { // blocked for a while: sidestep onto a free neighboring water tile that is also next to the next route tile
             const tx = j % size, ty = (j / size) | 0;
             for (const [dx, dy] of DIRS8) {
               const qx = s.x + dx, qy = s.y + dy, q = qy * size + qx;
@@ -770,9 +776,9 @@ function stepShips(world, state) {
           else if (s.wait >= 60 && !s.mission && !s.invasion && !s.transfer) { s.path = null; s.wait = 0; }
           continue;
         }
-        if (j % size !== s.x && ((j / size) | 0) !== s.y) s.acc -= 0.41421; // (a slanting step is longer: the same speed in every direction)
+        if (s.y * size + s.x !== j) { if (j % size !== s.x && ((j / size) | 0) !== s.y) s.acc -= 0.41421; // (a slanting step is longer: the same speed in every direction)
         occ.delete(s.y * size + s.x); occ.set(j, s);
-        s.i++; s.x = j % size; s.y = (j / size) | 0; s.wait = 0;
+        s.i++; s.x = j % size; s.y = (j / size) | 0; s.wait = 0; if (s.river) went.add(s); }
       }
       if (s.i >= s.path.length - 1) {
         if (s.kind === 'trade' && !s.retiring) arrive(world, state, s);
