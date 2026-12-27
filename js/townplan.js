@@ -306,22 +306,23 @@ const TownPlan = (() => {
   // A plan is made piece by piece (`make` is a generator). `get` finishes it at once, `need` goes on step by step until there is one (an older one will
   // do), `peek` gives what is there (an older plan, or null) and has a new one made in the background. A plan that has been begun is always
   // finished, though its town has changed meanwhile: begun anew every time, it was never ready while the years ran.
-  const doing = new WeakMap();
+  const FRESH = 1600, doing = new WeakMap(); // FRESH: so many years after it was begun a new thing may still be unfinished in the pictures (they lag far behind at a high speed)
   function start(c, key) { let d = doing.get(c); if (!d || d.world !== world) doing.set(c, d = { world, run: build(c, key) }); d.want = key; d.year = state.year; return d; }
-  function* build(c, key) { const w = world, p = yield* make(c); p.key = key; p.world = w; p.at = performance.now(); p.rev = ++revs; if (w === world) { compare(c, p); if (shownPlan(c) && Homes.known(c) !== undefined) coming.set(c, p); else { coming.delete(c); plans.set(c, p); } } doing.delete(c); }
+  function* build(c, key) { const w = world, began = state.year, p = yield* make(c); p.key = key; p.began = began; p.world = w; p.at = performance.now(); p.rev = ++revs; if (w === world) { compare(c, p); if (shownPlan(c) && Homes.known(c) !== undefined) coming.set(c, p); else { coming.delete(c); plans.set(c, p); } } doing.delete(c); }
   // What a new plan has that was not in the one before (or in that of a town that has just grown into this one) is new in the town, too: it is built (Homes.anew)
   function compare(c, p) {
-    const q = newest(c); p.fresh = p.items.filter(i => i.own && state.year - i.since < 360); if (!q) return; const id = (i) => i.t + (i.kind || '') + '|' + Math.round(i.x) + '|' + Math.round(i.y), had = new Map(), year = state.year - (q.year || 0) < 60 ? state.year : q.year;
+    const now = newest(c), q = Homes.known(c) !== undefined && shownPlan(c) || now; p.toks = []; p.fresh = p.items.filter(i => i.own && state.year - i.since < FRESH); if (!q) return; const id = (i) => i.t + (i.kind || '') + '|' + Math.round(i.x) + '|' + Math.round(i.y), had = new Map(), last = q.year ?? q.began ?? state.year, year = state.year - last < 60 ? state.year : last; /* (began: a plan that was replaced before anybody had asked whether it still holds has no `year`. What came after it was then new since nobody knew when, and stood there finished) */
     const cells = new Map(), cell = (x, y) => Math.floor(x / 16) * 4096 + Math.floor(y / 16); // (the same kind of thing a few steps away is the old one)
     for (const o of [...lately, q]) for (const i of o.items) { had.set(id(i), i); const k = cell(i.x, i.y), l = cells.get(k); if (l) l.push(i); else cells.set(k, [i]); }
-    const many = [], near = (i) => { for (let a = -16; a <= 16; a += 16) for (let b = -16; b <= 16; b += 16) for (const o of cells.get(cell(i.x + a, i.y + b)) || []) if (o.t === i.t && o.kind === i.kind && Math.abs(o.x - i.x) + Math.abs(o.y - i.y) < 16) return o; };
-    for (const i of p.items) { if (i.own) continue; const o = had.get(id(i)) || near(i); if (!o) { i.since = year; if (i.k < c.size && (i.t === 'house' || i.t === 'lm')) many.push(i); } else if (o.since !== undefined) { i.since = o.since; i.spread = o.spread; } if (i.since !== undefined && state.year - i.since < 360) p.fresh.push(i); }
+    const waits = new Map(); if (now && now !== q) for (const i of now.items) if (i.since !== undefined) waits.set(id(i), i); // (what counts is what the pictures show: a plan that is still waiting to be shown only tells since when)
+    const tok = {}, many = [], near = (i) => { for (let a = -16; a <= 16; a += 16) for (let b = -16; b <= 16; b += 16) for (const o of cells.get(cell(i.x + a, i.y + b)) || []) if (o.t === i.t && o.kind === i.kind && Math.abs(o.x - i.x) + Math.abs(o.y - i.y) < 16) return o; };
+    for (const i of p.items) { if (i.own) continue; const o = had.get(id(i)) || near(i); if (!o) { const w = waits.get(id(i)); i.since = w ? w.since : year; i.tok = (w && w.tok) || tok; if (i.k < c.size && (i.t === 'house' || i.t === 'lm')) many.push(i); } else if (o.since !== undefined) { i.since = o.since; i.spread = o.spread; i.tok = o.tok; } if (i.tok && i.tok.first === undefined && !p.toks.includes(i.tok)) p.toks.push(i.tok); /* (tok.first: the year of the first picture that shows it, Homes.ages) */ if (i.since !== undefined && state.year - i.since < FRESH) p.fresh.push(i); }
     for (const i of many) i.spread = Math.max(40, Math.min(240, many.length * 5)); // (the more there is to be built, the longer it takes until all are begun: a town does not raise dozens of houses in one go)
   }
   // a number that changes with everything in this town that is being built apart from the growth of its tiles (for the far picture)
   function rising(c, p) {
     let h = 5; const add = (i) => { h = Math.imul(h ^ Homes.stage(c, i), 16777619) + 7 | 0; }; for (const i of p.fresh || []) if (!i.sub) add(i);
-    if (c.castle && Homes.goneOf(c) === undefined) { const l = levelOf(c); if (state.year - l.at < 260) { for (const i of p.items) if (i.sub) add(i); } else for (const i of p.fresh || []) if (i.sub) add(i); }
+    if (c.castle && Homes.goneOf(c) === undefined) { const l = levelOf(c); if (state.year - l.at < FRESH) { for (const i of p.items) if (i.sub) add(i); } else for (const i of p.fresh || []) if (i.sub) add(i); }
     return p.harbor ? h + TownHarbor.mark(p) | 0 : h;
   }
   function current(c) { // is the plan of this town up to date? (else its new key)
@@ -659,7 +660,7 @@ const TownPlan = (() => {
   // Is this spot (art pixels) covered by a street or a building of the plan? (trees and animals keep off)
   function taken(p, x, y) { const gx = ((x - p.ox) / Q) | 0, gy = ((y - p.oy) / Q) | 0; if (x < p.ox || y < p.oy || gx >= p.gw || gy >= p.gh) return 0; const v = p.occ[gy * p.gw + gx]; return v === BLOCK ? 0 : v; }
 
-  const floors = (city, it) => Math.max(1, Math.min(3, 1 + (city.size > 9 && it.dist < 4.6 ? 1 : 0) + (city.size > 34 && it.dist < 2.8 && it.r[2] > 0.45 ? 1 : 0) - (it.dist > 2.2 && it.r[3] < 0.4 ? 1 : 0)));
+  const tall2 = (city) => (city.footprint ? Homes.sizeOf(city) : city.size), floors = (city, it, n = tall2(city)) => Math.max(1, Math.min(3, 1 + (n > 9 && it.dist < 4.6 ? 1 : 0) + (n > 34 && it.dist < 2.8 && it.r[2] > 0.45 ? 1 : 0) - (it.dist > 2.2 && it.r[3] < 0.4 ? 1 : 0)));
   const NOBODY = { col: 0x9a9080 }; // (a place that belongs to nobody any more flies a faded flag)
   // Draw one item in the stage of its life it is in (homes.js; 1 = whole)
   function drawItem(p, it, city, nat, st = 1) {
@@ -758,12 +759,12 @@ const TownPlan = (() => {
   // (a town that shrinks keeps its stones until they wear away: what counts is how far it once reached, as long as traces of it are left)
   const reach = new WeakMap();
   function grown(c) {
-    const o = reach.get(c); if (o && o.y === state.year && o.s === c.size && o.h === c.homes) return o.n;
-    let n = c.size; if (c.homes && c.homes.size) for (let k = Math.min(c.footprint.length, 200) - 1; k >= n; k--) { const m = c.homes.get(c.footprint[k]); if (m && m[1] === HOME_LEFT) { n = k + 1; break; } }
-    reach.set(c, { y: state.year, s: c.size, h: c.homes, n }); return n;
+    const s = Homes.sizeOf(c), h = Homes.homesOf(c), o = reach.get(c); if (o && o.y === state.year && o.s === s && o.h === h) return o.n; /* (as the picture knows the town: by its present size the streets were of stone in one picture and still of earth in the other) */
+    let n = s; if (h && h.size) for (let k = Math.min(c.footprint.length, 200) - 1; k >= n; k--) { const m = h.get(c.footprint[k]); if (m && m[1] === HOME_LEFT) { n = k + 1; break; } }
+    reach.set(c, { y: state.year, s, h, n }); return n;
   }
   function grade(p, k = 0, main = true) { const n = grown(p.c); return !main ? (n >= 40 + k * 0.7 ? 1 : 0) : n >= 50 + k * 0.7 ? 3 : n >= 31 + k * 0.55 ? 2 : n >= 17 + k * 0.4 ? 1 : 0; }
   const between = (a, b, q) => [16, 8, 0].reduce((v, z) => v | Math.round(((a >> z) & 255) + (((b >> z) & 255) - ((a >> z) & 255)) * q) << z, 0);
   const surface = (p, g, main = true) => (g === 0 ? mul(p.dirt, main ? 1.04 : 1.06) : between(p.dirt, p.pave, g === 1 ? 0.4 : g === 2 ? 0.8 : 1));
-  return { tall, get, old, adopt, shownPlan, peek, need, grade, surface, towns, hamlet, corner, laneShown, laneSeen, drawItem, taken, farmland, get farmAge() { return farmAge; }, seedOf: (c) => farmSeeds.get(c), level, levelOf, levelNow, rising, shown, burnt, suburb, all, stage, MODELS, MAKES, STYLES, SHAPES };
+  return { tall, get, old, newest, adopt, shownPlan, peek, need, grade, surface, towns, hamlet, corner, laneShown, laneSeen, drawItem, taken, farmland, get farmAge() { return farmAge; }, seedOf: (c) => farmSeeds.get(c), level, levelOf, levelNow, rising, shown, burnt, suburb, all, stage, MODELS, MAKES, STYLES, SHAPES };
 })();
