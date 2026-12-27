@@ -112,33 +112,55 @@ const TownLife = (() => {
     ox: [['h.h..........', 'bbb.bbbbbbb..', 'nbbbbbbbbbbb.', '.bbbbbbbbbbb.', '....bbbbbbbb.', '....b.b..b.b.', '....d.d..d.d.'], { b: 0x9a6236, h: 0xe0d0a8, n: 0xc89a7a, d: 0x2a2018 }],
     sheep: [['...wwwww..', 'kkwwwwwww.', 'kkwwwwwww.', '..wwwwww..', '..k.k.k...'], { w: 0xf2eee2, k: 0x3a322c }],
     goat: [['h.........', 'ww.wwwww..', 'wwwwwwwww.', '.w.wwwww..', '...k.k.k..'], { w: 0xd8cbb4, h: 0x6b5a44, k: 0x4a3a2c }],
-    horse: [['..bb.........', '.bbbk........', 'nbbbkbbbbbbk.', '...bbbbbbbbbk', '...bbbbbbbbbk', '...bb.....bbk', '...b.b...b.b.', '...d.d...d.d.'], { b: 0x8a5a34, k: 0x3a2618, n: 0x2a1c14, d: 0x2a1c14 }],
+    horse: [['..b..........', '.bbk.........', 'bbbbk........', 'nb.bbk.......', '...bbbbbbbbk.', '...bbbbbbbbbk', '...bbbbbbbbbk', '...bb....bb.k', '...b.b..b.b..', '...b.b..b.b..', '...d.d..d.d..'], { b: 0x8a5a34, k: 0x3a2618, n: 0x2a1c14, d: 0x2a1c14 }],
     camel: [['.bb..........', 'nbbb..bb.....', '...b.bbbb....', '...bbbbbbbb..', '....bbbbbbbb.', '....bbbbbbb..', '....b.b.b.b..', '....d.d.d.d..'], { b: 0xc89a5a, n: 0x6b4a2a, d: 0x8a6438 }],
     pig: [['.pppppp.', 'npppppppt', '.ppppppp', '.d.d.d..'], { p: 0xe8a898, n: 0xc87868, t: 0xe8a898, d: 0xb87868 }],
     hen: [['r...', 'yww.', '.www', '..y.'], { r: 0xd03a2a, w: 0xf0e8d8, y: 0xe0a030 }],
     dog: [['bb....b', 'nbbbbb.', '.bbbbb.', '.b.b.b.'], { b: 0x7a5636, n: 0x241812 }],
+    reindeer: [['w..w.........', 'w.ww.........', '.ww..........', '.bb..........', 'nbbbb........', '..wwbbbbbbb..', '...wbbbbbbbw.', '...bbbbbbbb..', '...b.b..b.b..', '...d.d..d.d..'], { b: 0x8a7460, w: 0xe8e0d0, n: 0x2a2018, d: 0x4a3c30 }],
     wolf: [['.g........', 'gggg....gg', 'nggggggggg', '..wgggggg.', '..g.g.g.g.'], { g: 0x7d7f84, w: 0xc8c8c8, n: 0x1c1c20 }],
   };
+  for (const [k, b, m] of [['chestnut', 0xb06a34, 0xd8b078], ['grey', 0xc4c0b8, 0x7a7670], ['black', 0x443c38, 0x1c1816]]) PETS[k] = [PETS.horse[0], { b, k: m, n: 0x2a1c14, d: 0x2a1c14 }]; const COATS = ['horse', 'chestnut', 'grey', 'black']; // horses of other colours
   function beast(kind, step) { const [r, pal] = PETS[kind], w = r[0].length + 3, h = r.length + 2; return pic('a' + kind + step, w, h, w >> 1, h - 2, (set) => rows(set, 1, 1, step ? r.slice(0, -2).concat(r.slice(-2).map(l => '.' + l.slice(0, -1))) : r, pal), true, BEAST); }
   // where a roaming thing is now: it walks from spot to spot and rests (spots from its own hash)
   function roam(seed, now, r, rest = 0.55) { const T = 9000 + h2(seed, 1) * 9000, u = now / T + h2(seed, 2) * 50, k = Math.floor(u), f = Math.min(1, (u - k) / (1 - rest)), a = [h2(seed, k, 5) - 0.5, h2(seed, k, 6) - 0.5], b = [h2(seed, k + 1, 5) - 0.5, h2(seed, k + 1, 6) - 0.5]; return { x: (a[0] + (b[0] - a[0]) * f) * r, y: (a[1] + (b[1] - a[1]) * f) * r, go: f < 1, left: b[0] < a[0] }; }
 
-  const VOICED = { cow: 'cow', ox: 'cow', sheep: 'sheep', goat: 'sheep', horse: 'snort', wolf: 'wolf', boar: 'pig' }; // who is heard (audio.js)
+  const VOICED = { cow: 'cow', ox: 'cow', sheep: 'sheep', goat: 'sheep', horse: 'snort', wolf: 'wolf', boar: 'pig', camel: 'snort', chestnut: 'snort', grey: 'snort', black: 'snort' }; // who is heard (audio.js)
   function animals(now) {
     const N = world.size, farms = TownPlan.farmland(), built = builtTiles(), st = Math.floor(now / 180); if (grazeWorld !== world) { grazing.clear(); herd.clear(); hunters.clear(); grazeWorld = world; }
     const dt = beastDt = Math.min(0.3, Math.max(0, (now - grazeAt) / 1000)); if (now - grazeAt > 2000) { herd.clear(); hunters.clear(); beastsFrom = now; } grazeAt = now; grazeMs = 0;
     for (let y = Math.max(0, Math.floor(Y0) - 1); y <= Math.min(N - 1, Y1 + 1); y++) for (let x = Math.max(0, Math.floor(X0) - 1); x <= Math.min(N - 1, X1 + 1); x++) {
       const i = y * N + x, t = world.tiles[y][x], r = h2(i, 31); if (t <= T.SHALLOW || built.has(i) || world.river[i]) continue;
       let kind = null, n = 1; const f = farms.get(i); if (f && f.m && f.m[1] === HOME_UP) for (const c of Farm.tilling(i)) if (drawLoad < 2 || (c.id & 1)) till(c, now);
-      if (f) { const field = Farm.kindAt((x + 0.5) * A, (y + 0.5) * A); if (field === 'pasture') { if (r < 0.8) { kind = ['cow', 'sheep', 'cow', 'horse', 'sheep', 'goat'][(r * 7.5) | 0] || 'cow'; n = kind === 'sheep' ? 6 : 3; } } else if (r < 0.14) { hands(i, x, y, now, st); continue; } else if (field === 'strip' && r < 0.36) kind = 'ox'; }
+      if (f) { const field = Farm.kindAt((x + 0.5) * A, (y + 0.5) * A); if (field === 'pasture') { if (f.ind === 'Sheep' || f.ind === 'Horse') { if (r < 0.7) { kind = f.ind === 'Sheep' ? 'sheep' : COATS[(h2(i, 9, 3) * 4) | 0]; n = f.ind === 'Sheep' ? 7 : 3; } } else if (r < 0.8) { kind = ['cow', 'sheep', 'cow', 'horse', 'sheep', 'goat'][(r * 7.5) | 0] || 'cow'; n = kind === 'sheep' ? 6 : 3; } } else if (r < 0.14) { hands(i, x, y, now, st); continue; } else if (field === 'strip' && r < 0.36) kind = 'ox'; }
+      else if (r < 0.2 && herds().has(i)) { kind = herds().get(i); n = 4; }
       else if (t === T.FOREST) { if (r < 0.1) { kind = 'deer'; n = 3; } else if (r < 0.15) kind = 'rabbit', n = 2; else if (r < 0.18) kind = 'fox'; else if (r < 0.215) kind = 'boar', n = 2; else if (r < 0.225) kind = 'bear'; else if (r < 0.24) kind = 'wolf', n = 3; }
       else if (t === T.PLAIN) { if (r < 0.03) kind = 'horse', n = 3; else if (r < 0.05) kind = 'sheep', n = 5; else if (r < 0.09) kind = 'rabbit', n = 2; else if (r < 0.1) kind = 'deer', n = 2; }
       else if (t === T.DESERT) { if (r < 0.02) kind = 'camel', n = 3; } else if (t === T.MOUNTAIN) { if (r < 0.05) kind = 'goat', n = 3; } else if (t === T.SNOW && r < 0.02) kind = 'wolf', n = 3;
       if (!kind) continue;
       const l = pasture(i, x, y, now, f ? (kind === 'ox' ? 'strip' : 'pasture') : 'wild'); if (GAME.has(kind) && l.at.length && h2(i, 81) < 0.2) hunter(i, l.at[0], now); if (l.at.length) for (let q = 0; q < n; q++) graze(i * 7 + q, kind, l.at, now);
     }
-    hunt(now, dt); for (const [id, m] of herd) { if (m.taken) { if (m.seen !== now) herd.delete(id); continue; } if (m.down && m.seen === now) { put(carcass(m.kind), m.x, m.y, 0, !m.left); continue; } if (m.seen !== now) { m.al -= dt / 1.4; if (m.al <= 0 || !seen(m.x, m.y, 2)) { herd.delete(id); continue; } } ctx.globalAlpha = clamp(m.al); const step = m.go ? st & 1 : 0; put(beast(m.kind, step), m.x, m.y, m.kind === 'rabbit' && m.go ? Math.abs(Math.sin(now / 120 + id)) * 3 : 0, !m.left); } ctx.globalAlpha = 1;
+    penned(now); hunt(now, dt); for (const [id, m] of herd) { if (m.taken) { if (m.seen !== now) herd.delete(id); continue; } if (m.down && m.seen === now) { put(carcass(m.kind), m.x, m.y, 0, !m.left); continue; } if (m.seen !== now) { m.al -= dt / 1.4; if (m.al <= 0 || !seen(m.x, m.y, 2)) { herd.delete(id); continue; } } ctx.globalAlpha = clamp(m.al); const step = m.go ? st & 1 : 0; (m.pen ? stand : put)(beast(m.kind, step), m.x, m.y, m.kind === 'rabbit' && m.go ? Math.abs(Math.sin(now / 120 + id)) * 3 : 0, !m.left); } ctx.globalAlpha = 1;
   }
+  // Herds that live from open land: round the villages of camel and reindeer herders and of goatherds. Tile -> kind of beast, once a year
+  const HERDS = { camel: ['camel', T.DESERT], reindeer: ['reindeer', T.SNOW], cheese: ['goat', T.MOUNTAIN] }; let herdMap = null, herdYear = -1, herdOf = null;
+  function herds() {
+    if (herdMap && herdYear === state.year && herdOf === state) return herdMap; const N = world.size; herdMap = new Map(); herdYear = state.year; herdOf = state;
+    for (const v of state.villages || []) { const h = HERDS[v.kind]; if (!h || v.ruin > 0.5 || Settlers.coming(v)) continue; for (let dy = -4; dy <= 4; dy++) for (let dx = -4; dx <= 4; dx++) { const X = v.x + dx, Y = v.y + dy; if (X < 0 || Y < 0 || X >= N || Y >= N || dx * dx + dy * dy > 17) continue; const t = world.tiles[Y][X]; if (t === h[1] || t === T.PLAIN) herdMap.set(Y * N + X, h[0]); } } return herdMap;
+  }
+  // Beasts in the yards of sheepfolds, studs... (PENS in workplaces.js), once the yard is finished in the picture; bees round the hives
+  const pens = new WeakMap(), HIVES = new Set(['beehouse', 'apiary', 'vineyard']);
+  function penned(now) {
+    for (const p of plans) {
+      const c = p.c; if (!c.village) continue; let L = pens.get(p); if (!L) pens.set(p, L = p.items.filter(i => i.t === 'lm' && (PENS[i.kind] || HIVES.has(i.kind))));
+      for (const i of L) {
+        const X = i.x / A, Y = i.y / A; if (!seen(X, Y, 0.6) || TownPlan.burnt(c, i) || !(S < TOWN_ZOOM ? TownMini.shows(c, i, Homes.WHOLE, Homes.WHOLE) : TownGround.shows(i, Homes.WHOLE, Homes.WHOLE))) continue; const id = 1e8 + ((i.x * 31 + i.y * 7919) | 0) * 16, P = PENS[i.kind];
+        if (!P) { if (S >= TOWN_ZOOM && i.kind !== 'vineyard') for (let q = 0; q < 9; q++) { const a = now / (700 + h2(id, q) * 900) + q * 2, x = X + (Math.cos(a) * 0.12 + (h2(id, q, 2) - 0.5) * 0.34), y = Y + (Math.sin(a * 1.7) * 0.05 + (h2(id, q, 3) - 0.5) * 0.2); stand(bee(), x, y, 5 + Math.sin(a * 2.3) * 3 + h2(id, q, 4) * 5, false); } continue; }
+        const at = []; for (let q = 0; q < 8; q++) at.push([(i.x + P[2] + 3 + h2(id, q, 11) * (P[4] - P[2] - 6)) / A, (i.y + P[3] + 2 + h2(id, q, 12) * (P[5] - P[3] - 3)) / A]); for (let q = 0; q < P[1]; q++) { graze(id + q, P[0] === 'horse' ? COATS[(h2(id, q, 13) * 4) | 0] : P[0], at, now); const m = herd.get(id + q); if (m) m.pen = true; }
+      }
+    }
+  }
+  const bee = () => pic('bee', 3, 3, 1, 1, (set) => { set(1, 1, 0xe8b030); set(2, 1, 0x2a2018); }, false, 1);
   // ---- hunters: poachers in woods and on the plains. One stalks a beast, stands still, draws and shoots; it falls or gets away; he carries it off ----
   const GAME = new Set(['deer', 'rabbit', 'boar', 'fox']), hunters = new Map(), wild = (X, Y) => TownGround.wetness(X * A, Y * A) < 0.2 && !TownGround.river(X * A, Y * A, 6) && !builtTiles().has(Math.floor(Y) * world.size + Math.floor(X)) && !Farm.covers(X * A, Y * A);
   function carcass(kind) { const [r, pal] = PETS[kind], w = r[0].length + 3, h = r.length + 2; return pic('dead' + kind, w, h, w >> 1, h - 2, (set) => rows(set, 1, 1, r.slice().reverse(), pal), true, BEAST); }
@@ -1424,10 +1446,10 @@ const TownLife = (() => {
   }
   // ---- castles and roofs ----
   const sails = (f) => pic('sails' + f, 50, 50, 25, 25, (set) => { for (let q = 0; q < 4; q++) { const a = (q + f / 8) * Math.PI / 2, c = Math.cos(a), s = Math.sin(a); for (let u = 2; u < 22; u += 0.5) { set(25 + c * u, 25 + s * u, 0x5a4028); if (u > 5) for (let v = 1; v < 6; v += 0.5) set(25 + c * u - s * v, 25 + s * u + c * v, Math.floor(u) % 4 === 0 || v > 5 ? 0x8a6a45 : 0xeadfc4); } } rect(set, 24, 24, 3, 3, 0x3a2a1c); });
-  const smokers = new WeakMap();
+  const smokers = new WeakMap(), VENT = { tarkiln: [-2, -4, 9], pottery: [10, -5, 15], tearoom: [-11, -8, 21], dairy: [-11, -8, 22], trapper: [-11, -8, 17], herdcamp: [-12, -5, 15], kelpracks: [14, 3, 3] }; // where their smoke comes from: x, y, height
   function roofs(now) {
-    for (const p of plans) { const c = p.c; let L = smokers.get(p); if (!L) { L = p.items.filter(i => (i.t === 'house' && i.r[1] > 0.25 && h2(i.sd, 21) < 0.16) || (i.t === 'lm' && ['windmill', 'smithy', 'brewery', 'kiln', 'mint', 'smelter', 'bakery', 'foundry', 'smokehouse', 'sauna', 'longhall'].includes(i.kind))); smokers.set(p, L); }
-      for (const i of L) { if (!TownPlan.shown(c, i) || !seen(i.x / A, i.y / A, 1) || TownPlan.burnt(c, i)) continue; if (i.kind === 'windmill') { put(sails((Math.floor(now / 170) + i.k) % 8), i.x / A, (i.y + 6) / A, 25); continue; } const z = i.t === 'lm' ? 30 : 24; if (p.e.rk === 'flat' && i.t === 'house') continue; for (let k = 0; k < 3; k++) { const u = (now / 4600 + k / 3 + h2(i.x | 0, 3)) % 1; ctx.globalAlpha = 0.5 * (1 - u); put(puffs[Math.min(2, Math.floor(u * 3))](), i.x / A + u * 0.3, (i.y - 3) / A, z + u * 34); } ctx.globalAlpha = 1; }
+    for (const p of plans) { const c = p.c; let L = smokers.get(p); if (!L) { L = p.items.filter(i => (i.t === 'house' && i.r[1] > 0.25 && h2(i.sd, 21) < 0.16) || (i.t === 'lm' && ['windmill', 'smithy', 'brewery', 'kiln', 'mint', 'smelter', 'bakery', 'foundry', 'smokehouse', 'sauna', 'longhall', 'tarkiln', 'pottery', 'tearoom', 'dairy', 'trapper', 'herdcamp', 'kelpracks'].includes(i.kind))); smokers.set(p, L); }
+      for (const i of L) { if (!TownPlan.shown(c, i) || !seen(i.x / A, i.y / A, 1) || TownPlan.burnt(c, i)) continue; if (i.kind === 'windmill') { put(sails((Math.floor(now / 170) + i.k) % 8), i.x / A, (i.y + 6) / A, 25); continue; } if (i.t === 'lm' && !(S < TOWN_ZOOM ? TownMini.shows(c, i, Homes.WHOLE, Homes.WHOLE) : TownGround.shows(i, Homes.WHOLE, Homes.WHOLE))) continue; /* (no smoke before it is finished, none from a ruin) */ const V = VENT[i.kind], z = V ? V[2] : i.t === 'lm' ? 30 : 24, sx = V ? V[0] / A : 0, sy = V ? V[1] / A + 3 / A : 0; if (p.e.rk === 'flat' && i.t === 'house') continue; for (let k = 0; k < 3; k++) { const u = (now / 4600 + k / 3 + h2(i.x | 0, 3)) % 1; ctx.globalAlpha = 0.5 * (1 - u); put(puffs[Math.min(2, Math.floor(u * 3))](), i.x / A + sx + u * 0.3, (i.y - 3) / A + sy, z + u * 34); } ctx.globalAlpha = 1; }
     }
   }
   // Nobody stands on a wall that is not in the picture (yet): the pictures of towns and castles are painted after the simulation has built them
