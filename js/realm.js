@@ -32,7 +32,7 @@ function homesDone(state, c) { // tiles of a town whose houses are finished
 }
 const canSend = (state, c) => !c.fort && !c.barracks && !c.decline && c.pop >= SEND_POP && c.size >= SEND_SIZE && state.year - (c.sent ?? -99) >= SEND_EVERY && !castleBesieged(state, c) && homesDone(state, c) >= SEND_HOMES;
 const townGap = (world, x, y) => (riverNear(world, x, y, 3) > 0 ? 17 : 24); // tiles between two towns
-// Trains for a new home far from the old one. The best of several candidate sites: good land, on a river or a road, well away from the border and
+// Trains for a new home far from the old one. The best of several candidate sites: good land, by a river (`riverside` in cities.js) or a road, well away from the border and
 // from other towns, not too far from the middle of the realm. Ports are looked for half of the time.
 function growCities(world, state) {
   const { nations, owner, cities, size } = state, rnd = Math.random, field = borderField(world, state);
@@ -43,20 +43,19 @@ function growCities(world, state) {
     const mine = realCities(state, n.id), out = treks.filter(t => t.nation === n.id && !t.kind); // (kind: villages, mines and castles have their own trains)
     if (!mine.some(c => canSend(state, c)) || mine.length + out.length >= cityLimit(n) || out.length > 4) continue;
     const wantPort = rnd() < 0.45, small = n.tiles < 260, r0 = Math.sqrt(n.tiles);
-    let best = null, bestScore = -Infinity, found = 0;
+    let best = null, bestScore = -Infinity, found = 0, waters = null; // waters: the rivers of the realm
     for (let t = 0; t < 320 && found < 30; t++) {
-      const i = Math.floor(rnd() * size * size);
-      if (owner[i] !== n.id || world.river[i] || field[i] < (small ? 3 : 7)) continue;
+      const i = t % 2 ? byRiver(world, waters || (waters = world.riverList.filter(j => owner[j] === n.id)), rnd) : Math.floor(rnd() * size * size);
+      if (i < 0 || owner[i] !== n.id || world.river[i] || field[i] < (small ? 3 : 7)) continue;
       const x = i % size, y = (i / size) | 0, terr = world.tiles[y][x];
       if (!(terr === T.PLAIN || terr === T.BEACH || terr === T.FOREST)) continue;
-      const rv = riverNear(world, x, y, 3);
       let near = Infinity;
       for (const c of cities) near = Math.min(near, Math.hypot(c.x - x, c.y - y) + (c.fort ? 9 : 0));
       for (const t of treks) near = Math.min(near, Math.hypot(t.x - x, t.y - y) + (t.kind ? 18 : 0));
       if (near < townGap(world, x, y) || (state.villages || []).some(v => Math.hypot(v.x - x, v.y - y) < 4)) continue;
       if (wantPort && !findDock(world, x, y)) continue;
       found++;
-      const score = Math.min(near, 45) * 0.7 + Math.min(rv, 8) * 3 + Math.min(field[i], 16) * 1.6 - (n.cx === undefined ? 0 : Math.hypot(x - n.cx, y - n.cy) / r0 * 12) + Math.min(citySuit(world, x, y), 12) * 1.2 + (state.roadTiles.has(i) ? 6 : 0) + rnd() * 6;
+      const score = Math.min(near, 45) * 0.7 + riverside(world, x, y) * 26 + Math.min(field[i], 16) * 1.6 - (n.cx === undefined ? 0 : Math.hypot(x - n.cx, y - n.cy) / r0 * 12) + Math.min(citySuit(world, x, y), 12) * 1.2 + (state.roadTiles.has(i) ? 6 : 0) + rnd() * 6;
       if (score > bestScore) { bestScore = score; best = { x, y }; }
     }
     if (!best) continue;
@@ -80,7 +79,7 @@ function sendSettlers(world, state, c, at, people, more = {}, max = TREK_MAX) {
 function destiny(world, state, t, id) {
   const n = state.nations[id], N = state.size, towns = realCities(state, id).length;
   if (t.kind === 'mine' || towns > cityLimit(n) || borderField(world, state)[t.y * N + t.x] < 3 || state.cities.some(c => Math.hypot(c.x - t.x, c.y - t.y) < (c.fort ? 9 : townGap(world, t.x, t.y)))) return 0;
-  return clamp(0.12 + citySuit(world, t.x, t.y) / 100 * 0.35 + (riverNear(world, t.x, t.y, 3) > 0 ? 0.13 : 0) + (findDock(world, t.x, t.y) ? 0.13 : 0) + Math.min(1, t.people / 350) * 0.2 + (towns < 3 ? 0.25 : 0), 0, 0.95);
+  return clamp(0.12 + citySuit(world, t.x, t.y) / 100 * 0.35 + clamp(riverside(world, t.x, t.y), -0.5, 1.2) * 0.2 + (findDock(world, t.x, t.y) ? 0.13 : 0) + Math.min(1, t.people / 350) * 0.2 + (towns < 3 ? 0.25 : 0), 0, 0.95);
 }
 // They have arrived. Returns the new place, or null when they cannot stay.
 function settleDown(world, state, t, id, home) {
