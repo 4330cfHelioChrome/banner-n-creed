@@ -100,9 +100,9 @@ const TownHarbor = (() => {
   // enough for it or when the harbor was founded (c.portAt), whichever was later, `wait` years after that, and takes `time` years. What is older than the notes of the
   // tiles (c.homes) stands. A finished pier stays while its town shrinks and grows again.
   function grown(c, q) {
-    const y = Homes.yearOf(c), size = Homes.sizeOf(c), H = Homes.homesOf(c); if (q.gy === y && q.gs === size && q.gc === H) return q.gv; q.gy = y; q.gs = size; q.gc = H; if (Homes.goneOf(c) !== undefined) return q.gv = q.min <= portSize(c) ? 1 : 0; if (q.min > size) return q.gv = 0;
+    const y = Homes.yearOf(c), size = Homes.sizeOf(c), H = Homes.homesOf(c), nt = Homes.noteOf(c); if (q.gy === y && q.gs === size && q.gc === H && q.gn === nt) return q.gv; q.gy = y; q.gs = size; q.gc = H; q.gn = nt; if (Homes.goneOf(c) !== undefined) return q.gv = q.min <= portSize(c) ? 1 : 0; if (q.min > size) return q.gv = 0;
     const m = H && H.get(c.footprint[Math.min(Math.max(1, Math.ceil(q.min)), c.footprint.length) - 1]); let from = -1e9; if (m && m[1] === HOME_UP && m[2] > 0.6) from = m[0]; if (c.portAt !== undefined) from = Math.max(from, c.portAt);
-    const v = (Homes.when(q.x / A, q.y / A, y) - from - q.wait) / q.time; return q.gv = v >= 1 ? 1 : v <= 0 ? 0 : Math.max(1, Math.floor(v * 16)) / 16;
+    const v = (Homes.shownAge(c, from, Homes.when(q.x / A, q.y / A, y), 60) - q.wait) / q.time; return q.gv = v >= 1 ? 1 : v <= 0 ? 0 : Math.max(1, Math.floor(v * 16)) / 16;
   }
   const pieces = (h) => h.all || (h.all = [...h.piers, ...h.quay.map(q => Object.assign(q, { x: (q.a[0] + q.b[0]) / 2, y: (q.a[1] + q.b[1]) / 2 })), ...h.slips, ...h.decor, ...(h.mole ? h.mole.parts : [])]);
   const mark = (p) => { let h = 3; for (const q of pieces(p.harbor)) h = Math.imul(h ^ grown(p.c, q) * 16, 16777619) + 5 | 0; return h; }; // changes with every step of the work
