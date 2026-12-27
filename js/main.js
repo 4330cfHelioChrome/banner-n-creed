@@ -217,15 +217,15 @@ function computeMountainRange() {
   if (mtnHi - mtnLo < 0.05) { mtnLo = 0.7; mtnHi = 1; }
 }
 
-let currentSketch = null; // the drawn map this world was made from (js/sketch.js), or null
+let currentSketch = null, currentStarts = null; // the drawn map this world was made from and where its nations started (js/sketch.js), or null
 // The address names this world, so it can be shared or loaded again
-const worldAddress = () => '#seed=' + encodeURIComponent(currentSeedText) + (currentSketch ? '&map=' + encodeSketch(currentSketch) : '');
-function newWorld(seedText, sketch = null) {
+const worldAddress = () => '#seed=' + encodeURIComponent(currentSeedText) + (currentSketch ? '&map=' + encodeSketch(currentSketch) + (currentStarts ? '&start=' + encodeStarts(currentStarts) : '') : '');
+function newWorld(seedText, sketch = null, starts = null) {
   const text = (seedText || '').trim() || String(Math.floor(Math.random() * 1000000));
   document.getElementById('seed').value = text; currentSeedText = text;
-  currentSketch = sketch; history.replaceState(null, '', worldAddress());
+  currentSketch = sketch; currentStarts = sketch ? starts : null; history.replaceState(null, '', worldAddress());
   world = generateMap(MAP_SIZE, seedFrom(text), sketch);
-  state = createNations(world);
+  state = createNations(world, currentStarts);
   updateFlagSpots(state);
   computeMountainRange();
   selected = -1; lastLine = null; BoxSelect.clear();
@@ -414,7 +414,7 @@ let currentSeedText = '';
 const gzipOk = typeof CompressionStream === 'function' && typeof DecompressionStream === 'function';
 async function saveToFile() {
   if (!state) return;
-  finishYear(); const text = serializeGame(state, { seedText: currentSeedText, sketch: currentSketch ? encodeSketch(currentSketch) : undefined, cam: { x: cam.x, y: cam.y, scale: cam.scale }, speed });
+  finishYear(); const text = serializeGame(state, { seedText: currentSeedText, sketch: currentSketch ? encodeSketch(currentSketch) : undefined, starts: currentStarts ? encodeStarts(currentStarts) : undefined, cam: { x: cam.x, y: cam.y, scale: cam.scale }, speed });
   const blob = gzipOk ? await new Response(new Blob([text]).stream().pipeThrough(new CompressionStream('gzip'))).blob() : new Blob([text], { type: 'application/json' });
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
@@ -429,7 +429,7 @@ async function loadFromFile(file) {
       ? await new Response(file.stream().pipeThrough(new DecompressionStream('gzip'))).text() : await file.text();
     const { state: loaded, extra } = deserializeGame(text);
     const drawn = extra.sketch ? decodeSketch(extra.sketch) : null; if (extra.sketch && !drawn) throw new Error('bad map');
-    currentSeedText = extra.seedText || ''; currentSketch = drawn;
+    currentSeedText = extra.seedText || ''; currentSketch = drawn; currentStarts = drawn ? decodeStarts(extra.starts) : null;
     world = generateMap(MAP_SIZE, seedFrom(currentSeedText), drawn);
     state = finishLoadedState(loaded);
     computeMountainRange();
@@ -518,9 +518,9 @@ window.addEventListener('keydown', e => {
 
 applyStaticText();
 resize();
-{ // the address may name a world: #seed=... and, for a drawn one, &map=...
-  const m = /^#seed=([^&]+)(?:&map=(\w+))?/.exec(location.hash) || [], drawn = m[2] ? decodeSketch(m[2]) : null; let seed = ''; try { seed = decodeURIComponent(m[1] || ''); } catch (e) { /* (not an address of ours) */ }
-  newWorld(seed, drawn && sketchLand(drawn) >= SKETCH_MIN_LAND ? drawn : null);
+{ // the address may name a world: #seed=... and, for a drawn one, &map=... and &start=...
+  const m = /^#seed=([^&]+)(?:&map=(\w+))?(?:&start=(\w+))?/.exec(location.hash) || [], drawn = m[2] ? decodeSketch(m[2]) : null; let seed = ''; try { seed = decodeURIComponent(m[1] || ''); } catch (e) { /* (not an address of ours) */ }
+  newWorld(seed, drawn && sketchLand(drawn) >= SKETCH_MIN_LAND ? drawn : null, decodeStarts(m[3]));
 }
 window.addEventListener('load', () => { resize(); draw(); });
 
