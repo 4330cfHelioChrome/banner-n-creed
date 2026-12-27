@@ -376,7 +376,7 @@ function* buildGround() {
 }
 function groundReady(ms) { // goes on with it for so many ms; true when it is there
   if (fineGround.world === world) return true; if (!groundJob || groundJob.world !== world || groundJob.state !== state) groundJob = { world, state, run: buildGround() };
-  const t0 = performance.now(); let r; do r = groundJob.run.next(); while (!r.done && performance.now() - t0 < ms); if (r.done) groundJob = null; return r.done;
+  const t0 = performance.now(); let r; do { r = groundJob.run.next(); groundJob.n = (groundJob.n || 0) + 1; } while (!r.done && performance.now() - t0 < ms); if (r.done) groundJob = null; return r.done;
 }
 // Keep the fine ground up to date: built once per map, then only tiles whose colour changed (and their neighbours) repainted
 function ensureFineGround() {
@@ -1390,39 +1390,46 @@ function flushText() {
 
 // The tiles that the camera sees: [x0, x1, y0, y1]
 const inView = () => { const N = world.size, w = canvas.width / 2 / cam.scale, h = canvas.height / 2 / cam.scale; return [Math.max(0, Math.floor(cam.x - w)), Math.min(N, Math.ceil(cam.x + w)), Math.max(0, Math.floor(cam.y - h)), Math.min(N, Math.ceil(cam.y + h))]; };
+// A new world shows for the first time when all of it is there: ground, fields and the trees on the screen. It once came in turns: a rough map, then the ground, then the
+// woods, row by row. Until then a bar shows how far it is, and no year passes (`restartTimer` in main.js)
+let shownWorld = null, making = null; const GROUND_STEPS = 315;
+function* makeWorld() { // gives how far it is (0-1)
+  while (!groundReady(8)) yield Math.min(0.8, (groundJob.n || 0) / GROUND_STEPS * 0.8);
+  terrainCache.year = -1; /* (with the colours of the fine ground) */ do { ensureTerrainCache(); ensureFineGround(); yield 0.8; } while (!fineFarms(16)); fineGround.far = world; yield 0.85;
+  for (let k = 0; k < 3; k++) setTimeout(() => HouseFire.flame(k, 0), 1500 + k * 400); // (the pictures of the flames, before the first fire: they take 50 ms)
+  for (;;) { // (the player may zoom meanwhile: what counts is what is on the screen in the end)
+    const s = cam.scale, wl = woodLod(s), v = inView(), tc = treeChunks; if (s < 3) break; // (farther out the trees are part of the ground picture)
+    if (!drawForest(...v, s, wl, housedTiles(), 8, true)) { tc.shown = wl; WoodView.free('woods'); break; } yield Math.min(0.99, 0.85 + tc.map.size / (((v[1] - v[0]) / TREE_CHUNK + 1) * ((v[3] - v[2]) / TREE_CHUNK + 1)) * 0.14);
+  }
+}
+function worldMade(ms) { // goes on with it for so many ms; true when the world may be shown
+  if (!making || making.world !== world || making.state !== state) making = { world, state, part: 0, run: makeWorld() }; const t0 = performance.now(); let r;
+  try { do { r = making.run.next(); if (!r.done) making.part = r.value; } while (!r.done && performance.now() - t0 < ms); } catch (e) { r = { done: true }; console.error('new world', e); } // (better a map that is not finished than none)
+  if (r.done) { shownWorld = world; making = null; } return r.done;
+}
+function drawMaking() {
+  const k = DOT, W = canvas.width, H = canvas.height, w = Math.min(208 * k, W - 40 * k) & ~7, x = Math.round((W - w) / 2), y = Math.round(H / 2), part = Math.floor(making.part * w / (8 * k)) * 8 * k;
+  pixText(t('making'), W / 2, y - 16 * k, 12 * k, '#e8dcc0', false); ctx.fillStyle = '#e8dcc0'; ctx.fillRect(x - 4 * k, y - 4 * k, w + 8 * k, 16 * k); ctx.fillStyle = '#0f1316'; ctx.fillRect(x - 2 * k, y - 2 * k, w + 4 * k, 12 * k); ctx.fillStyle = '#c9a24a'; ctx.fillRect(x, y, part, 8 * k);
+}
 function draw() {
   const W = canvas.width, H = canvas.height, s = cam.scale, size = world.size, now = playNow();
   ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = 1; // start clean even if an earlier frame failed half-way
   ctx.fillStyle = '#0f1316'; ctx.fillRect(0, 0, W, H);
   stillFrame(); paintUsed = 0; safeDraw(Settlers.watch, now); WoodView.look(); safeDraw(Homes.rest);
-  const there = fineGround.world === world || (s >= 3 && groundReady(24)); if (!there && lodOf(s) > 1) requestDraw(); // (a new world: until its ground is ready everything looks as it does from far away, for a second or two)
-  const lod = there ? lodOf(s) : 1, step = lod === 1 ? 4 : s < 3 ? 2 : 1, bs = step * s, half = step >> 1, bt = bs < 5 ? 1 : 2;
+  if (shownWorld !== world && !worldMade(70)) { drawMaking(); requestDraw(); return; }
+  const lod = lodOf(s), step = lod === 1 ? 4 : s < 3 ? 2 : 1, bs = step * s, half = step >> 1, bt = bs < 5 ? 1 : 2;
   const x0 = Math.max(0, Math.floor(cam.x - W / 2 / s)), x1 = Math.min(size, Math.ceil(cam.x + W / 2 / s));
   const y0 = Math.max(0, Math.floor(cam.y - H / 2 / s)), y1 = Math.min(size, Math.ceil(cam.y + H / 2 / s));
   const at = (x, y) => Math.min(size - 1, y) * size + Math.min(size - 1, x);
 
   ctx.imageSmoothingEnabled = false; // crisp pixel trees and voxels
-  if (lod <= 2 && fineGround.far !== world && !fineGround.pending) { // get the near-view ground and its fields ready in the background, then show them in the far picture
-    fineGround.pending = true; const w = world;
-    const step = () => {
-      try {
-        if (world !== w) { fineGround.pending = false; requestDraw(); return; }
-        const first = fineGround.world !== w; if (first && !groundReady(10)) { setTimeout(step, 6); return; } ensureTerrainCache(); ensureFineGround(); const done = fineFarms(8);
-        if (first || done) { terrainCache.year = -1; requestDraw(); }
-        if (!done) { setTimeout(step, 40); return; }
-        fineGround.far = w; for (let k = 0; k < 3; k++) setTimeout(() => HouseFire.flame(k, 0), 1500 + k * 400); // (the pictures of the flames, before the first fire: they take 50 ms)
-      } catch (e) { console.error('fine ground', e); fineGround.far = w; }
-      fineGround.pending = false;
-    };
-    setTimeout(step, 400);
-  }
   if (lod >= 2 && laterJobs.size && (lod < 5 || TownGround.whole) && (!framePaint() || runShare())) unfinished('later', ms => (cam.scale < TOWN_ZOOM || TownGround.whole) && runLater(ms)); // (the town view has its ground made first)
   if (lod === 5) { // the town view has its own renderer
     safeDraw(TownView.draw, now); treeChunks.shown = 5; ctx.globalAlpha = 1; ctx.imageSmoothingEnabled = true;
     flushText(); if (SETTINGS.cityNames) safeDraw(drawCityNames, lod); if (SETTINGS.nationLabels) safeDraw(drawLabels);
     return;
   }
-  const fine = lod >= 3 || (s >= 3 && there);
+  const fine = lod >= 3 || s >= 3;
   if (!fine && fineGround.far === world && treeChunks.all !== world) safeDraw(() => { if (!drawForest(0, size - 1, 0, size - 1, s, 2, housedTiles(), true)) treeChunks.all = world; }); // the small woods are made ready while one still looks from far away
   if (!fine) treeChunks.shown = 2; // (whoever zooms in from here sees the small woods first)
   if (lod === 1 && stillFor > 3 && fineGround.far === world) idleWork('towns', ms => lodOf(cam.scale) === 1 && TownMini.follow(ms)); // (and the small pictures of the towns)
