@@ -85,11 +85,16 @@ function seaTrade(world, state, ports) {
   logEvent(state, `${nations[a].name} and ${nations[b].name} open sea trade routes`);
 }
 
+// Where a ship with settlers looks for a place: half of the time round the mouth of a river, where there is fresh water and a way inland
+function coastDraw(world, rnd) {
+  const N = world.size, m = riverFactsOf(world).mouths; if (!m.length || rnd() < 0.5) return Math.floor(rnd() * N * N);
+  const i = m[Math.floor(rnd() * m.length)], x = clamp(i % N + Math.floor(rnd() * 13) - 6, 0, N - 1), y = clamp(((i / N) | 0) + Math.floor(rnd() * 13) - 6, 0, N - 1); return y * N + x;
+}
 // A free, buildable spot on the coast of a real sea, far from every nation, that a port of ours can reach
 function findColonySite(world, state, ports) {
   const { owner, size } = state, rnd = Math.random, cands = [];
   for (let t = 0; t < 300 && cands.length < 8; t++) {
-    const i = Math.floor(rnd() * size * size);
+    const i = coastDraw(world, rnd);
     if (owner[i] !== -1 || world.river[i]) continue;
     const x = i % size, y = (i / size) | 0, terr = world.tiles[y][x];
     if (!(terr === T.PLAIN || terr === T.BEACH || terr === T.FOREST || terr === T.DESERT)) continue;
@@ -119,7 +124,7 @@ function findColonySite(world, state, ports) {
     let from = cand[0].dock, bd = Infinity;
     for (const c of cand) { const d = Math.hypot(c.dock.x - wx, c.dock.y - wy); if (d < bd) { bd = d; from = c.dock; } }
     const path = seaPath(world, from, { x: wx, y: wy });
-    if (path && path.length < 160) cands.push({ from, path, target: i, w: room / (path.length + 20) });
+    if (path && path.length < 160) cands.push({ from, path, target: i, w: room / (path.length + 20) * Math.max(0.15, 0.5 + riverside(world, x, y) * 1.6) }); // (a river draws settlers)
   }
   if (!cands.length) return null;
   let r = rnd() * cands.reduce((q, c) => q + c.w, 0);
@@ -131,8 +136,9 @@ function findColonySite(world, state, ports) {
 function findPortSite(world, state, ports, n) {
   const { owner, size, cities } = state, rnd = Math.random;
   const mine = (id) => id === n.id || (id >= 0 && state.vassals.get(id)?.lord === n.id);
-  for (let t = 0; t < 300; t++) {
-    const i = Math.floor(rnd() * size * size);
+  let best = null, bv = -Infinity, found = 0; // the best of a few places
+  for (let t = 0; t < 300 && found < 6; t++) {
+    const i = coastDraw(world, rnd);
     if (!mine(owner[i]) || world.river[i]) continue;
     const x = i % size, y = (i / size) | 0, terr = world.tiles[y][x];
     if (!(terr === T.PLAIN || terr === T.BEACH || terr === T.FOREST)) continue;
@@ -143,10 +149,11 @@ function findPortSite(world, state, ports, n) {
     const cand = ports.filter(c => world.waterComp[c.dock.y * size + c.dock.x] === comp);
     if (!cand.length) continue;
     const from = cand[Math.floor(rnd() * cand.length)].dock;
+    const v = riverside(world, x, y) + rnd() * 0.6; found++; if (v <= bv) continue;
     const path = seaPath(world, from, dock);
-    if (path && path.length < 160) return { from, path, target: i, port: true };
+    if (path && path.length < 160) { bv = v; best = { from, path, target: i, port: true }; }
   }
-  return null;
+  return best;
 }
 
 // When a naval battle starts, idle war ships of the two nations (and their allies) may move their home to a port
