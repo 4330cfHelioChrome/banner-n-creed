@@ -402,7 +402,7 @@ window.addEventListener('resize', () => {
   if (!fits() && w === sizeW && window.matchMedia('(pointer: coarse)').matches && (typing || Math.abs(h - sizeH) < 130)) return; // (a phone: only its address bar or keyboard came or went)
   sizeW = w; sizeH = h; resize(); draw();
 });
-if (window.ResizeObserver) new ResizeObserver(() => { if (state && (canvas.width !== Math.ceil(stage.clientWidth / DOT) || (fits() && canvas.height !== Math.ceil(stage.clientHeight / DOT)))) { resize(); requestDraw(); } }).observe(stage); // the stage also changes size when the side panels reflow
+if (window.ResizeObserver) new ResizeObserver(() => { if (state && (canvas.width !== Math.ceil(stage.clientWidth / DOT) || (fits() && canvas.height !== Math.ceil(stage.clientHeight / DOT)))) { resize(); draw(); /* (at once: a new size empties the canvas, and this comes after the frames of the page have been drawn: the map was black for one of them) */ } }).observe(stage); // the stage also changes size when the side panels reflow
 
 document.getElementById('generate').addEventListener('click', () => newWorld(document.getElementById('seed').value));
 document.getElementById('seed').addEventListener('keydown', e => { // Enter in the seed box builds that world
