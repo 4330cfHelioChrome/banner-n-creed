@@ -43,6 +43,7 @@ function seedFrom(text) {
 
 // Draw at most once per screen frame: dragging, zooming and ticks only ask for a redraw
 let drawQueued = false;
+canvas.addEventListener('contextrestored', () => { Heal.heal(); requestDraw(); Heal.soon(); }); // (heal.js)
 function requestDraw() {
   if (drawQueued) return;
   drawQueued = true;
