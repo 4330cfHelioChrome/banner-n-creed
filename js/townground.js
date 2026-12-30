@@ -226,8 +226,11 @@ const TownGround = (() => {
     // country roads (`soon`: their pixels do not wait for a moment of their own when the picture changes, or wagons would drive over grass)
     let soon = null; { const l = ch.roads || (ch.roads = new Uint8Array(CH * CH)); for (let y = 0; y < CH; y++) for (let x = 0; x < CH; x++) l[y * CH + x] = cth + y < N && ctw + x < N && roadMark((cth + y) * N + ctw + x) ? 1 : 0; }
     const brook = new Uint8Array(S * S); // the channels of the fields: a road goes over them on planks. The bridges over the rivers are not in this picture (bridges.js), only the footbridges of field tracks
-    const seg = (pts, w, col, stone, wear = 1, old = false) => { // a strip of road along a curve (art pixels): edge, surface, ruts or stones (stone = TownPlan.grade). Only earth has a darker edge: stones end where they end
-      for (let pass = 0; pass < 2; pass++) for (let k = 0; k < pts.length - 1; k++) {
+    // Earth roads that meet are one piece of trodden ground: `earth` gathers them all, then come all edges, then all surfaces, and where two lie over each other there
+    // are no ruts (`over` = whose a pixel is). Painted one after the other, each drew its dark edge right across those that were there before
+    const earth = [], over = new Uint8Array(S * S); let mine = 0; const dirt = (...a) => { earth.push([a, soon]); };
+    const seg = (pts, w, col, stone, wear = 1, old = false, first = 0, last = 1) => { // a strip of road along a curve (art pixels): edge, surface, ruts or stones (stone = TownPlan.grade). Only earth has a darker edge: stones end where they end
+      for (let pass = first; pass <= last; pass++) for (let k = 0; k < pts.length - 1; k++) {
         const [ax, ay] = pts[k], [bx, by] = pts[k + 1], hw = w / 2 + (pass ? 0 : 1.4), x0 = Math.max(0, Math.floor(Math.min(ax, bx) - hw - ox)), x1 = Math.min(S - 1, Math.ceil(Math.max(ax, bx) + hw - ox)), y0 = Math.max(0, Math.floor(Math.min(ay, by) - hw - oy)), y1 = Math.min(S - 1, Math.ceil(Math.max(ay, by) + hw - oy));
         const dx = bx - ax, dy = by - ay, l2 = dx * dx + dy * dy || 1, l = Math.sqrt(l2);
         for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
@@ -236,12 +239,12 @@ const TownGround = (() => {
           if (d > hw + (stone ? (land[p] === 2 ? 0 : h2((X + (Math.floor(Y / 3) & 1) * 2) >> 2, Math.floor(Y / 3), 66) * 2.6 - 1.6) : (h2(X >> 1, Y >> 1, 62) - 0.6) * 2.4)) continue;
           const deck = land[p] === 2; if (deck && (wear < DECK_KEEP || (w > 5 && !brook[p]))) continue; if (old && !deck && land[p] !== 1) continue; let b = 1; // (planks: all of them or none) // an old road: grass comes up between the ruts first, then in patches, and what is left turns pale
           if (wear < 1 && !deck) { if (h2(X >> 1, Y >> 1, 64) * 0.55 + h2(X >> 3, Y >> 3, 65) * 0.45 > wear * 1.15 + (Math.abs(Math.abs(sdv) - w * 0.27) < 1.3 ? 0.22 : -0.05) || (!pass && wear < 0.75)) continue; b = 0.35 + wear * 0.6; }
-          if (!pass) { G[p] = land[p] === 2 ? pack(0x4a3524, 1) : pack(col, 0.7); continue; }
+          if (!pass) { G[p] = land[p] === 2 ? pack(0x4a3524, 1) : pack(col, 0.76); continue; }
           if (land[p] === 2) { G[p] = pack(0x8d6a44, (Math.floor((qx * dx + qy * dy) / l) % 3 === 0 ? 0.75 : 1)); continue; }
           if (stone === 1) { G[p] = pack(col, (r < 0.12 ? 1.13 : r > 0.9 ? 0.84 : 0.97 + h2(X >> 1, Y >> 1, 63) * 0.06) * (Math.abs(Math.abs(sdv) - w * 0.24) < 0.8 ? 0.94 : 1)); }
           else if (stone === 2) { const row = Math.floor(Y / 3), sh = Math.floor(h2(row, 5, 67) * 5), cxx = Math.floor((X + sh) / 5), g = h2(cxx, row, 63), gap = Y % 3 === 0 || (X + sh) % 5 === 0; G[p] = pack(col, g < 0.12 ? 0.86 : gap ? 0.84 : 0.9 + g * 0.2); }
           else if (stone) { const row = Math.floor(Y / 3), cxx = Math.floor((X + (row & 1) * 2) / 4), g = h2(cxx, row, 63); G[p] = pack(col, Y % 3 === 0 || (X + (row & 1) * 2) % 4 === 0 ? 0.8 : 0.94 + g * 0.16); }
-          else { const v = pack(col, Math.abs(Math.abs(sdv) - w * 0.24) < 0.8 ? 0.84 : r < 0.08 ? 0.88 : r > 0.95 ? 1.1 : 1); G[p] = b < 1 ? blend(G[p], v, b) : v; }
+          else { const two = over[p] && over[p] !== mine, v = pack(col, !two && Math.abs(Math.abs(sdv) - w * 0.24) < 0.8 ? 0.84 : r < 0.08 ? 0.88 : r > 0.95 ? 1.1 : 1); G[p] = two ? blend(pack(col, r < 0.08 ? 0.9 : r > 0.95 ? 1.08 : 0.98), G[p], over[p] === 255 ? 0.5 : 0.25) : b < 1 ? blend(G[p], v, b) : v; over[p] = b < 0.7 ? over[p] : two ? 255 : mine; }
         }
       }
     };
@@ -272,19 +275,23 @@ const TownGround = (() => {
     };
     const way = []; // points of the field tracks, so that nothing grows on them (beside the roads `verge` decides)
     if (anyFarm || anyLand) { const list = []; for (const net of Farm.nets(ctw - 1, cth - 1, ctw + CH + 1, cth + CH + 1)) for (const d of net.ditches) if (d.x1 > ox && d.x0 < ox + S && d.y1 > oy && d.y0 < oy + S) list.push(d); if (list.length) waterways(list); } // the water of the paddies
-    if (anyFarm) for (const net of Farm.nets(ctw - 1, cth - 1, ctw + CH + 1, cth + CH + 1)) for (const l of net.links) { seg(l, 5, 0xb09a68, false); for (const q of l) way.push(q); } // tracks from the fields
+    if (anyFarm) for (const net of Farm.nets(ctw - 1, cth - 1, ctw + CH + 1, cth + CH + 1)) for (const l of net.links) { dirt(l, 5, 0xb09a68, false); for (const q of l) way.push(q); } // tracks from the fields
     for (const r of roadLines().slice().sort((a, b) => fadeOf(a) - fadeOf(b))) {
       if (!r.path.some(t => { const x = t % N, y = (t / N) | 0; return x >= ctw - 1 && y >= cth - 1 && x <= ctw + CH && y <= cth + CH; })) continue;
       const cv = routeCurve(r), t0 = r.path[0]; let run = [];
-      const flush = () => { soon = ch.soon; if (run.length > 1) seg(run, r.rural ? 8.5 : 11, world.tiles[(t0 / N) | 0][t0 % N] === T.DESERT ? 0xcfae72 : 0xb59d6e, false, fadeOf(r), r.old); soon = null; run = []; };
+      const flush = () => { soon = ch.soon; if (run.length > 1) dirt(run, r.rural ? 8.5 : 11, world.tiles[(t0 / N) | 0][t0 % N] === T.DESERT ? 0xcfae72 : 0xb59d6e, false, fadeOf(r), r.old); soon = null; run = []; };
       for (let k = 0; k < cv.length; k++) { const x = r.path[k] % N, y = (r.path[k] / N) | 0; if (!roadShown(r, k) || x < ctw - 2 || y < cth - 2 || x > ctw + CH + 1 || y > cth + CH + 1) { flush(); continue; } if (run.length) for (const u of [0.25, 0.5, 0.75]) { const q = routePoint(cv, k - 1 + u); run.push([q[0] * A, q[1] * A]); } run.push([cv[k][0] * A, cv[k][1] * A]); }
       flush();
     }
     // streets, squares and shadows of the towns
+    const paved = new Map(); for (const p of plans) {
+      yield; const c = p.c, list = []; for (const s of p.streets) { const v = Homes.street(c, s.k, s.pts[4][0], s.pts[4][1], laneLaid(c, s.e * 3) > 0.05); if (v) list.push([s, v]); } const stones = [], later = (...a) => { stones.push(a); }; paved.set(p, stones);
+      for (const l of p.lanes) { const v = TownPlan.laneSeen(c, l); const gr = l.gate ? TownPlan.grade(p, 8) : 0; if (v) (gr ? later : dirt)(l.pts, l.w, l.gate ? TownPlan.surface(p, gr) : 0x9a8156, gr, v); }
+      for (const main of [false, true]) for (let g = 0; g < 4; g++) for (const [s, v] of list) if (s.main === main && TownPlan.grade(p, s.k, main) === g) (g ? later : dirt)(s.pts, s.w, TownPlan.surface(p, g, main), g, v);
+    }
+    for (const pass of [0, 1]) for (let k = 0; k < earth.length; k++) { if ((k & 31) === 31) yield; const [a, s] = earth[k]; soon = s; mine = 1 + k % 253; seg(a[0], a[1], a[2], a[3], a[4], a[5], pass, pass); } soon = null;
     for (const p of plans) {
-      yield;      const c = p.c, list = []; for (const s of p.streets) { const v = Homes.street(c, s.k, s.pts[4][0], s.pts[4][1], laneLaid(c, s.e * 3) > 0.05); if (v) list.push([s, v]); }
-      for (const l of p.lanes) { const v = TownPlan.laneSeen(c, l); const gr = l.gate ? TownPlan.grade(p, 8) : 0; if (v) seg(l.pts, l.w, l.gate ? TownPlan.surface(p, gr) : 0x9a8156, gr, v); }
-      for (const main of [false, true]) for (let g = 0; g < 4; g++) for (const [s, v] of list) if (s.main === main && TownPlan.grade(p, s.k, main) === g) seg(s.pts, s.w, TownPlan.surface(p, g, main), g, v);
+      yield; const c = p.c; for (const a of paved.get(p)) seg(...a);
       const z = p.plaza, zg = TownPlan.grade(p), zc = TownPlan.surface(p, zg), zk = z ? Homes.street(c, 0, z.x, z.y) : 0; if (!zk) continue;
       for (let y = Math.max(0, Math.floor(z.y - z.ry - oy)); y <= Math.min(S - 1, z.y + z.ry - oy); y++) for (let x = Math.max(0, Math.floor(z.x - z.rx - ox)); x <= Math.min(S - 1, z.x + z.rx - ox); x++) {
         const X = x + ox, Y = y + oy, a = (X - z.x) / z.rx, b = (Y - z.y) / z.ry, d = Math.abs(a) ** 3 + Math.abs(b) ** 3; if (d > 1 || !land[y * S + x] || land[y * S + x] === 2 || (zk < 1 && h2(X >> 1, Y >> 1, 64) * 0.6 + h2(X >> 3, Y >> 3, 65) * 0.4 > zk)) continue;
@@ -521,7 +528,7 @@ const TownGround = (() => {
   // behind the scenes, all of them at the same moment of the shared clock (WoodView.hold), and shown together: were they shown one by one,
   // a tree or house that stands on the edge of two chunks would be old in one half and new in the other
   // Shown does not mean replaced: from then on every tree and house changes at its own moment (`turn`, morph.js), while the next ones are painted
-  const WAIT = 9000; let waitFrom = 0, askAt = 0;
+  const WAIT = 9000; let waitFrom = 0, askAt = 0, windsAt = -1, forced = false;
   const spare = [], SOON = 17; let ups = 0, batch = null, batchAt = 0, seenVer = -1, turnAt = 0;
   function turnOn(t0) { // goes with every frame
     const step = t0 - turnAt > (drawMs > 20 ? 220 : 90); let going = false; const touch = (ch) => { ch.v = ++ver; }; if (step) turnAt = t0;
@@ -547,19 +554,25 @@ const TownGround = (() => {
   function update(ms, inFrame = false) { // inFrame: called while drawing, not between two frames
     ready(); if (chunks.state !== state) { chunks.clear(); chunks.state = state; batch = null; }
     const v = visible(), t0 = performance.now(), todo = [], here = []; let missing = false; stamp++; ups++;
+    // A town must show one moment on the whole screen. When it has gone on to another one while a chunk was out of sight, be it for a second only, that chunk is looked at
+    // before it is shown (`windsAt`); when it did so under our eyes and not by our own doing, all that no longer fit change at once (`forced`). Before this a town was
+    // cut off at the edge of a chunk after zooming out and in again: houses on one side, the bare land of a hundred years ago on the other
+    const moved = !batch && Homes.winds !== windsAt;
     for (let y = v.y0; y <= v.y1; y++) for (let x = v.x0; x <= v.x1; x++) { const key = y * 1024 + x, ch = chunks.get(key); here.push([x, y, key, ch]); if (ch) {
         // It was off the screen for a while: is it out of date? Then it counts as missing. Shown next to new ones it would cut trees and houses in half at the edge
-        if (ch.on !== ups - 1 && t0 - (ch.last || 0) > 1500 && !ch.stale) { if (ch.turn) { end(ch, true); ch.v = ++ver; } ch.stale = WoodView.past(() => signature(x, y)) !== ch.sig; if (ch.stale) ch.v = ++ver; /* (it may be in the picture of the layer already, which is painted a little ahead) */ } ch.on = ups; ch.last = t0; ch.used = stamp; } if (!ch || ch.stale) missing = true; }
+        if (ch.on !== ups - 1 && (t0 - (ch.last || 0) > 1500 || ch.winds !== Homes.winds) && !ch.stale) { if (ch.turn) { end(ch, true); ch.v = ++ver; } ch.stale = WoodView.past(() => signature(x, y)) !== ch.sig; if (ch.stale) ch.v = ++ver; /* (it may be in the picture of the layer already, which is painted a little ahead) */ } else if (moved && !ch.stale && signature(x, y) !== ch.sig) { if (whole && !ch.turn) ch.old = forced = true; else { if (ch.turn) { end(ch, true); } ch.stale = signature(x, y) !== ch.sig; ch.v = ++ver; } } ch.on = ups; ch.last = t0; ch.used = stamp; ch.winds = Homes.winds; } if (!ch || ch.stale) missing = true; }
     turnOn(t0);
     if (!batch) {
       const again = checkedYear !== state.year || seenVer !== WoodView.ver, all = again && t0 - checkedAt > 500; if (all) { checkedYear = state.year; seenVer = WoodView.ver; checkedAt = t0; }
       let old = false; for (const [x, y, , ch] of here) if (ch) { if (all || ch.look) { ch.look = false; ch.old = outdated(x, y) !== ch.sig; } if (ch.old) old = true; }
       if (all && !old && !missing) { WoodView.forget(); Homes.settled(); } // (all pictures show the present)
-      if (old && !missing && t0 - batchAt > 1800 && t0 >= askAt) { // the towns go on to the year for which their far pictures are ready (townmini.js); who has none yet stays as it is, and after WAIT ms it goes on all the same
+      if (forced && old && !missing) { forced = false; batch = { round: 0, back: [] }; for (const [x, y, , ch] of here) if (ch && ch.old && signature(x, y) === ch.sig) ch.old = false; }
+      else if (old && !missing && t0 - batchAt > 1800 && t0 >= askAt) { // the towns go on to the year for which their far pictures are ready (townmini.js); who has none yet stays as it is, and after WAIT ms it goes on all the same
         const L = plansIn(v.x0 * S, v.y0 * S, (v.x1 + 1) * S, (v.y1 + 1) * S).map(p => [p.c, TownMini.next(p.c)]); waitFrom = waitFrom || t0; askAt = t0 + 250;
         const late = t0 - waitFrom > WAIT; if (late || L.every(e => e[1]) || (t0 - waitFrom > WAIT / 3 && L.some(e => e[1]))) { waitFrom = 0; batch = { round: 0, back: L.map(([c, to]) => [c, Homes.moment(c), to && to.pic]) }; for (const [c, to] of L) { if (c.castle) TownCastle.visit(c); if (to) { Homes.wind(c, false, to.clock, to.plan, to.note); if (to.pic) { to.pic.clock = to.clock; to.pic.note = to.note; } } else if (late) Homes.wind(c); } for (const [x, y, , ch] of here) if (ch && ch.old && signature(x, y) === ch.sig) ch.old = false; }
       } else if (!old) waitFrom = 0;
     }
+    windsAt = Homes.winds;
     for (const [x, y, key, ch] of here) if ((!ch || ch.stale || (batch && ch.old && !ch.next)) && !(failed.get(key) > t0)) todo.push([ch && !ch.stale ? 1 : 0, Math.hypot((x + 0.5) * CH - cam.x, (y + 0.5) * CH - cam.y), x, y, key]);
     todo.sort((a, b) => a[0] - b[0] || a[1] - b[1]); if (todo.length || batch) WoodView.hold('ground'); else WoodView.free('ground');
     // One chunk at a time is painted, a piece per frame if need be: a whole one takes 30 ms in a dense wood (much more on a phone)
@@ -602,5 +615,8 @@ const TownGround = (() => {
     ctx.imageSmoothingEnabled = s < 50; ctx.imageSmoothingQuality = 'medium'; // shrunk pictures are smoothed, or thin lines break up
     for (let y = v.y0; y <= v.y1; y++) for (let x = v.x0; x <= v.x1; x++) { const ch = chunks.get(y * 1024 + x); if (!ch || !ch.g || (since >= 0 && !(ch.v > since))) continue; if (ch.stale) { if (since >= 0) { const X = Math.round(bx + x * z), Y = Math.round(by + y * z); ctx.clearRect(X, Y, Math.round(bx + (x + 1) * z) - X, Math.round(by + (y + 1) * z) - Y); } continue; } const pic = layer === 'surf' ? ch.surf && ch.surf[3 - fr] : ch[layer]; if (!pic) continue; const X = Math.round(bx + x * z), Y = Math.round(by + y * z), w = Math.round(bx + (x + 1) * z) - X, h = Math.round(by + (y + 1) * z) - Y; if (since >= 0) ctx.clearRect(X, Y, w, h); ctx.drawImage(pic, X, Y, w, h); }
   }
+  Heal.module({ probe(add) { for (const ch of chunks.values()) if (ch.g && ch.used >= stamp - 1) add(ch.g, 1, 1); }, heal() { // (heal.js; the surf keeps no pixels: it comes with the next picture)
+    for (const [k, ch] of [...chunks]) { if (!ch.px || !ch.g) { chunks.delete(k); continue; } ch.g.getContext('2d').putImageData(Morph.view(ch.px.g, S, S), 0, 0); ch.o.getContext('2d').putImageData(Morph.view(ch.px.o.c, S, S), 0, 0); if (ch.surf) { ch.surf = null; ch.sig = NaN; ch.look = true; } ch.v = ++ver; }
+  } });
   return { h2, prepare, barred, trod, onPlan, painted: (x, y) => { const ch = chunks.get(y * 1024 + x); return ch && ch.g && !ch.stale ? ch : null; }, update, ahead, drop, draw, gaps, recheck, top, heights, canopy, taiga, watery, brokenAt, version: () => ver, came: () => came, get whole() { return whole; }, get turnedAt() { return turnedAt; }, get busy() { return !!batch; }, get waiting() { return waitFrom > 0; }, wet, wetness, river, roadSeen, wears, shows, works, hides, ready, visible, chunks, hexOf, CH, plant, trodden, grassy, STEP, snowNear, hotNear, footOf, FOOT, flank };
 })();
