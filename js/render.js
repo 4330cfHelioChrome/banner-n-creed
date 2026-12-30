@@ -337,7 +337,7 @@ function paintFine(cols, x0, y0, x1, y1) {
       const p = py * W + qx, cd = code[p];
       px[p] = finePixel(p, cols[(ty + ((cd / 3) | 0) - 1) * N + ((qx / K) | 0) + (cd % 3) - 1]);
       const tx = (qx / K) | 0; if (tx !== lastTx) { lastTx = tx; f = fg.farm[ty * N + tx] ? Farm.near(tx, ty) : null; }
-      if (f) { let R = 0, G = 0, B = 0, n = 0; for (let k = 0; k < 5; k++) { const v = Farm.pixel(f, qx * 8 + FARM_AT[k * 2], py * 8 + FARM_AT[k * 2 + 1], 0.5, 0.5, false); if (v) { R += v & 255; G += (v >>> 8) & 255; B += (v >>> 16) & 255; n++; } } if (n > 2) px[p] = (0xff000000 | (B / n) << 16 | (G / n) << 8 | (R / n)) | 0; } // the mean of what the town view shows there
+      if (f) { let R = 0, G = 0, B = 0, n = 0; for (let k = 0; k < 5; k++) { const v = Farm.onMeadow(Farm.pixel(f, qx * 8 + FARM_AT[k * 2], py * 8 + FARM_AT[k * 2 + 1], 0.5, 0.5, false), px[p] >>> 0); if (v) { R += v & 255; G += (v >>> 8) & 255; B += (v >>> 16) & 255; n++; } } if (n > 2) px[p] = (0xff000000 | (B / n) << 16 | (G / n) << 8 | (R / n)) | 0; } // the mean of what the town view shows there
     }
   }
 }
@@ -2811,7 +2811,7 @@ function moveArmies(now) {
     const most = post || o ? clamp(4 / Math.max(1, a.front || 0), 0.6, ARMY_TURN) : ARMY_TURN, want = Math.abs(d) < 0.03 ? 0 : clamp(d * 1.8, -most, most), step = ARMY_SWING * dt;
     m.w += clamp((want - m.w) * (1 - Math.exp(-dt / 0.14)), -step, step); m.a += m.w * dt;
     a.vfx = Math.cos(m.a); a.vfy = Math.sin(m.a);
-    a.vtr += (a.troops - a.vtr) * (1 - Math.exp(-dt / 0.4)); // the soldiers drawn follow the real number smoothly
+    a.vtr += (a.troops - a.vtr) * (1 - Math.exp(-dt / (a.troops > a.vtr ? 1.6 : 0.4))); // (men who join come up one after the other) // the soldiers drawn follow the real number smoothly
   }
 }
 // ---------- armies on the front ----------
