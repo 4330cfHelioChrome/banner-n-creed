@@ -137,7 +137,14 @@ const Farm = (() => {
   // ---- colours ----
   const CROP = [ // [furrow, plant, light, plants stand apart]
     [0xb58f34, 0xd6b34a, 0xecd077, 0], [0xa9b356, 0xc3c96a, 0xd9dd8a, 0], [0x5f8a3c, 0x7bab48, 0x99c560, 0], [0x7a5a3c, 0x8f6c48, 0xa07c55, 0], [0x7a5a3c, 0x5d9a48, 0x86c060, 1], [0x6f8a48, 0x7f98cc, 0xa3b6e0, 0], [0x7a5a3c, 0x7fae48, 0xe08a3a, 1], [0xc2a45a, 0xcfb46c, 0xdec688, 0]];
-  const BERRY = [0xb084c0, 0xc8483a, 0x4f8a3e, 0xe0a83a], grass = (n1, r) => pack(0x8fb95e, 0.92 + (n1 - 0.5) * 0.22 + (r < 0.07 ? 0.1 : r > 0.95 ? -0.1 : 0));
+  // Grass within the farmland is the meadow round it, with the same mottling and in the colour the country has there, only mown shorter and greener (`lush`, 0-1) toward the middle
+  // of a pasture or an orchard: painted in a green of its own it lay on the land like a sheet of paper with ruled edges. `pixel` returns MEADOW, whoever paints mixes it (`onMeadow`)
+  const BERRY = [0xb084c0, 0xc8483a, 0x4f8a3e, 0xe0a83a], MEADOW = 1, MOWN = [0x8f, 0xb9, 0x5e]; let lush = 0; const grass = (k = 0) => { lush = k; return MEADOW; };
+  const onMeadow = (v, base) => { if (v !== MEADOW) return v; if (!lush) return base; const k = lush, m = (c, s) => Math.round(((base >>> s) & 255) * (1 - k) + c * k); return (0xff000000 | m(MOWN[2], 16) << 16 | m(MOWN[1], 8) << 8 | m(MOWN[0], 0)) >>> 0; };
+  function rim(f, most) { // how far the point P lies from the nearest edge of its field beyond which there is no more of the block's fields (at most `most`)
+    const b = P.b, i = P.i, j = P.j, last = b.U[j].length - 2, on = (I, J) => J >= 0 && J < b.V.length - 1 && I >= 0 && I <= last && cellOk(f, b, I, J) && share(b, I, J) > 7; let e = most;
+    if (P.a < e && !on(i - 1, j)) e = P.a; if (P.w - P.a < e && !on(i + 1, j)) e = P.w - P.a; if (P.d < e && !on(i, j - 1)) e = P.d; if (P.h - P.d < e && !on(i, j + 1)) e = P.h - P.d; return e;
+  }
   // The colour of one pixel (canvas order), 0 = no field here. r = a random number of the pixel, n1 = smooth noise 0..1.
   // far: the plain colour for the pictures of the distant views (one pixel there covers 8 x 8 of these)
   const iv0 = Math.floor;
@@ -152,9 +159,9 @@ const Farm = (() => {
     }
     const gone = P.come ? 0 : bare(P.s, x, y); if (P.b.kind === PASTURE && !P.way && !P.yard && !far && P.s > 7 && P.a > 0) { const e = penEdge(f); if (e > 2 && e < 4) { const l = P.up ? iv0(P.v) : iv0(P.u); return pack(((l % 9) + 9) % 9 < 2 ? 0x6b4b2c : 0xa9875a, 1); } } if (gone > 0) return 0; if (gone > -3 && gone) return pack(r < 0.5 ? 0x8aa650 : r < 0.8 ? 0x9aa858 : 0x9a9458, 0.94 + r * 0.1);
     const b = P.b, iu = Math.floor(P.u), iv = Math.floor(P.v);
-    if (P.way === 2) return pack(r < 0.5 ? 0x86a552 : 0x7a9a4a, 0.9 + r * 0.14); // the strip of grass in which a canal lies (its water: `waters`)
-    if (P.way) { const w = P.way === 1 ? WAY : LANE, e = Math.min(P.g, w - P.g); if (far) return pack(P.way === 1 ? 0xb9a573 : 0x93a862, 1); return e < 1 + r * 0.9 ? grass(n1, r) : pack(0xb79f6e, Math.abs(P.g - w / 2) < 0.8 && P.way === 1 ? 1.06 : 0.92 + r * 0.1); }
-    if (P.yard) { const e = P.gate ? 9 : Math.min(P.yp, P.yq, YW - P.yp, YH - P.yq); return e < 2 + n1 * 5 ? grass(n1, r) : pack(0xbaa06d, 0.94 + r * 0.1 + (n1 - 0.5) * 0.1); }
+    if (P.way === 2) return grass(clamp(Math.min(P.g, WAY - P.g) / 5) * 0.3); // the strip of grass in which a canal lies (its water: `waters`)
+    if (P.way) { const w = P.way === 1 ? WAY : LANE, e = Math.min(P.g, w - P.g); if (far) return pack(P.way === 1 ? 0xb9a573 : 0x93a862, 1); return e < 1 + r * 0.9 ? grass() : pack(0xb79f6e, Math.abs(P.g - w / 2) < 0.8 && P.way === 1 ? 1.06 : 0.92 + r * 0.1); }
+    if (P.yard) { const e = P.gate ? 9 : Math.min(P.yp, P.yq, YW - P.yp, YH - P.yq); return e < 2 + n1 * 5 ? grass() : pack(0xbaa06d, 0.94 + r * 0.1 + (n1 - 0.5) * 0.1); }
     const e = Math.min(P.a, P.w - P.a, P.d, P.h - P.d), id = h2(P.i, P.j, b.sd);
     if (b.kind === PADDY) {
       let s = b.stage; if (id < 0.12) s = Math.max(0, s - 1); else if (id > 0.88) s = Math.min(5, s + 1);
@@ -195,8 +202,7 @@ const Farm = (() => {
       const c = BERRY[(h2(b.sd, 4) * 4) | 0]; if (far) return pack(Pix3D.mix(0x6d8f4a, c, 0.4), 1); if (edge < 2) return pack(0x8cb259, 0.9 + r * 0.12);
       const q = Math.floor(P.q) % 9; return q < 5 ? pack(r < 0.22 && q < 4 ? c : q === 0 ? 0x86b456 : q < 3 ? 0x5f9440 : 0x44702f, 0.95 + r * 0.1) : pack(0xa98a5a, q === 5 ? 0.78 : 0.95 + r * 0.06);
     }
-    if (far) return pack(b.kind === PASTURE ? 0x92bd60 : 0x86b058, 1);
-    return grass(n1, r);
+    const k = clamp((rim(f, 22) + (n1 - 0.5) * 16 + (r - 0.5) * 3) / 18); return grass(Math.floor(k * k * (3 - 2 * k) * 6 + r * 0.8) / 6 * (b.kind === PASTURE ? 0.3 : 0.36));
   }
   // What grows or lies here: 'paddy', 'pasture', ... or null (for the animals and the farm hands)
   const NAMES = [null, 'paddy', 'strip', 'garden', 'pasture', 'orchard', 'spice'];
@@ -212,19 +218,23 @@ const Farm = (() => {
     const key = b.c + '_' + b.r, mem = things.of(f.seed); let l = mem.get(key); if (l) return l; mem.set(key, l = []);
     const u0 = b.c * BW + LANE - shift(f, b.r), v0 = b.r * BH + WAY, add = (kind, p, q, o) => { const m = toMap(f.seed, u0 + p, v0 + q); l.push(Object.assign({ kind, x: m[0], y: m[1], sd: (b.sd + p * 31 + q * 1009) | 0 }, o)); };
     const ok = (p, q) => { const j = find(b.V, q); return cellOk(f, b, find(b.U[j], p), j); }, sd = b.sd;
-    const row = h2(b.r, f.seed, 13), tree = ['poplar', 'oak', 'birch', 'poplar'][(row * 16 | 0) & 3]; if (row < 0.55) for (let p = 12; p < PW; p += 38) if (h2(sd, p, 14) < 0.55 && ok(p, 2)) add(tree, p, -WAY + 1); // an avenue
+    const own = TownPlan.plantedAt(f.city), row = h2(b.r, f.seed, 13), mild = own.includes('apple') || own.includes('beech'), tree = mild ? ['poplar', 'oak', 'birch', 'poplar'][(row * 16 | 0) & 3] : own[(row * 16 | 0) % own.length]; // (the trees of the country)
+    if (row < 0.55) for (let p = 12; p < PW; p += 38) if (h2(sd, p, 14) < 0.55 && ok(p, 2)) add(tree, p, -WAY + 1); // an avenue
     const yd0 = yardOf(f, b), rec = steads.get(f.seed)?.get(key), yd = yd0 || (rec && rec.m ? rec : null), put = add; if (yd) {
-      const add = (kind, p, q, o) => put(kind, yd.p + p, yd.q + q, Object.assign({ rec }, o));
+      const swap = h2(sd, 26) < 0.5, add = (kind, p, q, o) => put(kind, yd.p + (swap ? YW - p : p), yd.q + q, /* (house and barn stand either way round) */ Object.assign({ rec }, o));
       const r = [h2(sd, 21), h2(sd, 22), h2(sd, 23), 0.2, h2(sd, 24)]; add('house', 22, 20, { it: { t: 'house', a: axisAngle(f), w: 18, d: 14, r, sh: (h2(sd, 25) * 3) | 0, sd, dist: 9, h: 24, big: 18 } });
-      add('barn', 54, 24, { it: { t: 'house', a: axisAngle(f) + Math.PI, w: 22, d: 15, r: [r[1], r[0], r[2], 0.1, 0.4], sh: 0, sd: sd + 9, dist: 9, h: 24, big: 22 } }); add('hay', 14, 48); add('hay', 24, 51); add('apple', 66, 48); add('oak', 4, 6);
+      add('barn', 54, 24, { it: { t: 'house', a: axisAngle(f) + Math.PI, w: 22, d: 15, r: [r[1], r[0], r[2], 0.1, 0.4], sh: 0, sd: sd + 9, dist: 9, h: 24, big: 22 } }); 
+      const at = [[9, 38], [15, 49], [27, 47], [52, 45], [61, 50], [70, 40], [71, 13], [36, 9], [8, 7]].map((s, k) => [h2(sd, k, 27), s]).sort((s, t) => s[0] - t[0]).map(s => s[1]), n = [0, 1, 1, 2, 2, 3][(h2(sd, 28) * 6) | 0], jog = (k) => (h2(sd, k, 29) - 0.5) * 7; // no two yards are alike: other corners, one stack or three or none
+      for (let k = 0; k < n; k++) add('hay', at[k][0] + jog(k), at[k][1] + jog(k + 9)); for (let k = 0; k < (h2(sd, 30) < 0.6 ? 2 : 1); k++) add(own[(h2(sd, k, 31) * own.length) | 0], at[n + k][0], at[n + k][1]);
     }
     const free = (p, q) => ok(p, q) && !(yd && p > yd.p - 8 && p < yd.p + YW + 8 && q > yd.q - 8 && q < yd.q + YH + 8);
     if (b.kind === ORCHARD) { const t = b.ind === 'Olive' ? 'olive' : b.ind === 'Mulberry' ? 'mulberry' : h2(sd, 15) < 0.3 ? 'cherry' : 'apple'; for (let q = 16; q < PH - 4; q += 27) for (let p = 14; p < PW - 4; p += 27) if (free(p, q) && h2(p, q, sd) < 0.93) add(t, p, q); }
-    else if (b.kind === PASTURE) { for (let k = 0; k < 4; k++) { const p = 20 + h2(sd, k, 16) * (PW - 40), q = 24 + h2(sd, k, 17) * (PH - 40); if (free(p, q)) add(k < 1 ? 'oak' : k < 2 ? 'bush' : 'hay', p, q); } }
+    else if (b.kind === PASTURE) { for (let k = 0; k < 4; k++) { const p = 20 + h2(sd, k, 16) * (PW - 40), q = 24 + h2(sd, k, 17) * (PH - 40); if (free(p, q)) add(k < 1 ? own[(h2(sd, 32) * own.length) | 0] : k < 2 ? 'bush' : h2(sd, k, 33) < 0.55 ? 'hay' : 'tuft', p, q); } }
     else for (let j = 0; j < b.V.length - 1; j++) for (let i = 0; i < b.U[j].length - 1; i++) { // sheaves on stubble, scarecrows among the ripe corn
       const h = h2(i, j, sd + 18), p = (b.U[j][i] + b.U[j][i + 1]) / 2, q = (b.V[j] + b.V[j + 1]) / 2; if (!free(p, q)) continue;
       const c = b.kind === STRIP ? (h2(b.tall ? i : j, 3, sd) * CROP.length) | 0 : -1;
-      if ((b.kind === PADDY && b.stage === 5) || c === 7) { if (h < 0.8) { add('hay', p - 9, q + 2); add('hay', p + 9, q + 3); } } else if (((b.kind === PADDY && b.stage > 2) || c === 0) && h < 0.09) add('scare', p, q);
+      if ((b.kind === PADDY && b.stage === 5) || c === 7) { const w = b.U[j][i + 1] - b.U[j][i], l = b.V[j + 1] - b.V[j], n = Math.floor(h2(i, j, sd + 34) * Math.min(5, 1.6 + w * l / 700)); for (let k = 0; k < n; k++) { // as many as the field gave, wherever they were raked together
+        const P0 = b.U[j][i] + 7 + (k + h2(k, i + j * 9, sd + 35)) / n * (w - 14), Q0 = b.V[j] + 8 + h2(k, i + j * 9, sd + 36) * (l - 11); if (free(P0, Q0)) add('hay', P0, Q0); } } else if (((b.kind === PADDY && b.stage > 2) || c === 0) && h < 0.09) add('scare', p, q);
     }
     return l;
   }
@@ -416,5 +426,5 @@ const Farm = (() => {
     }
     for (const c of l) { c.q = f.q; c.sown = sown(f.q); c.broken = broken(f.q); } return l;
   }
-  return { tilling, get row() { return row; }, worked, fresh, idle, sig, pixel, near, kindAt, covers, objects, nets: netsIn, waterSig, cartWays };
+  return { tilling, onMeadow, get row() { return row; }, worked, fresh, idle, sig, pixel, near, kindAt, covers, objects, nets: netsIn, waterSig, cartWays };
 })();
