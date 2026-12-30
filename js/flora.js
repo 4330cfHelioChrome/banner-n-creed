@@ -49,7 +49,12 @@ const Flora = (() => {
     fern(sd) { const s = sheet(10, 7, 5, 6); for (let q = 0; q < 6; q++) { const d = (q - 2.5) / 2.5; for (let k = 0; k < 5; k++) set(s, 5 + d * k, 5 - k * (1 - Math.abs(d) * 0.6) + (k > 3 ? 1 : 0), k & 1 ? 0x4f8a3e : 0x6fa850); } return s; },
     shroom(sd) { const s = sheet(8, 5, 4, 4), c = h2(sd, 1) < 0.5 ? 0xc8402e : 0xa9743e; for (const [x, y] of [[2, 2], [5, 3]]) { set(s, x, y + 1, 0xefe6d2); set(s, x - 1, y, c); set(s, x, y, c); set(s, x + 1, y, c); set(s, x, y - 1, mul(c, 1.25)); } return s; },
     reed(sd) { const s = sheet(10, 11, 5, 10); for (let q = 0; q < 6; q++) { const x = 1 + q * 1.5, h = 5 + h2(sd, q) * 5; for (let k = 0; k < h; k++) set(s, x, 10 - k, k & 1 ? 0x7f9a48 : 0x5f7f3a); if (q & 1) { set(s, x, 10 - h, 0x6d4526); set(s, x, 11 - h, 0x6d4526); } } return s; },
-    hay(sd) { const s = sheet(13, 11, 6, 9); crown(s, [[6, 6, 4.6], [6, 4, 3.4]], P('#a07a2c', '#b98f36', '#cfa744', '#e0bd58', '#f0d47a'), sd); return s; },
+    hay(sd) { // haycocks, tall stacks round a pole, long ricks; fresh ones are greenish, old ones grey
+      const w = h2(sd, 1), z = 0.8 + h2(sd, 2) * 0.45, pal = [P('#a07a2c', '#b98f36', '#cfa744', '#e0bd58', '#f0d47a'), P('#8f7a30', '#a8923c', '#bfa94c', '#d2bf62', '#e4d483'), P('#8d7140', '#a4864e', '#b99b60', '#ccb078', '#dcc692')][(h2(sd, 3) * 3) | 0];
+      if (w < 0.4) { const s = sheet(16, 14, 8, 12); crown(s, [[8, 12 - 4 * z, 4.4 * z], [8, 12 - 6.4 * z, 3 * z]], pal, sd); return s; }
+      if (w < 0.7) { const s = sheet(16, 20, 8, 18), h = 7 + 4 * z; for (let y = 18 - h - 3; y < 18 - h + 1; y++) set(s, 8, y, 0x6b4b2c); crown(s, [[8, 18 - 4 * z, 4.6 * z], [8, 18 - h * 0.62, 3.7 * z], [8, 18 - h * 0.88, 2.2 * z]], pal, sd); return s; }
+      const s = sheet(24, 14, 12, 12), l = 3 + z * 2; crown(s, [[12 - l, 12 - 3.6 * z, 3.8 * z], [12, 12 - 4 * z, 4.1 * z], [12 + l, 12 - 3.5 * z, 3.7 * z]], pal, sd); return s;
+    },
     scare(sd) { const s = sheet(9, 12, 4, 11); for (let y = 3; y < 12; y++) set(s, 4, y, 0x6b4b2c); for (let x = 1; x < 8; x++) set(s, x, 5, 0x8a6a45); for (let y = 5; y < 9; y++) for (let x = 3; x < 6; x++) set(s, x, y, [0x9a3e34, 0x3f648c, 0x6f7a3a][sd % 3]); for (let x = 3; x < 6; x++) { set(s, x, 3, 0xd8b878); set(s, x, 2, 0xc9a040); } set(s, 4, 1, 0xc9a040); return s; },
   };
   // ---- trees in the six ages of their life ----
