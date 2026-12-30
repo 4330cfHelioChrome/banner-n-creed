@@ -27,7 +27,15 @@ function seaField(world) { // what it costs to sail onto a tile: 0 = land, 1 = o
     for (const [dx, dy] of DIRS8) { const a = x + dx, b = y + dy; if (a >= 0 && b >= 0 && a < N && b < N && !isWater(world, a, b)) land++; }
     cost[y * N + x] = land ? 1.35 : 1;
   }
-  return seaCost = { world: world.waterComp, cost, g: new Float32Array(N * N), prev: new Int32Array(N * N), seen: new Int32Array(N * N), done: new Int32Array(N * N) };
+  // Eight buoys round the map and how far every tile is from each (worked out once, about 100 ms). The sea lies all round the land, so the way to a port on the other side leads
+  // far off the straight line, and a search that only knew the straight distance looked at the whole sea. Far from one buoy but near to it = far from each other
+  const marks = []; for (const [bx, by] of [[0, 0], [0.5, 0], [1, 0], [1, 0.5], [1, 1], [0.5, 1], [0, 1], [0, 0.5]]) {
+    const X = Math.round(bx * (N - 1)), Y = Math.round(by * (N - 1)); let at = -1, bd = 1e9; for (let i = 0; i < N * N; i++) if (cost[i] && world.waterSize[world.waterComp[i]] >= MIN_SEA) { const d = (i % N - X) ** 2 + (((i / N) | 0) - Y) ** 2; if (d < bd) { bd = d; at = i; } } if (at < 0) break;
+    const far = new Float32Array(N * N).fill(Infinity), heap = new MinHeap(); far[at] = 0; heap.push(0, at);
+    while (heap.size) { const i = heap.pop(), x = i % N, y = (i / N) | 0; for (const [dx, dy] of DIRS8) { const nx = x + dx, ny = y + dy; if (nx < 0 || ny < 0 || nx >= N || ny >= N) continue; const j = ny * N + nx, c = cost[j]; if (!c || (dx && dy && (!cost[y * N + nx] || !cost[ny * N + x]))) continue; const v = far[i] + (dx && dy ? 1.41421 : 1) * c; if (v < far[j] - 1e-5) { far[j] = v; heap.push(v, j); } } }
+    marks.push(far);
+  }
+  return seaCost = { world: world.waterComp, cost, marks, g: new Float32Array(N * N), prev: new Int32Array(N * N), seen: new Int32Array(N * N), done: new Int32Array(N * N) };
 }
 function seaLine(cost, N, a, b, out) { // straight from tile a to tile b: what it costs (Infinity: land in the way, or a corner of it cut); its tiles go to `out`
   const ax = a % N, ay = (a / N) | 0, dx = b % N - ax, dy = ((b / N) | 0) - ay, n = Math.max(Math.abs(dx), Math.abs(dy)); let sum = 0, px = ax, py = ay;
@@ -40,9 +48,10 @@ function seaLine(cost, N, a, b, out) { // straight from tile a to tile b: what i
 }
 function seaPath(world, from, to) {
   const N = world.size, start = from.y * N + from.x, goal = to.y * N + to.x; if (start === goal) return [start];
-  if (!isWater(world, to.x, to.y)) return null; const { cost, g, prev, seen, done } = seaField(world), run = ++seaRun, heap = new MinHeap();
+  if (!isWater(world, to.x, to.y)) return null; const { cost, marks, g, prev, seen, done } = seaField(world), run = ++seaRun, heap = new MinHeap();
   if (cost[start] && world.waterComp[start] !== world.waterComp[goal]) return null;
-  const left = (x, y) => { const a = Math.abs(x - to.x), b = Math.abs(y - to.y); return Math.max(a, b) + 0.41421 * Math.min(a, b); };
+  const buoys = marks.filter(m => m[goal] < Infinity && m[start] < Infinity).sort((p, q) => (q[goal] - q[start]) - (p[goal] - p[start])).slice(0, 3), ends = buoys.map(m => m[goal]); // (the three that tell most)
+  const left = (x, y) => { const a = Math.abs(x - to.x), b = Math.abs(y - to.y), i = y * N + x; let d = Math.max(a, b) + 0.41421 * Math.min(a, b); for (let k = 0; k < buoys.length; k++) { const e = ends[k] - buoys[k][i] - 0.01; if (e > d) d = e; } return d; };
   g[start] = 0; prev[start] = start; seen[start] = run; heap.push(left(from.x, from.y), start); let found = false;
   while (heap.size) {
     const i = heap.pop(); if (i === goal) { found = true; break; } if (done[i] === run) continue; done[i] = run; const x = i % N, y = (i / N) | 0;
