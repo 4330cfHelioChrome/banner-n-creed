@@ -55,48 +55,39 @@ let playAt = 0, playSeen = 0;
 function playNow() { const t = performance.now(); if (playSeen) playAt += (t - playSeen) * playRate(); else playAt = t; playSeen = t; return playAt; }
 
 // Returns { size, seed, tiles } where tiles[y][x] is a terrain id
-function generateMap(size, seed, sketch = null) { // sketch: a map drawn by the player (sketch.js), or null
-  const heightNoise = makeNoise(seed);
-  const moistNoise = makeNoise(seed + 1000);
-  const tempNoise = makeNoise(seed + 2000);
-  const tiles = [];
-  const height = new Float32Array(size * size);
-  const dens = new Uint8Array(size * size); // forest density 0-255
-  const moist = new Float32Array(size * size), temp = new Float32Array(size * size); // (forest.js: woods and deserts move with the climate)
-  const firs = sketch && new Float32Array(size * size); // how wooded the snow was drawn (-1 to 1, only a picture: TownGround.taiga)
+// Which way of making maps a world comes from. Only the seed is saved, so a save must be loaded with the way it was made with (`extra.gen`; missing = 1):
+// 1 = until 2026: land may reach the edge of the map, moisture is plain noise. 2 = sea all round (falloff), and a climate worked out from winds, rain and warmth
+const MAP_GEN = 2;
+function generateMap(size, seed, sketch = null, gen = MAP_GEN) { // sketch: a map drawn by the player (sketch.js), or null
+  const heightNoise = makeNoise(seed), moistNoise = makeNoise(seed + 1000), tempNoise = makeNoise(seed + 2000), M = size * size;
+  const tiles = [], height = new Float32Array(M), dens = new Uint8Array(M); // dens: forest density 0-255
+  const moist = new Float32Array(M), temp = new Float32Array(M); // (forest.js: woods and deserts move with the climate)
+  const firs = sketch || gen > 1 ? new Float32Array(M) : null; // how wooded the snow is (-1 to 1, only a picture: TownGround.taiga)
   const bend = sketch && sketchFields(sketch, size, heightNoise);
   const k = 128 / size; // keeps continent shapes the same at any map size
+  const relief = (x, y) => fbm(heightNoise, x * 0.04 * k, y * 0.04 * k, 6);
 
+  const rough = new Float32Array(gen > 1 ? M : 0); let weather = null;
+  if (gen > 1) { // the land comes first: winds, rain and warmth follow from it
+    for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) { const h0 = rough[y * size + x] = relief(x, y); height[y * size + x] = bend ? bend(x, y, h0, 0.5, 0.5)[0] : islandHeight(x, y, size, h0, heightNoise); }
+    weather = weatherOf(size, height, moistNoise, tempNoise, k);
+  }
   for (let y = 0; y < size; y++) {
     const row = [];
     for (let x = 0; x < size; x++) {
-      // Height: noise minus distance from center, so land forms in the middle
-      const dx = x / size * 2 - 1, dy = y / size * 2 - 1;
-      const edge = Math.sqrt(dx * dx + dy * dy);
-      const h0 = fbm(heightNoise, x * 0.04 * k, y * 0.04 * k, 6);
-      let h = clamp(h0 * 1.25 - edge * 0.35 + 0.1);
+      const i = y * size + x; let h, m, t0, t;
+      if (weather) { h = height[i]; m = weather.moist[i]; t0 = weather.temp[i]; firs[i] = clamp((m - 0.5) * 7, -1, 1); }
+      else {
+        // Height: noise minus distance from center, so land forms in the middle
+        const dx = x / size * 2 - 1, dy = y / size * 2 - 1, edge = Math.sqrt(dx * dx + dy * dy); h = clamp(relief(x, y) * 1.25 - edge * 0.35 + 0.1);
+        m = fbm(moistNoise, x * 0.05 * k, y * 0.05 * k, 4); // moisture: plain noise
+        t0 = (1 - Math.abs(dy)) * 0.75 + fbm(tempNoise, x * 0.05 * k, y * 0.05 * k, 3) * 0.3; // temperature: warm near the middle rows, cold at top/bottom ...
+      }
+      t = clamp(t0 - Math.max(0, h - 0.6) * 0.8); // ... and on high ground
+      if (bend) [h, m, t, firs[i]] = bend(x, y, weather ? rough[i] : relief(x, y), m, t0);
 
-      // Moisture: plain noise
-      let m = fbm(moistNoise, x * 0.05 * k, y * 0.05 * k, 4);
-
-      // Temperature: warm near the middle rows, cold at top/bottom and on high ground
-      const lat = 1 - Math.abs(dy);
-      const t0 = lat * 0.75 + fbm(tempNoise, x * 0.05 * k, y * 0.05 * k, 3) * 0.3;
-      let t = clamp(t0 - Math.max(0, h - 0.6) * 0.8);
-      if (bend) [h, m, t, firs[y * size + x]] = bend(x, y, h0, m, t0);
-
-      height[y * size + x] = h; moist[y * size + x] = m; temp[y * size + x] = t;
-      let terrain;
-      if (h < 0.36) terrain = T.DEEP;
-      else if (h < 0.43) terrain = T.SHALLOW;
-      else if (h < 0.46) terrain = T.BEACH;
-      else if (t < 0.28) terrain = T.SNOW;
-      else if (h > 0.72) terrain = T.MOUNTAIN;
-      else if (m < 0.42 && t > 0.55) terrain = T.DESERT;
-      else if (m > 0.52) terrain = T.FOREST;
-      else terrain = T.PLAIN;
-
-      if (terrain === T.FOREST) dens[y * size + x] = Math.round(clamp((m - 0.52) / 0.15) * 255);
+      height[i] = h; moist[i] = m; temp[i] = t; const terrain = biomeOf(h, m, t);
+      if (terrain === T.FOREST) dens[i] = Math.round(clamp((m - 0.52) / 0.15) * 255);
       row.push(terrain);
     }
     tiles.push(row);
@@ -109,7 +100,65 @@ function generateMap(size, seed, sketch = null) { // sketch: a map drawn by the 
   const water = labelWater(tiles, size);
   const rcomp = labelRivers(river, size);
   if (sketch) seed = (seed ^ sketchHash(sketch)) >>> 0; // (names, flags and everything remembered by the seed belong to this very map)
-  return { size, seed, drawn: !!sketch, firs, tiles, height, river, riverList, res, dens, moist, temp, waterComp: water.comp, waterSize: water.sizes, riverComp: rcomp.comp, riverSize: rcomp.sizes, riverDown, riverFlow };
+  return { size, seed, gen, drawn: !!sketch, firs, tiles, height, river, riverList, res, dens, moist, temp, waterComp: water.comp, waterSize: water.sizes, riverComp: rcomp.comp, riverSize: rcomp.sizes, riverDown, riverFlow };
+}
+
+// What kind of land a place is: its height, then its warmth and how much water is left for plants (rain less what the heat dries up). forest.js goes on with the same limits
+function biomeOf(h, m, t) {
+  if (h < 0.36) return T.DEEP; if (h < 0.43) return T.SHALLOW; if (h < 0.46) return T.BEACH;
+  if (t < 0.28) return T.SNOW; if (h > 0.72) return T.MOUNTAIN;
+  if (m < 0.42 && t > 0.55) return T.DESERT; // hot and dry (cold and dry land is steppe: plain)
+  return m > 0.52 ? T.FOREST : T.PLAIN;
+}
+
+// Falloff: noise pulled down toward the edge of the map, so that the sea lies all round. The line where it begins is a rounded square that slow noise pushes
+// in and out: bays and capes instead of a frame. The last tiles are sea whatever the noise says
+const EDGE_SEA = 5; // tiles of open sea at the edge at least
+function islandHeight(x, y, size, h0, noise) {
+  const k = 128 / size, dx = Math.abs((x + 0.5) / size * 2 - 1), dy = Math.abs((y + 0.5) / size * 2 - 1), d = Math.pow(dx ** 4 + dy ** 4, 0.25) + (fbm(noise, x * 0.035 * k + 400, y * 0.035 * k + 700, 4) - 0.5) * 0.5;
+  const u = clamp((d - 0.63) / 0.36), last = clamp((Math.max(dx, dy) - 0.8) / 0.16), fall = u * u * (3 - 2 * u) * 0.48 + last * last * 0.3, rim = Math.min(x, y, size - 1 - x, size - 1 - y), h = 0.6 + (h0 - 0.5) * 1.3 - fall;
+  return Math.min(clamp(h > 0.64 ? 0.64 + (h - 0.64) * 0.78 : h), 0.3 + Math.max(0, rim - EDGE_SEA) * 0.03);
+}
+
+// The climate of a map: `temp` (0 cold - 1 hot, without the cold of high ground) and `moist` (what plants have: the rain less what the heat dries up)
+function weatherOf(size, height, moistNoise, tempNoise, k) {
+  const N = size, M = N * N, SEA = 0.43, temp = new Float32Array(M), moist = new Float32Array(M), clouds = [new Float32Array(M), new Float32Array(M)];
+  const soften = (a, r) => { // box blur in both directions
+    for (const [step, line] of [[1, N], [N, 1]]) { const out = new Float32Array(N); for (let l = 0; l < N; l++) { const o = l * line; let sum = 0; for (let j = -r; j <= r; j++) sum += a[o + clamp(j, 0, N - 1) * step]; for (let i = 0; i < N; i++) { out[i] = sum / (2 * r + 1); sum += a[o + Math.min(N - 1, i + r + 1) * step] - a[o + Math.max(0, i - r) * step]; } for (let i = 0; i < N; i++) a[o + i * step] = out[i]; } }
+    return a;
+  };
+  const inland = soften(soften(Float32Array.from(height, h => (h >= SEA ? 1 : 0)), 9), 9), slope = soften(Float32Array.from(height), 2); // (how far a place is from the influence of the sea)
+  // Temperature map: hot along an equator that winds a little, cold toward the top and the bottom; the sea keeps its coasts mild, the heart of a continent has the extremes
+  const far = new Float32Array(M); for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) far[y * N + x] = Math.abs((y + 0.5) / N * 2 - 1 + (fbm(tempNoise, x * 0.02 * k + 50, y * 0.02 * k + 90, 2) - 0.5) * 0.45); // (latitude: 0 at the equator, about 1 at the poles)
+  for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
+    const i = y * N + x, t = 0.85 - 0.86 * Math.pow(far[i], 1.45) + (fbm(tempNoise, x * 0.05 * k, y * 0.05 * k, 3) - 0.5) * 0.42;
+    temp[i] = clamp(0.5 + (t - 0.5) * (0.86 + 0.22 * inland[i]));
+  }
+  // Moisture map: the wind takes up water over the sea, the warmer the more, and drops it over the land, most of it where it has to climb. So coasts to windward
+  // are green, and behind the mountains and deep inland it is dry. Two winds cross the map; which of them a place has depends on its latitude
+  for (const [w, dir] of [[0, 1], [1, -1]]) {
+    let air = new Float32Array(N).fill(0.6), next = new Float32Array(N);
+    for (let q = 0; q < N; q++) {
+      const x = dir > 0 ? q : N - 1 - q, was = Math.max(0, Math.min(N - 1, x - dir));
+      for (let y = 0; y < N; y++) {
+        const i = y * N + x; let a = air[y] * 0.7 + (air[Math.max(0, y - 1)] + air[Math.min(N - 1, y + 1)]) * 0.15;
+        if (height[i] < SEA) { a += (0.35 + temp[i] * 0.9 - a) * 0.09; clouds[w][i] = a * 0.03; }
+        else { const up = Math.max(0, slope[i] - slope[y * N + was]), rain = a * Math.min(0.5, 0.016 + up * 7 + Math.max(0, slope[i] - 0.66) * 0.35); a += -rain + 0.0022; clouds[w][i] = rain; } // (woods and wet ground give a little back)
+        next[y] = a;
+      } [air, next] = [next, air];
+    }
+    soften(soften(clouds[w], 4), 4);
+  }
+  const land = []; let sum = 0, sq = 0;
+  for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
+    const i = y * N + x, lat = far[i], west = clamp((lat - 0.3) / 0.16) * clamp((0.92 - lat) / 0.16), rain = clouds[0][i] * west + clouds[1][i] * (1 - west); // trade winds from the east by the equator, west winds in the temperate belt
+    const belt = 0.35 * Math.exp(-((lat / 0.16) ** 2)) - 0.5 * Math.exp(-(((lat - 0.36) / 0.15) ** 2)); // rain falls all year at the equator, and the air is dry beside it
+    moist[i] = Math.log2(0.006 + rain) * 0.75 + belt + (fbm(moistNoise, x * 0.05 * k, y * 0.05 * k, 4) - 0.5) * 7 - Math.max(0, temp[i] - 0.45) * 1.6;
+    if (height[i] >= 0.46) { land.push(i); sum += moist[i]; sq += moist[i] ** 2; }
+  }
+  // to the scale on which the limits of `biomeOf` and forest.js lie, the same for every map: each has its deserts, plains and woods
+  const n = Math.max(1, land.length), mid = sum / n, dev = Math.sqrt(Math.max(1e-6, sq / n - mid * mid)); for (let i = 0; i < M; i++) moist[i] = clamp(0.505 + (moist[i] - mid) / dev * 0.115);
+  return { temp, moist };
 }
 
 // Resources (local specialties)
