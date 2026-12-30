@@ -546,7 +546,7 @@ function drawForest(x0, x1, y0, y1, s, lod, built, prepare, ahead) { // prepare:
       // painted piece by piece (`treesInto` is a generator): a dense wood took 40 ms and more at once, which was felt as a jerk
       let job = tc.job; if (!job || job.key !== key || job.dim !== dim) { if (job && job.seen && job.dim === dim && performance.now() - job.seen < 200) { late = true; continue; } const px = { c: new Uint32Array(dim * dim), who: new Uint32Array(dim * dim), z: new Uint8Array(dim * dim) }; job = tc.job = { key, sig, dim, px, run: treesInto(px, dim, cx, cy, R, built) }; }
       let st; do st = job.run.next(); while (!st.done && performance.now() - t0 < limit); job.seen = performance.now(); if (!st.done) { late = true; break; } tc.job = null;
-      const pic = { cv: null, n: st.value || 0, sig: job.sig, ver: WoodView.ver, px: job.px }; if (!ch) { forestShow(pic, dim); if (lod === 2) pic.px = null; } /* (trees three pixels high just change: no memory kept for their growing) */
+      const pic = { cv: null, n: st.value || 0, sig: job.sig, ver: WoodView.ver, px: job.px }; if (!ch) { forestShow(pic, dim); if (lod === 2) { if (pic.n) Heal.pixels(pic.cv, job.px.c); pic.px = null; } } /* (trees three pixels high just change: no memory kept for their growing) */
       if (ch) { ch.next = pic; ch.round = tc.round.id; } else { tc.map.set(key, pic); forestVer++; showSoon(); }
     }
     if (!late && !missing && tc.round) { let any = false; const at = Morph.begin(here.length * Math.max(33, drawMs * 2.5)); /* all begin to change together */ for (const [, , , ch] of here) if (ch && ch.next) { ch.next.at = at; ch.turn = ch.next; ch.left = ch.play && ch.play.layer; ch.play = null; ch.sig = ch.next.sig; ch.next = null; any = true; } tc.round = null; tc.nextAt = t0 + (lod === 2 ? 9000 + here.length * 60 : 2500); WoodView.free('woods'); if (any) showSoon(); }
@@ -3075,3 +3075,17 @@ function drawLabels() {
     }
   }
 }
+
+// The pictures of this file, painted again from what they are made of when the browser has thrown them away (heal.js)
+Heal.module({
+  probe(add) {
+    if (fineGround.world === world) for (const b of fineGround.blocks) add(b.cv, 1, 1); if (terrainCache.all) add(terrainCache.all.cv, 1, 1); let n = 0;
+    for (const ch of treeChunks.map.values()) { if (!ch.cv || !ch.n || !ch.px || n >= 60) continue; const dim = ch.cv.width; if (ch.dot === undefined || ch.px.c[ch.dot] >>> 24 < 250) ch.dot = ch.px.c.findIndex(v => v >>> 24 > 250); if (ch.dot >= 0) { add(ch.cv, ch.dot % dim, (ch.dot / dim) | 0); n++; } }
+  },
+  heal() {
+    const fg = fineGround, n = world.size / FINE_BLOCK, S = FINE_BLOCK * FINE_K; if (fg.blocks && fg.img) fg.blocks.forEach((b, k) => b.c.putImageData(fg.img, -(k % n) * S, -((k / n) | 0) * S, (k % n) * S, ((k / n) | 0) * S, S, S));
+    if (fg.rockCv && fg.rock) Heal.put(fg.rockCv, fg.rock); fg.loVer = -1; for (const l of [terrainCache.all, terrainCache.tint]) if (l) l.ctx.putImageData(l.img, 0, 0);
+    for (const ch of treeChunks.map.values()) if (ch.px && ch.cv) forestShow(ch, ch.cv.width); forestVer++; // (the smallest woods look after themselves: `Heal.pixels`)
+    stillLayers.clear(); stillSpare = null; pixTextCache.clear(); boomCache.clear();
+  },
+});
