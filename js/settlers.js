@@ -80,7 +80,7 @@ const Settlers = (() => {
       if (d > hw + (h2(X >> 1, Y >> 1, 62) - 0.6) * 2.4 || h2(X >> 1, Y >> 1, 64) * 0.55 + h2(X >> 3, Y >> 3, 65) * 0.45 > v * 1.15 + (Math.abs(side - 11 * 0.27) < 1.3 ? 0.22 : -0.05)) continue; if (TownGround.wetness(X, Y) > 0.5 || TownGround.river(X, Y, 0)) continue;
       const r = h2(X, Y, 61), m = Math.abs(side - 11 * 0.24) < 0.8 ? 0.84 : r < 0.08 ? 0.88 : r > 0.95 ? 1.1 : 1, f = (s) => Math.min(255, ((col >> s) & 255) * m) | 0; c[y * W + x] = (al << 24 | f(0) << 16 | f(8) << 8 | f(16)) >>> 0;
     }
-    const pic = document.createElement('canvas'); pic.width = W; pic.height = H; pic.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(c.buffer), W, H), 0, 0); return w.bits[k] = { key, pic, x: x0, y: y0, W, H };
+    const pic = document.createElement('canvas'); pic.width = W; pic.height = H; pic.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(c.buffer), W, H), 0, 0); Heal.pixels(pic, c); return w.bits[k] = { key, pic, x: x0, y: y0, W, H };
   }
   const painted = (w, k) => { const N = world.size, t = w.r.path[k]; return TownGround.roadSeen(t % N, (t / N) | 0); }, live = (t, k) => { const w = ways.get(t); return !!w && k >= w.e.out && k <= w.d; };
   function trail(lod) { // drawn under everybody, LOD 2-5
