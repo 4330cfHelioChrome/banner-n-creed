@@ -49,7 +49,7 @@ const TownHarbor = (() => {
     for (const q of order) { // (from the middle outward: who comes later ends where it would run into another one)
       const a = shore[q + span]; if (!a || (!lake && !pocket && (q & 1) && Math.abs(q) === 3)) continue;
       const t = (h2(q, 5, seed) - 0.5) * 0.3, g = aims[q + span], cs = Math.cos(t * 0.6), sn = Math.sin(t * 0.6), dx = g ? g[2] * cs - g[3] * sn : vx + nx * t, dy = g ? g[2] * sn + g[3] * cs : vy + ny * t; let len = reach(a[0], a[1], dx, dy, lake ? 52 : 100 + h2(q, 6, seed) * 90 - Math.abs(q) * 10);
-      for (let u = 4; u <= len; u += 4) { const x = a[0] + dx * u, y = a[1] + dy * u; if (gapTo(x, y) < 20 || (u > 26 && (!wet(x - dy * 16, y + dx * 16) || !wet(x + dy * 16, y - dx * 16)))) { len = u - 4; break; } } if (len < (lake ? 24 : 34)) continue; // (nor does a pier run along the shore)
+      for (let u = 4; u <= len; u += 4) { const x = a[0] + dx * u, y = a[1] + dy * u; if (gapTo(x, y) < Math.min(60, 20 + u * 0.4) /* (ships have to pass between their ends) */ || (u > 26 && (!wet(x - dy * 16, y + dx * 16) || !wet(x + dy * 16, y - dx * 16)))) { len = u - 4; break; } } if (len < (lake ? 24 : 34)) continue; // (nor does a pier run along the shore)
       const min = minOf(q), an = Math.atan2(dy, dx), main = { x: a[0] - dx * 8, y: a[1] - dy * 8, a: an, l: len + 8, w: q ? 8 : 11, min, wait: 20, time: 110 + len * 0.6 }, done = 20 + main.time, on = (u) => ({ wait: done + h2(u, q, 12) * 40, time: 10 }); piers.push(main);
       if (lake) continue;
       const side = h2(q, 7, seed) < 0.5 ? 1 : -1; // jetties for small craft on one side, great ships along the other
