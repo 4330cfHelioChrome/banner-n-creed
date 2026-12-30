@@ -27,6 +27,10 @@ const TownPlan = (() => {
     snow: { walls: ['log', 'log', 'stone', 'plank'], base: ['#8a6440', '#77532f', '#9f9a90', '#a5764a'], trim: ['#3c2818', '#e6eef4'], roofs: ['#eef4f8', '#dfe9f1', '#f6fafc', '#6d5a4c'], rk: 'snow', thatch: 0, pave: '#b7bcc0', dirt: '#b3a78f', stone: '#a9a8a4' },
   };
   const surroundings = (c) => (c.village || c).landStyle || 'plain'; // noted when the place was founded (landStyle in cities.js), so that a town is of one style for good
+  // The trees people plant in their yards, gardens and along their lanes: those that grow in this country (its style and how warm it is there), never oaks in the snow
+  const PLANTED = { snow: [['snowspruce', 'spruce', 'snowspruce', 'pine']], desert: [['palm', 'palm', 'olive', 'dry']], mountain: [['spruce', 'pine', 'birch'], ['pine', 'spruce', 'maple', 'birch'], ['pine', 'cypress', 'oak']],
+    coast: [['pine', 'birch', 'spruce'], ['pine', 'oak', 'apple', 'birch'], ['cypress', 'olive', 'palm', 'pine']], forest: [['spruce', 'pine', 'birch'], ['beech', 'oak', 'maple', 'birch'], ['oak', 'cypress', 'willow']], plain: [['birch', 'spruce', 'gold', 'pine'], ['oak', 'apple', 'cherry', 'maple'], ['oak', 'olive', 'cypress']] };
+  const plantedAt = (c) => { const L = PLANTED[surroundings(c)], q = clamp((world.temp[c.y * world.size + c.x] - 0.28) / 0.58); return L[Math.min(L.length - 1, q < 0.3 ? 0 : q < 0.72 ? 1 : 2)]; };
 
   // ---- buildings. Each model draws itself with Pix3D around its frame f (local +y = front). e = the town's style ----
   const W = MAT.wall, R = MAT.roof;
@@ -359,7 +363,7 @@ const TownPlan = (() => {
   }
   function* make(c) {
     const N = world.size, fp = c.fort && c.castle ? [...new Set([...c.footprint, ...c.castle.region])] /* a small castle: everything within its walls is building land */ : c.footprint, n = fp.length, seed = (c.x * 977 + c.y * 31) | 0, env = surroundings(c), S = STYLES[env];
-    const e = Object.assign({ name: env }, S, { baseC: S.base.map(hex), trimC: S.trim.map(hex), roofC: S.roofs.map(hex), stoneC: hex(S.stone), tree: env === 'desert' ? 'palm' : env === 'snow' || env === 'mountain' ? 'spruce' : 'oak' });
+    const e = Object.assign({ name: env }, S, { baseC: S.base.map(hex), trimC: S.trim.map(hex), roofC: S.roofs.map(hex), stoneC: hex(S.stone), trees: plantedAt(c), tree: plantedAt(c)[0] });
     let x0 = 1e9, y0 = 1e9, x1 = 0, y1 = 0;
     for (const t of fp) { const x = t % N, y = (t / N) | 0; x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
     const sub = suburb(c)?.set || new Map(); for (const t of sub.keys()) { const x = t % N, y = (t / N) | 0; x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
@@ -698,7 +702,7 @@ const TownPlan = (() => {
     } else {
       const v = it.v, x = it.x, y = it.y;
       if (burnt) { dot(x, y, 1, 0x2a221c, 2); return; }
-      if (v < 0.55) Flora.put(v < 0.4 ? e.tree : v < 0.48 ? 'bush' : e.name === 'desert' ? 'cactus' : 'birch', it.sd, x, y);
+      if (v < 0.55) Flora.put(yardTree(e, it), it.sd, x, y);
       else if (v < 0.65) for (let q = 0; q < 3; q++) box(f, -4, -1 + q * 0.4, 4, 1 + q * 0.4, q * 1.4, q * 1.4 + 1.3, MAT.stripes(0x8a5f36, 0xb98a55, 1), 0x9b7040); // fire wood
       else if (v < 0.75) crates(f, -3, -2, 3, it.sd);
       else if (v < 0.83) { line([x - 5, y, 0], [x - 5, y, 7], 0x6b4b2c); line([x + 5, y, 0], [x + 5, y, 7], 0x6b4b2c); line([x - 5, y, 7], [x + 5, y, 7], 0xe0d8c8); [0xf4f0e8, 0xc05a50, 0x5a80b0].forEach((cl, q) => box(frame(x - 3 + q * 3, y), -1, 0, 1, 0.2, 3.6, 7, cl, cl)); }
@@ -706,8 +710,9 @@ const TownPlan = (() => {
       else { drum(f, 0, 0, 1.4, 1.4, 7, 0, 3, 0x8a5a30, 0x4a86a8); }
     }
   }
+  const yardTree = (e, it) => (it.v >= 0.4 && it.v < 0.48 ? 'bush' : it.v >= 0.48 && e.name === 'desert' ? 'cactus' : e.trees[(h2(it.sd, 41) * e.trees.length) | 0]);
   function youngProp(p, it, g, f) { // what stands in the yards comes piece by piece: a tree is planted and grows, wood and sheaves pile up, the posts stand before the line
-    const v = it.v, x = it.x, y = it.y, e = p.e; if (v < 0.55) { const k = v < 0.4 ? e.tree : v < 0.48 ? 'bush' : e.name === 'desert' ? 'cactus' : 'birch'; Flora.put(k === 'bush' ? (g < 2 ? 'fern' : 'bush') : k.replace(/[0-5]$/, '') + Math.min(3, g), it.sd, x, y); }
+    const v = it.v, x = it.x, y = it.y, e = p.e; if (v < 0.55) { const k = yardTree(e, it); Flora.put(k === 'bush' ? (g < 2 ? 'fern' : 'bush') : k.replace(/[0-5]$/, '') + Math.min(3, g), it.sd, x, y); }
     else if (v < 0.65) for (let q = 0; q < 1 + (g > 1); q++) box(f, -4, -1 + q * 0.4, g < 1 ? 0 : 4, 1 + q * 0.4, q * 1.4, q * 1.4 + 1.3, MAT.stripes(0x8a5f36, 0xb98a55, 1), 0x9b7040);
     else if (v < 0.75) box(f, -2, -2, 1, 1, 0, 1 + g * 0.7, MAT.stripes(0x9b7443, 0x805c33), 0xb98f58);
     else if (v < 0.83) { line([x - 5, y, 0], [x - 5, y, 7], 0x6b4b2c); if (g > 0) line([x + 5, y, 0], [x + 5, y, 7], 0x6b4b2c); if (g > 2) line([x - 5, y, 7], [x + 5, y, 7], 0xe0d8c8); }
@@ -776,5 +781,5 @@ const TownPlan = (() => {
   function grade(p, k = 0, main = true) { const n = grown(p.c); return !main ? (n >= 40 + k * 0.7 ? 1 : 0) : n >= 50 + k * 0.7 ? 3 : n >= 31 + k * 0.55 ? 2 : n >= 17 + k * 0.4 ? 1 : 0; }
   const between = (a, b, q) => [16, 8, 0].reduce((v, z) => v | Math.round(((a >> z) & 255) + (((b >> z) & 255) - ((a >> z) & 255)) * q) << z, 0);
   const surface = (p, g, main = true) => (g === 0 ? mul(p.dirt, main ? 1.04 : 1.06) : between(p.dirt, p.pave, g === 1 ? 0.4 : g === 2 ? 0.8 : 1));
-  return { tall, get, old, newest, adopt, shownPlan, peek, need, grade, surface, towns, hamlet, corner, laneShown, laneSeen, drawItem, taken, farmland, get farmAge() { return farmAge; }, seedOf: (c) => farmSeeds.get(c), level, levelOf, levelNow, rising, shown, burnt, suburb, all, stage, MODELS, MAKES, STYLES, SHAPES };
+  return { plantedAt, tall, get, old, newest, adopt, shownPlan, peek, need, grade, surface, towns, hamlet, corner, laneShown, laneSeen, drawItem, taken, farmland, get farmAge() { return farmAge; }, seedOf: (c) => farmSeeds.get(c), level, levelOf, levelNow, rising, shown, burnt, suburb, all, stage, MODELS, MAKES, STYLES, SHAPES };
 })();
