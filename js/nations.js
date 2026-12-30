@@ -68,7 +68,7 @@ function makeCanvas(fn, w, h) {
   const cv = document.createElement('canvas');
   cv.width = w; cv.height = h;
   fn(cv.getContext('2d'), w, h);
-  return cv;
+  return Heal.by(cv, () => fn(cv.getContext('2d'), w, h));
 }
 
 function createNations(world, starts = null) { // starts: how many nations a drawn map has and where they begin (js/sketch.js)
