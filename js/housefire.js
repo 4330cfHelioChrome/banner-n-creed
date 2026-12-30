@@ -4,7 +4,7 @@
 const HouseFire = (() => {
   const A = 64, TAU = Math.PI * 2, { h2, mul, mix, target, outline } = Pix3D, clamp = (v) => (v < 0 ? 0 : v > 1 ? 1 : v);
   const FALL = 9, DOWN = 9.8, LOW = 16, END = 34, STEPS = 12; // seconds: the roof falls in, all is down, the last flames, the last smoke; pictures of a burning house
-  function canvasOf(w, h, c) { const cv = document.createElement('canvas'); cv.width = w; cv.height = h; cv.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(c.buffer), w, h), 0, 0); return cv; }
+  function canvasOf(w, h, c) { const cv = document.createElement('canvas'); cv.width = w; cv.height = h; cv.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(c.buffer), w, h), 0, 0); return Heal.pixels(cv, c); }
   const rgba = (v, a = 255) => ((a << 24) | ((v & 255) << 16) | (v & 0xff00) | (v >> 16)) >>> 0;
   // Flames: heat rises from a few restless hot spots in the embers, drifts and cools, row by row (three sizes, FRAMES pictures each that run in a loop)
   const FRAMES = 24, SIZE = [[13, 22], [23, 38], [35, 60]], HOT = [0x7a1a10, 0xa82a10, 0xcf4012, 0xe85c16, 0xf57c1e, 0xfb9c2a, 0xffbc3e, 0xffd65e, 0xffeb94, 0xfffad8], flames = [];
