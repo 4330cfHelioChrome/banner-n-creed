@@ -123,7 +123,20 @@ const Settlers = (() => {
   // The camp: it is pitched tent by tent when they arrive and taken down again one by one as the houses are finished
   const UP = 55, DOWN = 190, year = () => state.year;
   const since = (c) => pitched.has(thing(c)) ? pitched.get(thing(c)) : c.fort ? c.camp : c.camp ?? (c.level < 3 && c.born > 0 ? c.born : undefined), first = (c) => (since(c) === 0 ? UP : 0); // (saves from before camps were noted; when the world begins the tents stand already)
-  const camping = (c) => since(c) !== undefined && c.gone === undefined && year() - since(c) < DOWN && !c.ruins.size;
+  // The tents are struck only when a finished house stands in the picture. By the years alone they were gone before that: at a high speed, or when the first houses had to be
+  // done anew, the pictures come to a house later than the simulation. `struck` = the year in which the first one was seen; from then on STRIKE years. (LONGEST: a place that never gets one)
+  const STRIKE = 75, LONGEST = 900, struck = new WeakMap(), asked = new WeakMap();
+  const housed = (c, shown) => { // is there a finished house? (shown: in the picture as well)
+    const p = TownPlan.old(c) || TownPlan.peek(c), far = cam.scale < TOWN_ZOOM, W = Homes.WHOLE, D = Homes.WORN; if (!p) return !shown;
+    return p.items.some(i => { if (i.t !== 'house' || i.k > 12 || (shown && !(far ? TownMini.shows(c, i, W, D) : TownGround.shows(i, W, D)))) return false; const s = Homes.stage(c, i) & 15; return s === W || s === D; });
+  };
+  function leave(c) { // the year in which they begin to strike the tents, or Infinity
+    const o = thing(c), y = year(), y0 = since(c); let s = struck.get(o); if (s !== undefined && s <= y) return s; if (y - y0 < UP) return Infinity; if (y - y0 > LONGEST) return y0 + LONGEST - STRIKE;
+    const now = performance.now(), q = asked.get(o); if (q !== undefined && now - q < 700) return Infinity; asked.set(o, now); // (looking at all houses in every frame would cost too much)
+    if (q === undefined && y - y0 > DOWN && housed(c, false)) s = y0; /* (it has long been there when one looks at it for the first time) */ else if (housed(c, true) || (c.ruins.size && y - y0 > DOWN)) s = Math.max(y, y0 + DOWN - STRIKE); else return Infinity;
+    struck.set(o, s); return s;
+  }
+  const camping = (c) => since(c) !== undefined && c.gone === undefined && year() - since(c) < LONGEST && year() - leave(c) < STRIKE;
   // Where the camp lies: on the square of a town; in a village where there is most room between its houses
   const spots = new WeakMap();
   function site(p) {
@@ -135,8 +148,8 @@ const Settlers = (() => {
     s = s || [c.x + 0.5, c.y + 0.5]; spots.set(p, s); return s;
   }
   function camp(p, now, tools) {
-    const c = p.c; if (!camping(c) || !tools.seen(c.x + 0.5, c.y + 0.5, 2) || castleBesieged(state, c)) return; const { stand, beast, tent, smoke, campfire } = tools, y0 = year() - since(c), [X, Y] = site(p), rural = !!c.village, sd = p.seed, figure = TownFolk.figure;
-    const dry = (x, y) => TownGround.wetness(x * A, y * A) < 0.4 && !TownGround.river(x * A, y * A, 4), show = (k, n) => clamp((y0 + first(c) - 4 - k / n * UP * 0.6) / 14) * clamp((DOWN - 70 + k / n * 66 - y0) / 14);
+    const c = p.c; if (!tools.seen(c.x + 0.5, c.y + 0.5, 2) || !camping(c) || castleBesieged(state, c)) return; const { stand, beast, tent, smoke, campfire } = tools, y0 = year() - since(c), end = year() - leave(c), [X, Y] = site(p), rural = !!c.village, sd = p.seed, figure = TownFolk.figure;
+    const dry = (x, y) => TownGround.wetness(x * A, y * A) < 0.4 && !TownGround.river(x * A, y * A, 4), show = (k, n) => clamp((y0 + first(c) - 4 - k / n * UP * 0.6) / 14) * clamp(((k + 0.4) / n * (STRIKE - 14) + 14 - Math.max(0, end)) / 14);
     const tents = [[-0.3, -0.2, 0], [0.3, -0.22, 1], [-0.36, 0.17, 1], [0.35, 0.2, 0], [0.02, -0.34, 2]].slice(0, rural ? 3 : 5);
     tents.forEach(([dx, dy, v], k) => { const al = show(k, 5); if (al <= 0 || !dry(X + dx, Y + dy)) return; ctx.globalAlpha = Math.min(1, al * 6); stand(tent(CANVAS[(k + sd) % 3 | 0], v, al < 0.33 ? 0 : al < 0.62 ? 1 : al < 0.9 ? 2 : 3), X + dx, Y + dy); }); // (put up piece by piece, and taken down the same way)
     [['cover', -0.62, 0.02], ['timber', 0.62, 0.02]].slice(0, rural ? 1 : 2).forEach(([cargo, dx, dy], k) => { const al = show(k, 2), x = X + dx, y = Y + dy; if (al <= 0 || !dry(x, y)) return; ctx.globalAlpha = al; Wagons.drive((q, a, b) => stand(q, a, b, 0, false), (d) => [x - d * Math.sign(dx) * 0.4, y - d * 0.9], cargo, 1, 0, sd % 97 + k, false); });
@@ -154,7 +167,7 @@ const Settlers = (() => {
   function far(lod, now) {
     step(now); const s = cam.scale, W = canvas.width / 2, H = canvas.height / 2;
     for (const c of TownPlan.towns()) { // the camps: a few tents
-      if (!camping(c)) continue; const y0 = year() - since(c) + first(c), al = clamp((y0 - 6) / 10) * clamp((DOWN - 30 - y0 + first(c)) / 30), x = (c.x + 0.5 - cam.x) * s + W, y = (c.y + 0.5 - cam.y) * s + H; if (al <= 0 || x < -20 || y < -20 || x > W * 2 + 20 || y > H * 2 + 20) continue;
+      if (!camping(c)) continue; const y0 = year() - since(c) + first(c), al = clamp((y0 - 6) / 10) * clamp((STRIKE - Math.max(0, year() - leave(c))) / 30), x = (c.x + 0.5 - cam.x) * s + W, y = (c.y + 0.5 - cam.y) * s + H; if (al <= 0 || x < -20 || y < -20 || x > W * 2 + 20 || y > H * 2 + 20) continue;
       ctx.globalAlpha = al; const d = Math.max(2, Math.round(s * 0.3)); [[-1.3, -0.9], [0.6, -1.1], [-0.4, 0.5]].forEach(([a, b], k) => { const X = Math.round(x + a * d), Y = Math.round(y + b * d); ctx.fillStyle = '#4a3826'; ctx.beginPath(); ctx.moveTo(X - 1, Y + d); ctx.lineTo(X + d / 2, Y - 1); ctx.lineTo(X + d + 1, Y + d); ctx.fill(); ctx.fillStyle = ['#d8c49c', '#c4a878', '#e2d2ac'][k]; ctx.beginPath(); ctx.moveTo(X, Y + d); ctx.lineTo(X + d / 2, Y); ctx.lineTo(X + d, Y + d); ctx.fill(); });
     }
     for (const e of trains) for (const [cargo, off] of carts(e.t)) {
