@@ -212,7 +212,7 @@ const TownGround = (() => {
           else if (d < 1.22) { col = 0xff5c84a0; m = 0.95 - (d < 1.08 ? 0.15 : 0); }
         }
         const tw = anyTown ? f(3) + (n2 - 0.5) * 0.45 : 0;
-        if (anyFarm) { const q = farm[((y / A | 0) + 2) * D + (x / A | 0) + 2], v = q ? Farm.pixel(q, wx, wy, r, n1, false) : 0; if (q && Farm.row) ch.soon[p] = Farm.row; if (v) { G[p] = v; land[p] = 3; continue; } }
+        if (anyFarm) { const q = farm[((y / A | 0) + 2) * D + (x / A | 0) + 2], v = q ? Farm.pixel(q, wx, wy, r, n1, false) : 0; if (q && Farm.row) ch.soon[p] = Farm.row; if (v) { G[p] = v === 1 ? Farm.onMeadow(v, shade(col, m)) : v; land[p] = 3; continue; } }
         const yd = yards.length ? yardAt(wx, wy) : null; if (yd && (yardOf.get(yd) === 1 || n2 * 0.7 + r * 0.3 < yardOf.get(yd))) { G[p] = n1 + n2 * 0.5 > 1.08 ? shade(col, m * 0.97) : pack(yd.dirt, 0.94 + lv * 0.025 + (n2 - 0.5) * 0.08 + (r < 0.05 ? -0.1 : r > 0.96 ? 0.08 : 0)); continue; }
         if (tw > 0.5) { // trodden town ground
           const pl = plans.length === 1 ? plans[0] : townSet.get(clamp((wy / A) | 0, 0, N - 1) * N + clamp((wx / A) | 0, 0, N - 1)) || plans[0], g = tw > 0.72 || h2(wx >> 1, wy >> 1, 3) < (tw - 0.5) * 4 ? 1 : 0;
