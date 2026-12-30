@@ -285,7 +285,7 @@ const Homes = (() => {
   }
   function fallen(f, w, d, sd, base, g, S, dry = false) { if (S.make === 'ground') { greens(S); works(f, w, d, sd, 0.86 - g * 0.13, S, 'left', g); return; } // the roof has come down: broken walls round a tangle of rafters, ivy, a young tree inside
     shell(f, w, d, sd, base, g, S, dry ? 'dry' : 'left'); const r = (q, k) => h2(sd, q, k);
-    if (g && r(1, 13) < 0.3 + g * 0.2) Flora.put(g < 2 || r(1, 14) < 0.4 ? 'bush' : 'birch' + (g - 2), sd, f.x + (r(1, 15) - 0.5) * w * 0.4, f.y);
+    if (g && r(1, 13) < 0.3 + g * 0.2) Flora.put(g < 2 || r(1, 14) < 0.4 ? 'bush' : wildling('birch', f.x, f.y) + (g - 2), sd, f.x + (r(1, 15) - 0.5) * w * 0.4, f.y);
   }
   function ruin(f, w, d, sd, base, S, kind = 'plain') { // burnt out: sooty walls, ash and charred rafters inside, the chimney still up
     if (S.make === 'ground') { greens(S); works(f, w, d, sd, 0.95, S, 'burnt'); Relics.lay(S, f, w, d, sd, kind); return; } shell(f, w, d, sd, base, 0, S, 'burnt'); for (let q = 0; q < 6; q++) { const c = pt(f, (h2(sd, q, 11) - 0.5) * (w + 5), (h2(sd, q, 12) - 0.5) * (d + 5), 0.6); dot(c[0], c[1], c[2], q & 1 ? 0x4f463d : 0x6b6055, 1); }
@@ -314,7 +314,7 @@ const Homes = (() => {
     const high = (x, y) => { const [e, within] = at(x, y), X = x - f.x, Y = y - f.y, u = X * f.c + Y * f.s, v = -X * f.s + Y * f.c, bank = 3.4 + g * 0.5, a = Math.max(0, 1 - (e / bank) ** 2), n = soft(x, y, 5, sd + 1), c = Math.max(0, 1 - Math.hypot(u - kx, v - ky) / (w * 0.5)); return top * Math.max(a * (0.2 + 0.85 * n) * (v > d * 0.3 ? 0.7 : 1) * (0.8 + c * 0.7), within && !S.open ? 0.42 * soft(x, y, 6, sd + 2) - 0.02 : 0); }; greens(S);
     mound(f.x - R, f.y - R, f.x + R, f.y + R, high, (x, y, li, h) => { const m = h2(x >> 2, y >> 1, sd + 5), green = h2(x >> 2, y >> 2, sd + 6) < g * 0.2 + (S.open ? 0.4 : 0.1); return mul(green ? 0x7a9a50 : h < 2.2 && m < 0.6 ? 0x8f7f63 : m < 0.25 ? 0x9a8a6e : base, 0.8 + li + m * 0.25); });
     if (S.open) return; let k = 0; each(S, (F, W, D) => { for (let q = 0; q < Math.min(7, 2 + W * D / 90) - g; q++, k++) { const side = r(k, 5) < 0.6, u = side ? (r(k, 1) - 0.5) * W : (r(k, 6) < 0.5 ? -0.46 : 0.46) * W, v = side ? (r(k, 7) < 0.7 ? -0.46 : 0.46) * D : (r(k, 2) - 0.5) * D, z = 0.8 + r(k, 3); box(F, u - z, v - z * 0.7, u + z, v + z * 0.7, 0, 1.4 + r(k, 4) * 2.6 * (1.2 - g * 0.25), mul(base, 0.78), mul(base, 1.02)); } });
-    if (g < 2) { line(pt(f, -w * 0.2, 1, 4), pt(f, w * 0.18, d * 0.3, 1), 0x6a5240); for (const p of outline(S).roofs) if (p.dome) dome(p, sd, g, base); } tufts(f, w, d, sd, 1 + g); if (g > 1) Flora.put('birch' + (g - 2), sd + 1, f.x - (r(1, 10) - 0.2) * w * 0.5, f.y - d * 0.2); if (r(1, 7) < 0.2 + g * 0.2) Flora.put('bush', sd, f.x + (r(1, 8) - 0.5) * w * 0.6, f.y + d * 0.3);
+    if (g < 2) { line(pt(f, -w * 0.2, 1, 4), pt(f, w * 0.18, d * 0.3, 1), 0x6a5240); for (const p of outline(S).roofs) if (p.dome) dome(p, sd, g, base); } tufts(f, w, d, sd, 1 + g); if (g > 1) Flora.put(wildling('birch', f.x, f.y) + (g - 2), sd + 1, f.x - (r(1, 10) - 0.2) * w * 0.5, f.y - d * 0.2); if (r(1, 7) < 0.2 + g * 0.2) Flora.put('bush', sd, f.x + (r(1, 8) - 0.5) * w * 0.6, f.y + d * 0.3);
   }
   const dome = (p, sd, g, base) => { for (let q = 0; q < 2 - g; q++) { const c = pt(p.f, p.cx + (h2(sd, q, 74) - 0.5) * p.r, p.cy + (h2(sd, q, 75) - 0.3) * p.r, 0), F = frame(c[0], c[1], h2(sd, q, 76) * 6); poly([pt(F, -p.r * 0.4, 0, 0), pt(F, p.r * 0.4, 0, 0), pt(F, p.r * 0.25, -1.6, p.r * 0.75), pt(F, -p.r * 0.2, -1.6, p.r * 0.6)], mul(base, 1.1)); } }; // a last piece of its shell
   function patch(f, it, g) { // a garden is laid out: cords and turned earth, the fence post by post, the first green
@@ -323,12 +323,13 @@ const Homes = (() => {
   }
   function weeds(f, w, d, sd, much, g, S) { // the bare plot: grass closes in over it, rows of the old footing are the last to be seen
     if (S) greens(S); if (S) each(S, (F, W, D) => plot(F, W, D, sd, [0.8, 0.55, 0.32, 0.12][g])); else plot(f, w, d, sd, [0.8, 0.55, 0.32, 0.12][g]); if (S) stones(f, w, d, sd, [9, 6, 4, 1][g], 0xa39c90, S); tufts(f, w, d, sd, [1, 3, 3, 2][g]);
-    for (let q = 0; q < g - 1; q++) Flora.put(q ? 'bush' : g > 2 ? 'birch1' : 'birch0', sd + q * 7, f.x + (h2(sd, q, 26) - 0.5) * w * 0.7, f.y + (h2(sd, q, 27) - 0.5) * d * 0.6); // and the young trees come up
+    for (let q = 0; q < g - 1; q++) Flora.put(q ? 'bush' : wildling('birch', f.x, f.y) + (g > 2 ? 1 : 0), sd + q * 7, f.x + (h2(sd, q, 26) - 0.5) * w * 0.7, f.y + (h2(sd, q, 27) - 0.5) * d * 0.6); // and the young trees come up
   }
   function torn(f, w, d, sd, base, g, S, kind) { if (S.make === 'ground') { works(f, w, d, sd, 0.8 - g * 0.15, S, 'left', 0); return; } shell(f, w, d, sd, base, g, S, 'down'); if (GRAINS[kind] && !S.open) drift(f, w, d, sd, kind, 1.6 + g * 0.4, 0, 6); planks(f, -w * 0.2, d / 2 + 4, 2 + g, sd); if (S.big && S.make !== 'frame' && !S.open) Relics.stock(S, f, w, d, sd, 1, kind); } // half pulled down, sorted timber beside it
   // ---- how the country takes a house back: by the ground it stands on ----
   // Sand drifts up against the walls until the house lies under a dune, snow buries it, on a mountain it comes down as scree, the wood grows up through its
   // roof; on open country (and in towns there) grass closes in over it as above. All go by the same stages, so the timing is the same everywhere
+  const wildling = (kind, x, y) => { const w = fate(x, y); return (w === 'snow' ? 'snowspruce' : w === 'rock' ? 'spruce' : w === 'sand' || w === 'dune' ? 'dry' : kind === 'oak' && world.temp[clamp(Math.floor(y / A), 0, world.size - 1) * world.size + clamp(Math.floor(x / A), 0, world.size - 1)] < 0.45 ? 'spruce' : kind); }; // the young tree that comes up here where a birch or an oak would elsewhere
   const fate = (x, y) => { const N = world.size, i = Math.floor(y / A) * N + Math.floor(x / A), t = x < 0 || y < 0 || x >= N * A || y >= N * A ? T.PLAIN : WoodView.landAt(i); return t === T.DESERT ? 'sand' : t === T.BEACH ? 'dune' : t === T.SNOW ? 'snow' : t === T.MOUNTAIN ? 'rock' : t === T.FOREST ? 'wood' : 'plain'; };
   const GRAINS = { sand: [0xe6c57e, 0xdcb86e, 0xcfa95f], dune: [0xeadba8, 0xe0cf98, 0xd2c088], snow: [0xf2f6f9, 0xe4ecf2, 0xd3dfe8] };
   // A drift over the ground of a house: up = its height in px, all = how much of the inside it fills (0: only what the wind heaps up along the walls), out = how far it reaches
@@ -354,7 +355,7 @@ const Homes = (() => {
     for (let q = 0; q < 2; q++) { const a = pt(f, (h2(sd, q, 103) - 0.5) * w, d / 2 + 1 + q * 2, 0.8); line(a, [a[0] + 6, a[1] + (h2(sd, q, 104) - 0.5) * 3, 1], q ? 0xb8b4a6 : 0xa49e90, 2); }
   }
   const lichen = (f, w, d, h, sd, g) => Pix3D.weather(f, w, d, h, (c, x, z, y) => { const n = soft(x, y - z, 4, sd + 9); return z < 1 ? c : n > 0.88 - g * 0.05 ? (h2(x >> 1, (y - z) >> 1, sd) < 0.5 ? 0xffd6e2e4 : 0xff4a9ac8) : mix2(c, 0.14 + g * 0.04, 0xc4, 0xc4, 0xb8); }); // salt and yellow lichen on what stands in the sea wind
-  const grove = (f, w, d, sd, n, big) => { for (let q = 0; q < n; q++) { const r = h2(sd, q, 87), x = f.x + (h2(sd, q, 88) - 0.5) * w * 0.9, y = f.y + (h2(sd, q, 89) - 0.45) * d * 0.9; Flora.put(r < 0.35 ? 'bush' : r < 0.55 ? 'tuft' : (r < 0.8 ? 'birch' : 'oak') + Math.max(0, Math.min(3, big - (q & 1))), sd + q * 11, x, y); } };
+  const grove = (f, w, d, sd, n, big) => { for (let q = 0; q < n; q++) { const r = h2(sd, q, 87), x = f.x + (h2(sd, q, 88) - 0.5) * w * 0.9, y = f.y + (h2(sd, q, 89) - 0.45) * d * 0.9; Flora.put(r < 0.35 ? 'bush' : r < 0.55 ? 'tuft' : wildling(r < 0.8 ? 'birch' : 'oak', x, y) + Math.max(0, Math.min(3, big - (q & 1))), sd + q * 11, x, y); } };
   // What a house, a big building or a garden looks like on its way out. s = WORN (the house is painted already), FALLEN, HEAP or WEEDS, g = its degree. False: the common way
   function taken(f, w, d, h, sd, s, g, base, kind, S) {
     if (kind === 'plain') return false;
@@ -382,7 +383,7 @@ const Homes = (() => {
   function reclaim(f, w, d, sd, g, kind, down) {
     if (GRAINS[kind]) { const up = kind === 'snow' ? 1.15 : 1; drift(f, w, d, sd, kind, (down ? 3.6 + g * 1.1 : g * 1.7) * up, down ? 0.55 + g * 0.15 : 0.2 + g * 0.2, 6 + g * 1.5); return; }
     if (kind === 'rock') { scree(f, w, d, sd, g * 4 + (down ? 6 : 0), 0x9c978d); return; } if (kind === 'hill') scree(f, w, d, sd, g + (down ? 3 : 0), 0x96918a); if (kind === 'shore') { drifts(f, w, d, sd, g + (down ? 1 : 0)); shingle(f, w, d, sd, g); return; } if (kind === 'wood') { grove(f, w, d, sd, g + (down ? 1 : 0), down ? 1 + (g >> 1) : g - 1); return; }
-    tufts(f, w, d, sd, g + (down ? 2 : 0)); if (down || g > 2) Flora.put(g > 1 && down ? 'birch' + (g - 2) : 'bush', sd + 3, f.x + (h2(sd, 1, 63) - 0.5) * w * 0.6, f.y + (h2(sd, 2, 63) - 0.4) * d * 0.6);
+    tufts(f, w, d, sd, g + (down ? 2 : 0)); if (down || g > 2) Flora.put(g > 1 && down ? wildling('birch', f.x, f.y) + (g - 2) : 'bush', sd + 3, f.x + (h2(sd, 1, 63) - 0.5) * w * 0.6, f.y + (h2(sd, 2, 63) - 0.4) * d * 0.6);
   }
   function bare(f, w, d, h, sd, how, g, base, kind, S) { rotten(g, sd, () => (how < 4 ? site(f, w, d, sd, how, S) : beams(f, w, d, sd, how - 4, base, S, kind)), kind); if (!S.open) { if (g > 0 && how > 3 && GRAINS[kind]) dust(f, w, d, S.big ? 44 : 18, sd, kind, kind === 'snow' ? (g - 2) * 0.5 : -1.2 + g * 0.3); if (how) Relics.stock(S, f, w, d, sd, g, kind); } if (g) reclaim(f, w, d, sd, g, kind, false); }
   function spars(f, w, d, h, sd, how, g, base, kind, S) { // the frame has fallen in: beams lying across each other on the footing, a post or two still up
