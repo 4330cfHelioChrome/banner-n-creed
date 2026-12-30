@@ -117,7 +117,7 @@ function createNations(world, starts = null) { // starts: how many nations a dra
   }
   if (world.drawn && spots.length) for (let i = Math.floor(rng() * spots.length), n = spots.length; n > 0 && nations.length < count; n--, i = (i + 1) % spots.length) if (far(spots[i], least)) found(spots[i]); // a small land: every place is looked at
 
-  const state = { nations, owner, size, year: 0, usedNames, alliances: new Map(), wars: new Set(), trades: new Set(), log: [], cities: [], ships: [], effects: [], armies: [], corps: [], fights: [], fades: [], wallBlock: new Set(), castleZone: new Map(), freeIds: [], loss: new Map(), fires: new Map(), battles: [], wrecks: [], routes: [], roadTiles: new Map(), caravans: [], villages: [], warStart: new Map(), landings: [], byNation: new Map(), vassals: new Map(), seaWars: new Map(), holdUntil: new Map() };
+  const state = { nations, owner, size, year: 0, styled: true, usedNames, alliances: new Map(), wars: new Set(), trades: new Set(), log: [], cities: [], ships: [], effects: [], armies: [], corps: [], fights: [], fades: [], wallBlock: new Set(), castleZone: new Map(), freeIds: [], loss: new Map(), fires: new Map(), battles: [], wrecks: [], routes: [], roadTiles: new Map(), caravans: [], villages: [], warStart: new Map(), landings: [], byNation: new Map(), vassals: new Map(), seaWars: new Map(), holdUntil: new Map() };
   for (const n of nations) addCity(world, state, n.capital.x, n.capital.y, 1); // the first town of every nation begins as a camp; all other places come from it (realm.js)
   indexCities(state);
   updateStats(world, state, false);
