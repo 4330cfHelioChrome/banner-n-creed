@@ -344,11 +344,14 @@ function dryCentre(world, x, y) {
 // What a place is built of (STYLES in townplan.js): the country it was founded in decides, once and for all. A town that spreads over two kinds of
 // country, or whose woods and deserts come and go, was judged anew with every new plan, and stood half in the old and half in the new style
 function landStyle(world, x, y, ground, port) {
-  const N = world.size, n = new Array(8).fill(0); let all = 0;
+  const N = world.size, n = new Array(8).fill(0), under = new Array(8).fill(0), own = ground.slice(0, 40); let all = 0;
+  // snow and sand are seen under every house: where most of its first houses stand on them they decide, whatever lies around (a village on the snow beside green
+  // hills was built of thatch and had orchards); a town on green ground is never one of the snow or the desert
+  for (const i of own) under[world.tiles[(i / N) | 0][i % N]]++; for (const [t, name] of [[T.SNOW, 'snow'], [T.DESERT, 'desert']]) if (under[t] >= own.length * 0.45) return name;
   for (let dy = -7; dy <= 7; dy++) for (let dx = -7; dx <= 7; dx++) { const X = x + dx, Y = y + dy; if (X >= 0 && Y >= 0 && X < N && Y < N) n[world.tiles[Y][X]]++; }
-  for (const i of ground.slice(0, 40)) n[world.tiles[(i / N) | 0][i % N]] += 2; // (the ground under its houses counts most)
+  for (let t = 0; t < 8; t++) n[t] += under[t] * 2; // (the ground under its houses counts most)
   for (let t = 0; t < 8; t++) if (t > T.SHALLOW) all += n[t]; all = Math.max(1, all);
-  if (n[T.SNOW] > all * 0.3) return 'snow'; if (n[T.DESERT] > all * 0.35) return 'desert'; if (n[T.MOUNTAIN] + n[T.SNOW] > all * 0.2) return 'mountain';
+  if (n[T.SNOW] > all * 0.45 && under[T.SNOW] > own.length * 0.2) return 'snow'; if (n[T.DESERT] > all * 0.45 && under[T.DESERT] > own.length * 0.2) return 'desert'; if (n[T.MOUNTAIN] + n[T.SNOW] > all * 0.2) return 'mountain';
   if (port || n[T.DEEP] + n[T.SHALLOW] > 60) return 'coast'; return n[T.FOREST] > all * 0.4 ? 'forest' : 'plain';
 }
 function addCity(world, state, x, y, level) {
