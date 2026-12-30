@@ -79,13 +79,14 @@ function warPlan(state, n, key, ratio) { // key: 'plan' (land) or 'seaPlan'
 }
 
 // ---- formations (drawing) ----
-// The formation a corps keeps now
+// The formation a corps keeps now. On the march, in the line and at rest every corps has a habit of its own (by its number), so that not all look alike
+const MARCHES = ['column', 'blocks', 'twin', 'guard', 'spear', 'van', 'files'], LINES = ['line', 'echelon', 'checker', 'double'], RESTS = ['block', 'checker', 'double', 'crescent'];
 function corpsForm(state, c) {
   const f = c.fight; if (f) return (LAND_TACTICS[f.a === c ? f.ta : f.tb] || LAND_TACTICS.line).form;
   if (c.mode === 'stranded') return 'circle';
-  if (c.mode === 'home' || c.mode === 'transfer' || c.sortie || Math.hypot(c.tx - c.x, c.ty - c.y) > 4) return 'column';
-  if (!c.front) return 'block';
-  const plan = (state.nations[c.nation].plan || {}).kind; return plan === 'focus' ? 'wedge' : plan === 'envelop' ? 'crescent' : plan === 'hold' ? 'wall' : 'line';
+  if (c.mode === 'home' || c.mode === 'transfer' || c.sortie || Math.hypot(c.tx - c.x, c.ty - c.y) > 4) return c.id % 7 === 6 && c.troops > 700 ? 'column' : MARCHES[c.id % 7]; // (files are too long for many men)
+  if (!c.front) return RESTS[c.id % 4];
+  const plan = (state.nations[c.nation].plan || {}).kind; return plan === 'focus' ? 'wedge' : plan === 'envelop' ? 'crescent' : plan === 'hold' ? 'wall' : LINES[c.id % 4];
 }
 // How far a man stands from his place in a plain line: u = where in the line (-1..1), p = how far the battle has gone (0..1, 0 outside of one),
 // side = which wing goes round (1 or -1), half = half the width of the line (tiles). Returns [sideways, forward] in tiles, in the array it reuses.
@@ -98,7 +99,36 @@ function formShape(form, u, p, side, half, fight) {
   else if (form === 'feint') { const back = formEase(p, 0.05, 0.3) * (1 - formEase(p, 0.45, 0.65)), g = formEase(p, 0.45, 0.75); y = -0.8 * back * (1 - a * 0.4) + a * a * 1.3 * g; x = s * a * 0.4 * back; }
   else if (form === 'ambush') { const g = formEase(p, 0.2, 0.45); if (a > 0.35) { x = s * (0.75 - 0.35 * g); y = -0.5 + 1.5 * g * a; } else y = -0.25 * (1 - g); }
   else if (form === 'charge') { y = 0.35 * formEase(p, 0, 0.12); x = -u * half * 0.12; }
+  else if (form === 'echelon') y = u * side * Math.min(0.9, half * 0.5); // one wing leads, the rest follows step by step
+  else if (form === 'checker') { const n = Math.max(3, Math.round(half * 2 / 0.62)), k = Math.min(n - 1, Math.floor((u + 1) / 2 * n)); y = k & 1 ? -0.42 : 0; x = (k - (n - 1) / 2) * 0.14; } // companies with room between them, every second one held back
   formOut[0] = x; formOut[1] = y; return formOut;
+}
+// The march. Place of a man (row r, c = files from the middle) behind the head of the column: [sideways, forward] in tiles; G, D = room of one man
+const MARCH_COLS = { column: 6, blocks: 9, twin: 8, guard: 5, spear: 9, van: 6, files: 4 };
+function marchPlace(form, r, c, rows, G, D) {
+  let x = c * G, y = -r * D;
+  if (form === 'blocks') y -= Math.floor(r / 6) * 0.34;                                       // companies one behind the other
+  else if (form === 'twin') { x += (Math.sign(c) || 1) * 0.2; y -= Math.floor(r / 8) * 0.14; } // two columns with a lane between them
+  else if (form === 'spear') y -= Math.abs(c) * 0.095;                                        // every rank bent like an arrowhead
+  else if (form === 'van') y -= (r >= 4 ? 0.65 : 0) + (rows > 12 && r >= rows - 4 ? 0.65 : 0); // vanguard, main body, rearguard
+  else y -= Math.floor(r / 5) * 0.12;
+  formOut[0] = x; formOut[1] = y; return formOut;
+}
+const marchLength = (form, rows, D) => { const e = MARCH_COLS[form] - 1; let l = 0; for (const c of [0, e / 2]) l = Math.max(l, -marchPlace(form, Math.max(0, rows - 1), c, rows, 0, D)[1]); return l + D; };
+// Rider q of n: never wider than the column itself (three small squares side by side in front of a narrow column made every army a T)
+function marchRider(form, q, n, len) {
+  let x, y; const two = (k, w) => { x = ((k % w) - (w - 1) / 2) * 0.17; return Math.floor(k / w); }, half = Math.ceil(n / 2);
+  if (form === 'guard') { const k = q >> 1; x = (q & 1 ? 1 : -1) * 0.46; y = 0.1 - k * Math.max(0.24, Math.min(0.6, len / Math.max(1, half))); }     // on both sides along the foot
+  else if (form === 'files') y = -len - 0.35 - two(q, 2) * 0.28;                                                                                        // behind them
+  else if (form === 'blocks') y = q < half ? 0.32 + two(q, 4) * 0.28 : -len - 0.35 - two(q - half, 4) * 0.28;                                          // half before, half behind
+  else if (form === 'twin') { y = -len - 0.35 - two(q, 4) * 0.28; }
+  else if (form === 'spear') { y = 0.34 + two(q, 4) * 0.27; y -= Math.abs(x) * 0.9; }                                                                    // the point of the spear
+  else y = (form === 'van' ? 0.75 : 0.32) + two(q, 3) * 0.28;
+  formOut[0] = x; formOut[1] = y; return formOut;
+}
+function marchGun(form, q, len, horses) { // two abreast at the end, or in the lane between two columns
+  if (form === 'twin') { formOut[0] = 0; formOut[1] = -0.7 - q * 0.6; return formOut; }
+  const back = form === 'files' ? Math.ceil(horses / 2) * 0.28 + 0.2 : form === 'blocks' ? Math.ceil(horses / 8) * 0.28 + 0.2 : 0; formOut[0] = ((q & 1) - 0.5) * 0.4; formOut[1] = -len - 0.5 - back - (q >> 1) * 0.45; return formOut;
 }
 // Places in a hollow square or a ring: man q of n, rows of `gap` tiles. Returns [sideways, forward]
 function ringPlace(form, q, n, gap) {
