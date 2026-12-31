@@ -39,6 +39,26 @@ const Batch = (() => {
   // Put a whole picture down; false: it has no pixels of its own (then it is drawn by itself, after `flush`)
   function put(p, q, flip, soft, X, Y, al) { if (!on || !p.px) return false; const m = scaled(p, q, flip, soft); blit(flip ? m.b : m.a, m.w, 0, 0, m.w, m.h, X, Y, al); count++; return true; }
   function part(p, q, flip, soft, X, Y, al, u0, v0, u1, v1) { const m = scaled(p, q, flip, soft); blit(flip ? m.b : m.a, m.w, u0, v0, Math.min(m.w, u1), Math.min(m.h, v1), X, Y, al); count++; } // the part (u0, v0)-(u1, v1), in screen pixels
+  // A figure that is partly behind something: hid[k] = 1 where its pixel k (w x h, as on the screen) is covered; ghost = how much of it still shines through there
+  function masked(p, q, flip, soft, X, Y, al, hid, ghost) {
+    const m = scaled(p, q, flip, soft), s = flip ? m.b : m.a, w = m.w, u0 = Math.max(0, -X), v0 = Math.max(0, -Y), u1 = Math.min(w, W - X), v1 = Math.min(m.h, H - Y); if (u0 >= u1 || v0 >= v1) return; count++;
+    for (let b = (Y + v0) / BAND | 0, e = (Y + v1 - 1) / BAND | 0; b <= e; b++) { if (X + u0 < lo[b]) lo[b] = X + u0; if (X + u1 > hi[b]) hi[b] = X + u1; }
+    const A0 = al >= 0.998 ? 256 : Math.round(al * 256), A1 = Math.round(ghost * 256);
+    for (let v = v0; v < v1; v++) for (let i = v * w + u0, e = v * w + u1, d = (Y + v) * W + X + u0; i < e; i++, d++) {
+      const t = s[i], ta = t >>> 24; if (!ta) continue; const A = hid[i] ? A1 : A0; if (!A) continue; if (ta === 255 && A === 256) { buf[d] = t; continue; }
+      const a = ta * A >> 8, o = buf[d], oa = o >>> 24; if (!oa) { buf[d] = (a << 24 | (t & 0xffffff)) >>> 0; continue; }
+      const n = a + ((oa * (255 - a) + 127) / 255 | 0); if (!n) continue; const f = (a << 8) / n | 0, g = 256 - f;
+      buf[d] = (n << 24 | ((t & 0xff00ff) * f + (o & 0xff00ff) * g >>> 8 & 0xff00ff) | ((t >> 8 & 255) * f + (o >> 8 & 255) * g & 0xff00)) >>> 0;
+    }
+  }
+  function rect(x, y, w, h, v, al = 1) { // a plain rectangle; v = 0xBBGGRR
+    if (x < 0) { w += x; x = 0; } if (y < 0) { h += y; y = 0; } w = Math.min(w, W - x); h = Math.min(h, H - y); if (w <= 0 || h <= 0) return; count++; const A = Math.round(al * 255), t = (A << 24 | v) >>> 0;
+    for (let b = y / BAND | 0, e = (y + h - 1) / BAND | 0; b <= e; b++) { if (x < lo[b]) lo[b] = x; if (x + w > hi[b]) hi[b] = x + w; }
+    for (let j = y; j < y + h; j++) for (let d = j * W + x, e = d + w; d < e; d++) {
+      const o = buf[d], oa = o >>> 24; if (A === 255 || !oa) { buf[d] = t; continue; } const n = A + ((oa * (255 - A) + 127) / 255 | 0), f = (A << 8) / n | 0, g = 256 - f;
+      buf[d] = (n << 24 | ((v & 0xff00ff) * f + (o & 0xff00ff) * g >>> 8 & 0xff00ff) | ((v >> 8 & 255) * f + (o >> 8 & 255) * g & 0xff00)) >>> 0;
+    }
+  }
   function flush() { // everything that has been put down so far goes to the screen
     if (!on || !count) return; count = 0; const al = ctx.globalAlpha, sm = ctx.imageSmoothingEnabled; ctx.globalAlpha = 1; ctx.imageSmoothingEnabled = false;
     let x0 = W, x1 = 0, y0 = H, y1 = 0; for (let b = 0; b < lo.length; b++) if (hi[b] >= 0) { x0 = Math.min(x0, lo[b]); x1 = Math.max(x1, hi[b]); y0 = Math.min(y0, b * BAND); y1 = Math.min(H, (b + 1) * BAND); }
@@ -46,5 +66,5 @@ const Batch = (() => {
     ctx.globalAlpha = al; ctx.imageSmoothingEnabled = sm; wipe();
   }
   function end() { flush(); on = false; }
-  return { begin, put, part, flush, end, get on() { return on; } };
+  return { begin, put, part, masked, rect, flush, end, get on() { return on; } };
 })();
