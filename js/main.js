@@ -157,7 +157,7 @@ const monthName = (tick) => new Date(2000, tick % TICKS_A_YEAR, 15).toLocaleStri
 const escapeHtml = (t) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 function logHtml(line) { // (the number in the line counts ticks)
   const m = /^\[Year (\d+)\] (.*)$/.exec(line), year = m ? String(yearNo(+m[1])) : '', raw = m ? m[2] : line, text = escapeHtml(translateLog(raw)); // stored in English, shown in the chosen language
-  const cls = /war|battle|siege|sinks|storm|revolt|rising|decline|deserted|desert spreads|give way|burns|pulls down|exhausted|plague|famine|overrun|surrender|falls|razed|ERROR/i.test(raw) ? 'bad' : /peace|alliance|trad|road|harbor|founded|colony|merge|castle|finished|turns green|Woods spread/i.test(raw) ? 'good' : '';
+  const cls = /war|battle|ambush|raiders|sets fire|perish|siege|sinks|storm|revolt|rising|decline|deserted|desert spreads|give way|burns|pulls down|exhausted|plague|famine|overrun|surrender|falls|razed|ERROR/i.test(raw) ? 'bad' : /peace|alliance|trad|road|harbor|founded|colony|merge|castle|finished|turns green|Woods spread/i.test(raw) ? 'good' : '';
   return `<div class="ln ${cls}">${year ? `<span class="yr">${year}</span>` : ''}${text}</div>`;
 }
 
@@ -315,6 +315,10 @@ function corpsGoal(a) {
   else if (a.mode === 'home') to = t('homeNearest');
   else if (a.mode === 'stranded') to = t('cutOff');
   else if (a.sortie) to = t('sortie');
+  else if (a.flee) to = t('wFlee');
+  else if (a.raid) to = t(a.raid.phase === 'lurk' ? 'wRaidLurk' : 'wRaid') + (enemy ? ' (' + t('vs', { n: enemy.name }) + ')' : '');
+  else if (a.pounce) to = t('wPounce');
+  else if (a.wait) to = t(a.wait.since == null ? 'wGo' : a.wait.kind === 'camp' ? 'wCamp' : a.wait.kind === 'hill' ? 'wHill' : 'wWood');
   else to = t('frontNear', { c: nearestCityName(state, a.tx, a.ty) }) + (enemy && a.enemy >= 0 ? ' (' + t('vs', { n: enemy.name }) + ')' : '');
   return to;
 }
