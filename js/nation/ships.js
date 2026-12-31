@@ -35,7 +35,11 @@ function seaField(world) { // what it costs to sail onto a tile: 0 = land, 1 = o
     while (heap.size) { const i = heap.pop(), x = i % N, y = (i / N) | 0; for (const [dx, dy] of DIRS8) { const nx = x + dx, ny = y + dy; if (nx < 0 || ny < 0 || nx >= N || ny >= N) continue; const j = ny * N + nx, c = cost[j]; if (!c || (dx && dy && (!cost[y * N + nx] || !cost[ny * N + x]))) continue; const v = far[i] + (dx && dy ? 1.41421 : 1) * c; if (v < far[j] - 1e-5) { far[j] = v; heap.push(v, j); } } }
     marks.push(far);
   }
-  return seaCost = { world: world.waterComp, cost, marks, g: new Float32Array(N * N), prev: new Int32Array(N * N), seen: new Int32Array(N * N), done: new Int32Array(N * N) };
+  // Which tiles a ship can reach from each other. `waterComp` also joins waters that touch only at a corner, where no ship gets through: a search for a way between
+  // two such waters looked at the whole sea (up to 60 ms) before it gave up, again and again for every ship that had lost its harbor
+  const part = new Int32Array(N * N), todo = []; let parts = 0;
+  for (let s = 0; s < N * N; s++) { if (!cost[s] || part[s]) continue; part[s] = ++parts; todo.push(s); while (todo.length) { const i = todo.pop(), x = i % N; for (const j of [x ? i - 1 : -1, x < N - 1 ? i + 1 : -1, i - N, i + N]) if (j >= 0 && j < N * N && cost[j] && !part[j]) { part[j] = parts; todo.push(j); } } }
+  return seaCost = { world: world.waterComp, cost, part, marks, g: new Float32Array(N * N), prev: new Int32Array(N * N), seen: new Int32Array(N * N), done: new Int32Array(N * N) };
 }
 function seaLine(cost, N, a, b, out) { // straight from tile a to tile b: what it costs (Infinity: land in the way, or a corner of it cut); its tiles go to `out`
   const ax = a % N, ay = (a / N) | 0, dx = b % N - ax, dy = ((b / N) | 0) - ay, n = Math.max(Math.abs(dx), Math.abs(dy)); let sum = 0, px = ax, py = ay;
@@ -48,15 +52,15 @@ function seaLine(cost, N, a, b, out) { // straight from tile a to tile b: what i
 }
 function seaPath(world, from, to) {
   const N = world.size, start = from.y * N + from.x, goal = to.y * N + to.x; if (start === goal) return [start];
-  if (!isWater(world, to.x, to.y)) return null; const { cost, marks, g, prev, seen, done } = seaField(world), run = ++seaRun, heap = new MinHeap();
-  if (cost[start] && world.waterComp[start] !== world.waterComp[goal]) return null;
+  if (!isWater(world, to.x, to.y)) return null; const { cost, part, marks, g, prev, seen, done } = seaField(world);
+  if (cost[start] && part[start] !== part[goal]) return null; const run = ++seaRun, heap = new MinHeap();
   const buoys = marks.filter(m => m[goal] < Infinity && m[start] < Infinity).sort((p, q) => (q[goal] - q[start]) - (p[goal] - p[start])).slice(0, 3), ends = buoys.map(m => m[goal]); // (the three that tell most)
   const left = (x, y) => { const a = Math.abs(x - to.x), b = Math.abs(y - to.y), i = y * N + x; let d = Math.max(a, b) + 0.41421 * Math.min(a, b); for (let k = 0; k < buoys.length; k++) { const e = ends[k] - buoys[k][i] - 0.01; if (e > d) d = e; } return d; };
   g[start] = 0; prev[start] = start; seen[start] = run; heap.push(left(from.x, from.y), start); let found = false;
   while (heap.size) {
     const i = heap.pop(); if (i === goal) { found = true; break; } if (done[i] === run) continue; done[i] = run; const x = i % N, y = (i / N) | 0;
-    for (const [dx, dy] of DIRS8) {
-      const nx = x + dx, ny = y + dy; if (nx < 0 || ny < 0 || nx >= N || ny >= N) continue; const j = ny * N + nx, c = cost[j]; if (!c || done[j] === run) continue;
+    for (let k = 0; k < 8; k++) {
+      const dx = DIRS8[k][0], dy = DIRS8[k][1], nx = x + dx, ny = y + dy; if (nx < 0 || ny < 0 || nx >= N || ny >= N) continue; const j = ny * N + nx, c = cost[j]; if (!c || done[j] === run) continue;
       if (dx && dy && (!cost[y * N + nx] || !cost[ny * N + x])) continue; // never between two corners of land
       const v = g[i] + (dx && dy ? 1.41421 : 1) * c; if (seen[j] === run && v >= g[j] - 1e-5) continue; seen[j] = run; g[j] = v; prev[j] = i; heap.push(v + left(nx, ny), j);
     }
@@ -934,18 +938,20 @@ function stepShips(world, state) {
 }
 
 // The yearly step of the whole city system: new cities, city growth and economy, roads, caravans, river trade, ships
-function stepCities(world, state) {
-  stepTreks(world, state);
-  if (state.year % 5 === 0) growCities(world, state);
-  if (state.year % 5 === 3) stepForts(world, state);
+function stepCities(world, state) { for (const _ of cityYear(world, state)); } // all of it at once
+function* cityYear(world, state) { // yield = a place where the page may draw in between (main.js). The ships come last, in one go with the beginning of the next year
+  stepTreks(world, state); yield;
+  if (state.year % 5 === 0) yield* growCities(world, state);
+  if (state.year % 5 === 3) yield* stepForts(world, state);
+  yield;
   if (state.year % 10 === 7) stepDecline(world, state);
   if (state.year % 4 === 0) updateCities(world, state);
   if (state.year % 6 === 0) recenterCities(world, state);
-  if (state.year % 8 === 0) buildRoutes(world, state);
+  yield; if (state.year % 8 === 0) buildRoutes(world, state);
   if (state.year % 10 === 0 && Math.random() < 0.5) riverTrade(world, state);
-  layLanes(world, state);
-  stepCaravans(world, state);
-  stepRural(world, state);
+  layLanes(world, state); yield;
+  stepCaravans(world, state); yield;
+  stepRural(world, state); yield;
   stepHomes(state);
   stepShips(world, state);
   indexCities(state); assignCapitals(state); // cities may have changed hands this year: one capital per nation, always
