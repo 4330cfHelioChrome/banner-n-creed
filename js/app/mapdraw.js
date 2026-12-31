@@ -1,5 +1,5 @@
 // ---------- MapDraw: the window in which the player draws a map (UI only) ----------
-// "Draw map" opens it. The drawing is a sketch (js/sketch.js): 128 x 128 cells of sea and kinds of land. "Create world" hands it to `newWorld` (main.js),
+// "Draw map" opens it. The drawing is a sketch (js/world/sketch.js): 128 x 128 cells of sea and kinds of land. "Create world" hands it to `newWorld` (main.js),
 // which makes the full world from it. The drawing is kept while the page is open, so one can go back, change it and create it again.
 const MapDraw = (() => {
   const S = SKETCH_SIZE, el = (id) => document.getElementById(id), root = el('mapdraw'), cv = el('drawCanvas'), c = cv.getContext('2d'), img = c.createImageData(S, S), px = new Uint32Array(img.data.buffer);
