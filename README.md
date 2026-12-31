@@ -8,7 +8,7 @@ Plain HTML + JavaScript + Canvas. **No build step, no npm, no libraries.**
 ## Run it
 - Open `index.html` in a browser (double click works), or serve the folder with any static server.
 - Deploy target is GitHub Pages through GitHub Actions (`.github/workflows/pages.yml`, no build step, files are only copied): a push to
-  `main` or `dev` publishes both, `main` at `https://4330cfheliochrome.github.io/banner-n-creed/` and `dev` (preview) at `.../banner-n-creed/dev/`.
+  `main` or `dev` publishes both, `main` at `https://4330cfheliochrome.github.io/banner-n-creed/` and `dev` (preview) at `.../banner-n-creed/preview/`.
 
 ## Controls
 | control | what it does |
