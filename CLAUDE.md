@@ -17,6 +17,7 @@ no direct control. Plain HTML + JavaScript + Canvas. **No build step, no npm, no
 | file | what it holds |
 |---|---|
 | `js/world/map.js` | seeded noise, `generateMap` (terrain, height, forest density, rivers, resources, water/river components), `MinHeap`, `hash`, `clamp`-style helpers |
+| `js/world/god.js` | god mode: `GOD_DEFS` (the laws of a world the player may bend), `GOD` (what the simulation multiplies with), `setGod`/`resetGod`, `encodeGod`/`decodeGod` (text for address and saves; no DOM) |
 | `js/draw/heal.js` | `Heal`: pictures (canvases) the browser has thrown away while the tab lay in the background are found and painted again |
 | `js/world/sketch.js` | a map drawn by the player: `SKETCH` kinds, `encodeSketch`/`decodeSketch` (text for address and saves), `sketchOf(world)`, `sketchFields` (bends height, moisture and temperature toward the drawing; no DOM) |
 | `js/nation/nations.js` | nation creation, flags, `createNations`, `updateStats` (sums over cities), `stepNations` (land expansion) |
@@ -67,6 +68,7 @@ no direct control. Plain HTML + JavaScript + Canvas. **No build step, no npm, no
 | `js/town/townview.js` | `TownView`: draws LOD 5 (order of the layers, borders) |
 | `js/app/boxselect.js` | `BoxSelect` (UI only): a box drawn over the map with the mouse and the list of what is inside it |
 | `js/app/mapdraw.js` | `MapDraw` (UI only, loaded after main.js): the window in which the player draws a map |
+| `js/app/godpanel.js` | `GodPanel` (UI only): the panel of god mode over the map |
 | `js/app/main.js` | state setup, UI, input (mouse + touch), event loop, info panels |
 | `index.html` | page structure, controls, footer, script tags (no styles) |
 | `css/style.css` | all styles, including the layouts for phones and tablets |
@@ -291,8 +293,16 @@ Clicking a nation in the list selects it and centres the camera on its capital. 
 - "Draw map" opens `#mapdraw`: 128 x 128 cells, nine brushes (`LOOK`), eight brush shapes (`SHAPES`: round, square, diamond, flat, upright, slant, ragged, spray; `cells` = what one dab covers, `mark` = its outline under the mouse), size, fill, undo (Ctrl+Z), clear, "copy this world". The game is paused and the shortcuts are off (`MapDraw.key`) while it is open. "Create world" calls `newWorld('', sketch)`.
 - **The nations of a drawn map:** slider `drawCount` (1 to `MAX_NATIONS`) and flags put on the map (`placing`, `pins`; click = put down or take away, drag = move; kept in the undo steps together with the drawing). `starts()` = `{count, at}` (cells of the first nations; the others find a place by themselves) or null = 8, all by themselves. It goes `newWorld(seed, sketch, starts)` -> `createNations(world, starts)`; `startTile` (sketch.js) takes the nearest dry land to the cell, as coasts fray and rivers come by themselves. Never two starts within `START_GAP` (11) tiles: `addCity` would merge the second town into the first and leave a nation without a town. A small land gets fewer nations (the page warns). In the address `&start=<count>_<cells>`, in saves `extra.starts`. The note under the map has a fixed height, or the map would move under the mouse. Test: distance of the capitals from the flags (0.7 tiles on land), reload and load give the same.
 - `generateMap(size, seed, sketch)`: a sketch **never sets tiles**; `sketchFields` bends height, moisture and temperature, because rivers, ores, `Forest` and the climate all go on from these fields. Coasts wander off the drawn line by noise. Snow comes as three kinds: `SNOW` (mixed), `SNOW_BARE`, `SNOW_WOOD`; the last two reach `TownGround.taiga` through `world.firs` (-1 bare to 1 wooded, only on drawn maps). `SKETCH.LAND` ("Any land") leaves the kind of land to the seed. Without a sketch the maps are the same to the bit (test: hash the fields of some seeds).
-- `currentSketch` (main.js) belongs to the world: address `#seed=...&map=<code>&start=<code>` (`worldAddress`), saves in `extra.sketch`. Generate, Random and N make a world without a drawing. `world.seed` is mixed with `sketchHash`; less land than `SKETCH_MIN_LAND` is refused; a drawn land of nothing but desert, ice or rock gets nations too (`createNations`), a map without water has rivers that leave over its edge (`makeRivers`).
+- `currentSketch` (main.js) belongs to the world: address `#seed=...&map=<code>&start=<code>&god=<laws>` (`worldAddress`), saves in `extra.sketch`. Generate, Random and N make a world without a drawing. `world.seed` is mixed with `sketchHash`; less land than `SKETCH_MIN_LAND` is refused; a drawn land of nothing but desert, ice or rock gets nations too (`createNations`), a map without water has rivers that leave over its edge (`makeRivers`).
 - New dialogs use the class `dialog`. The bare `canvas` rule of style.css is meant for the map: any other canvas must reset `position` and `height`.
+
+## God mode (god.js, godpanel.js)
+- The owner's wish: change the constants of a world like a god; the values go into saves and the address. The lightning button at the top right of the map opens `#god`, a panel at the side of the map; the world goes on beside it, changes act at once. 30 laws in 7 groups, a changed number is a button that puts it back, a golden rim on the button = this world has changed laws.
+- **They belong to the world, not to the player** (unlike settings): `extra.god` in saves, `&god=war300.rain-40` in the address (after `&gen`; only what was changed; unknown names are ignored, numbers clamped). Missing = as ever. A new world (Generate, Random, N, a drawn map) keeps the laws; loading a save or another address (`hashchange`) sets all of them. The address gives a new world under these laws from its first day, not the world as it has become.
+- **With the defaults a world has to be the same to the bit:** multiply by `GOD.x` (1) or add `GOD.x * n` (0), and never throw more or fewer dice because of a law. Constants used by the pictures as well (`BRIDGE_YEARS`, `CASTLE_YEARS`, `UP_YEARS`...) are left out on purpose, and so is anything faster than one tile a tick (armies, ships).
+- `MAX_NATIONS` (24) is only for the start of a drawn map; in a running world `GOD.nations` (at most 32 = number of colours) holds back revolts, it removes nobody.
+- A new law: a line in `GOD_DEFS` (key in small letters only), its place in the simulation, `god_<key>` in all languages.
+- Test: seeded `Math.random`, state after 500-1300 ticks against the old code (only the time stamps `t0` may differ); every law at both ends and all together for 700 ticks (no NaN, effect in the right direction); address, reload, save and load, an old save.
 
 ## Rendering (render.js)
 Five levels of detail by zoom (`lodOf(s)`, s = pixels per tile; the limits here are the defaults, the player may move them in the settings): 1 far (<1.6, 4x4 blocks), 2 mid (<6), 3 near (<16), 4 close-up (<36), 5 town view (≥36, see below).
@@ -485,7 +495,8 @@ One flag per separate piece of a nation's land (`updateFlagSpots`), however smal
 
 ## Tuning knobs (search for these)
 - `events.js`: `MAX_NATIONS`, `BASE_GOLD`, revolt formula (`sizeF`, `0.0003`), war cost (`warCost`), land-deal chance `0.0012`.
-- `economy.js`: `TAX` (0.35), demand/price formulas, caravan speed. Roads: `WEAR_GAIN`, `WEAR_LOSS` (0.008 a year), `ROAD_GONE` (0.3), `DETOUR` (chance a year), `DETOUR_AGE`, `TRACE_MAX`.
+- `god.js`: what the player can change in the page (tax 35% among them), see "God mode".
+- `economy.js`: demand/price formulas, caravan speed. Roads: `WEAR_GAIN`, `WEAR_LOSS` (0.008 a year), `ROAD_GONE` (0.3), `DETOUR` (chance a year), `DETOUR_AGE`, `TRACE_MAX`.
 - `ships.js`: `BUILD_COST`, `MAX_SHIPS` (320, whole world), `warShipLimit` (war ships per nation: 1 + ports/2 + tiles/350 + people/1.5M, at most 60, so a 10000-tile nation keeps about 30-40; +50% in war; builds faster the further under its limit; a fleet far over its limit is decommissioned), `TROOPS`, speeds, battle length, `portCap` (war ships a harbor holds: 2 + size/5, at most dock + berths; relocation and building respect it), upkeep retirement (a fleet more than 25% over `warShipLimit` retires its oldest idle ships, 25% of the excess a year), idle war ships in port reload soldiers every 2 years, `SHIP_LIFE` (180 ticks = 15 years; every naval battle a war ship survived takes `BATTLE_AGING` 24 off, at least `SHIP_LIFE_MIN` 48): an old war ship sails home (`retiring`) and is retired in port (`retireShip`, its soldiers return to the city).
 - `cities.js`: growth `K = room * 3100` (spacing: `growCities` in realm.js), `room = 4 + suit * 0.8`.
 - `castle.js`: `CASTLE_COST`, `CASTLE_MIN_POP`, `CASTLE_MIN_SIZE`, `SEG_HP`, `CASTLE_YEARS`, `PIECE_YEARS`, siege damage in `stepSiege`.
@@ -502,7 +513,7 @@ One flag per separate piece of a nation's land (`updateFlagSpots`), however smal
 Simulation files do not touch the DOM (`makeCanvas` returns null without `document`), so they run in Node:
 ```js
 const fs = require('fs');
-const src = ['world/map.js','nation/nations.js','nation/events.js','nation/cities.js','nation/economy.js','nation/ships.js','war/war.js','war/corps.js','war/wiles.js','war/castle.js','war/tactics.js','war/fleets.js','nation/rural.js','nation/realm.js','world/forest.js']
+const src = ['world/map.js','world/god.js','nation/nations.js','nation/events.js','nation/cities.js','nation/economy.js','nation/ships.js','war/war.js','war/corps.js','war/wiles.js','war/castle.js','war/tactics.js','war/fleets.js','nation/rural.js','nation/realm.js','world/forest.js']
   .map(f => fs.readFileSync('js/' + f, 'utf8')).join('\n');
 eval(src + `
   const w = generateMap(256, 12345), s = createNations(w); updateFlagSpots(s);
