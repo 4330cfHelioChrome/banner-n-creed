@@ -83,23 +83,29 @@ banner-n-creed/
 ├── index.html          page structure and script tags
 ├── css/
 │   └── style.css       all styles
-├── js/                 game code, listed in load order
-│   ├── map.js
-│   ├── nations.js
-│   ├── events.js
-│   ├── cities.js
-│   ├── economy.js
-│   ├── ships.js
-│   ├── war.js
-│   ├── corps.js
-│   ├── castle.js
-│   ├── save.js
-│   ├── settings.js
-│   ├── i18n.js
-│   ├── i18n-log.js
-│   ├── sprites.js
-│   ├── render.js
-│   └── main.js
+├── js/                 game code (load order: see index.html)
+│   ├── world/          the land: map, drawn maps, woods
+│   │       map.js, sketch.js, forest.js
+│   ├── nation/         nations, towns, trade, ships and villages
+│   │       nations.js, events.js, cities.js, economy.js, ships.js,
+│   │       rural.js, realm.js
+│   ├── war/            armies, battles, ruses, castles
+│   │       war.js, corps.js, wiles.js, castle.js, tactics.js
+│   ├── app/            the page: input, settings, saves, windows
+│   │       save.js, settings.js, boxselect.js, main.js, mapdraw.js
+│   ├── lang/           interface and event log in 8 languages
+│   │       i18n.js, i18n-log.js
+│   ├── sound/          how sounds are made and played
+│   │       soundlab.js, audio.js
+│   ├── draw/           drawing tools and the map at every zoom
+│   │       heal.js, sprites.js, render.js, pix3d.js, batch.js,
+│   │       morph.js, flora.js, wagons.js, woodview.js, flow.js
+│   ├── town/           how towns, houses and fields look close up
+│   │       relics.js, homes.js, models.js, workplaces.js, townplan.js,
+│   │       townworks.js, farm.js, townground.js, townmini.js, townview.js
+│   └── life/           what moves: people, carts, armies, fires, bridges
+│           traffic.js, townfolk.js, settlers.js, housefire.js, bridges.js,
+│           townlife.js
 ├── images/             favicon.svg, favicon-32.png, apple-touch-icon.png, logo-512.png
 ├── CLAUDE.md
 ├── README.md
@@ -112,30 +118,30 @@ banner-n-creed/
 | `index.html` | page structure, controls, map canvas, hover tooltip, footer, script tags (their order matters) |
 | `css/style.css` | all styles, including the phone layout |
 
-### Simulation (`js/`, no drawing, runs in Node too)
+### Simulation (`js/world/`, `js/nation/`, `js/war/`, no drawing, runs in Node too)
 | file | what it holds |
 |---|---|
-| `js/map.js` | seeded noise, map generation, rivers, lakes, resources, helpers |
-| `js/nations.js` | nation creation, colours, flags, stats, land expansion |
-| `js/events.js` | diplomacy and war year, revolts, mergers, capitals, price level |
-| `js/cities.js` | city creation, growth, street plans, buildings, harbors, lake docks, merging |
-| `js/economy.js` | goods, prices, roads, caravans, river trade, trade cut off by war |
-| `js/ships.js` | ships, naval battles, colonies, invasions, sea transfers, the yearly city and ship step |
-| `js/war.js` | war visuals, frontier damage, forest fires and regrowth |
-| `js/corps.js` | field armies: fronts, battle lines, battles, border changes, beachheads, front camps, troop transfers |
-| `js/castle.js` | castles: walls, towers, gates, wall damage and repair, wall growth, sieges |
-| `js/save.js` | save and load the world as a gzip file |
+| `js/world/map.js` | seeded noise, map generation, rivers, lakes, resources, helpers |
+| `js/nation/nations.js` | nation creation, colours, flags, stats, land expansion |
+| `js/nation/events.js` | diplomacy and war year, revolts, mergers, capitals, price level |
+| `js/nation/cities.js` | city creation, growth, street plans, buildings, harbors, lake docks, merging |
+| `js/nation/economy.js` | goods, prices, roads, caravans, river trade, trade cut off by war |
+| `js/nation/ships.js` | ships, naval battles, colonies, invasions, sea transfers, the yearly city and ship step |
+| `js/war/war.js` | war visuals, frontier damage, forest fires and regrowth |
+| `js/war/corps.js` | field armies: fronts, battle lines, battles, border changes, beachheads, front camps, troop transfers |
+| `js/war/castle.js` | castles: walls, towers, gates, wall damage and repair, wall growth, sieges |
+| `js/app/save.js` | save and load the world as a gzip file |
 
 ### Drawing and page logic
 | file | what it holds |
 |---|---|
-| `js/settings.js` | player settings (language, zoom step, tree zoom, nation colour, labels, effects, tooltips, ...) kept in localStorage |
-| `js/i18n.js` | interface texts in 8 languages (buttons, panels, tooltips, settings) |
-| `js/i18n-log.js` | the event log in the same languages: each English log line is matched by a pattern and shown in the chosen language |
-| `js/sprites.js` | hand-made pixel-art sprites (ships, every kind of building, soldiers, townsfolk, trees), written as rows of letters |
-| `js/render.js` | all drawing (levels of detail 1-4), terrain cache, the pixel-art layer (outlined pixel look), ship flow, labels |
-| `js/pix3d.js`, `js/flora.js`, `js/townplan.js`, `js/townworks.js`, `js/townground.js`, `js/townlife.js`, `js/townview.js` | the town view (level 5): 3D-to-pixel painter, plants, town plans, harbours and castles, ground chunks, moving things, layers |
-| `js/main.js` | setup, input (mouse and touch), tooltips, settings panel, event loop, side panels |
+| `js/app/settings.js` | player settings (language, zoom step, tree zoom, nation colour, labels, effects, tooltips, ...) kept in localStorage |
+| `js/lang/i18n.js` | interface texts in 8 languages (buttons, panels, tooltips, settings) |
+| `js/lang/i18n-log.js` | the event log in the same languages: each English log line is matched by a pattern and shown in the chosen language |
+| `js/draw/sprites.js` | hand-made pixel-art sprites (ships, every kind of building, soldiers, townsfolk, trees), written as rows of letters |
+| `js/draw/render.js` | all drawing (levels of detail 1-4), terrain cache, the pixel-art layer (outlined pixel look), ship flow, labels |
+| `js/draw/pix3d.js`, `js/draw/flora.js`, `js/town/townplan.js`, `js/town/townworks.js`, `js/town/townground.js`, `js/life/townlife.js`, `js/town/townview.js` | the town view (level 5): 3D-to-pixel painter, plants, town plans, harbours and castles, ground chunks, moving things, layers |
+| `js/app/main.js` | setup, input (mouse and touch), tooltips, settings panel, event loop, side panels |
 
 ### Other
 | file | what it holds |
@@ -151,7 +157,7 @@ name. See `CLAUDE.md` for the details.
 The simulation files never touch the page, so they run in Node:
 ```js
 const fs = require('fs');
-const src = ['map.js','nations.js','events.js','cities.js','economy.js','ships.js','war.js','corps.js','castle.js']
+const src = ['world/map.js','nation/nations.js','nation/events.js','nation/cities.js','nation/economy.js','nation/ships.js','war/war.js','war/corps.js','war/wiles.js','war/castle.js','war/tactics.js','nation/rural.js','nation/realm.js','world/forest.js']
   .map(f => fs.readFileSync('js/' + f, 'utf8')).join('\n');
 eval(src + `
   const w = generateMap(256, 12345), s = createNations(w); updateFlagSpots(s);
