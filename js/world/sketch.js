@@ -1,4 +1,4 @@
-// ---------- Sketch: a map drawn by the player (js/mapdraw.js) turned into the fields a world is made of ----------
+// ---------- Sketch: a map drawn by the player (js/app/mapdraw.js) turned into the fields a world is made of ----------
 // A sketch is a Uint8Array of SKETCH_SIZE x SKETCH_SIZE cells, each one of SKETCH (0 = sea). It never sets terrain itself: it bends the height, moisture and
 // temperature that generateMap (map.js) makes from the seed toward what was drawn. So coasts fray, beaches, shallow water, rivers, ores and woods
 // come by themselves, and the climate (forest.js) goes on from the same fields. The same seed and sketch always give the same world. No DOM here.
