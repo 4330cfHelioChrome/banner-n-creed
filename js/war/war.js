@@ -37,7 +37,7 @@ function stepFires(world, state) {
   if (rnd() < 0.03) igniteTree(world, state, Math.floor(rnd() * size * size)); // a rare lightning fire
   for (const [i, until] of [...fires]) {
     if (state.year >= until) { fires.delete(i); loss.set(i, Math.max(loss.get(i) || 0, 220)); continue; } // burnt out
-    const x = i % size, y = (i / size) | 0, p = state.blazes && blazeAt(state, x, y) ? BLAZE_SPREAD : 0.06; // (woods that were set on fire on purpose burn faster)
+    const x = i % size, y = (i / size) | 0, p = state.blazes && blazeAt(state, x, y) ? BLAZE_SPREAD * GOD.fire : 0.06 * GOD.fire; // (woods that were set on fire on purpose burn faster)
     for (const [dx, dy] of DIRS) {
       const nx = x + dx, ny = y + dy;
       if (nx >= 0 && ny >= 0 && nx < size && ny < size && rnd() < p) igniteTree(world, state, ny * size + nx);
@@ -45,7 +45,7 @@ function stepFires(world, state) {
   }
   for (const [i, l] of loss) { // regrowth: a fully burnt forest needs about 230 years (changing existing entries while looping is safe)
     if (fires.has(i)) continue;
-    if (l - REGROW <= 0) loss.delete(i); else loss.set(i, l - REGROW);
+    const back = REGROW * GOD.woods; if (l - back <= 0) loss.delete(i); else loss.set(i, l - back);
   }
 }
 
