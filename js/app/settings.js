@@ -1,7 +1,7 @@
 // ---- player settings: how the world is shown and controlled, kept in the browser (localStorage) ----
 // Settings only change drawing and controls, never the simulation, so a seed gives the same world with any settings.
 const SETTINGS_KEY = 'banner-and-creed-settings';
-const LANG_NAMES = { en: 'English', ko: '한국어', es: 'Español', ja: '日本語', fr: 'Français', de: 'Deutsch', pt: 'Português', zh: '中文 (简体)' }; // texts in js/i18n.js
+const LANG_NAMES = { en: 'English', ko: '한국어', es: 'Español', ja: '日本語', fr: 'Français', de: 'Deutsch', pt: 'Português', zh: '中文 (简体)' }; // texts in js/lang/i18n.js
 const SETTING_DEFS = [ // labels come from i18n.js ('s_' + key)
   { key: 'lang', label: 'Language', type: 'select', options: Object.keys(LANG_NAMES), def: 'en', fmt: v => LANG_NAMES[v] },
   { key: 'zoomStep', label: 'Zoom step (mouse wheel)', type: 'range', min: 1.05, max: 1.6, step: 0.05, def: 1.2, fmt: v => 'x' + v.toFixed(2) },
