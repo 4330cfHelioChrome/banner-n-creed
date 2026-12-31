@@ -277,8 +277,8 @@ function stepSiege(world, state, c, foes) {
   for (const k of foes) {
     const e = k.engines;
     if (!e || k.fight) continue;
-    for (let n = 0; n < (e.ram || 0); n++) { const g = nearestSeg(c, k.x, k.y, (q) => q.type !== 'tower'); if (g) damageSeg(state, c, g, 26 + rnd() * 16, 'ram'); }
-    for (let n = 0; n < (e.cat || 0); n++) { const g = nearestSeg(c, k.x + (rnd() - 0.5) * 6, k.y + (rnd() - 0.5) * 6, rnd() < 0.4 ? (q) => q.type === 'tower' : null); if (g) damageSeg(state, c, g, 14 + rnd() * 10, 'catapult'); }
+    for (let n = 0; n < (e.ram || 0); n++) { const g = nearestSeg(c, k.x, k.y, (q) => q.type !== 'tower'); if (g) damageSeg(state, c, g, (26 + rnd() * 16) * GOD.siege, 'ram'); }
+    for (let n = 0; n < (e.cat || 0); n++) { const g = nearestSeg(c, k.x + (rnd() - 0.5) * 6, k.y + (rnd() - 0.5) * 6, rnd() < 0.4 ? (q) => q.type === 'tower' : null); if (g) damageSeg(state, c, g, (14 + rnd() * 10) * GOD.siege, 'catapult'); }
     for (let n = 0; n < (e.bal || 0); n++) c.army = Math.max(0, c.army - 3 - rnd() * 5);
   }
   // archers on the towers and battlements shoot the besiegers; defenders also burn and wreck engines
@@ -321,15 +321,15 @@ function stepCastles(world, state) {
     for (const c of cities) if (c.castle && !c.fort) { const id = owner[c.y * size + c.x]; have.set(id, (have.get(id) || 0) + 1); }
     for (const c of cities) {
       const id = owner[c.y * size + c.x];
-      const whole = !c.dock && !c.rdock && c.pop >= CASTLE_MIN_POP && c.size >= CASTLE_MIN_SIZE; // big enough for a wall round all of it
-      if (id < 0 || c.castle || c.fort || c.decline || c.pop < OPEN_MIN_POP || c.size < OPEN_MIN_SIZE || nations[id].rebel || state.year - (c.noCastle ?? -99) < 30) continue;
+      const whole = !c.dock && !c.rdock && c.pop >= CASTLE_MIN_POP / GOD.castles && c.size >= CASTLE_MIN_SIZE; // big enough for a wall round all of it
+      if (id < 0 || c.castle || c.fort || c.decline || c.pop < OPEN_MIN_POP / GOD.castles || c.size < OPEN_MIN_SIZE || nations[id].rebel || state.year - (c.noCastle ?? -99) < 30) continue;
       if (homesDone(state, c) < c.size * CASTLE_HOMES) continue; // first the houses, then the castle
       const n = nations[id], mine = realCities(state, id).length, open = (c.x * 7 + c.y * 13) % 10 < 5 || !!(c.dock || c.rdock); // some towns wall in only their middle, others wait until they can pay for a wall round everything
       if (!whole && !open) continue;
-      if ((have.get(id) || 0) >= Math.max(1, Math.ceil(mine * 0.45))) continue;
+      if ((have.get(id) || 0) >= Math.max(1, Math.ceil(mine * 0.45 * GOD.castles))) continue;
       const cost = spend(state, CASTLE_COST, id) * (open ? 0.5 : 1);
       if (c.gold < cost * 2 || n.gold < cost) continue; // castles need real wealth
-      if (rnd() > 0.05 * (atWar(state, id) ? 4 : 1) * (c.capital ? 2 : 1)) continue;
+      if (rnd() > 0.05 * GOD.castles * (atWar(state, id) ? 4 : 1) * (c.capital ? 2 : 1)) continue;
       const heart = clamp(Math.round(c.size * 0.24), 7, 13); let plan = planCastle(world, state, c, 0, open ? heart : 0);
       if (!plan && !open) plan = planCastle(world, state, c, 0, heart); // (a river in the way: only the heart of the town is walled in)
       if (!plan) { c.noCastle = state.year; continue; }
