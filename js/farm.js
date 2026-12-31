@@ -410,6 +410,14 @@ const Farm = (() => {
   function* regionsIn(x0, y0, x1, y1) { fresh(); for (const r of regions.values()) if (r.x1 >= x0 - 2 && r.x0 <= x1 + 2 && r.y1 >= y0 - 2 && r.y0 <= y1 + 2) yield r; }
   function ready(rg) { if (!netOk(rg)) later('net' + rg.f.seed, () => net(rg)); const n = nets.get(rg.f.seed); return n && n.world === world ? n : null; } // (else the lanes of last year, or null)
   function netsIn(x0, y0, x1, y1) { const out = []; for (const r of regionsIn(x0, y0, x1, y1)) { const n = ready(r); if (n) out.push(n); } return out; }
+  // The water of all farmland in this rectangle, for the map seen from far away: what is there is used, and only what is missing (or very old) is worked out in
+  // the background. (`nets` keeps everything up to date, which is far too much for the whole map)
+  function farWater(x0, y0, x1, y1) {
+    const out = [], now = performance.now(); for (const rg of regionsIn(x0, y0, x1, y1)) {
+      if (!rg.f.wet) continue; const n = nets.get(rg.f.seed), dug = n && n.world === world && n.dug; if (!n || n.world !== world) { later('net' + rg.f.seed, () => net(rg)); continue; } if (!dug) continue;
+      if (!dug.list || (now - dug.at > 30000 && dug.year !== state.year)) later('water' + rg.f.seed, () => flow(rg.f.seed, dug)); if (dug.list) out.push(...dug.list);
+    } return out;
+  }
   const waterSig = (x0, y0, x1, y1) => { let q = 0; const b = { x0: x0 * A, y0: y0 * A, x1: x1 * A, y1: y1 * A }; for (const n of netsIn(x0, y0, x1, y1)) for (const o of n.ditches) if (meets(o, b)) q = Math.imul(q ^ o.h, 16777619) + 3 | 0; return q; }; // changes with the water in these tiles
   const NOWAYS = []; function cartWays(v) { fresh(); const r = regions.get(TownPlan.seedOf(TownPlan.hamlet(v))); return r && r.f.city.village === v ? ready(r)?.ways || NOWAYS : NOWAYS; }
   const WORKED = new Set(['paddy', 'strip', 'garden', 'orchard', 'spice']), worked = (x, y) => WORKED.has(kindAt(x, y)) && !TownGround.river(x, y, 4); // is there something to be done for a farm hand?
@@ -426,5 +434,5 @@ const Farm = (() => {
     }
     for (const c of l) { c.q = f.q; c.sown = sown(f.q); c.broken = broken(f.q); } return l;
   }
-  return { tilling, onMeadow, get row() { return row; }, worked, fresh, idle, sig, pixel, near, kindAt, covers, objects, nets: netsIn, waterSig, cartWays };
+  return { tilling, onMeadow, get row() { return row; }, worked, fresh, idle, sig, pixel, near, kindAt, covers, objects, nets: netsIn, farWater, waterSig, cartWays };
 })();
