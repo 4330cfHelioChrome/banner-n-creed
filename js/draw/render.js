@@ -1099,7 +1099,7 @@ function buildTerrainCache() {
   const kind = new Uint8Array(129 * 129).fill(1); for (const k of wars) { const [p, q] = pairIds(k); kind[(p + 1) * 129 + q + 1] = kind[(q + 1) * 129 + p + 1] = 2; } // border between two owners: 1 plain, 2 war, 3 vassal
   for (const [v, l] of state.vassals) for (const [p, q] of [[v, l.lord], [l.lord, v]]) if (kind[(p + 1) * 129 + q + 1] !== 2) kind[(p + 1) * 129 + q + 1] = 3;
   for (const n of nat) if (n && n.tiles > 0 && n.rebel) { const p = n.id, q = n.rebel.of.id; kind[(p + 1) * 129 + q + 1] = kind[(q + 1) * 129 + p + 1] = 4; } // a civil war: a dotted line, no border yet
-  let x0 = N, y0 = N, x1 = -1, y1 = -1; const code = tc.code;
+  let x0 = N, y0 = N, x1 = -1, y1 = -1, dyed = full; const code = tc.code; // dyed: the colours of the nations are others than before
   for (let y = 0, i = 0; y < N; y++) for (let x = 0; x < N; x++, i++) {
     const o = owner[i], r = x + 1 < N ? owner[i + 1] : o, d = y + 1 < N ? owner[i + N] : o; let cd = o + 1;
     if (r !== o) { const k = kind[(o + 1) * 129 + r + 1]; cd |= k << 8; borders.push(i, 0, k - 1); } if (d !== o) { const k = kind[(o + 1) * 129 + d + 1]; cd |= k << 11; borders.push(i, 1, k - 1); }
@@ -1107,19 +1107,20 @@ function buildTerrainCache() {
     code[i] = cd; dirty[i] = 0; if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
     const p = y * K * W + x * K, g = cols[i], t = o >= 0 ? nc[o] : null, tv = t ? packRgb(t[0] | 0, t[1] | 0, t[2] | 0) : 0;
     for (let e = 0; e < 4; e++) { // the far views show the fine ground, shrunk
-      const q = p + (e & 1) + (e >> 1) * W; let v = lo ? lo[q] : g; tp[q] = tv;
+      const q = p + (e & 1) + (e >> 1) * W; let v = lo ? lo[q] : g; if (tp[q] !== tv) { tp[q] = tv; dyed = true; }
       if (t) { const R = v & 255, G = (v >>> 8) & 255, B = (v >>> 16) & 255; v = packRgb((R + (t[0] - R) * mix) | 0, (G + (t[1] - G) * mix) | 0, (B + (t[2] - B) * mix) | 0); } px[q] = v;
     }
     const kr = (cd >> 8) & 7, kd = (cd >> 11) & 7, dot = (x + y) & 1; // (a dotted line: every other tile)
     if (r !== o && !(kr === 4 && dot)) px[p + 1] = px[p + W + 1] = LINE[kr]; if (d !== o && !(kd === 4 && dot)) px[p + W] = px[p + W + 1] = LINE[kd];
   }
   if (x1 >= 0) for (const l of [all, tint]) l.ctx.putImageData(l.img, 0, 0, x0 * K, y0 * K, (x1 - x0 + 1) * K, (y1 - y0 + 1) * K);
+  if (!dyed) { const b = tc.borders; dyed = !b || b.length !== borders.length; for (let k = 0; !dyed && k < borders.length; k++) dyed = b[k] !== borders[k]; } if (dyed) tc.realms = (tc.realms || 0) + 1; // (goes up when tint or borders look different: they lie in still pictures)
   tc.cv = all.cv; tc.borders = borders; tc.cols = cols; tc.lost = lost; tc.look = look; tc.lo = lo; tc.world = world;
   tc.state = state; tc.year = state.year; tc.tintSet = SETTINGS.tint;
 }
 function ensureTerrainCache() { // at most a few times a second, however fast the years go by
   const tc = terrainCache, now = performance.now(), other = tc.state !== state || tc.world !== world || tc.tintSet !== SETTINGS.tint || tc.year < 0; if (!other && tc.year === state.year) return;
-  if (!other && now - (tc.at || 0) < (cam.scale >= 6 ? 500 : 180)) { showSoon(); return; } buildTerrainCache(); tc.at = now;
+  if (!other && now - (tc.at || 0) < (cam.scale >= TOWN_ZOOM ? 1200 : cam.scale >= 6 ? 500 : 180)) { showSoon(); return; } buildTerrainCache(); tc.at = now;
 }
 const BORDER_COLORS = ['#111', '#ff2a2a', '#e0b43c', '#ff2a2a'];
 // the tint of a nation's land; rebels still show much of the colour of the realm they rise against
@@ -1329,6 +1330,7 @@ function pixelizeContext(c) {
   });
   c.stroke = function () { strokeSubs(subs); };
   c.strokeRect = function (x, y, w, h) { const r = [tp(x, y), tp(x + w, y), tp(x + w, y + h), tp(x, y + h)]; r.closed = true; strokeSubs([r]); };
+  for (const k of ['fillRect', 'fill', 'stroke', 'strokeRect', 'drawImage']) { const f = c[k]; c[k] = function (...a) { c.used = true; return f.apply(c, a); }; } // (an empty layer need not be read back)
 }
 
 function beginArt(s) {
@@ -1338,7 +1340,7 @@ function beginArt(s) {
   if (!L.cv) { L.cv = document.createElement('canvas'); L.ctx = L.cv.getContext('2d', { willReadFrequently: true }); pixelizeContext(L.ctx); }
   L.ctx.resetPixelState();
   if (L.cv.width !== w || L.cv.height !== h) { L.cv.width = w; L.cv.height = h; L.list = new Int32Array(w * h); }
-  else { L.ctx.setTransform(1, 0, 0, 1, 0, 0); L.ctx.clearRect(0, 0, w, h); }
+  else if (L.ctx.used) { L.ctx.setTransform(1, 0, 0, 1, 0, 0); L.ctx.clearRect(0, 0, w, h); } L.ctx.used = false;
   artK = k; artTx = cam.x * A - W / 2 * k - ox; artTy = cam.y * A - H / 2 * k - oy;
   L.ctx.setTransform(k, 0, 0, k, artTx, artTy); L.ctx.imageSmoothingEnabled = false;
   L.ox = ox; L.oy = oy; L.A = A; L.main = ctx;
@@ -1347,7 +1349,7 @@ function beginArt(s) {
 function endArt() {
   const L = artLayer, c = L.ctx, w = L.cv.width, h = L.cv.height, list = L.list;
   ctx = L.main; artOn = false; PX = 1; const show = () => { const p = cam.scale / L.A; ctx.imageSmoothingEnabled = false; ctx.drawImage(L.cv, Math.round((L.ox / L.A - cam.x) * cam.scale + canvas.width / 2), Math.round((L.oy / L.A - cam.y) * cam.scale + canvas.height / 2), w * p, h * p); ctx.imageSmoothingEnabled = true; };
-  if (artLow) { show(); return; }
+  if (!c.used) return; if (artLow) { show(); return; } // (often nothing is in it, as over the sea: reading it back cost 4 ms a frame all the same)
   const img = c.getImageData(0, 0, w, h), d = new Uint32Array(img.data.buffer);
   // see-through pixels: the soft edge of a solid shape is cut at half (clean edges); see-through things (smoke, fading
   // soldiers, sinking ships) become solid or empty by the ordered pattern. Most pixels are empty, so they are skipped
@@ -1438,7 +1440,7 @@ function draw() {
     drawGroundCache(-1); const wl = woodLod(s); safeDraw(drawForest, x0, x1, y0, y1, s, wl, housedTiles(), true); if (treeChunks.all !== world && !treeChunks.missing && wl > 2) idleWork('small woods', smallWoods); // bring the pictures up to date
     // ground and fields come from the cache; the nation tint goes over them and the trees alike
     drawStill('ground', fineGround.ver + '|' + (lod < 4 ? forestVer : treeChunks.bare), () => { const v = inView(); drawGroundCache(0); safeDraw(drawFarWoods, ...v, s, wl); if (lod < 4) safeDraw(drawForest, ...v, s, wl); }, 300);
-    const N = world.size; ctx.imageSmoothingEnabled = false; ctx.globalAlpha = Math.min(1, tintAt(s) * SETTINGS.tint); ctx.drawImage(terrainCache.tint.cv, W / 2 - cam.x * s, H / 2 - cam.y * s, N * s, N * s); ctx.globalAlpha = 1; drawBorderPieces(s, bt);
+    drawStill('realms', terrainCache.realms + '', () => { const N = world.size; ctx.imageSmoothingEnabled = false; ctx.globalAlpha = Math.min(1, tintAt(s) * SETTINGS.tint); ctx.drawImage(terrainCache.tint.cv, W / 2 - cam.x * s, H / 2 - cam.y * s, N * s, N * s); ctx.globalAlpha = 1; drawBorderPieces(s, bt); }); // (stretching the tint over the whole screen in every frame cost as much as all ships of a battle)
   }
   ctx.imageSmoothingEnabled = true;
   if (fine) safeDraw(RiverFlow.draw, lod, now); else drawRivers(lod, now); if (lod < 2) drawRoutes(lod, now); // (from LOD 2 on the roads lie in one picture with the towns: laying them anew in every frame cost as much as all people)
