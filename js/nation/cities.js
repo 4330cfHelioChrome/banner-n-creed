@@ -537,7 +537,7 @@ function mergeCityPair(world, state, a, b) {
 // the number of grounds; a town without one only raises a small militia. A nation at war calls up more. A siege stops the drill.
 const YARD_SIZES = [8, 26, 60]; // city sizes at which the first, second and third training ground open
 const trainingYards = (c) => { let k = 0; while (k < YARD_SIZES.length && c.size >= YARD_SIZES[k]) k++; return k; };
-const trainingRoom = (c) => 8 + c.pop * (0.0025 + 0.0045 * trainingYards(c)); // recruits it can drill at once
+const trainingRoom = (c) => 8 + c.pop * (0.0025 + 0.0045 * trainingYards(c)) * GOD.army; // recruits it can drill at once
 function trainRecruits(state, c, n, goal) {
   if (c.drillOf !== n.name || !(c.recruits >= 0)) { c.recruits = 0; c.drillOf = n.name; } // the city fell to another nation: its recruits ran home (or it is brand new)
   if (typeof castleBesieged === 'function' && castleBesieged(state, c)) { c.army += c.recruits * 0.5; c.recruits *= 0.5; return; } // to the walls, trained or not
@@ -566,12 +566,12 @@ function updateCities(world, state) {
     const n = nations[id];
     for (const c of list) {
       if (!c.fort) {
-      const room = Math.round((4 + c.suit * 0.8) * (1 + 0.6 * (c.merged || 0))); // poor land cannot hold a big city
+      const room = Math.round((4 + c.suit * 0.8) * (1 + 0.6 * (c.merged || 0)) * GOD.city); // poor land cannot hold a big city
       const K = room * 3100 * (c.capital ? 1.3 : 1) * (IND_FACTOR[c.industry] || 1);
       const food = foodSatisfaction(c);
-      c.pop += c.pop * (state.year - c.born < 60 && c.level < 3 ? 0.022 : 0.03) * dt * (1 - c.pop / K) * (0.5 + 0.5 * food) * (1 - 0.5 * (c.damage || 0)) + c.pop * (Math.random() - 0.5) * 0.02;
+      c.pop += c.pop * (state.year - c.born < 60 && c.level < 3 ? 0.022 : 0.03) * GOD.growth * dt * (1 - c.pop / K) * (0.5 + 0.5 * food) * (1 - 0.5 * (c.damage || 0)) + c.pop * (Math.random() - 0.5) * 0.02;
       c.pop = Math.max(50, c.pop);
-      const armyGoal = Math.max(0, (c.pop * 0.02 * (c.capital ? 1.5 : 1) + (rural.get(c) || 0) * 0.02) * (1 - 0.7 * (c.damage || 0)) - (away.get(c) || 0));
+      const armyGoal = Math.max(0, (c.pop * 0.02 * (c.capital ? 1.5 : 1) + (rural.get(c) || 0) * 0.02) * GOD.army * (1 - 0.7 * (c.damage || 0)) - (away.get(c) || 0));
       trainRecruits(state, c, n, armyGoal);
       updateCityEconomy(world, state, c, dt);
       if (c.decline && wasteAway(state, c, list)) { lost.push(c); continue; }
