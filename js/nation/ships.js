@@ -228,7 +228,7 @@ function arrive(world, state, s) {
 // War ships wear out: after SHIP_LIFE years, shortened by every naval battle the ship has been through, a ship sails home and is retired
 const SHIP_LIFE = 180, BATTLE_AGING = 24, SHIP_LIFE_MIN = 48; // (months: 15 years, 2 less for every battle, at least 4)
 const WRECK_LIFE = 12000; // ms a sinking ship and what floats up from it are shown
-const shipLife = (s) => Math.max(SHIP_LIFE_MIN, SHIP_LIFE - BATTLE_AGING * (s.battles || 0));
+const shipLife = (s) => Math.max(SHIP_LIFE_MIN, SHIP_LIFE - BATTLE_AGING * (s.battles || 0)) * GOD.shiplife;
 // How many war ships a harbor can hold: its dock and berths, at least two
 const portCap = (c) => clamp(2 + Math.floor(c.size / 5), 2, 1 + (c.berths || []).length); // a small harbor holds only a few
 function warLoad(state) { const m = new Map(); for (const s of state.ships) if (s.kind === 'war' && !s.dead && s.city) m.set(s.city, (m.get(s.city) || 0) + 1); return m; }
@@ -588,7 +588,7 @@ function relocateShips(world, state, ports) {
 // How many war ships a nation may keep in peace: grows with its land, its people and its number of ports (1 to 10)
 function warShipLimit(n, ports) {
   // a nation of 10000 tiles with ten ports may keep about 35 ships (30-40)
-  return Math.max(1, Math.min(60, 1 + Math.floor(ports * 0.5 + n.tiles / 350 + n.pop / 1500000)));
+  return Math.ceil(Math.max(1, Math.min(60, 1 + Math.floor(ports * 0.5 + n.tiles / 350 + n.pop / 1500000))) * GOD.fleet);
 }
 
 // Is there land of `id` within r tiles of (x, y)?
@@ -706,7 +706,7 @@ function stepShips(world, state) {
     // Colony expeditions: a ship carries settlers to free land, or builders to our own coast
     for (const n of nations) {
       const p = ports.get(n.id), cost = spend(state, SETTLER_COST, n.id);
-      if (n.rebel || !p || n.gold < cost * 3 || n.tiles < 150 || colonizing.has(n.id) || rnd() > 0.006) continue;
+      if (n.rebel || !p || n.gold < cost * 3 || n.tiles < 150 || colonizing.has(n.id) || rnd() > 0.006 * GOD.colony) continue;
       const idle = (c) => ships.find(s => s.kind === 'war' && !s.fleet && s.nation === n.id && s.city === c && !s.path && !s.battle && !s.dead && !s.adrift && !s.retiring && !s.transfer && !s.invasion && !s.station && !s.escortOf && Math.hypot(s.x - c.dock.x, s.y - c.dock.y) <= 3), from = p.filter(c => c.pop >= SEND_POP && homesDone(state, c) >= SEND_HOMES && idle(c)); if (!from.length) continue; // a ship that lies in port takes the settlers on board
       const site = (rnd() < 0.5 ? findPortSite(world, state, from, n) : null) || findColonySite(world, state, from);
       const home = site && from.find(c => c.dock === site.from), sh = home && idle(home); if (!sh) continue;
