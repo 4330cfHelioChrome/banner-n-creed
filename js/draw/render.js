@@ -405,7 +405,8 @@ function showFine(tiles) {
 // Pictures (woods, ground of the town view) are painted a few milliseconds per frame, more while the camera rests, and in the time left
 // between two frames: `idleWork(name, fn)` calls fn(ms) there as long as it returns true
 // (much time only as long as something on the screen has no picture at all; bringing what is there up to date must not be felt)
-const paintTime = () => (stillFor > 3 ? (cam.scale >= TOWN_ZOOM ? (TownGround.whole ? 5 : 26) : TownMini.missing || treeChunks.missing || fineGround.world !== world ? 16 : 6) : 8);
+// While the browser gives time between the frames what is missing is painted there, and only a little in the frame: it made every frame twice as long until all was there
+const paintTime = () => { const idle = performance.now() - idleAt < 70; return stillFor > 3 ? (cam.scale >= TOWN_ZOOM ? (TownGround.whole ? 5 : idle ? 9 : 26) : TownMini.missing || treeChunks.missing || fineGround.world !== world ? (idle ? 5 : 16) : idle ? 4 : 6) : 8; };
 // All who paint in a frame share that time (woods, towns, ground, fields, plans): each asks `share(ms)` and tells with `spent(t0)` what it took,
 // so they cannot add up to a long frame when all of them have something to do
 // Is something on the screen without a picture, or is the camera moving? Else painting only brings up to date what is there, and that has to rest
@@ -420,11 +421,11 @@ let paintRest = 0; const rested = (cost) => { if (cost > 0.3 && !hungry()) paint
 let idleAt = 0; const framePaint = () => hungry() || (performance.now() >= paintRest && (typeof requestIdleCallback !== 'function' || performance.now() - idleAt > 400));
 // The same for one who has nothing missing of his own: while others still have to paint what is missing on the screen he waits (unless the pictures fall far behind)
 const renewPaint = () => framePaint() && (!hungry() || WoodView.age > 6000);
-const idleFns = new Map(); let idleOn = false;
+const idleFns = new Map(); let idleOn = false, idleTurn = 0;
 function idleWork(name, fn) {
   idleFns.set(name, fn); if (idleOn || typeof requestIdleCallback !== 'function') return; idleOn = true;
   const go = (dl) => {
-    idleOn = false; const t0 = performance.now(), ms = Math.min(12, dl.timeRemaining() - 2), k1 = WoodView.age > 3000 && ['ground', 'woods'].find(k => idleFns.has(k)), e = k1 ? [k1, idleFns.get(k1)] : idleFns.entries().next().value; /* (who holds the clock of the pictures goes first) */ if (!e || document.hidden) { idleFns.clear(); return; }
+    idleOn = false; const t0 = performance.now(), ms = Math.min(12, dl.timeRemaining() - 2), k1 = WoodView.age > 3000 && ++idleTurn & 1 && ['ground', 'woods'].find(k => idleFns.has(k)), e = k1 ? [k1, idleFns.get(k1)] : idleFns.entries().next().value; /* (who holds the clock of the pictures goes first, but only every second time: towns without a picture once got no turn for ten seconds) */ if (!e || document.hidden) { idleFns.clear(); return; }
     if (ms >= 3) idleAt = t0; if (ms >= 3 && mayPaint()) { idleFns.delete(e[0]); if (e[1](ms) && !idleFns.has(e[0])) idleFns.set(e[0], e[1]); } if (idleFns.size) { idleOn = true; rested(performance.now() - t0); const rest = hungry() ? (performance.now() - t0) * 0.3 : paintRest - performance.now(); if (rest < 2) requestIdleCallback(go); else setTimeout(() => requestIdleCallback(go), rest); }
   }; requestIdleCallback(go);
 }
