@@ -44,7 +44,7 @@ function planWiles(world, state, n, mine, plan, fld) {
   const busy = mine.filter(c => c.wait || c.pounce).length; let room = Math.ceil(mine.length * 0.5) - busy;
   const good = (x, y) => { const i = y * N + x, o = owner[i]; return !isWater(world, x, y) && !world.river[i] && !corpsBlocked(state, { nation: n.id }, x, y) && fld.dist[i] >= 0 && fld.foreign[i] <= 3 && (o < 0 || o === n.id || state.wars.has(pairKey(n.id, o))); };
   for (const c of mine) {
-    if (c.fight || c.mode !== 'march' || c.sortie || WILY(c) || c.troops < 60 || (c.engines && c.crew) || state.year - (c.wileYear ?? -99) < WILE_REST || Math.hypot(c.tx - c.x, c.ty - c.y) > 12 || rnd() > WILE_CHANCE) continue;
+    if (c.fight || c.mode !== 'march' || c.sortie || WILY(c) || c.troops < 60 || (c.engines && c.crew) || state.year - (c.wileYear ?? -99) < WILE_REST || Math.hypot(c.tx - c.x, c.ty - c.y) > 12 || rnd() > WILE_CHANCE * GOD.wiles) continue;
     let foe = null, fd = 17; for (const o of foes) { const d = Math.hypot(o.x - c.x, o.y - c.y); if (d < fd) { fd = d; foe = o; } } if (!foe) continue; c.wileYear = state.year;
     if (c.troops >= 220 && rnd() < 0.5 && sendRaiders(world, state, n, c, foe, fld)) continue; if (room <= 0) continue;
     // a place to hide: deep in a wood, or on passable ground close behind a mountain, near the way between the two armies but not under the enemy's nose
