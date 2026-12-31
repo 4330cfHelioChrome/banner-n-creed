@@ -28,9 +28,25 @@ const SEA_TACTICS = {
   fire: { form: 'fire', beats: ['line', 'crescent'] },    // a burning boat drifts into the enemy fleet
   crescent: { form: 'crescent', beats: ['ram', 'board'] },
 };
+// The same for whole fleets (fleets.js). What each looks like is worked out by `seaShape`
+const FLEET_TACTICS = {
+  line: { beats: ['ring', 'board'] },                       // line of battle, broadside to broadside
+  crane: { beats: ['line', 'cross', 'board', 'column'] },   // crane wing: a bow that closes round the enemy
+  scales: { beats: ['crane', 'line', 'wheel'] },            // fish scales: a wedge that breaks through the middle
+  cross: { beats: ['scales', 'line', 'column'] },           // across the enemy's bows
+  ring: { beats: ['crane', 'ambush', 'wheel'] },            // back to back, no flank to turn
+  wheel: { beats: ['line', 'board', 'column'] },            // a turning circle: ship after ship comes up, fires and makes room for the next
+  lure: { beats: ['scales', 'board', 'cross'] },            // falls back before the enemy, then the wings close
+  fire: { beats: ['ring', 'crane', 'line'] },               // burning ships drift into the enemy
+  board: { beats: ['fire', 'cross'] },                      // alongside with grapples: ships are taken, not sunk
+  ambush: { beats: ['column', 'line', 'scales'] },          // from behind a headland, on both sides of the enemy
+  trap: { beats: ['column', 'line', 'scales'] },            // the same, with a bait that led him there
+  column: { beats: [] },                                    // caught under way, still in line ahead
+};
 const TACTIC_NAMES = { // as written in the event log (translated by i18n-log.js)
   wedge: 'wedge assault', flank: 'flank attack', feint: 'feigned retreat', ambush: 'ambush', night: 'night raid', encircle: 'encirclement', square: 'shield square',
   charge: 'cavalry charge', loose: 'skirmishing', works: 'field works', raid: 'hit and run', cross: 'crossing the bow', board: 'boarding', ram: 'ramming', fire: 'fire ship', crescent: 'crescent fleet',
+  crane: 'crane wing', scales: 'fish scales', ring: 'ring of ships', wheel: 'turning wheel', lure: 'lure and envelop', trap: 'baited trap',
 };
 const tacticNote = (id) => (TACTIC_NAMES[id] ? ` [${TACTIC_NAMES[id]}]` : '');
 function pickWeighted(list) { // [[value, weight], ...]
@@ -63,6 +79,15 @@ function seaTactics(state, a, b) {
     ['ram', s.type === 'longship' ? 2.5 : 0.7], ['fire', m > n ? 2.4 : 0.8], ['crescent', n >= 2 ? 2.4 : 0]]));
   const ta = a.kind === 'trade' ? 'line' : choose(a, na, nb, b), tb = b.kind === 'trade' ? 'line' : choose(b, nb, na, a);
   return { ta, tb, ma: tacticEdge(SEA_TACTICS, ta, tb) * (1 + na * 0.12), mb: tacticEdge(SEA_TACTICS, tb, ta) * (1 + nb * 0.12) };
+}
+
+// Two fleets: r = how much stronger the first one is; want = what it has settled already (an ambush): then the other one is caught in its column
+function fleetTactics(A, B, r, want = null) {
+  const men = (Q) => Q.reduce((n, s) => n + (s.troops || 0), 0), choose = (Q, O, r) => {
+    const n = Q.length; if (n === 1) return pickWeighted([['line', 2], ['ring', 1], ['fire', 0.5]]); const m = men(Q) / Math.max(1, men(O));
+    return pickWeighted([['line', 1.3], ['crane', n >= 3 && r > 0.8 ? 2.4 + Math.min(2, r) : r > 1.5 ? 1.5 : 0.2], ['scales', r > 0.6 ? 1.9 : 1], ['cross', 1.3], ['ring', r < 0.75 ? 2.6 : 0.3], ['wheel', n >= 3 ? 1.6 : 0.3], ['lure', n >= 3 ? 1.5 : 0.3], ['fire', r < 1 ? 1.5 : 0.6], ['board', m > 1.2 ? 1.5 : 0.5]]);
+  };
+  return { ta: want || choose(A, B, r), tb: want ? (Math.random() < 0.7 ? 'column' : 'ring') : choose(B, A, 1 / r) };
 }
 
 // ---- plans of war ----
@@ -144,8 +169,45 @@ function ringPlace(form, q, n, gap) {
 }
 // How a war ship and its escorts sail when they are not fighting
 function fleetForm(state, sh) {
+  if (sh.fleet && sh.fleet.ships.length > 1) return fleetMarch(sh.fleet);
   if (sh.kind === 'trade') return 'column';
   if (sh.mission || sh.invasion || sh.transfer) return 'wedge'; // the escorts cover the transport on both sides
   if (sh.hunt || sh.escortOf) return 'abreast';                 // a wide net
   return (sh.id || 0) % 3 === 1 ? 'wedge' : 'column';
+}
+// How many escorts are drawn beside a ship
+const escortsOf = (sh) => (sh.river ? 0 : (sh.kind === 'trade' ? 0 : 1) + ((sh.id || 0) % 3));
+// The formation of a whole fleet under way
+const SEA_MARCHES = ['column', 'wedge', 'twin', 'echelon', 'abreast'];
+function fleetMarch(F) { return F.phase === 'muster' || F.hid ? 'twin' : F.pounce ? 'wedge' : F.chase ? 'column' : ((k) => (k === 'column' && F.ships.length > 4 ? 'twin' : k))(SEA_MARCHES[F.id % 5]); } // (a long line ahead would reach over half a sea)
+// Place of hull q of n (0 = the flag ship): [sideways, behind] in tiles along the course the flag ship sailed
+function marchShip(form, q, n) {
+  if (!q) { formOut[0] = formOut[1] = 0; return formOut; } const s = q & 1 ? 1 : -1, k = (q + 1) >> 1, tier = Math.floor((k - 1) / 5), p = (k - 1) % 5 + 1; let x = 0, y = 0;
+  if (form === 'twin') { x = q & 1 ? 1.5 : 0; y = (q >> 1) * 2.1; }                    // two lines side by side
+  else if (form === 'wedge') { x = s * (p * 1.25 - tier * 0.6); y = p * 1.35 + tier * 2.6; } // an arrowhead, a second one inside it when they are many
+  else if (form === 'echelon') { const e = q % 9, t = Math.floor(q / 9); x = e * 1.25 - t * 1.4; y = e * 1.35 + t * 2.4; } // wild geese: one long slanting line
+  else if (form === 'abreast') { x = s * p * 1.6; y = p * 0.12 + tier * 2.4; }
+  else { x = (q & 1 ? 0.35 : -0.35); y = q * 1.75; }                                    // line ahead
+  formOut[0] = x; formOut[1] = y; return formOut;
+}
+// Place of hull q of n (from the left wing to the right one) in a battle of fleets, seen from its own side: [sideways, forward, heading (0 = bow toward the enemy, half pi = broadside)],
+// p = how far the battle has gone, sd = 1 or -1 (which way round), g = how far the enemy's line is, e = half its width (wings reach round it)
+const seaOut = [0, 0, 0];
+function seaShape(form, q, n, p, sd, g, e = 0) {
+  const rows = n > 18 ? 3 : n > 9 ? 2 : 1, per = Math.ceil(n / rows), row = q % rows, c = Math.floor(q / rows), G = 1.95, half = (per - 1) / 2 * G, u = per > 1 ? c / (per - 1) * 2 - 1 : 0, a = Math.abs(u), side = Math.PI / 2 * sd, E = (f, t) => formEase(p, f, t); let x = u * half, y = -row * 1.5, h = side;
+  const bow = (open) => { const w = Math.max(half * (1 - 0.25 * open), n > 6 ? (e + 1.9) * open : 0), D = Math.min(w * 1.05, 6) * open; x = u * w * (1 + row * 0.12); y = (u * u - 0.25) * D - row * 1.45; h = Math.atan2(1, w > 0.1 ? 2 * u * D / w : 0) * sd; if (sd < 0) h = Math.atan2(-1, w > 0.1 ? -2 * u * D / w : 0); };
+  if (form === 'line') x += (p - 0.5) * 2 * sd;
+  else if (form === 'cross') { x += (E(0, 0.9) - 0.5) * Math.min(6, half * 1.5) * sd; y += 0.4; }
+  else if (form === 'crane') bow(0.3 + 0.7 * E(0.03, 0.4));
+  else if (form === 'scales' || form === 'wedge') { const r = Math.floor(Math.sqrt(q)), k = q - r * r - r; x = k * 1.3; y = -r * 1.75 + E(0.1, 0.7) * (g + 3.4); h = 0; }
+  else if (form === 'ring' || form === 'wheel') {
+    const two = n > 12 ? 2 : 1, m = Math.ceil(n / two), o = q % two, R = Math.max(1.25, m * G / 6.283) - o * 1.7, t = (Math.floor(q / two) + o * 0.5) / m * 6.283 + (form === 'wheel' ? sd * p * 6.283 * Math.min(1.5, 20 / (m * G)) : 0), T = R + o * 1.7;
+    x = Math.sin(t) * R; y = Math.cos(t) * R - T * (form === 'wheel' ? 0.85 : 0.75); h = t + side;
+  } else if (form === 'lure') { const back = E(0, 0.28) * (1 - E(0.42, 0.62)); bow(0.15 + 0.85 * E(0.42, 0.72)); y -= 3.4 * back; if (back > 0.25 && p < 0.42) h = Math.PI; }
+  else if (form === 'ambush' || form === 'trap') { // both wings along the enemy's column, a few ships across his bows
+    const s = u < 0 ? -1 : 1, on = E(0.02, 0.35); if (n > 5 && a < 0.28) { y = -0.2 - row * 1.4; x = u * half * 1.2; }
+    else { x = s * (2.5 + row * 1.35 + (1 - on) * 3.2); y = (g - 0.4) * on + a * half * 1.7 - (1 - on) * 2.2; h = s > 0 ? 0 : -0.001; }
+  } else if (form === 'board') { x *= 0.92; y += E(0.08, 0.3) * (g - 1.05); }
+  else if (form === 'column') { x = (q & 1 ? 0.7 : -0.7); y = -(q >> 1) * 2.1; h = 0; }
+  seaOut[0] = x; seaOut[1] = y; seaOut[2] = h; return seaOut;
 }
