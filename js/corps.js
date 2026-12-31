@@ -12,6 +12,7 @@ const SECTOR = 14;            // front sectors are 14x14 tile cells
 const ENGINE_COST = 450;       // one siege engine (scaled by the price level)
 const CORPS_MEET = 7;         // free enemy corps closer than this fight (nearest pairs first); they close up to FIGHT_GAP while the battle runs
 const FIGHT_GAP = 2.6;
+const FIGHT_YEARS = 11;       // a battle lasts 11-22 years (months for the player: 2-5 seconds), a bit longer between big armies
 const LINE_GAP = 3, LINE_GAP_MAX = 7; // corps of one battle line stand 3-7 tiles apart along the border
 const SAFE_TOLL = 0.02;        // on plains and beaches, in towns and villages only this share of the hunger losses, and none by the ground (mountains, snow, desert, forest stay harsh)
 const SUPPLY_DECAY = 0.012;   // a beachhead camp's supply (1 = full) drops this much a year: a full camp lasts about 80 years
@@ -216,9 +217,9 @@ function nationTroops(state, id) {
 }
 
 // Combined strength of the nation's corps near a point (only corps that are free to fight)
-function corpsNear(state, id, x, y, r) {
+function corpsNear(state, id, x, y, r, known = false) { // known: only those the enemy knows of (wiles.js)
   let sum = 0;
-  for (const c of state.corps) if (c.nation === id && c.mode !== 'home' && c.mode !== 'transfer' && Math.abs(c.x - x) <= r && Math.abs(c.y - y) <= r && Math.hypot(c.x - x, c.y - y) <= r) sum += c.troops;
+  for (const c of state.corps) if (c.nation === id && !(known && c.hid) && c.mode !== 'home' && c.mode !== 'transfer' && Math.abs(c.x - x) <= r && Math.abs(c.y - y) <= r && Math.hypot(c.x - x, c.y - y) <= r) sum += c.troops;
   return sum;
 }
 
@@ -570,13 +571,13 @@ function stepCamps(world, state) {
   const { owner, size, nations } = state, camps = state.camps, houses = townMask(state).at; // (no tents and field works among houses)
   const lines = []; for (const v of camps.values()) if (v.kind === 'line') lines.push(v);
   for (const c of state.corps) {
-    if (c.mode !== 'march' || c.sortie || c.enemy === undefined || c.enemy < 0 || c.troops < CORPS_MIN || !corpsWar(state, c)) continue;
+    if (c.mode !== 'march' || c.sortie || c.raid || HIDDEN(c) || c.pounce || c.enemy === undefined || c.enemy < 0 || c.troops < CORPS_MIN || !corpsWar(state, c)) continue;
     if (!c.fight && Math.hypot(c.tx - c.x, c.ty - c.y) > 4) continue; // only corps that have reached their sector
     const cx = Math.floor(c.x), cy = Math.floor(c.y);
-    let camp = null;
+    let camp = null; if (c.wait && c.wait.since != null && !c.wait.works && c.nx !== undefined && lines.length < LINE_MAX) { const l = ringWorks(world, state, c); c.wait.works = true; if (l) { lines.push(l); camps.set('ring' + c.id, l); } } // it has dug in here (wiles.js)
     for (const v of camps.values()) if (v.kind === 'camp' && v.ref === c.ref && Math.abs(v.x - cx) <= 3 && Math.abs(v.y - cy) <= 3) { v.seen = state.year; v.big = v.big || c.troops >= 300; camp = v; break; }
     if (!camp && camps.size < 160 && !isWater(world, cx, cy) && !houses.has(cy * size + cx)) camps.set(cy * size + cx, { kind: 'camp', nation: c.nation, ref: c.ref, enemy: c.enemy, x: cx, y: cy, born: state.year, seen: state.year, big: c.troops >= 300 });
-    for (const v of lines) if (!v.end && v.ref === c.ref && v.enemy === c.enemy && Math.hypot(v.x - c.x, v.y - c.y) < 7) v.seen = state.year;
+    for (const v of lines) if (!v.end && v.ref === c.ref && (v.ring ? c.wait && Math.hypot(v.x - c.x, v.y - c.y) < 4 : v.enemy === c.enemy && Math.hypot(v.x - c.x, v.y - c.y) < 7)) v.seen = state.year;
     if (!camp || c.fight || c.nx === undefined || state.year - camp.born < LINE_AFTER || state.year < (camp.tried || 0) || lines.length >= LINE_MAX) continue;
     const pts = fieldLine(world, state, c, lines); camp.tried = state.year + 10; if (!pts) continue;
     const m = (pts.length >> 2) * 2, line = { kind: 'line', nation: c.nation, ref: c.ref, enemy: c.enemy, x: pts[m], y: pts[m + 1], nx: c.nx, ny: c.ny, pts, born: state.year, seen: state.year };
@@ -585,7 +586,7 @@ function stepCamps(world, state) {
   for (const [i, v] of camps) {
     const over = nations[v.nation] !== v.ref || !state.wars.has(pairKey(v.nation, v.enemy));
     if (v.kind === 'line') {
-      if (!v.end && (over || state.year - v.seen > 8 || owner[Math.floor(v.y - v.ny * 2) * size + Math.floor(v.x - v.nx * 2)] === v.enemy)) v.end = state.year; // (or it was overrun)
+      if (!v.end && (over || state.year - v.seen > 8 || !v.ring && owner[Math.floor(v.y - v.ny * 2) * size + Math.floor(v.x - v.nx * 2)] === v.enemy)) v.end = state.year; // (or it was overrun)
       if (v.end && state.year - v.end > LINE_GONE) camps.delete(i);
     } else if (over || v.kind !== 'camp' || state.year - v.seen > 5 || houses.has(i)) camps.delete(i); // (other kinds: single barricades of older saves)
   }
@@ -748,7 +749,7 @@ function stepTransfers(world, state) {
 // stands depends on the numbers near it: a stronger side stands forward (even a little over the border), a weaker side holds
 // back. Corps that are on the move between two cities in peace (mode 'transfer') never form a line.
 function formLine(world, state, id, sectors, nearest) {
-  const group = state.corps.filter(c => c.nation === id && c.mode === 'march' && !c.sortie && !c.fight);
+  const group = state.corps.filter(c => c.nation === id && c.mode === 'march' && !c.sortie && !c.fight && !WILY(c));
   const bySector = new Map();
   for (const c of group) {
     const [s] = nearest(c.tx, c.ty, c.enemy);
@@ -761,7 +762,7 @@ function formLine(world, state, id, sectors, nearest) {
     const tx = -s.ny, ty = s.nx;
     list.sort((a, b) => ((a.x - s.x) * tx + (a.y - s.y) * ty) - ((b.x - s.x) * tx + (b.y - s.y) * ty)); // keep the order, so nobody crosses the row
     // The row only stretches out when armies really face each other (enemy corps near the sector); otherwise the corps bunch up at the post
-    const facing = corpsNear(state, s.enemy, s.x, s.y, 18) > 0;
+    const facing = corpsNear(state, s.enemy, s.x, s.y, 18, true) > 0;
     const m = list.length, gap = facing ? clamp(s.span / m, LINE_GAP, LINE_GAP_MAX) : 0.8, depth = 1.2 - 1.6 * (s.lg || 0);
     const bx = s.x + s.nx * (0.5 - depth), by = s.y + s.ny * (0.5 - depth);
     list.forEach((c, k) => {
@@ -811,6 +812,7 @@ function stepCorps(world, state, edges) {
   stepBarracks(world, state);
   for (const b of state.landings) if (b.supply > 0) { let l = state.byNation.get(b.nation); if (!l) { l = []; state.byNation.set(b.nation, l); } l.push(b); }
 
+  burnThemOut(world, state); fireToll(world, state); markHidden(world, state); // wiles.js
   const fields = new Map();
   const fieldOf = (id) => { let f = fields.get(id); if (!f) { f = keptField(world, state, id); fields.set(id, f); } return f; };
   // a sector is only a goal for a nation's corps when they can get there over friendly land (at most 3 steps over foreign soil):
@@ -824,7 +826,7 @@ function stepCorps(world, state, edges) {
     const sectors = frontSectors(world, state, n.id, edges);
     if (!sectors.length) continue;
     sectorsOf.set(n.id, sectors);
-    const mine = state.corps.filter(c => c.nation === n.id && c.mode !== 'home' && c.mode !== 'transfer' && !c.sortie);
+    const mine = state.corps.filter(c => c.nation === n.id && c.mode !== 'home' && c.mode !== 'transfer' && !c.sortie && !c.raid);
     const cities = state.byNation.get(n.id) || [];
     let total = mine.reduce((a, c) => a + c.troops, 0);
     for (const c of cities) total += c.army;
@@ -835,7 +837,7 @@ function stepCorps(world, state, edges) {
     // weight of a sector: how long its front is, and how threatened it is (enemy near it compared with ours)
     let sumW = 0;
     for (const s of sectors) {
-      const enemyNear = corpsNear(state, s.enemy, s.x, s.y, 18) + garrisonNear(state, s.enemy, s.x, s.y, 12) * 0.5;
+      const enemyNear = corpsNear(state, s.enemy, s.x, s.y, 18, true) + garrisonNear(state, s.enemy, s.x, s.y, 12) * 0.5;
       const ownNear = corpsNear(state, n.id, s.x, s.y, 10) + garrisonNear(state, n.id, s.x, s.y, 8) * 0.5;
       s.weight = Math.sqrt(s.w) * clamp((enemyNear + 30) / (ownNear + 30), 0.5, 3);
       s.lg = clamp(Math.log2((ownNear + 30) / (enemyNear + 30)), -1, 1); // > 0: we are stronger here, our line stands forward
@@ -852,7 +854,7 @@ function stepCorps(world, state, edges) {
     const nearest = (x, y, enemy) => { let best = null, bd = Infinity; for (const s of sectors) { if (s.enemy !== enemy) continue; const d = Math.hypot(s.x - x, s.y - y); if (d < bd) { bd = d; best = s; } } return best ? [best, bd] : [null, Infinity]; };
     // corps already on the way count toward the sector they head for; a corps whose front is gone picks a new one
     for (const c of mine) {
-      let [s, d] = nearest(c.tx, c.ty, c.enemy);
+      let [s, d] = nearest(c.tx, c.ty, c.enemy); if (WILY(c)) { if (s) s.have += c.troops; continue; } // (it has a plan of its own)
       if (!s || d > SECTOR * 1.8) { // its front moved away or the war with that enemy is over: take the sector that needs most
         let best = null, bv = -Infinity;
         for (const q of sectors) { let v = (q.want - q.have) / (1 + Math.hypot(q.x - c.x, q.y - c.y) / 25); if (c.goalYear !== undefined && v > 0 && Math.hypot(q.x - c.tx, q.y - c.ty) < SECTOR * 3) v *= 2.5; if (v > bv && reachable(n.id, q)) { bv = v; best = q; } }
@@ -862,7 +864,7 @@ function stepCorps(world, state, edges) {
     }
     // too many troops in one sector and too few in another: the free corps there marches over
     for (const c of mine) {
-      if (c.fight || state.year - (c.goalYear ?? -99) < GOAL_HOLD) continue; // (it was sent somewhere lately: it goes there first, else it walks to and fro between two fronts)
+      if (c.fight || WILY(c) || state.year - (c.goalYear ?? -99) < GOAL_HOLD) continue; // (it was sent somewhere lately: it goes there first, else it walks to and fro between two fronts)
       const [s] = nearest(c.tx, c.ty, c.enemy);
       if (!s || s.have <= s.want * 1.4 + CORPS_MIN) continue;
       let best = null, bv = CORPS_MIN;
@@ -890,6 +892,7 @@ function stepCorps(world, state, edges) {
       if (best.siege) giveEngines(state, sent);
       best.have += amount; count++;
     }
+    planWiles(world, state, n, mine, plan, fieldOf(n.id));
     formLine(world, state, n.id, sectors, nearest);
   }
 
@@ -913,6 +916,7 @@ function stepCorps(world, state, edges) {
     else if (c.mode === 'stranded') c.mode = corpsWar(state, c) ? 'march' : 'home';
     let extra = 0;
     let retreat = null; // a stranded corps does not stand still: it walks to the nearest ground from which friendly land can be reached
+    if (WILY(c) && c.mode !== 'march') dropWiles(c); if (c.raid) extra *= 0.12; // (a band lives off the land)
     if (c.mode === 'stranded') { retreat = retreatTile(world, state, c, fld); extra = retreat ? 0.05 * MARCH_TOLL : 0.12; }
     else if (fld.foreign[idx] > 3) extra = 0.04 * MARCH_TOLL;       // deep in foreign land: no supplies
     else if (fld.foreign[idx] > 0) extra = 0.006 * MARCH_TOLL;
@@ -984,7 +988,7 @@ function stepCorps(world, state, edges) {
       if (city) { city.army += c.troops; c.home = city; addFade(state, c, ...intoTown(c, city), 2600, false, { city }); c.dead = true; }
       continue;
     }
-    c.lodge = undefined;
+    c.lodge = undefined; if (WILY(c)) { stepWile(world, state, c, fld); if (c.mode === 'home') continue; }
     if (Math.hypot(c.tx - c.x, c.ty - c.y) >= 0.8) { c.fx = c.tx - c.x; c.fy = c.ty - c.y; }
     else if (c.nx !== undefined) { c.fx = c.nx * 5; c.fy = c.ny * 5; } // at its post: face the enemy
     const mx = c.x, my = c.y;
@@ -992,7 +996,7 @@ function stepCorps(world, state, edges) {
     marchCorps(world, state, c, hx, hy);
     // a corps that cannot get any closer (water, walls, no way) gives up after 3 years and walks home instead of standing at the shore
     if (c.waits === state.year) c.stuck = 0; // (laying its bridge)
-    else if (Math.hypot(c.x - mx, c.y - my) < 0.05 && Math.hypot(c.tx - c.x, c.ty - c.y) > 2.5) { c.route = null; if (++c.stuck >= 3) { c.mode = 'home'; c.stuck = 0; } } else c.stuck = 0;
+    else if (Math.hypot(c.x - mx, c.y - my) < 0.05 && Math.hypot(c.tx - c.x, c.ty - c.y) > 2.5) { c.route = null; if (++c.stuck >= 3) { if (WILY(c) && !c.raid) dropWiles(c); else { dropWiles(c); c.mode = 'home'; } c.stuck = 0; } } else c.stuck = 0;
   }
 
   // 4. Enemy corps that meet start a battle; the winner is fixed now and the damage builds up until the end
@@ -1003,7 +1007,9 @@ function stepCorps(world, state, edges) {
     a.troops = f.a0 + (f.aEnd - f.a0) * p; b.troops = f.b0 + (f.bEnd - f.b0) * p;
     if (p < 1) continue;
     const w = f.winner, l = f.loser;
-    w.fight = null; l.fight = null; f.over = true;
+    w.fight = null; l.fight = null; f.over = true; w.pounce = null;
+    if (f.raid) { if (w.raid) slipAway(world, state, w, fieldOf(w.nation)); pushEffect(state, f.x, f.y, 'fallen'); continue; } // the band is gone again, the army stays
+    dropWiles(l);
     if (f.left > 0) { l.mode = 'home'; l.hroute = null; l.front = undefined; leaveEngines(state, l); } else { l.dead = true; addFade(state, l, l.x, l.y, 3000, true); }
     w.troops = Math.max(1, w.troops);
     if (f.a0 + f.b0 >= 200) logEvent(state, `Battle near ${nearestCityName(state, f.x, f.y)}: ${nations[w.nation].name} defeats ${nations[l.nation].name} (${Math.round(f.a0 + f.b0 - w.troops - (f.left || 0))} soldiers fall)${tacticNote(w === f.a ? f.ta : f.tb)}`);
@@ -1016,26 +1022,36 @@ function stepCorps(world, state, edges) {
   const live = state.corps, pairs = [];
   for (let i = 0; i < live.length; i++) {
     const a = live[i];
-    if (a.fight || a.dead || a.mode === 'home' || a.mode === 'transfer') continue;
+    if (a.fight || a.dead || a.mode === 'home' || a.mode === 'transfer') continue; const lurksA = HIDDEN(a);
     for (let j = i + 1; j < live.length; j++) {
       const b = live[j];
       if (b.fight || b.dead || b.mode === 'home' || b.mode === 'transfer' || a.nation === b.nation || !state.wars.has(pairKey(a.nation, b.nation))) continue;
       const d = Math.hypot(a.x - b.x, a.y - b.y);
-      if (d <= CORPS_MEET && !wallBetween(state, a.x, a.y, b.x, b.y)) pairs.push([d, a, b]);
+      if (d > CORPS_MEET || (lurksA && HIDDEN(b)) || wallBetween(state, a.x, a.y, b.x, b.y)) continue;
+      // who knows of whom (wiles.js)? An army in hiding does not begin anything, one that bursts out strikes when it is close, a band only as it means to
+      const aSees = d <= noticeRange(world, state, b, a), bSees = d <= noticeRange(world, state, a, b), eager = (c, o, sees) => (c.pounce ? c.pounce.to === o ? d <= 3.4 : false : c.raid ? c.raid.phase === 'strike' && c.raid.to === o && d <= FIGHT_GAP + 0.3 : c.flee || HIDDEN(c) ? false : sees && (o.raid ? d <= 2.2 && rnd() < 0.25 : c.wait ? d <= 4 : true));
+      if (!eager(a, b, aSees) && !eager(b, a, bSees)) continue;
+      if (((a.wait && a.wait.since != null && !lurksA) || (b.wait && b.wait.since != null && !HIDDEN(b))) && d > 4 && !a.pounce && !b.pounce) { const out = a.wait ? b : a, dug = a.wait ? a : b; if (out.troops < dug.troops * 0.9 || rnd() > 0.08) continue; } // nobody likes to storm field works
+      pairs.push([d, a, b, aSees, bSees]);
     }
   }
   pairs.sort((p, q) => p[0] - q[0]); // every corps that meets an enemy corps fights the nearest free one
-  for (const [, a, b] of pairs) {
-    if (a.fight || b.fight) continue;
+  for (const [, a, b, aSees, bSees] of pairs) {
+    if (a.fight || b.fight) continue; const band = a.raid && a.raid.phase === 'strike' ? a : b.raid && b.raid.phase === 'strike' ? b : null;
+    if (band) { const o = band === a ? b : a, f = strikeRaid(world, state, band, o); a.fight = b.fight = f; band.fx = o.x - band.x; band.fy = o.y - band.y; o.fx = -band.fx; o.fy = -band.fy; state.fights.push(f); pushEffect(state, o.x, o.y, 'volley', { shot: 'arrows', from: [band.x, band.y], sound: 'warcry' }); pushEffect(state, o.x, o.y, 'alert', { sound: '' }); continue; }
     const home = (c) => owner[Math.floor(c.y) * size + Math.floor(c.x)] === c.nation ? ((nations[c.nation].plan || {}).kind === 'hold' ? 1.25 : 1.15) : 1; // a bit stronger on its own land, more so when it has prepared to hold it
-    const tc = landTactics(world, state, a, b);
-    const sa = Math.pow(a.troops * home(a) * tc.ma, 1.5), sb = Math.pow(b.troops * home(b) * tc.mb, 1.5), aWins = rnd() < sa / (sa + sb);
+    const trick = (c, sees, seen) => (c.pounce || (sees && !seen) ? 'ambush' : c.wait && c.wait.kind === 'camp' && c.wait.since != null ? 'works' : null), tc = landTactics(world, state, a, b, trick(a, aSees, bSees), trick(b, bSees, aSees));
+    const sudden = (c, o, sees, seen) => (c.pounce ? 1.45 : sees && !seen ? 1.2 : 1), sa = Math.pow(a.troops * home(a) * tc.ma * sudden(a, b, aSees, bSees), 1.5), sb = Math.pow(b.troops * home(b) * tc.mb * sudden(b, a, bSees, aSees), 1.5), aWins = rnd() < sa / (sa + sb);
     const W = aWins ? a : b, L = aWins ? b : a, wt = aWins ? tc.ta : tc.tb, wEnd = Math.max(W.troops * 0.2, W.troops - L.troops * (wt === 'ambush' || wt === 'night' ? 0.5 : 0.7)); // (a surprise costs the winner less)
     // the beaten army is destroyed, or a part of it gets away and walks home; there is no way out of a ring
     const lEnd = L.troops >= 80 && wt !== 'encircle' && wt !== 'flank' && !L.sortie && rnd() < 0.45 ? L.troops * (0.2 + rnd() * 0.15) : 0;
-    const f = { a, b, start: state.year, dur: 4 + Math.floor(rnd() * 5), winner: W, loser: L, a0: a.troops, b0: b.troops, aEnd: aWins ? wEnd : lEnd, bEnd: aWins ? lEnd : wEnd, ta: tc.ta, tb: tc.tb, left: lEnd, x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+    const f = { a, b, start: state.year, dur: FIGHT_YEARS + Math.floor(rnd() * FIGHT_YEARS + Math.min(8, (a.troops + b.troops) / 900)), winner: W, loser: L, a0: a.troops, b0: b.troops, aEnd: aWins ? wEnd : lEnd, bEnd: aWins ? lEnd : wEnd, ta: tc.ta, tb: tc.tb, left: lEnd, x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
     a.fight = f; b.fight = f; a.fx = b.x - a.x; a.fy = b.y - a.y; b.fx = -a.fx; b.fy = -a.fy;
-    state.fights.push(f);
+    state.fights.push(f); a.route = b.route = null; for (const [c, o] of [[a, b], [b, a]]) if (c.pounce) { // out of the woods or from behind the mountain, upon an army that did not know
+      pushEffect(state, o.x, o.y, 'alert', { sound: 'warcry' }); pushEffect(state, o.x, o.y, 'volley', { shot: c.pounce.from === 'hill' ? 'rocks' : 'arrows', from: [c.x, c.y], sound: 'horn' });
+      if (a.troops + b.troops >= 150) logEvent(state, `Ambush near ${nearestCityName(state, f.x, f.y)}: ${nations[c.nation].name} falls on an army of ${nations[o.nation].name} ${c.pounce.from === 'hill' ? 'from behind the mountains' : 'out of the woods'}`); c.pounce = null;
+    }
+    dropWiles(a); dropWiles(b);
     pushEffect(state, f.x, f.y, 'boom');
   }
   // two friendly corps with the same goal that stand together become one
@@ -1044,7 +1060,7 @@ function stepCorps(world, state, edges) {
     if (a.dead || a.fight) continue;
     for (let j = i + 1; j < live.length; j++) {
       const b = live[j];
-      if (b.dead || b.fight || a.sortie || b.sortie || a.mode === 'transfer' || a.nation !== b.nation || a.mode !== b.mode || a.enemy !== b.enemy || Math.hypot(a.x - b.x, a.y - b.y) > 2) continue;
+      if (b.dead || b.fight || a.sortie || b.sortie || WILY(a) || WILY(b) || a.mode === 'transfer' || a.nation !== b.nation || a.mode !== b.mode || a.enemy !== b.enemy || Math.hypot(a.x - b.x, a.y - b.y) > 2) continue;
       if (Math.hypot(a.tx - b.tx, a.ty - b.ty) > SECTOR) continue;
       const [k, l] = b.troops > a.troops ? [b, a] : [a, b]; // the bigger one stays where it is, the smaller one joins it (nobody jumps)
       addFade(state, l, k.x, k.y, 1400, false, { into: k }); k.troops += l.troops; l.dead = true;
@@ -1074,7 +1090,7 @@ function fightFront(world, state, a, b, list) {
     const fx = ia % size, fy = (ia / size) | 0, gx = ib % size, gy = (ib / size) | 0;
     if (state.fights.some(f => Math.hypot(f.x - fx, f.y - fy) < 9)) continue; // the battle there decides first
     if (castleShields(state, ia) || castleShields(state, ib)) continue; // walls protect the land inside them
-    const ca = corpsNear(state, a, fx, fy, 7), cb = corpsNear(state, b, gx, gy, 7);
+    const ca = corpsNear(state, a, fx, fy, 7, true), cb = corpsNear(state, b, gx, gy, 7, true); // (who hides lets the enemy come)
     if (ca < CORPS_MIN && cb < CORPS_MIN) continue; // nobody is pushing here
     const pa = ca + garrisonNear(state, a, fx, fy, 6), pb = cb + garrisonNear(state, b, gx, gy, 6);
     if (rnd() < pa / (pa + pb)) {
