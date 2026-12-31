@@ -415,18 +415,22 @@ function settle(world, state, s) {
 // spare soldiers to a port that is short (same rhythm as the land transfers). The ship carries what it loaded in port (up to its capacity).
 // A war ship without a task lies in port for some years (`lies` = until when), then cruises for a few decades (`out` = since when) from one place off the coast to the
 // next (`post`), each away from the other ships, and comes home to take on soldiers again. Before this all of them drifted about right before the harbor
-const LIE_YEARS = 14, CRUISE_YEARS = 38, CRUISE_SPEED = 0.35;
+const LIE_YEARS = 14, CRUISE_YEARS = 90, CRUISE_SPEED = 0.35, POST_YEARS = 10; // (at a place it stays for 10-24 years)
 const inPort = (state, s) => s.kind === 'war' && !s.path && !s.battle && !s.adrift && !s.hunt && (s.lies || 0) > state.year && !!s.home && Math.hypot(s.x - s.home.x, s.y - s.home.y) <= 3;
 const homeward = (s) => s.kind === 'war' && !s.mission && !s.invasion && !s.transfer && !s.retiring && !s.station && !!s.path && !!s.home && s.path[s.path.length - 1] === s.homeTile;
+const cruising = (s) => !!s.path && !!s.post && !s.station && !s.mission && !s.invasion && !s.transfer && !s.retiring && s.path[s.path.length - 1] === s.post.tile; // on a real course to its place at sea: it leaves it for an enemy or an order
 function makeFast(state, s) { s.path = null; s.wait = 0; s.post = null; s.out = undefined; s.lies = state.year + LIE_YEARS + Math.floor(Math.random() * LIE_YEARS); reload(state, s); } // back in port
-function cruisePost(world, state, s) { // open water in sight of the ship, 6-24 tiles from its port and as far as can be from other ships and their places
-  const near = (n => n && n.seaPlan && n.seaPlan.kind === 'guard')(state.nations[s.nation]) ? 14 : 24, { size } = world; let best = null, bs = 0;
-  for (let k = 0; k < 14; k++) {
-    const a = Math.random() * Math.PI * 2, r = 6 + Math.random() * (near - 6), x = Math.round(s.home.x + Math.cos(a) * r), y = Math.round(s.home.y + Math.sin(a) * r);
-    if (x < 1 || y < 1 || x > size - 2 || y > size - 2 || !isWater(world, x, y) || !waterBetween(world, s, { x, y })) continue;
-    let d = 12; for (const o of state.ships) if (o !== s && !o.river && !o.dead) { d = Math.min(d, Math.hypot(o.x - x, o.y - y)); if (o.post) d = Math.min(d, Math.hypot(o.post.x - x, o.post.y - y)); }
-    const score = d + r * 0.15 + 0.01; if (score > bs) { bs = score; best = { x, y, year: state.year }; }
+function cruisePost(world, state, s) { // open water 12-40 tiles from its port, as far as can be from other ships and their places, and off every harbor, also on the way there. Out of a bay it sails by a real course
+  const guard = (n => n && n.seaPlan && n.seaPlan.kind === 'guard')(state.nations[s.nation]), { size } = world, docks = state.cities.filter(c => c.dock).map(c => c.dock); let best = null, bs = 0;
+  for (let k = 0; k < 24; k++) {
+    const least = k < 16 ? (guard ? 9 : 12) : 6, a = Math.random() * Math.PI * 2, r = least + Math.random() * ((guard ? 20 : 40) - least), x = Math.round(s.home.x + Math.cos(a) * r), y = Math.round(s.home.y + Math.sin(a) * r);
+    if (x < 1 || y < 1 || x > size - 2 || y > size - 2 || !isWater(world, x, y)) continue;
+    const open = waterBetween(world, s, { x, y }); if (!open && world.waterComp[y * size + x] !== world.waterComp[s.y * size + s.x]) continue;
+    let d = 16; for (const o of state.ships) if (o !== s && !o.river && !o.dead) { d = Math.min(d, Math.hypot(o.x - x, o.y - y)); if (o.post) d = Math.min(d, Math.hypot(o.post.x - x, o.post.y - y)); }
+    let p = 12; for (const q of docks) for (const u of open ? [1, 0.75, 0.5] : [1]) p = Math.min(p, Math.hypot(q.x - s.x - (x - s.x) * u, q.y - s.y - (y - s.y) * u) + (1 - u) * 6);
+    const score = d + p * 1.5 + 0.01; if (score > bs) { bs = score; best = { x, y, tile: y * size + x, year: state.year, till: 0, open }; }
   }
+  if (best && !best.open) { const L = seaPath(world, { x: s.x, y: s.y }, best); if (L && L.length > 1 && L.length < 110) { s.path = L; s.i = 0; s.wait = 0; } else return null; }
   return best;
 }
 
@@ -722,7 +726,7 @@ function stepShips(world, state) {
         const rate = sea ? 0.7 : beach ? 0.45 : 0.03;
         const mine = ships.filter(s => s.nation === x && s.kind === 'war' && !s.dead && !s.retiring && !s.adrift);
         const onTrip = mine.filter(s => s.invasion).length, cap = Math.max(1, Math.floor(mine.length * 0.6));
-        const idle = mine.filter(s => (!s.path || homeward(s)) && !s.mission && !s.invasion && !s.transfer && !s.battle && s.troops >= 60);
+        const idle = mine.filter(s => (!s.path || homeward(s) || cruising(s)) && !s.mission && !s.invasion && !s.transfer && !s.battle && s.troops >= 60);
         const limit = sea || beach ? Math.min(cap, 8) : 1;
         let launched = 0;
         while (idle.length && onTrip + launched < limit && launched < 3 && rnd() < rate) {
@@ -764,6 +768,7 @@ function stepShips(world, state) {
     if (s.battle || s.dead) continue; // ships in a fight hold their position until it is decided
     if (s.fit > state.year) continue; // still being fitted out
     if (s.adrift && !s.path) continue; // nowhere to go
+    if (cruising(s) && (s.id + state.year) % 6 === 0 && atWar(state, s.nation) && ships.some(o => !o.dead && !o.river && o.nation !== s.nation && Math.hypot(o.x - s.x, o.y - s.y) <= 24 && state.wars.has(pairKey(s.nation, o.nation)))) { s.path = null; s.wait = 0; } // an enemy in sight: it turns on him
     if (s.path) {
       s.acc = (s.acc || 0) + (s.kind === 'trade' ? (s.river ? 0.3 : 0.36) : s.mission ? SETTLER_PACE : 0.5);
       if (s.acc < 1) continue;
@@ -802,7 +807,7 @@ function stepShips(world, state) {
         else if (s.invasion) landArmy(world, state, s);
         else if (s.transfer) arriveTransfer(world, state, s);
         else if (s.retiring) retireShip(world, state, s);
-        else if (s.station) s.path = null; // on its post off an enemy harbor
+        else if (s.station || cruising(s)) s.path = null; // on its post off an enemy harbor, or at its place at sea
         else makeFast(state, s); // back in port (also after changing the home port)
       }
       continue;
@@ -845,7 +850,10 @@ function stepShips(world, state) {
       if (s.out === undefined) s.out = state.year;
       const war = atWar(state, s.nation); // (in a war it stays at sea, unless it has hardly any soldiers left)
       if (war ? state.year - s.out > 20 && (s.troops || 0) < TROOPS[s.type] * 0.4 : state.year - s.out > CRUISE_YEARS) { s.out = state.year; const out = Math.hypot(s.x - s.home.x, s.y - s.home.y); if (out <= 1.5) makeFast(state, s); else { homeTrip(world, s); s.dead = false; } continue; }
-      if (!s.post || Math.hypot(s.post.x - s.x, s.post.y - s.y) <= 1.5 || state.year - s.post.year > 60) s.post = cruisePost(world, state, s);
+      if (s.post && Math.hypot(s.post.x - s.x, s.post.y - s.y) <= 1.5) { // it lies there for a while: under way all the time it was soon back before some harbor
+        if (!s.post.till) s.post.till = state.year + POST_YEARS + Math.floor(Math.random() * 15); if (state.year < s.post.till) continue; s.post = null;
+      }
+      if (state.year - s.post?.year > 130) s.post = null; if (!s.post && (s.id + state.year) % 3 === 0) { s.post = cruisePost(world, state, s); if (s.path) continue; }
     }
     s.acc = (s.acc || 0) + (tgt || lead ? 0.5 : s.post ? CRUISE_SPEED : 0.25);
     if (s.acc < 1) continue;
