@@ -92,6 +92,13 @@ const LOG_PATTERNS = [ // order matters only where two patterns could match the 
   ['lone', new RegExp(`^(?<a>.+?) sends a warship with (?<k>${N_}) soldiers toward (?<b>.+)$`)],
   ['naval', new RegExp(`^Naval battle: (?<w>.+?) sinks a (?<l>.+) (?<kind>merchant|war) ship(?<cargo> carrying settlers| carrying an army)?(?:; (?<d>${N_}) soldiers drown)?(?: \\[(?<how>[^\\]]+)\\])?$`)],
   ['seaCapture', new RegExp(`^Naval battle: (?<w>.+?) boards and captures a war ship of (?<l>.+?)(?:; (?<d>${N_}) soldiers are taken prisoner)?$`)],
+  ['fleetGather', /^(?<n>.+?) gathers a fleet of (?<k>\d+) war ships near (?<c>.+)$/],
+  ['fleetHide', /^(?<n>.+?) hides a fleet of (?<k>\d+) ships behind the coast near (?<c>.+)$/],
+  ['baitTaken', /^A fleet of (?<a>.+?) gives chase to a few ships of (?<b>.+?) near (?<c>.+)$/],
+  ['baitLeft', /^A fleet of (?<a>.+?) does not take the bait of (?<b>.+)$/],
+  ['seaTrap', /^(?<a>.+?) has lured a fleet of (?<b>.+?) into a trap near (?<c>.+)$/],
+  ['seaAmbush', /^A hidden fleet of (?<a>.+?) falls on ships of (?<b>.+?) near (?<c>.+)$/],
+  ['seaResult', new RegExp(`^Sea battle near (?<c>.+?): (?<w>.+?) \\((?<x>\\d+) ships?\\) defeats (?<l>.+?) \\((?<y>\\d+) ships?\\); sunk (?<s>\\d+), captured (?<t>\\d+), lost (?<o>\\d+); (?<d>${N_}) soldiers drown(?: \\[(?<how>[^\\]]+)\\])?$`)],
   ['strategy', /^(?<n>.+?) chooses its strategy: (?<plan>.+)$/],
   ['devastated', /^A frontier town of (?<n>.+?) is devastated in the war with (?<e>.+)$/],
 ];
@@ -129,6 +136,7 @@ const LOG_TEXT = {
     retire: '{n}, 큰 함대를 유지할 수 없어 낡은 배를 퇴역', builders: '{n}, 새 항구 도시를 세울 건설단 파견', settlerFleet: '{n}, 주인 없는 땅으로 개척 선단 파견',
     wave: '{a}, {b}에 수송선 {k}척 일제 파견', escort: '{a}, 호위함 {k}척과 함께 수송선을 {b}(으)로 파견', lone: '{a}, 병사 {k}명을 실은 군함을 {b}(으)로 파견',
     naval: '해전: {w}, {l}의 {cargo}{ship} 격침{drown}', shipMerchant: '상선', shipWar: '군함', cargoSettlers: '개척민을 태운 ', cargoArmy: '군대를 태운 ', drown: '; 병사 {d}명 익사',
+    fleetGather: '{n}, {c} 부근에 군함 {k}척의 함대 집결', fleetHide: '{n}, {c} 부근 해안 뒤에 {k}척의 함대를 숨김', baitTaken: '{a} 함대, {c} 부근에서 {b}의 배 몇 척을 추격', baitLeft: '{a} 함대, {b}의 미끼를 물지 않음', seaTrap: '{a}, {b} 함대를 {c} 부근의 함정으로 유인', seaAmbush: '숨어 있던 {a} 함대, {c} 부근에서 {b}의 배들을 기습', seaResult: '{c} 부근 해전: {w}({x}척)이(가) {l}({y}척)을(를) 격파. 격침 {s}, 나포 {t}, 손실 {o}, 병사 {d}명 익사',
     devastated: '{n}의 국경 마을, {e} 상대 전쟁으로 폐허가 됨',
   },
   ja: {
@@ -160,6 +168,7 @@ const LOG_TEXT = {
     retire: '{n}は大艦隊を維持できず、古い船を退役させる', builders: '{n}が新しい港町を築く建設団を派遣', settlerFleet: '{n}が無主の地へ開拓船団を派遣',
     wave: '{a}が{b}へ輸送船{k}隻を一斉に派遣', escort: '{a}が護衛艦{k}隻を付けて輸送船を{b}へ派遣', lone: '{a}が兵{k}人を乗せた軍艦を{b}へ派遣',
     naval: '海戦: {w}が{l}の{cargo}{ship}を撃沈{drown}', shipMerchant: '商船', shipWar: '軍艦', cargoSettlers: '開拓民を乗せた', cargoArmy: '軍を乗せた', drown: '。兵{d}人が溺死',
+    fleetGather: '{n}、{c}付近に軍艦{k}隻の艦隊を集結', fleetHide: '{n}、{c}付近の海岸の陰に{k}隻の艦隊を隠す', baitTaken: '{a}の艦隊、{c}付近で{b}の数隻を追撃', baitLeft: '{a}の艦隊、{b}の囮に乗らず', seaTrap: '{a}、{b}の艦隊を{c}付近の罠に誘い込む', seaAmbush: '潜んでいた{a}の艦隊、{c}付近で{b}の船を奇襲', seaResult: '{c}付近の海戦: {w}({x}隻)が{l}({y}隻)を破る。撃沈{s}、拿捕{t}、損失{o}、兵{d}人が溺死',
     devastated: '{n}の国境の町が{e}との戦争で荒廃',
   },
   es: {
@@ -191,6 +200,7 @@ const LOG_TEXT = {
     retire: '{n} no puede mantener su gran flota y retira barcos viejos', builders: '{n} envía constructores para fundar una nueva ciudad portuaria', settlerFleet: '{n} envía una flota con colonos hacia tierras sin dueño',
     wave: '{a} envía una oleada de {k} transportes contra {b}', escort: '{a} envía escoltas ({k}) con un transporte hacia {b}', lone: '{a} envía un buque de guerra con {k} soldados hacia {b}',
     naval: 'Batalla naval: {w} hunde un {ship} de {l}{cargo}{drown}', shipMerchant: 'barco mercante', shipWar: 'buque de guerra', cargoSettlers: ' con colonos', cargoArmy: ' con un ejército', drown: '; se ahogan {d} soldados',
+    fleetGather: '{n} reúne una flota de {k} buques de guerra cerca de {c}', fleetHide: '{n} esconde una flota de {k} barcos tras la costa cerca de {c}', baitTaken: 'Una flota de {a} persigue a unos pocos barcos de {b} cerca de {c}', baitLeft: 'Una flota de {a} no muerde el cebo de {b}', seaTrap: '{a} ha atraído a una flota de {b} a una trampa cerca de {c}', seaAmbush: 'Una flota oculta de {a} cae sobre barcos de {b} cerca de {c}', seaResult: 'Batalla naval cerca de {c}: {w} ({x} barcos) derrota a {l} ({y}); hundidos {s}, capturados {t}, perdidos {o}; se ahogan {d} soldados',
     devastated: 'Una ciudad fronteriza de {n} queda devastada en la guerra con {e}',
   },
   fr: {
@@ -222,6 +232,7 @@ const LOG_TEXT = {
     retire: '{n} ne peut plus entretenir sa grande flotte et retire de vieux navires', builders: '{n} envoie des bâtisseurs fonder une nouvelle ville portuaire', settlerFleet: '{n} envoie une flotte de colons vers des terres libres',
     wave: '{a} lance une vague de {k} transports contre {b}', escort: '{a} envoie des escortes ({k}) avec un transport vers {b}', lone: '{a} envoie un navire de guerre avec {k} soldats vers {b}',
     naval: 'Bataille navale : {w} coule un {ship} de {l}{cargo}{drown}', shipMerchant: 'navire marchand', shipWar: 'navire de guerre', cargoSettlers: ' transportant des colons', cargoArmy: ' transportant une armée', drown: ' ; {d} soldats se noient',
+    fleetGather: '{n} rassemble une flotte de {k} navires de guerre près de {c}', fleetHide: '{n} cache une flotte de {k} navires derrière la côte près de {c}', baitTaken: 'Une flotte de {a} prend en chasse quelques navires de {b} près de {c}', baitLeft: 'Une flotte de {a} ne mord pas à l’appât de {b}', seaTrap: '{a} a attiré une flotte de {b} dans un piège près de {c}', seaAmbush: 'Une flotte cachée de {a} fond sur des navires de {b} près de {c}', seaResult: 'Bataille navale près de {c} : {w} ({x} navires) bat {l} ({y}) ; coulés {s}, capturés {t}, perdus {o} ; {d} soldats se noient',
     devastated: 'Une ville frontalière de {n} est dévastée dans la guerre contre {e}',
   },
   de: {
@@ -253,6 +264,7 @@ const LOG_TEXT = {
     retire: '{n} kann seine große Flotte nicht bezahlen und mustert alte Schiffe aus', builders: '{n} schickt Bauleute, um eine neue Hafenstadt zu gründen', settlerFleet: '{n} schickt eine Flotte mit Siedlern zu herrenlosem Land',
     wave: '{a} schickt eine Welle von {k} Transportern gegen {b}', escort: '{a} schickt Geleitschiffe ({k}) mit einem Transporter in Richtung {b}', lone: '{a} schickt ein Kriegsschiff mit {k} Soldaten in Richtung {b}',
     naval: 'Seeschlacht: {w} versenkt ein {ship} von {l}{cargo}{drown}', shipMerchant: 'Handelsschiff', shipWar: 'Kriegsschiff', cargoSettlers: ' mit Siedlern an Bord', cargoArmy: ' mit einer Armee an Bord', drown: '; {d} Soldaten ertrinken',
+    fleetGather: '{n} sammelt eine Flotte von {k} Kriegsschiffen bei {c}', fleetHide: '{n} versteckt eine Flotte von {k} Schiffen hinter der Küste bei {c}', baitTaken: 'Eine Flotte von {a} jagt einige Schiffe von {b} bei {c}', baitLeft: 'Eine Flotte von {a} fällt nicht auf den Köder von {b} herein', seaTrap: '{a} hat eine Flotte von {b} bei {c} in eine Falle gelockt', seaAmbush: 'Eine versteckte Flotte von {a} überfällt Schiffe von {b} bei {c}', seaResult: 'Seeschlacht bei {c}: {w} ({x} Schiffe) besiegt {l} ({y}); versenkt {s}, erbeutet {t}, verloren {o}; {d} Soldaten ertrinken',
     devastated: 'Eine Grenzstadt von {n} wird im Krieg mit {e} verwüstet',
   },
   pt: {
@@ -284,6 +296,7 @@ const LOG_TEXT = {
     retire: '{n} não consegue manter sua grande frota e aposenta navios velhos', builders: '{n} envia construtores para fundar uma nova cidade portuária', settlerFleet: '{n} envia uma frota com colonos rumo a terras sem dono',
     wave: '{a} envia uma onda de {k} transportes contra {b}', escort: '{a} envia escoltas ({k}) com um transporte rumo a {b}', lone: '{a} envia um navio de guerra com {k} soldados rumo a {b}',
     naval: 'Batalha naval: {w} afunda um {ship} de {l}{cargo}{drown}', shipMerchant: 'navio mercante', shipWar: 'navio de guerra', cargoSettlers: ' com colonos', cargoArmy: ' com um exército', drown: '; {d} soldados se afogam',
+    fleetGather: '{n} reúne uma frota de {k} navios de guerra perto de {c}', fleetHide: '{n} esconde uma frota de {k} navios atrás da costa perto de {c}', baitTaken: 'Uma frota de {a} persegue alguns navios de {b} perto de {c}', baitLeft: 'Uma frota de {a} não morde a isca de {b}', seaTrap: '{a} atraiu uma frota de {b} para uma armadilha perto de {c}', seaAmbush: 'Uma frota oculta de {a} cai sobre navios de {b} perto de {c}', seaResult: 'Batalha naval perto de {c}: {w} ({x} navios) derrota {l} ({y}); afundados {s}, capturados {t}, perdidos {o}; {d} soldados se afogam',
     devastated: 'Uma cidade de fronteira de {n} é devastada na guerra com {e}',
   },
   zh: {
@@ -315,6 +328,7 @@ const LOG_TEXT = {
     retire: '{n}无力维持庞大舰队,让旧船退役', builders: '{n}派出工匠建立新的港口城市', settlerFleet: '{n}派出移民船队前往无主之地',
     wave: '{a}派出一波{k}艘运输船进攻{b}', escort: '{a}派出{k}艘护卫舰护送运输船前往{b}', lone: '{a}派出一艘载有{k}名士兵的战舰前往{b}',
     naval: '海战:{w}击沉{l}一艘{cargo}{ship}{drown}', shipMerchant: '商船', shipWar: '战舰', cargoSettlers: '载有移民的', cargoArmy: '载有军队的', drown: ';{d}名士兵溺亡',
+    fleetGather: '{n}在{c}附近集结了{k}艘战舰的舰队', fleetHide: '{n}把{k}艘船的舰队藏在{c}附近的海岸后', baitTaken: '{a}的舰队在{c}附近追击{b}的几艘船', baitLeft: '{a}的舰队没有上{b}的诱饵', seaTrap: '{a}把{b}的舰队诱入{c}附近的陷阱', seaAmbush: '{a}的伏兵舰队在{c}附近突袭{b}的船只', seaResult: '{c}附近的海战:{w}({x}艘)击败{l}({y}艘);击沉{s},俘获{t},损失{o};{d}名士兵溺亡',
     devastated: '{n}的一座边境城镇在与{e}的战争中被摧毁',
   },
 };
@@ -343,7 +357,7 @@ function translateLog(text) {
       g.drown = g.d ? fillLog(L.drown, { d: g.d }) : '';
     }
     const how = g.how && Object.keys(TACTIC_NAMES).find(k => TACTIC_NAMES[k] === g.how);
-    return fillLog(L[id], g) + (how ? ` [${t((id === 'naval' ? 'st_' : 'lt_') + how)}]` : '');
+    return fillLog(L[id], g) + (how ? ` [${t((id === 'naval' || id === 'seaResult' ? 'st_' : 'lt_') + how)}]` : '');
   }
   return text;
 }
