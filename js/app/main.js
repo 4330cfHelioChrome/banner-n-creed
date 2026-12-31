@@ -186,7 +186,7 @@ function restartTimer() {
     const t0 = performance.now(); let spent = 0;
     const part = () => { // the parts of a year are tasks of their own: a whole year in one go made many frames late
       const t = performance.now(); let more = false; // events first, then the cities and ships together with the beginning of the next year: `state.year` changes in the same moment as they do, and the picture looks for what is new or gone once a year
-      if (paused) finishYear(); else { if (!yearPart || yearState !== state) partYear(); partYear(); more = yearPart > 1; if (!yearPart) partYear(); } const t1 = performance.now(); spent += t1 - t;
+      if (paused) finishYear(); else { if (!yearPart || yearState !== state) partYear(); do partYear(); while (yearPart && performance.now() - t < PIECE_MS); /* (small pieces together, a big one alone) */ more = yearPart > 0; if (!more) partYear(); } const t1 = performance.now(); spent += t1 - t;
       timer = more ? setTimeout(part, 0) : setTimeout(run, Math.max(gap - (t1 - t0), spent * ((speed > 1 ? 0.5 : 1.2) + drawLoad * 0.35)));
     };
     part();
@@ -194,12 +194,12 @@ function restartTimer() {
   timer = setTimeout(run, gap);
 }
 
-let lastTickError = '', yearPart = 0, yearState = null; // yearPart: which step of the year comes next (0 = no year is begun)
-const YEAR_STEPS = [(w, s) => stepNations(w, s), (w, s) => stepEvents(w, s, false), (w, s) => Forest.step(w, s), (w, s) => stepCities(w, s)];
+const PIECE_MS = 5; let lastTickError = '', yearPart = 0, yearRest = null, yearState = null; // yearPart: which step of the year comes next (0 = no year is begun); yearRest: what is left of a step that comes in pieces
+const YEAR_STEPS = [(w, s) => stepNations(w, s), (w, s) => eventYear(w, s, false), (w, s) => Forest.step(w, s), (w, s) => cityYear(w, s)];
 function partYear() {
-  if (yearState !== state) { yearState = state; yearPart = 0; } // (another world was made or loaded in between)
-  try { YEAR_STEPS[yearPart](world, state); yearPart = (yearPart + 1) % YEAR_STEPS.length; } catch (e) { // a bug in one year must not freeze the whole world: report it once and go on with the next year
-    yearPart = 0; if (e.message !== lastTickError) { lastTickError = e.message; console.error('tick error in year ' + state.year, e); }
+  if (yearState !== state) { yearState = state; yearPart = 0; yearRest = null; } // (another world was made or loaded in between)
+  try { yearRest = yearRest || YEAR_STEPS[yearPart](world, state); if (yearRest && yearRest.next && !yearRest.next().done) return; yearRest = null; yearPart = (yearPart + 1) % YEAR_STEPS.length; } catch (e) { // a bug in one year must not freeze the whole world: report it once and go on with the next year
+    yearPart = 0; yearRest = null; if (e.message !== lastTickError) { lastTickError = e.message; console.error('tick error in year ' + state.year, e); }
   }
   if (!yearPart) yearDone();
 }
@@ -545,9 +545,10 @@ window.addEventListener('load', () => { resize(); draw(); });
 
 // Animation loop: effects (explosions, naval battles) and the close-up views keep moving between simulation ticks
 let lastAnim = 0;
+let quick = false; // drawing costs next to nothing here: every frame of the screen instead of every second one
 function animLoop(now) {
   requestAnimationFrame(animLoop);
-  const gapMs = Math.max([90, 90, 66, 33, 33, 33][lodOf(cam.scale)], drawMs < 7 ? 0 : drawMs * 1.6) - 5; // a slow draw spaces the animation out (at most about 60% of the time is spent drawing; 5 ms less, as the screen shows a frame only every 17 ms: one that was due a moment later waited for a whole one more)
+  quick = drawMs < (quick ? 7 : 5.5) && !drawLoad; const gapMs = Math.max([90, 90, 66, 33, 33, 33][lodOf(cam.scale)] / (quick ? 2 : 1), drawMs < 7 ? 0 : drawMs * 1.6) - 5; // a slow draw spaces the animation out (at most about 60% of the time is spent drawing; 5 ms less, as the screen shows a frame only every 17 ms: one that was due a moment later waited for a whole one more)
   if (!state || now - lastAnim < gapMs || now - lastDrawAt < gapMs * 0.6 || document.hidden) return;
   refreshTip(); // an open tooltip follows the numbers as they change (the drawn army count eases between years)
   const lod = lodOf(cam.scale), t = playNow();
