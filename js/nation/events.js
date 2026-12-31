@@ -290,7 +290,8 @@ function makeColony(world, state, weak, lord, list, key) {
   logEvent(state, `${w.name} surrenders to ${l.name} and becomes its colony (${terms}); it must keep paying tribute`);
 }
 
-function stepEvents(world, state, woods = true) { // woods = false: the life of the woods is done as a task of its own (main.js)
+function stepEvents(world, state, woods = true) { for (const _ of eventYear(world, state, woods)); } // all of it at once
+function* eventYear(world, state, woods = true) { // yield = a place where the page may draw in between (main.js); woods = false: the life of the woods is done as a task of its own
   const rnd = Math.random;
   const { nations, owner, size } = state;
   const { edges, any } = scanBorders(state);
@@ -341,7 +342,7 @@ function stepEvents(world, state, woods = true) { // woods = false: the life of 
   }
 
   // Fighting: cities send corps to the front, corps march and fight, and border tiles change hands where they press
-  stepCorps(world, state, edges);
+  yield; yield* stepCorps(world, state, edges); yield;
   stepCastles(world, state);
   stepRevolts(state);
   for (const key of [...state.wars]) {
@@ -373,8 +374,8 @@ function stepEvents(world, state, woods = true) { // woods = false: the life of 
     na.gold -= spend(state, warCost(na), a); nb.gold -= spend(state, warCost(nb), b);
   }
 
-  stepWarEffects(world, state, edges);
-  if (woods && typeof Forest !== 'undefined') Forest.step(world, state);
+  yield; stepWarEffects(world, state, edges); yield;
+  if (woods && typeof Forest !== 'undefined') for (const _ of Forest.step(world, state));
 
   // Alliances between neighbors (more likely against a common enemy)
   for (const [key] of edges) {
