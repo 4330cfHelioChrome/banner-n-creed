@@ -224,7 +224,8 @@ function computeMountainRange() {
 let currentGen = MAP_GEN; // the way the map of this world was made (map.js: older saves keep the older one)
 let currentSketch = null, currentStarts = null; // the drawn map this world was made from and where its nations started (js/world/sketch.js), or null
 // The address names this world, so it can be shared or loaded again
-const worldAddress = () => '#seed=' + encodeURIComponent(currentSeedText) + (currentSketch ? '&map=' + encodeSketch(currentSketch) + (currentStarts ? '&start=' + encodeStarts(currentStarts) : '') : '') + (currentGen !== MAP_GEN ? '&gen=' + currentGen : '');
+const worldAddress = () => '#seed=' + encodeURIComponent(currentSeedText) + (currentSketch ? '&map=' + encodeSketch(currentSketch) + (currentStarts ? '&start=' + encodeStarts(currentStarts) : '') : '') + (currentGen !== MAP_GEN ? '&gen=' + currentGen : '') + (encodeGod() ? '&god=' + encodeGod() : '');
+// (the laws of god mode, god.js, stay as they are: a new world is made under the same ones)
 function newWorld(seedText, sketch = null, starts = null, gen = MAP_GEN) {
   const text = (seedText || '').trim() || String(Math.floor(Math.random() * 1000000));
   document.getElementById('seed').value = text; currentSeedText = text;
@@ -429,7 +430,7 @@ let currentSeedText = '';
 const gzipOk = typeof CompressionStream === 'function' && typeof DecompressionStream === 'function';
 async function saveToFile() {
   if (!state) return;
-  finishYear(); const text = serializeGame(state, { seedText: currentSeedText, gen: currentGen, sketch: currentSketch ? encodeSketch(currentSketch) : undefined, starts: currentStarts ? encodeStarts(currentStarts) : undefined, cam: { x: cam.x, y: cam.y, scale: cam.scale }, speed });
+  finishYear(); const text = serializeGame(state, { seedText: currentSeedText, gen: currentGen, sketch: currentSketch ? encodeSketch(currentSketch) : undefined, starts: currentStarts ? encodeStarts(currentStarts) : undefined, god: encodeGod() || undefined, cam: { x: cam.x, y: cam.y, scale: cam.scale }, speed });
   const blob = gzipOk ? await new Response(new Blob([text]).stream().pipeThrough(new CompressionStream('gzip'))).blob() : new Blob([text], { type: 'application/json' });
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
@@ -444,7 +445,7 @@ async function loadFromFile(file) {
       ? await new Response(file.stream().pipeThrough(new DecompressionStream('gzip'))).text() : await file.text();
     const { state: loaded, extra } = deserializeGame(text);
     const drawn = extra.sketch ? decodeSketch(extra.sketch) : null; if (extra.sketch && !drawn) throw new Error('bad map');
-    currentGen = Math.min(MAP_GEN, extra.gen || 1); currentSeedText = extra.seedText || ''; currentSketch = drawn; currentStarts = drawn ? decodeStarts(extra.starts) : null;
+    currentGen = Math.min(MAP_GEN, extra.gen || 1); currentSeedText = extra.seedText || ''; currentSketch = drawn; currentStarts = drawn ? decodeStarts(extra.starts) : null; decodeGod(extra.god); GodPanel.build();
     world = generateMap(MAP_SIZE, seedFrom(currentSeedText), drawn, currentGen); seaField(world); /* (made now, while the page waits anyway) */
     state = finishLoadedState(loaded);
     computeMountainRange();
@@ -490,7 +491,7 @@ function buildSettingsForm() {
   }).join('');
 }
 function applySettings() { // everything that has to follow a changed setting at once
-  applyStaticText(); lastLegend = ''; updateLegend(); updateInfo();
+  applyStaticText(); GodPanel.build(); lastLegend = ''; updateLegend(); updateInfo();
   lastLine = null; updateLog();
   if (!SETTINGS.tooltips) hideTip();
   applySound();
@@ -521,6 +522,7 @@ const SPEEDS = [0.25, 0.5, 1, 2, 4, 8];
 window.addEventListener('keydown', e => {
   if (MapDraw.key(e)) return;
   if (e.key === 'Escape' && !settingsEl.hidden) { closeSettings(); return; }
+  if (e.key === 'Escape' && GodPanel.open) { GodPanel.toggle(false); return; }
   if (e.target.tagName === 'INPUT' || !settingsEl.hidden || e.ctrlKey || e.metaKey || e.altKey) return;
   const sel = document.getElementById('speed');
   if (e.key === ' ') { e.preventDefault(); setPaused(!paused); }
@@ -533,10 +535,12 @@ window.addEventListener('keydown', e => {
 
 applyStaticText();
 resize();
-{ // the address may name a world: #seed=... and, for a drawn one, &map=... and &start=...
-  const m = /^#seed=([^&]+)(?:&map=(\w+))?(?:&start=(\w+))?(?:&gen=(\d))?/.exec(location.hash) || [], drawn = m[2] ? decodeSketch(m[2]) : null; let seed = ''; try { seed = decodeURIComponent(m[1] || ''); } catch (e) { /* (not an address of ours) */ }
-  newWorld(seed, drawn && sketchLand(drawn) >= SKETCH_MIN_LAND ? drawn : null, decodeStarts(m[3]), clamp(+m[4] || MAP_GEN, 1, MAP_GEN));
+function worldFromAddress() { // the address may name a world: #seed=... and, for a drawn one, &map=... and &start=..., and the laws of god mode (&god=...)
+  const m = /^#seed=([^&]+)(?:&map=(\w+))?(?:&start=(\w+))?(?:&gen=(\d))?(?:&god=([\w.-]+))?/.exec(location.hash) || [], drawn = m[2] ? decodeSketch(m[2]) : null; let seed = ''; try { seed = decodeURIComponent(m[1] || ''); } catch (e) { /* (not an address of ours) */ }
+  decodeGod(m[5]); GodPanel.build(); newWorld(seed, drawn && sketchLand(drawn) >= SKETCH_MIN_LAND ? drawn : null, decodeStarts(m[3]), clamp(+m[4] || MAP_GEN, 1, MAP_GEN));
 }
+worldFromAddress();
+window.addEventListener('hashchange', worldFromAddress); // another address was put in while the page is open (our own changes of it do not come here)
 window.addEventListener('load', () => { resize(); draw(); });
 
 // Animation loop: effects (explosions, naval battles) and the close-up views keep moving between simulation ticks
