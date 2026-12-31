@@ -1260,9 +1260,13 @@ const TownLife = (() => {
     }
     for (let c = 2; c >= 0; c--) { ctx.fillStyle = WAKE_INK[c]; for (const I of inks) { const L = I[c]; for (let i = 0; i < L.length; i += 2) ctx.fillRect(L[i], L[i + 1], z, z); } }
   }
-  // The escorts of the ships that lie in port ride at anchor farther out, each at a place of its own that it keeps
+  // The escorts of the ships that lie in port keep watch out at sea, 9-15 tiles off, each at a place of its own that it keeps; before the port itself only where the water is too small for that
   function anchor(p, ships) {
-    const R = TownHarbor.outer(p), got = new Set(), M = []; for (const sh of ships) for (const e of sh.mates || []) M.push(e); if (!R.length) return;
+    const fresh = [], rest = []; for (const sh of ships) ((shipMoves.has(sh) ? shipMoves.get(sh).hold > shipT : sh.fit > state.year) ? fresh : rest).push(sh); // (those of a ship that is just being launched come up beside the port and sail out from there)
+    if (fresh.length) moorAt(p, fresh, TownHarbor.outer(p)); if (rest.length) { const far = p.c.dock ? seaPlaces(p.c.dock, 9, 15, 4, 24).map((q) => ({ x: (q.x + 0.5) * A, y: (q.y + 0.6) * A, a: h2(q.x, q.y, 4) * TAU })) : []; moorAt(p, rest, far.length >= 4 ? far : TownHarbor.outer(p)); }
+  }
+  function moorAt(p, ships, R) {
+    const got = new Set(), M = []; for (const sh of ships) for (const e of sh.mates || []) M.push(e); if (!R.length) return;
     for (const e of M) { const o = mateBerths.get(e), i = o && o.c === p.c ? R.findIndex((s, k) => !got.has(k) && s.x === o.px && s.y === o.py) : -1; if (i >= 0) { got.add(i); o.t = shipT; } else mateBerths.delete(e); }
     for (const e of M) { if (mateBerths.has(e)) continue; let b = -1, bd = 1e9; R.forEach((s, k) => { const d = Math.hypot(s.x / A - 0.5 - e.px, s.y / A - 0.6 - e.py) + (got.has(k) ? 1e4 : 0); if (d < bd) { bd = d; b = k; } }); got.add(b); const s = R[b]; mateBerths.set(e, { x: s.x / A - 0.5, y: s.y / A - 0.6, a: s.a, px: s.x, py: s.y, c: p.c }); }
   }
@@ -1427,7 +1431,7 @@ const TownLife = (() => {
   const portSeeds = new WeakMap(), portSeed = (p) => { let v = portSeeds.get(p.c); if (v === undefined) portSeeds.set(p.c, v = p.seed); return v; }, crewSeen = new WeakMap(); // (the number of a port stays, whatever becomes of its plan: its boats are known by it)
   function boats(p, now, dt, add) {
     const seed = portSeed(p), known = now - (crewSeen.get(p.c) ?? -1e9) < 600; crewSeen.set(p.c, now);
-    const c = p.c, dock = c.dock || c.lakeDock, R = fishRoutes(c, dock, c.dock ? 9 : 8), nb = Math.min(4, 1 + (c.size / 14 | 0));
+    const c = p.c, dock = c.dock || c.lakeDock, R = fishRoutes(c, dock, c.dock ? 9 : 8), nb = Math.min(8, 2 + (c.size / 10 | 0));
     for (let k = 0; k < nb; k++) {
       const r = boatWay(p, R[k % R.length]), len = r.length - 1; if (len < 1) continue; const id = 'f' + seed + '_' + k, T = 44000 + len * 900 + h2(seed, k, 9) * 12000, ph = (now / T + k * 0.37 + h2(seed, k, 10) * 0.2) % 1, at = (w) => { w = clamp(w, 0, len); const i = Math.min(len - 1, w | 0), a = r[i], b = r[i + 1]; return [a[0] + (b[0] - a[0]) * (w - i) + 0.5, a[1] + (b[1] - a[1]) * (w - i) + 0.6]; };
       let to, fish = false; if (ph < 0.3) to = at(ph / 0.3 * len); else if (ph < 0.68) { const e = at(len), o = [e[0] + Math.cos(k * 2.4 + seed) * 1.1, e[1] + Math.sin(k * 2.4 + seed) * 0.8]; if (o[0] > 0.6 && o[1] > 0.6 && o[0] < world.size - 0.6 && o[1] < world.size - 0.6 && TownGround.wetness(o[0] * A, o[1] * A) > 0.8 && portRoom(o[0] - 0.5, o[1] - 0.6) > 40) { e[0] = o[0]; e[1] = o[1]; } const th = (ph - 0.3) * T / 1000 * 0.3, q = [e[0] + Math.cos(th) * 0.55, e[1] + Math.sin(th) * 0.4]; to = TownGround.wetness(q[0] * A, q[1] * A) > 0.8 && portRoom(q[0] - 0.5, q[1] - 0.6) > 26 ? q : at(len - 2 + 2 * Math.cos(th)); fish = true; } else to = at((1 - Math.min(1, (ph - 0.68) / 0.28)) * len);
