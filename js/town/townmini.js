@@ -93,7 +93,7 @@ const TownMini = (() => {
     } if (any) ver++; if (going) showSoon();
   }
 
-  const ids = new WeakMap(); let lastId = 0; const key = (c) => { const o = c.village || c; let i = ids.get(o); if (!i) ids.set(o, i = ++lastId); return i; }, /* (a town that is given up keeps its picture) */ sees = (c, m = 11) => Math.abs(c.x - cam.x) < canvas.width / 2 / cam.scale + m && Math.abs(c.y - cam.y) < canvas.height / 2 / cam.scale + m;
+  const ids = new WeakMap(); let lastId = 0; const key = (c) => { const o = c.village || c; let i = ids.get(o); if (!i) ids.set(o, i = ++lastId); return i; }, /* (a town that is given up keeps its picture) */ sees = (c, m = 11, r = c.village ? m : Math.max(m, TownGround.reachOf(c) + 1)) => Math.abs(c.x - cam.x) < canvas.width / 2 / cam.scale + r && Math.abs(c.y - cam.y) < canvas.height / 2 / cam.scale + r;
   let ver = 0, gaps = 0;
   const version = () => ver + '|' + state.cities.length + (gaps ? '|' + state.year : ''); // changes when the towns on screen look different
   // Places that were given up change faster than any other, and a house that stands from afar must not be a ruin close up: they come first
