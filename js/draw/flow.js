@@ -7,6 +7,7 @@ const RiverFlow = (() => {
   // By level of detail: art pixels per tile, room between two lanes and between two streaks of a lane (art pixels; tiles), length of a streak (tiles), tiles a second in the middle
   const LOOK = { 2: [4, 9, 2.6, 0.7, 1.7], 3: [8, 2.2, 2.1, 0.6, 1.1], 4: [16, 2.6, 1.7, 0.55, 0.75], 5: [64, 5.2, 1.1, 0.6, 0.55] };
   const TINT = ['#5b98c2', '#2f6690', '#8dbfdb', '#d6ebf3'];
+  const BGR = (c) => parseInt(c.slice(5, 7) + c.slice(3, 5) + c.slice(1, 3), 16); // (as batch.js wants it)
   let of = null, lines = [];
   function lay() { // the courses as close rows of points: place, sideways direction, half width
     of = world; lines = riverCourses().map((c, id) => {
@@ -39,7 +40,10 @@ const RiverFlow = (() => {
       }
     }
     const d = lod === 5 ? 2 : 1; // a piece of a streak is as long as the step to the next one
-    for (let k = 0; k < out.length; k++) { ctx.fillStyle = TINT[k]; const o = out[k]; for (let i = 0; i < o.length; i += 3) { const x = Math.round(ox + o[i] * q), y = Math.round(oy + o[i + 1] * q); ctx.fillRect(x, y, Math.max(1, Math.round(ox + (o[i] + (o[i + 2] ? d : 1)) * q) - x), Math.max(1, Math.round(oy + (o[i + 1] + (o[i + 2] === 1 ? 1 : d)) * q) - y)); } }
+    // (a wide river is two thousand little pieces a frame: they go to the screen as one picture)
+    const own = !Batch.on; if (own) Batch.begin(W, H);
+    for (let k = 0; k < out.length; k++) { const v = BGR(TINT[k]), o = out[k]; for (let i = 0; i < o.length; i += 3) { const x = Math.round(ox + o[i] * q), y = Math.round(oy + o[i + 1] * q); Batch.rect(x, y, Math.max(1, Math.round(ox + (o[i] + (o[i + 2] ? d : 1)) * q) - x), Math.max(1, Math.round(oy + (o[i + 1] + (o[i + 2] === 1 ? 1 : d)) * q) - y), v); } }
+    if (own) Batch.end();
   }
   // ---- the ditch round a castle: still water, it only laps ----
   // Short crests of light swell and sink along the ditch, each at its own place and moment, sway a little to and fro and never run anywhere; at the
@@ -51,7 +55,7 @@ const RiverFlow = (() => {
     rings.set(c, { at: t, pts }); return pts;
   }
   function lap(lod, now) {
-    const s = cam.scale, A = TOWN_ART, q = s / A, W = canvas.width, H = canvas.height, ox = W / 2 - cam.x * s, oy = H / 2 - cam.y * s, h2 = Pix3D.h2, dot = Math.max(1, Math.round(q));
+    const s = cam.scale, A = TOWN_ART, q = s / A, W = canvas.width, H = canvas.height, ox = W / 2 - cam.x * s, oy = H / 2 - cam.y * s, h2 = Pix3D.h2, dot = Math.max(1, Math.round(q)), own = !Batch.on; if (own) Batch.begin(W, H);
     for (const c of TownPlan.towns()) {
       if (!c.castle) continue; const r = (c.castle.R + 5) * s, cx = ox + c.x * s, cy = oy + c.y * s; if (cx < -r || cy < -r || cx > W + r || cy > H + r) continue; const p = TownPlan.peek(c); if (!p) continue;
       for (const [x, y, dx, dy, id] of ringOf(c, p)) {
@@ -59,12 +63,12 @@ const RiverFlow = (() => {
         for (let k = 0; k < 2; k++) {
           const g = h2(id, k, 311 + (c.x & 63)), T = 2300 + g * 2100, u = now / T + h2(id, k, 312), turn = Math.floor(u), v = Math.sin((u - turn) * Math.PI), e = h2(id * 2 + k, turn, 313); if (e < 0.42) continue; // (not every time)
           const edge = e > 0.86, side = edge ? (h2(id, turn, 314) < 0.5 ? -4.6 : 4.6) + (v - 0.5) * 0.8 : (h2(id * 2 + k, turn, 315) - 0.5) * 7, len = edge ? 3 : 2 + Math.floor(h2(id * 2 + k, turn, 316) * 4), sway = Math.sin(now / 1300 + id * 0.7) * 1.1, along = (h2(id * 2 + k, turn, 317) - 0.5) * 5 + sway;
-          ctx.fillStyle = edge ? SOFT[3] : SOFT[e < 0.56 ? 2 : e < 0.7 ? 1 : 0]; ctx.globalAlpha = v * (edge ? 0.5 : 0.75);
-          for (let j = 0; j < len; j++) { const a = along + j - len / 2, b = side + (j === 0 || j === len - 1 ? 0.6 : 0), px = x + dx * a - dy * b, py = y + dy * a + dx * b; if (lod === 5 && !TownGround.watery(px / A, py / A)) continue; ctx.fillRect(Math.round(ox + Math.floor(px) * q), Math.round(oy + Math.floor(py) * q), dot, dot); }
+          const tone = BGR(edge ? SOFT[3] : SOFT[e < 0.56 ? 2 : e < 0.7 ? 1 : 0]), al = v * (edge ? 0.5 : 0.75);
+          for (let j = 0; j < len; j++) { const a = along + j - len / 2, b = side + (j === 0 || j === len - 1 ? 0.6 : 0), px = x + dx * a - dy * b, py = y + dy * a + dx * b; if (lod === 5 && !TownGround.watery(px / A, py / A)) continue; Batch.rect(Math.round(ox + Math.floor(px) * q), Math.round(oy + Math.floor(py) * q), dot, dot, tone, al); }
         }
       }
     }
-    ctx.globalAlpha = 1;
+    if (own) Batch.end();
   }
   return { draw, lap };
 })();
