@@ -147,11 +147,11 @@ const TownMini = (() => {
       job.cost += performance.now() - now; if (!ms) spent(now);
     }
     if (done) {
-      ver++; showSoon(); soonTill = performance.now() + job.cost * 2; waitTill = performance.now() + job.cost * (missing > 1 ? 0.2 : full ? 2.5 : 6); job = null;
+      ver++; showSoon(); soonTill = performance.now() + job.cost * 2; waitTill = performance.now() + job.cost * (missing > 1 ? (ms ? 0 : 0.2) : full ? 2.5 : 6); job = null;
       if (pics.size > 260) { const l = [...pics].sort((a, b) => a[1].used - b[1].used); for (let k = 0; k < l.length - 260; k++) if (l[k][1].used !== stamp) pics.delete(l[k][0]); }
       const big = [...pics.values()].filter(e => e.g); if (big.length > 40) { big.sort((a, b) => a.big - b.big); for (let k = 0; k < big.length - 40; k++) if ((big[k].big !== stamp || !full) && !big[k].turn) big[k].g = big[k].o = big[k].z = big[k].px = null; } // (never one in the middle of its change: it stood still for good, half old and half new, and counted as up to date) // (far away only the small ones are needed)
     }
-    if (job && !ms) unfinished('towns', (t) => (job ? (update(full, t), !!job) : false));
+    if (job && !ms) unfinished('towns', (t) => (job || gaps ? (update(full, t), !!job || gaps > 0) : false)); // (between the frames the next town without a picture follows at once: with one town a frame the last ones stood as blocks for many seconds)
     gaps = missing; if (missing && !timer) timer = setTimeout(() => { timer = 0; requestDraw(); }, Math.max(16, waitTill - performance.now()));
   }
   const follow = (ms) => { update(false, ms); return !!job; };
