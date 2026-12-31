@@ -414,8 +414,8 @@ function settle(world, state, s) {
 // Peacetime sea transfers: a nation whose land is split in parts without a way over land moves soldiers by ship from a port with
 // spare soldiers to a port that is short (same rhythm as the land transfers). The ship carries what it loaded in port (up to its capacity).
 // A war ship without a task lies in port for some years (`lies` = until when), then cruises for a few decades (`out` = since when) from one place off the coast to the
-// next (`post`), each away from the other ships, and comes home to take on soldiers again. Before this all of them drifted about right before the harbor
-const LIE_YEARS = 14, CRUISE_YEARS = 90, CRUISE_SPEED = 0.35, POST_YEARS = 10; // (at a place it stays for 10-24 years)
+// next (`post`), each away from the other ships, and comes home to take on soldiers again (it clears the waters before the port at full speed). Before this all of them drifted about right before the harbor
+const LIE_YEARS = 14, CRUISE_YEARS = 130, CRUISE_SPEED = 0.35, POST_YEARS = 10; // (at a place it stays for 10-24 years)
 const inPort = (state, s) => s.kind === 'war' && !s.path && !s.battle && !s.adrift && !s.hunt && (s.lies || 0) > state.year && !!s.home && Math.hypot(s.x - s.home.x, s.y - s.home.y) <= 3;
 const homeward = (s) => s.kind === 'war' && !s.mission && !s.invasion && !s.transfer && !s.retiring && !s.station && !!s.path && !!s.home && s.path[s.path.length - 1] === s.homeTile;
 const cruising = (s) => !!s.path && !!s.post && !s.station && !s.mission && !s.invasion && !s.transfer && !s.retiring && s.path[s.path.length - 1] === s.post.tile; // on a real course to its place at sea: it leaves it for an enemy or an order
@@ -855,7 +855,7 @@ function stepShips(world, state) {
       }
       if (state.year - s.post?.year > 130) s.post = null; if (!s.post && (s.id + state.year) % 3 === 0) { s.post = cruisePost(world, state, s); if (s.path) continue; }
     }
-    s.acc = (s.acc || 0) + (tgt || lead ? 0.5 : s.post ? CRUISE_SPEED : 0.25);
+    s.acc = (s.acc || 0) + (tgt || lead ? 0.5 : s.post ? (s.home && Math.hypot(s.x - s.home.x, s.y - s.home.y) < 10 ? 0.5 : CRUISE_SPEED) : 0.25);
     if (s.acc < 1) continue;
     s.acc -= 1;
     if (lead && !tgt && Math.hypot(lead.x - s.x, lead.y - s.y) <= 2) continue; // close enough beside the transport
