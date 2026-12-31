@@ -349,8 +349,8 @@ const TownLife = (() => {
   // Changing the formation (march, battle line, a turn, losses) only gives him another place, to which he walks.
   const MEN = 740, MF = 7, walkers = new WeakMap(); // per man: x, y, speed x, speed y, steps walked, faces left, known
   function walker(a, now) {
-    let w = walkers.get(a); if (!w) walkers.set(a, w = { m: new Float32Array(MEN * MF), t: now, dt: 0, sp: 0, x: a.vx, y: a.vy }); const gap = now - w.t;
-    w.dt = clamp(gap / 1000, 0, 0.6); if (gap > 1500) { w.m.fill(0); if (w.cls) w.cls.fill(-1); w.cols = w.men = w.hn = w.gn = w.cn = 0; w.x = a.vx; w.y = a.vy; } w.t = now; w.dx = a.vx - w.x; w.dy = a.vy - w.y; if (w.dt) w.sp += (Math.min(12, Math.hypot(w.dx, w.dy) / w.dt) - w.sp) * (1 - Math.exp(-w.dt / 0.25)); w.pace = Math.max(w.sp, (w.pace || 0) - w.dt * 0.3); w.x = a.vx; w.y = a.vy; return w;
+    let w = walkers.get(a); if (!w) walkers.set(a, w = { m: new Float32Array(MEN * MF), odo: 0, t: now, dt: 0, sp: 0, x: a.vx, y: a.vy }); const gap = now - w.t;
+    w.dt = clamp(gap / 1000, 0, 0.6); if (gap > 1500) { w.m.fill(0); if (w.cls) w.cls.fill(-1); w.cols = w.men = w.hn = w.gn = w.cn = 0; w.x = a.vx; w.y = a.vy; } w.t = now; w.dx = a.vx - w.x; w.dy = a.vy - w.y; w.odo += Math.hypot(w.dx, w.dy); if (w.dt) w.sp += (Math.min(12, Math.hypot(w.dx, w.dy) / w.dt) - w.sp) * (1 - Math.exp(-w.dt / 0.25)); w.pace = Math.max(w.sp, (w.pace || 0) - w.dt * 0.3); w.x = a.vx; w.y = a.vy; return w;
   }
   // How fast a man goes at most (tiles a second): hardly faster than his army marches (`w.pace` = its marching speed, remembered for a while when it stops or
   // turns), so nobody has to run because the army turns; a bit more only when he is far behind. Without a limit men raced over the land at 90
@@ -368,17 +368,30 @@ const TownLife = (() => {
     }
     const f = Math.max(o.w0 + (o.w1 - o.w0) * g, 2 * w.sp / (0.6 + g * 0.8)), /* (a spring lags 2 x speed / f behind: at most about a tile, however fast the army marches) */ dt = w.dt, x0 = m[k], y0 = m[k + 1]; if (!dt) return k; let round = false;
     const behind = Math.hypot(tx - x0, ty - y0), late = (w.late ||= new Float32Array(MEN)); late[i] = behind > 3.5 ? late[i] + dt : behind < 2 ? 0 : late[i]; if (late[i] > 5) { late[i] = 0; m[k + 6] = 0; (w.since0 ||= new Float64Array(MEN))[i] = now; w.back = true; return k; } // (caught for good: he turns up with the others again)
-    if ((floods.length && dryPart(x0, y0, tx, ty) < 1) || (w.solid && behind > 1.2 && !solidAt(x0, y0) && !clear(x0, y0, tx, ty))) { // a river, or houses and walls and a good bit of way, lie between him and his place: he goes the way the army went, over the bridge and through the gate
-      const L = w.trail || (w.trail = openTrail(w, column(a))); let n = -1, bd = 400; for (let q = 0; q < L.length; q++) { const d = (L[q][0] - x0) ** 2 + (L[q][1] - y0) ** 2; if (d < bd) { bd = d; n = q; } }
-      const E = (w.by ||= new Map()).get(i) || {}; w.by.set(i, E); if (E.st === undefined || behind < 1.5 || Math.hypot(x0 - E.sx, y0 - E.sy) > 0.25) { E.sx = x0; E.sy = y0; E.st = now; } // where and when he last got on
+    // (who follows that way leaves it only when the straight line has been free for a while: beside a bank it is free at one step and not at the next, and he turned round each time)
+    const on0 = w.by && w.by.get(i), held = on0 && on0.way && now - on0.way < 700 && behind > 0.5; let off = false;
+    if ((off = (floods.length && dryPart(x0, y0, tx, ty) < 1) || (w.solid && (behind > 1.2 || held) && !solidAt(x0, y0) && !clear(x0, y0, tx, ty))) || held) { // a river, or houses and walls and a good bit of way, lie between him and his place: he goes the way the army went, over the bridge and through the gate
+      const L = w.trail || (w.trail = openTrail(w, column(a)));
+      const E = on0 || {}; (w.by ||= new Map()).set(i, E); if (off) E.way = now; if (now - (E.last || 0) > 600) { E.round = null; E.id = undefined; } E.last = now;
+      // Every point of the way has a number that stays the same while the army goes on: how far the army had come there (w.odo + p[5]). He remembers how far he has got (E.id) and never goes back
+      // behind it. Where the way doubles back, as it often does before a bridge, stretches of it lie side by side: with the nearest point he was sent east by the one and west by the other, to and fro for good
+      let n = -1, bd = 400, own = 0, od = 1e9; const want = w.want; for (let q = 0; q < L.length; q++) { const p = L[q], z = want === undefined ? (p[0] - tx) ** 2 + (p[1] - ty) ** 2 : Math.abs(w.odo + p[5] - want); if (z < od) { od = z; own = q; } }
+      const mine = L.length ? w.odo + L[own][5] : 0, dir = E.id === undefined || Math.abs(mine - E.id) < 0.15 ? E.dir || 0 : mine > E.id ? 1 : -1; if (dir !== E.dir) { E.dir = dir; if (dir * (E.was || dir) < 0) E.id = undefined; if (dir) E.was = dir; }
+      for (let turn = 0; turn < 2 && n < 0; turn++) { if (turn) E.id = undefined; for (let q = 0; q < L.length; q++) { const p = L[q]; if (E.id !== undefined && (w.odo + p[5] - E.id) * (E.was || 1) < -0.15) continue; const d = (p[0] - x0) ** 2 + (p[1] - y0) ** 2; if (d < bd) { bd = d; n = q; } } if (n >= 0 && bd > 9 && E.id !== undefined) { n = -1; bd = 400; } }
+      if (n >= 0 && bd < 0.12) { for (let q = own; q !== n; q += Math.sign(n - own)) if ((L[q][0] - x0) ** 2 + (L[q][1] - y0) ** 2 < 0.12 && clear(x0, y0, L[q][0], L[q][1])) { n = q; break; } E.id = w.odo + L[n][5]; }
+      const to = Math.sign(own - n), along = (k) => Math.max(0, Math.min(L.length - 1, to ? (to < 0 ? Math.max(own, n - k) : Math.min(own, n + k)) : n)); // (his place may lie behind him: then he goes back, or lets the column come up)
+      if (to > 0 && w.go && bd < 0.12) { m[k + 2] = m[k + 3] = 0; return k; }
+      if (E.st === undefined || behind < 1.5 || Math.hypot(x0 - E.sx, y0 - E.sy) > 0.25) { E.sx = x0; E.sy = y0; E.st = now; } // where and when he last got on
       if (n < 0 || now - E.st > 2500) { E.st = undefined; if (behind > 1.5) { m[k + 6] = 0; (w.since0 ||= new Float64Array(MEN))[i] = now; w.back = true; } return k; } // (no way on: he turns up with the others again)
-      const v = Math.min(1.7 + g * 0.8 + Math.max(0, behind - 0.8) * 3.5, runs(w, behind, g)) * dt, on = bd < 0.12, p = L[on ? Math.max(0, n - 2 - Math.floor(v * 10)) : n], side = (h - 0.5) * 0.2; let X = p[0] - p[3] * side, Y = p[1] + p[2] * side; // (the farther behind the faster: an army never leaves its men behind)
-      if (blocked.length && !clear(x0, y0, X, Y)) {
+      const v = Math.min(1.7 + g * 0.8 + Math.max(0, behind - 0.8) * 3.5, runs(w, behind, g)) * dt, on = bd < 0.12, p = L[on ? along(2 + Math.floor(v * 10)) : n], side = (h - 0.5) * 0.2; let X = p[0] - p[3] * side, Y = p[1] + p[2] * side; // (the farther behind the faster: an army never leaves its men behind)
+      // (who has begun to go round something goes on to the end of it: after one step back the straight way looked free again, and he turned round)
+      if (E.round && (!E.L || Math.hypot(E.round[0] - x0, E.round[1] - y0) < 0.15 || now > E.round[2])) E.round = null;
+      const about = E.round && corner(E, x0, y0, E.round[0], E.round[1], now); if (about) { X = about[0]; Y = about[1]; } else if (E.round = null, blocked.length && !clear(x0, y0, X, Y)) {
         // The nearest point of that way may be the middle of a bridge, while he stands on the bank beside it: he goes to the nearest point he can walk to straight, back to the head of the bridge if need be
-        if (E.aim && now < E.till2 && Math.hypot(E.aim[0] - x0, E.aim[1] - y0) > 0.1 && clear(x0, y0, E.aim[0], E.aim[1])) { X = E.aim[0]; Y = E.aim[1]; }
+        if (!on && E.aim && now < E.till2 && Math.hypot(E.aim[0] - x0, E.aim[1] - y0) > 0.1 && clear(x0, y0, E.aim[0], E.aim[1])) { X = E.aim[0]; Y = E.aim[1]; }
         else {
-          let q = null; if (on) { for (let j = Math.max(0, n - 2); j < n && !q; j++) if (clear(x0, y0, L[j][0], L[j][1])) q = L[j]; } /* (never the point he stands on) */ else for (let j = 0; j <= 40 && !q; j += 2) for (const e of [n - j, n + j]) if (!q && e >= 0 && e < L.length && Math.hypot(L[e][0] - x0, L[e][1] - y0) < 3 && clear(x0, y0, L[e][0], L[e][1])) q = L[e];
-          E.aim = q; E.till2 = now + 300 + h * 200; const to = L[on ? Math.max(0, n - 1) : n]; if (!q) q = corner(E, x0, y0, to[0], to[1], now); if (q) { X = q[0]; Y = q[1]; } else if (solidAt(x0, y0) && !open(x0, y0)) { X = spot[0]; Y = spot[1]; }
+          let q = null; if (on) { for (let j = 2; j > 0 && !q; j--) { const e = L[along(j)]; if (e !== L[n] && clear(x0, y0, e[0], e[1])) q = e; } } /* (never the point he stands on) */ else for (let j = 0; j <= 40 && !q; j += 2) for (const e of [n - j, n + j]) if (!q && e >= 0 && e < L.length && Math.hypot(L[e][0] - x0, L[e][1] - y0) < 3 && clear(x0, y0, L[e][0], L[e][1])) q = L[e];
+          E.aim = q; E.till2 = now + 300 + h * 200; const e = L[on ? along(1) : n]; if (!q && (q = corner(E, x0, y0, e[0], e[1], now))) E.round = [e[0], e[1], now + 5000]; if (q) { X = q[0]; Y = q[1]; } else if (solidAt(x0, y0) && !open(x0, y0)) { X = spot[0]; Y = spot[1]; }
         }
       }
       const l = Math.hypot(X - x0, Y - y0) || 1, c = Math.min(1, v / l); X = x0 + (X - x0) * c; Y = y0 + (Y - y0) * c;
@@ -591,9 +604,12 @@ const TownLife = (() => {
     const snake = col0 && !(w.out && tail < Math.min(1.2, deep * 0.4)) ? col0 : null, close = w.close = (w.close || 1) + ((snake && w.out ? Math.min(1, tail / deep) : 1) - (w.close || 1)) * (w.close ? ease : 1);
     // It turns on its middle: with the front rank for a pivot the men in the rear would have a long way round (moveArmies takes `reach` into account: nobody walks faster in a turn than on the march)
     const deepest = rows * D, toMid = line || fight || march || ring || lurk ? 0 : deepest / 2, mid = w.mid = w.mid === undefined ? toMid : w.mid + (toMid - w.mid) * ease; { const m = armyMoves.get(a); if (m) m.reach = snake || ring ? 0 : march ? long : Math.hypot(cols * gl / 2 + Math.abs(shift), mid > 0.1 ? deepest / 2 : deepest); }
-    const at2 = snake ? (lat, dep) => { if (!w.out && dep > tail + 0.15) return null; const q = dep < 0 ? (w.out ? Math.min(-dep * close, tail) : -dep) : -dep, p = snake[clamp(Math.round(q * 10), 0, snake.length - 1)], o = q < 0 ? -q : 0; return q > tail + 0.15 ? null : [p[0] - p[3] * lat * p[4] + p[2] * o, p[1] + p[2] * lat * p[4] + p[3] * o]; } : (lat, dep) => [a.vx + nx * (lat + shift) + fx * (dep + ahead + mid), a.vy + ny * (lat + shift) + fy * (dep + ahead + mid)];
+    // Riders before the head of the column would have their places on a way nobody has walked yet: at a bend before a bridge that is the river. Where water is near the whole column hangs back, so that its foremost man is its head
+    let fore = 0; if (snake && floods.length) for (let q = 0; q < Math.min(30, w.hn || 0); q++) fore = Math.max(fore, marchRider(form, q, w.hn, long)[1]);
+    { const d = fore - (w.fore || 0); w.fore = (w.fore || 0) + clamp(d, -0.8 * w.dt, 3 * w.dt); }
+    const at2 = snake ? (lat, dep0) => { const dep = w.out ? dep0 - w.fore : dep0; if (!w.out && dep > tail + 0.15) return null; const q = dep < 0 ? (w.out ? Math.min(-dep * close, tail) : -dep) : -dep, p = snake[clamp(Math.round(q * 10), 0, snake.length - 1)], o = q < 0 ? -q : 0; return q > tail + 0.15 ? null : [p[0] - p[3] * lat * p[4] + p[2] * o, p[1] + p[2] * lat * p[4] + p[3] * o, w.odo + p[5]]; } : (lat, dep) => [a.vx + nx * (lat + shift) + fx * (dep + ahead + mid), a.vy + ny * (lat + shift) + fy * (dep + ahead + mid)];
     const foot = fight ? { loose: 0.035, every: 900, w0: 4, w1: 10, far: 0.4, hold: true } : moving ? { loose: 0.07, every: 1500, w0: 2.4, w1: 6.5, far: 0.5 } : { loose: line ? 0.035 : 0.055, every: 5200, w0: 2.6, w1: 6, far: 0.5 }, ride = { ...foot, loose: foot.loose * 2, w0: 2.2, w1: 5 }, roll = { loose: 0, every: 9999, w0: 2, w1: 3, far: 0.4, hold: true };
-    const add = (i, at, kind, hh, r, o) => { if (!at) { w.m[i * MF + 6] = 0; return; } let [x, y] = at; for (let q = 0; q < 14 && shut.some(k => inKeep(k, x, y)); q++) { x += (a.vx - x) * 0.14; y += (a.vy - y) * 0.14; } if (floods.length || w.walls) { let p = 1; if (!snake) { const D = w.dry || (w.dry = new Float32Array(1000).fill(-1)); if (D[i] < 0 || (frameNo + i) % 5 === 0) D[i] = Math.min(floods.length ? dryPart(a.vx, a.vy, x, y) : 1, w.walls ? wallPart(a.vx, a.vy, x, y) : 1); p = D[i]; } /* (each man looks at the ground before him every fifth frame: for all of them in every frame it was half the cost of an army) */ if (p < 1) { const q = Math.max(0, p * (0.96 - hh * 0.3)); x = a.vx + (x - a.vx) * q; y = a.vy + (y - a.vy) * q; } } const k = walk(w, a, i, x, y, now, left, o); all.push([w.m[k], w.m[k + 1], kind, hh, r, k]); };
+    const add = (i, at, kind, hh, r, o) => { if (!at) { w.m[i * MF + 6] = 0; return; } let [x, y] = at; for (let q = 0; q < 14 && shut.some(k => inKeep(k, x, y)); q++) { x += (a.vx - x) * 0.14; y += (a.vy - y) * 0.14; } if (floods.length || w.walls) { let p = 1; if (!snake) { const D = w.dry || (w.dry = new Float32Array(1000).fill(-1)); if (D[i] < 0 || (frameNo + i) % 5 === 0) D[i] = Math.min(floods.length ? dryPart(a.vx, a.vy, x, y) : 1, w.walls ? wallPart(a.vx, a.vy, x, y) : 1); p = D[i]; } /* (each man looks at the ground before him every fifth frame: for all of them in every frame it was half the cost of an army) */ if (p < 1) { const q = Math.max(0, p * (0.96 - hh * 0.3)); x = a.vx + (x - a.vx) * q; y = a.vy + (y - a.vy) * q; } } w.want = at[2]; const k = walk(w, a, i, x, y, now, left, o); all.push([w.m[k], w.m[k + 1], kind, hh, r, k]); };
     for (let q = 0; q < total; q++) {
       const [r, c, kind] = slots[q], hh = h2(a.id, q), h3 = h2(a.id, q, 2), beat = Math.floor(now / (450 + h3 * 900) + hh * 20), rush = fight && r < 3 ? (h2(q, beat, 28) - 0.45) * 0.2 : 0; // each man steps in and back at his own moments
       if (lurk) { add(q, lair(q), kind === 'pike' ? 'sword' : kind, hh, r, foot); continue; }
@@ -623,10 +639,10 @@ const TownLife = (() => {
     if (a.engines) { K = bigK; siegeCrew(a, now, late); K = figK; }
     if (SETTINGS.armyCounts && S >= 7 && !(lurk && S < 14)) textJobs.push({ size: S < 16 && S < TOWN_ZOOM ? 10 : 15, text: lurk ? `(${Math.round(a.vtr)})` : Math.round(a.vtr).toString(), x: CX + a.vx * S, y: CY + (a.vy - 0.65) * S });
   }
-  // A marching column on the way the army has come: a point for every 0.1 tiles behind its head, [x, y, direction, room]. Among houses it draws in.
+  // A marching column on the way the army has come: a point for every 0.1 tiles behind its head, [x, y, direction, room, how far behind the head (below 0)]. Among houses it draws in.
   function column(a) {
     const way = armyWay(a), out = []; if (!way) return out; const at = townMask(state).at, N = world.size; let x = a.vx, y = a.vy, need = 0, sx = a.vfx, sy = a.vfy;
-    const put1 = (X, Y) => out.push([X, Y, sx, sy, world.river[Math.floor(Y) * N + Math.floor(X)] ? 0.4 : at.has(Math.floor(Y) * N + Math.floor(X)) ? 0.62 : 1]); put1(x, y); need = 0.1;
+    const put1 = (X, Y) => out.push([X, Y, sx, sy, world.river[Math.floor(Y) * N + Math.floor(X)] ? 0.4 : at.has(Math.floor(Y) * N + Math.floor(X)) ? 0.62 : 1, out.length * -0.1]); put1(x, y); need = 0.1;
     for (let k = way.length - 1; k >= 0; k--) { const [qx, qy] = way[k], d = Math.hypot(qx - x, qy - y); if (d < 1e-4) continue; const ux = (x - qx) / d, uy = (y - qy) / d; sx += (ux - sx) * 0.35; sy += (uy - sy) * 0.35; const l = Math.hypot(sx, sy) || 1; sx /= l; sy /= l; let u = need; while (u <= d) { put1(x - ux * u, y - uy * u); u += 0.1; } need = u - d; x = qx; y = qy; }
     for (let k = 1; k < out.length; k++) out[k][4] = Math.min(out[k][4], out[k - 1][4] + 0.08); for (let k = out.length - 2; k >= 0; k--) out[k][4] = Math.min(out[k][4], out[k + 1][4] + 0.08);
     return out;
@@ -637,7 +653,7 @@ const TownLife = (() => {
     for (let k = 0; k < L.length; k++) {
       const p = L[k], q = out[out.length - 1]; if (solidAt(p[0], p[1])) continue; if (!q || clear(q[0], q[1], p[0], p[1])) { out.push(p); continue; }
       const key = Math.round(q[0] * 5) + ',' + Math.round(q[1] * 5) + ',' + Math.round(p[0] * 5) + ',' + Math.round(p[1] * 5); let r = F.get(key); if (r === undefined && seeks > 0) { const t0 = performance.now(); r = seek(q[0], q[1], p[0], p[1], 40000, 9); seeks -= performance.now() - t0; F.set(key, r); }
-      let x = q[0], y = q[1]; for (const e of r || []) { const d = Math.hypot(e[0] - x, e[1] - y), m = Math.ceil(d * 10); for (let j = 1; j <= m; j++) out.push([x + (e[0] - x) * j / m, y + (e[1] - y) * j / m, (x - e[0]) / (d || 1), (y - e[1]) / (d || 1), 0.3]); x = e[0]; y = e[1]; } out.push(p); // (from the head of the column backwards)
+      let x = q[0], y = q[1], all = 0, l = 0; for (const e of r || []) { all += Math.hypot(e[0] - x, e[1] - y); x = e[0]; y = e[1]; } x = q[0]; y = q[1]; for (const e of r || []) { const d = Math.hypot(e[0] - x, e[1] - y), m = Math.ceil(d * 10); for (let j = 1; j <= m; j++) out.push([x + (e[0] - x) * j / m, y + (e[1] - y) * j / m, (x - e[0]) / (d || 1), (y - e[1]) / (d || 1), 0.3, q[5] + (p[5] - q[5]) * (l += d / m) / (all || 1)]); x = e[0]; y = e[1]; } out.push(p); // (from the head of the column backwards)
     }
     return out;
   }
