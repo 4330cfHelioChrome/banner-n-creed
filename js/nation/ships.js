@@ -173,7 +173,7 @@ function reinforceBattle(world, state, ports, bt) {
   for (const n of [...sides]) for (const al of alliesOf(state, n)) sides.add(al);
   const moved = new Map();
   for (const s of state.ships) {
-    if (s.kind !== 'war' || s.battle || s.dead || s.adrift || s.path || s.mission || s.invasion || s.transfer || !sides.has(s.nation)) continue;
+    if (s.kind !== 'war' || s.battle || s.dead || s.fleet || s.adrift || s.path || s.mission || s.invasion || s.transfer || !sides.has(s.nation)) continue;
     if (world.waterComp[s.y * size + s.x] !== comp || rnd() > 0.35 || state.year - (s.movedYear ?? -99) < 25 || (moved.get(s.nation) || 0) >= 3) continue;
     const opts = (ports.get(s.nation) || []).filter(c => world.waterComp[c.dock.y * size + c.dock.x] === comp);
     let best = null, bd = Infinity;
@@ -447,7 +447,7 @@ function stepSeaTransfers(world, state, ports) {
     let made = 0;
     for (const src of sources) {
       if (made >= 2) break;
-      const ship = state.ships.find(s => s.nation === n.id && s.kind === 'war' && s.city === src.c && !s.path && !s.mission && !s.invasion && !s.transfer && !s.battle && !s.retiring && !s.dead && (s.troops || 0) >= 40 && Math.hypot(s.x - src.c.x, s.y - src.c.y) <= 3);
+      const ship = state.ships.find(s => s.nation === n.id && s.kind === 'war' && !s.fleet && s.city === src.c && !s.path && !s.mission && !s.invasion && !s.transfer && !s.battle && !s.retiring && !s.dead && (s.troops || 0) >= 40 && Math.hypot(s.x - src.c.x, s.y - src.c.y) <= 3);
       if (!ship) continue;
       const comp = world.waterComp[src.c.dock.y * size + src.c.dock.x];
       for (const k of sinks) {
@@ -624,7 +624,7 @@ function stepShips(world, state) {
   }
   // Old war ships (the more battles they have seen, the sooner) head for their home port to be retired; expeditions finish first
   for (const s of ships) {
-    if (s.kind !== 'war' || s.retiring || s.dead || s.mission || s.invasion || s.transfer || s.battle || state.year - (s.born ?? state.year) < shipLife(s)) continue;
+    if (s.kind !== 'war' || s.retiring || s.dead || s.mission || s.invasion || s.transfer || s.battle || s.fleet || state.year - (s.born ?? state.year) < shipLife(s)) continue;
     startRetiring(world, s);
   }
   const occ = new Map(); // which ship is on which tile: ships never sail through each other
@@ -645,7 +645,7 @@ function stepShips(world, state) {
     const lim = warShipLimit(n, (ports.get(n.id) || []).length), over = mine.length - (lim + Math.ceil(lim * 0.25));
     if (over <= 0) continue;
     const worn = (x) => (state.year - (x.born ?? state.year)) + BATTLE_AGING * (x.battles || 0);
-    const idle = mine.filter(x => !x.mission && !x.invasion && !x.battle).sort((a, b) => worn(b) - worn(a));
+    const idle = mine.filter(x => !x.mission && !x.invasion && !x.battle && !x.fleet).sort((a, b) => worn(b) - worn(a));
     const cut = Math.min(idle.length, Math.ceil(over * 0.25));
     for (let k = 0; k < cut; k++) startRetiring(world, idle[k]);
     if (cut && over >= 3 && state.year - (n.fleetCut ?? -99) >= 15) { n.fleetCut = state.year; logEvent(state, `${n.name} cannot afford its large fleet and retires old ships`); }
@@ -707,7 +707,7 @@ function stepShips(world, state) {
     for (const n of nations) {
       const p = ports.get(n.id), cost = spend(state, SETTLER_COST, n.id);
       if (n.rebel || !p || n.gold < cost * 3 || n.tiles < 150 || colonizing.has(n.id) || rnd() > 0.006) continue;
-      const idle = (c) => ships.find(s => s.kind === 'war' && s.nation === n.id && s.city === c && !s.path && !s.battle && !s.dead && !s.adrift && !s.retiring && !s.transfer && !s.invasion && !s.station && !s.escortOf && Math.hypot(s.x - c.dock.x, s.y - c.dock.y) <= 3), from = p.filter(c => c.pop >= SEND_POP && homesDone(state, c) >= SEND_HOMES && idle(c)); if (!from.length) continue; // a ship that lies in port takes the settlers on board
+      const idle = (c) => ships.find(s => s.kind === 'war' && !s.fleet && s.nation === n.id && s.city === c && !s.path && !s.battle && !s.dead && !s.adrift && !s.retiring && !s.transfer && !s.invasion && !s.station && !s.escortOf && Math.hypot(s.x - c.dock.x, s.y - c.dock.y) <= 3), from = p.filter(c => c.pop >= SEND_POP && homesDone(state, c) >= SEND_HOMES && idle(c)); if (!from.length) continue; // a ship that lies in port takes the settlers on board
       const site = (rnd() < 0.5 ? findPortSite(world, state, from, n) : null) || findColonySite(world, state, from);
       const home = site && from.find(c => c.dock === site.from), sh = home && idle(home); if (!sh) continue;
       const way = seaPath(world, { x: sh.x, y: sh.y }, { x: site.path[site.path.length - 1] % size, y: (site.path[site.path.length - 1] / size) | 0 }); if (!way || way.length < 2) continue;
@@ -726,7 +726,7 @@ function stepShips(world, state) {
         const rate = sea ? 0.7 : beach ? 0.45 : 0.03;
         const mine = ships.filter(s => s.nation === x && s.kind === 'war' && !s.dead && !s.retiring && !s.adrift);
         const onTrip = mine.filter(s => s.invasion).length, cap = Math.max(1, Math.floor(mine.length * 0.6));
-        const idle = mine.filter(s => (!s.path || homeward(s) || cruising(s)) && !s.mission && !s.invasion && !s.transfer && !s.battle && s.troops >= 60);
+        const idle = mine.filter(s => !s.fleet && (!s.path || homeward(s) || cruising(s)) && !s.mission && !s.invasion && !s.transfer && !s.battle && s.troops >= 60);
         const limit = sea || beach ? Math.min(cap, 8) : 1;
         let launched = 0;
         while (idle.length && onTrip + launched < limit && launched < 3 && rnd() < rate) {
@@ -750,7 +750,7 @@ function stepShips(world, state) {
             }
             if (sent) logEvent(state, `${nations[x].name} sends a wave of ${sent + 1} transports against ${nations[y].name}`);
           } else if (mode < 0.55) {
-            const guards = mine.filter(o => o !== sh && !o.escortOf && !o.path && !o.mission && !o.invasion && !o.transfer && !o.battle && !idle.includes(o) && Math.hypot(o.x - sh.x, o.y - sh.y) <= 16).slice(0, 3);
+            const guards = mine.filter(o => o !== sh && !o.fleet && !o.escortOf && !o.path && !o.mission && !o.invasion && !o.transfer && !o.battle && !idle.includes(o) && Math.hypot(o.x - sh.x, o.y - sh.y) <= 16).slice(0, 3);
             for (const o of guards) o.escortOf = sh;
             if (guards.length) logEvent(state, `${nations[x].name} sends ${guards.length} escort${guards.length > 1 ? 's' : ''} with a transport toward ${nations[y].name}`);
           }
@@ -761,11 +761,12 @@ function stepShips(world, state) {
   }
 
   stepSeaTransfers(world, state, ports);
+  stepFleets(world, state, ports, occ); // (fleets.js: who sails together, and battles of whole fleets)
 
   // Movement. A ship collects its speed every year and moves one tile when it has enough, so speed is constant
   // and never above one tile a year. It waits if the next tile is taken (after a long wait a convoy squeezes past).
   for (const s of ships) {
-    if (s.battle || s.dead) continue; // ships in a fight hold their position until it is decided
+    if (s.battle || s.dead || s.fleet) continue; // ships in a fight hold their position until it is decided
     if (s.fit > state.year) continue; // still being fitted out
     if (s.adrift && !s.path) continue; // nowhere to go
     if (cruising(s) && (s.id + state.year) % 6 === 0 && atWar(state, s.nation) && ships.some(o => !o.dead && !o.river && o.nation !== s.nation && Math.hypot(o.x - s.x, o.y - s.y) <= 24 && state.wars.has(pairKey(s.nation, o.nation)))) { s.path = null; s.wait = 0; } // an enemy in sight: it turns on him
@@ -830,7 +831,7 @@ function stepShips(world, state) {
     const h0 = s.hunt;
     if (h0 && !h0.dead && h0.nation !== s.nation && state.wars.has(pairKey(s.nation, h0.nation)) && ((h0.x - s.x) ** 2 + (h0.y - s.y) ** 2) * wish(h0) < best && room(h0)) tgt = h0; // keeps its target while it is still free
     else for (const o of ships) {
-      if (o.nation === s.nation || !state.wars.has(pairKey(s.nation, o.nation)) || !room(o)) continue;
+      if (o.nation === s.nation || !state.wars.has(pairKey(s.nation, o.nation)) || !room(o) || (o.fleet && Math.hypot(o.x - s.x, o.y - s.y) > SEA_SPOT)) continue; // (nobody takes on a whole fleet alone)
       const d = ((o.x - s.x) ** 2 + (o.y - s.y) ** 2) * wish(o);
       if (d < best) { best = d; tgt = o; }
     }
@@ -881,6 +882,7 @@ function stepShips(world, state) {
   // takes its soldiers with it: they drown.
   state.wrecks = state.wrecks.filter(w => playNow() - w.t0 < WRECK_LIFE);
   for (const bt of state.battles) {
+    if (bt.fleet) { stepSeaFight(world, state, bt); continue; }
     const { a, b } = bt;
     if (a.dead || b.dead || !ships.includes(a) || !ships.includes(b) || !state.wars.has(pairKey(a.nation, b.nation))) {
       a.battle = null; b.battle = null; bt.over = true; // the war ended or a ship was lost otherwise: both are released
@@ -912,6 +914,7 @@ function stepShips(world, state) {
       if (a.kind === 'trade' && b.kind === 'trade') continue;
       if (Math.abs(a.x - b.x) > 2 || Math.abs(a.y - b.y) > 2) continue;
       if (!waterBetween(world, a, b)) continue; // no fight across a thin strip of land
+      if (a.kind === 'war' && b.kind === 'war' && !a.river && !b.river && startSeaFight(world, state, a, b)) break; // more than two of them: a battle of fleets
       const tc = seaTactics(state, a, b);
       let aWins = rnd() < tc.ma / (tc.ma + tc.mb);
       if (a.kind === 'trade') aWins = rnd() < 0.15;
