@@ -725,20 +725,23 @@ const TownPlan = (() => {
   const FIELD = { Grain: 2.6, Cattle: 1.8, Spice: 1.7 }, CROPS = { rice: 'Rice', grain: 'Corn', orchard: 'Orchard', cattle: 'Cattle', spice: 'Spice', wool: 'Sheep', horse: 'Horse', wine: 'Vine', tea: 'Tea', silk: 'Mulberry', olive: 'Olive' };
   let farmYear = -1, farmAt = 0, farmState = null, farms = null, farmAge = 0, agedAt = 0, agedYear = -1; const farmSeeds = new WeakMap(); // (what is built meanwhile is kept clear by Farm itself)
   function farmland() {
-    if (farms && farmState === state) { ageFarms(); if (state.year >= farmYear && state.year - farmYear < 12 || performance.now() - farmAt < 15000) return farms; later('farms', layFarms); return farms; }
+    if (farms && farmState === state) { ageFarms(); if (state.year >= farmYear && state.year - farmYear < 12 || performance.now() - farmAt < 15000 / Math.max(1, speed / 2)) return farms; /* (by years, not by the clock on the wall: at 8x half a century went by in 15 s) */ later('farms', layFarms); return farms; }
     farms = null; for (const run = layFarms(); !run.next().done;); return farms;
   }
   // (a field is cleared, ploughed and sown over FIELD_YEARS, slower than a house is built: one shall see the people at work)
   const FIELD_YEARS = 260, fieldWear = (m, year) => (m[1] === HOME_UP ? Math.max(0, m[2] - Math.max(0, year - m[0]) / FIELD_YEARS) : homeWear(m, year)), START = 0.9;
   const farmWear = (f, x, y) => Math.round(fieldWear(f.m, Homes.when(x, y)) * 32) / 32; // in steps, so that all pictures agree
+  const givenUp = (f, year, since = year) => ({ q0: f.q, half: f.m && f.q < 15 ? f.q : undefined /* given up half made: bare soil, no corn */, m: [since, HOME_LEFT, f.m ? fieldWear(f.m, since) : 0, 0] });
   function ageFarms() { // how far the fields that come and go have got
     if (agedYear === state.year || performance.now() - agedAt < 900) return; agedYear = state.year; agedAt = performance.now(); const N = world.size; let some = false;
+    // The fields of a place that was given up lie idle from that very year. They once waited for the next look at the land (`layFarms`, half a minute later: up to 80 years at 8x) and stood there in full corn beside the ruins
+    for (const f of farms.values()) { const g = (f.city.village || f.city).gone; if (g !== undefined && !(f.m && f.m[1] === HOME_LEFT)) { Object.assign(f, givenUp(f, state.year, g)); some = true; } }
     for (const [i, f] of farms) if (f.m) { const w = farmWear(f, i % N, (i / N) | 0), q = Math.round(f.m[1] === HOME_LEFT ? clamp((f.q0 ?? 16) / 16 - (w - f.m[2]) / 0.2) * 16 : clamp(1 - (w - 0.04) / (START - 0.04)) * 16); /* (weeds take a field within a few generations; the wood needs far longer) */ if (w !== f.w) { f.w = w; f.q = q; some = true; } if (f.m[1] === HOME_UP && w <= 0) f.m = null; } if (some) farmAge++;
   }
   function* layFarms() {
     const st = state, N = world.size, out = new Map(), built = builtTiles(), old = farmState === state && farms, bySeed = new Map(), year = state.year;
     if (old) for (const [i, f] of old) { let l = bySeed.get(f.seed); if (!l) bySeed.set(f.seed, l = []); l.push([i, f]); }
-    const sound = (i) => world.tiles[(i / N) | 0][i % N] === T.PLAIN && !built.has(i), leave = (i, f) => { if (f.m && f.m[1] === HOME_LEFT) { if (homeWear(f.m, year) < 1) out.set(i, f); } else out.set(i, Object.assign({}, f, { q0: f.q, half: f.m && f.q < 15 ? f.q : undefined /* given up half made: bare soil, no corn */, m: [year, HOME_LEFT, f.m ? fieldWear(f.m, year) : 0, 0] })); };
+    const sound = (i) => world.tiles[(i / N) | 0][i % N] === T.PLAIN && !built.has(i), leave = (i, f) => { if (f.m && f.m[1] === HOME_LEFT) { if (homeWear(f.m, year) < 1) out.set(i, f); } else out.set(i, Object.assign({}, f, givenUp(f, year))); };
     let nr = 0; for (const c of towns().slice().sort((a, b) => !!b.village - !!a.village)) { // the villages first: the land is theirs
       if ((++nr & 7) === 0) { yield; if (st !== state) return; } const o = state.owner[c.y * N + c.x], v = c.village; if (o < 0 || (v && !CROPS[v.kind])) continue;
       let seed = farmSeeds.get(c); if (seed === undefined) farmSeeds.set(c, seed = (c.x * 977 + c.y * 31) | 0); // (a town whose middle moves keeps its fields)
