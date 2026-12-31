@@ -2267,7 +2267,7 @@ function pixWake(x0, wy, sw, now, seed) {
   if (((now / 260 + seed) | 0) % 3) { ctx.fillStyle = 'rgba(214,236,242,' + SOFT + ')'; ctx.fillRect(x0 + 3 * q, wy + q, (sw - 6) * q, q); } // foam under the hull, flickering
 }
 
-// Each ship on the map is shown as a small fleet: the ship itself plus 0-3 escorts of mixed types (decoration, the simulation has one ship).
+// Each ship on the map is shown as a small fleet: the ship itself plus 0-2 escorts of mixed types (decoration, the simulation has one ship).
 // How they move is render-only and meant to look heavy. A ship keeps the trail of tiles the simulation took it over and runs along a
 // smooth curve through them like a mass on a soft spring: it gathers way, carries it and loses it slowly, and its bow swings round at
 // a limited rate. Under way the escorts sail in line astern on the same curve; at rest they drift to their own places round the leader.
@@ -2378,7 +2378,7 @@ function updateShipVisual(sh, now) {
   const trade = sh.kind === 'trade', id = sh.id || 0, bt = fightOf(sh, now);
   if (!sh.mates) {
     sh.vx = sh.x; sh.vy = sh.y; sh.mates = [];
-    const types = trade ? TRADE_TYPES : WAR_TYPES, n = sh.river ? 1 : (trade ? 1 : 2) + (id % 3);
+    const types = trade ? TRADE_TYPES : WAR_TYPES, n = sh.river ? 1 : 1 + (trade ? [0, 0, 1] : [1, 0, 2, 1])[(id % 12) % (trade ? 3 : 4)]; // (few escorts: with one to three beside every war ship the ports were full of hulls)
     for (let k = 1; k < n && k <= FLEET_SLOTS.length; k++) { const slot = FLEET_SLOTS[k - 1]; sh.mates.push({ slot, type: types[hash(id * 7 + k) % 3], px: sh.x + slot[0], py: sh.y + slot[1] }); }
   }
   const m = shipMoves.get(sh) || newShipMove(sh, sh.x, sh.y, sh.hx === undefined ? (id % 2 ? Math.PI : 0) : Math.atan2(sh.hy, sh.hx)), tr = m.tr;
@@ -2706,7 +2706,7 @@ function drawWrecks(lod, now) {
 // like a heavy mass on a soft spring, so it sets off, stops and rounds a corner gradually. It turns the same way: the turn itself speeds
 // up and slows down, a wide line wheels slower than a column. It looks where it walks, and to the enemy at its post and in battle.
 const armyMoves = new WeakMap();
-const ARMY_TURN = 1.6, ARMY_SWING = 4.5, TURN_PACE = 2.6; // radians per second at most, and how fast that rate may change; tiles a second at which the outermost man (`m.reach` tiles from the pivot, townlife.js) walks round
+const ARMY_TURN = 1.15, ARMY_SWING = 2.2, TURN_PACE = 2.6, ARMY_GAIN = 3.2; // radians per second at most, and how fast that rate may change; tiles a second at which the outermost man (`m.reach` tiles from the pivot, townlife.js) walks round; how quickly an army gains speed (tiles a second, each second)
 // Is this place (tiles) on a bridge? The deck of a bridge runs from the middle of its river tile to the middle of the tiles it leads to (r = half its width).
 function onBridge(x, y, r) {
   const N = world.size, X = Math.floor(x), Y = Math.floor(y), b = state.bridgeTiles; if (!b || !b.get) return false;
@@ -2778,7 +2778,7 @@ function moveArmies(now) {
       else while (pts.length > (m.lead || 0) + 2 && walkableLine(a, pts[pts.length - 3][0], pts[pts.length - 3][1], a.x, a.y)) pts.splice(pts.length - 2, 1);
     }
     let left = 0, px = m.gx, py = m.gy; for (const q of pts) { left += Math.hypot(q[0] - px, q[1] - py); px = q[0]; py = q[1]; }
-    const lag = 0.45 + m.gap / 1000; m.v += (left / lag - m.v) * (1 - Math.exp(-dt * 4 / lag));
+    const lag = 0.45 + m.gap / 1000; m.v += Math.min((left / lag - m.v) * (1 - Math.exp(-dt * 4 / lag)), ARMY_GAIN * dt); // (after a battle it does not leap away)
     if (m.lead) m.v = Math.min(m.v, a.fight ? 9 : LEAD_PACE); else if (pts.length > 1 && !calm) { const c = 2 + Math.hypot(pts[0][0] - m.gx, pts[0][1] - m.gy) * 3; if (m.v > c) m.v += (c - m.v) * (1 - Math.exp(-dt / 0.1)); } // (corners left in the way go round water or a wall: slow down before them)
     m.v = Math.min(m.v, top);
     let go = Math.min(left, m.v * dt * (1 - 0.6 * m.k)); const todo = deckShut();
@@ -3048,7 +3048,6 @@ function drawEffects(lod, now) {
       }
       ctx.globalAlpha = 1;
     } else if (e.kind === 'naval') drawNavalBattle(e, x, y, lod, t, now);
-    else if (e.kind === 'alert') pixText('!', x, y - 14 - 5 * Math.min(1, t * 6), 15, '#ffd24a', true); // an army is taken by surprise
   }
 }
 
