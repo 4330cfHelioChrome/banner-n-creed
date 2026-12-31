@@ -1,6 +1,5 @@
 // economy.js: the economy of cities (goods, prices, income), trade between cities by land, sea and river,
 // roads between cities, and caravans. A nation's wealth, people and army are sums over its cities.
-const TAX = 0.35; // share of city income that goes to the nation's treasury; the city keeps the rest
 const FOOD_RES = [1, 3, 4]; // Fish, Grain, Cattle
 
 // What a city's people use up each year, and the stock level a city likes to keep
@@ -30,7 +29,7 @@ function updateCityEconomy(world, state, c, dt) {
   const labor = clamp(c.pop / 15000, 0.1, 1.5), d = cityDemand(c);
   let value = 0;
   for (let r = 1; r < 8; r++) {
-    const p = c.resCount[r] * 0.4 * labor * (RES_NAMES[r] === c.industry ? 1.3 : 1);
+    const p = c.resCount[r] * 0.4 * GOD.goods * labor * (RES_NAMES[r] === c.industry ? 1.3 : 1);
     c.prod[r] = p;
     value += p * RES_VALUE[r] * 12 * 0.5;
     c.stock[r] = clamp(c.stock[r] + (p - d[r]) * dt, 0, 80);
