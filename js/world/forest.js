@@ -40,7 +40,7 @@ const Forest = (() => {
   // The climate: two slow waves that cross the map (0 at the start of the world, which is as the map was made)
   function climate(world, year, x, y) {
     const s = (world.seed % 1000) * 0.37, u = year / 2600 + x * 0.0061 + y * 0.0023 + s, v = year / 5900 - x * 0.0019 + y * 0.0052 + s * 1.7;
-    return SWING * (Math.sin(u * 6.2832) * 0.6 + Math.sin(v * 6.2832) * 0.55) * Math.min(1, year / 1200);
+    return SWING * GOD.swing * (Math.sin(u * 6.2832) * 0.6 + Math.sin(v * 6.2832) * 0.55) * Math.min(1, year / 1200);
   }
   // How likely a seed of this kind is to live at a place: its warmth, its moisture, enough light, room for a tree, nobody who ploughs or grazes there
   function chance(q, warm, wet, light, room, use) {
@@ -84,7 +84,8 @@ const Forest = (() => {
 
   const NB = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]];
   function around(world, w, x, y, t) { let n = 0; const N = world.size; for (const [a, b] of NB) { const X = x + a, Y = y + b; if (X >= 0 && Y >= 0 && X < N && Y < N && w.land[Y * N + X] === t) n++; } return n; }
-  const moisture = (world, state, i, x, y) => world.moist[i] + climate(world, state.year, x, y) + 0.01 * Math.min(1, (state.wood.c1[i] + state.wood.c2[i]) / 160) - 0.006 * world.eco.use[i] / 255; // trees keep the rain, pasture dries the ground out
+  const warmAt = (e, i) => clamp(e.warm[i] + GOD.warm * 0.4); // (GOD: what the player has changed in god mode)
+  const moisture = (world, state, i, x, y) => world.moist[i] + GOD.rain * 0.12 + climate(world, state.year, x, y) + 0.01 * Math.min(1, (state.wood.c1[i] + state.wood.c2[i]) / 160) - 0.006 * world.eco.use[i] / 255; // trees keep the rain, pasture dries the ground out
   const roomFor = (m) => clamp((m - ROOM_AT) / 0.15) * 255;
 
   function step(world, state) {
@@ -94,7 +95,7 @@ const Forest = (() => {
       const x = i % N, y = (i / N) | 0, m = moisture(world, state, i, x, y);
       // the desert comes and goes, from its edge or in the middle of a long drought
       if (t === T.DESERT) { if (m > GREEN_AT && (m > GREEN_AT + 0.03 || around(world, w, x, y, T.PLAIN) + around(world, w, x, y, T.FOREST) > 0)) { e.ver++; if (--w.dry[i] <= 0) { w.dry[i] = 0; turn(world, state, i, T.PLAIN); } } else if (w.dry[i] < DRY && m < GREEN_AT) { w.dry[i]++; e.ver++; } continue; }
-      if (world.temp[i] > 0.55 && m < DESERT_AT && (m < DESERT_AT - 0.03 || around(world, w, x, y, T.DESERT) > 0)) { e.ver++; if (++w.dry[i] >= DRY) { w.dry[i] = DRY; w.c1[i] = w.c2[i] = w.k1[i] = w.k2[i] = 0; turn(world, state, i, T.DESERT); world.dens[i] = 0; continue; } }
+      if (world.temp[i] + GOD.warm * 0.25 > 0.55 && m < DESERT_AT && (m < DESERT_AT - 0.03 || around(world, w, x, y, T.DESERT) > 0)) { e.ver++; if (++w.dry[i] >= DRY) { w.dry[i] = DRY; w.c1[i] = w.c2[i] = w.k1[i] = w.k2[i] = 0; turn(world, state, i, T.DESERT); world.dens[i] = 0; continue; } }
       else if (w.dry[i] && m > DESERT_AT) { w.dry[i]--; e.ver++; }
       grow(world, state, i, x, y, m, rnd);
     }
@@ -104,7 +105,7 @@ const Forest = (() => {
     const w = state.wood, e = world.eco, N = world.size, use = e.use[i] / 255, loss = state.loss.get(i) || 0; let c1 = w.c1[i], c2 = w.c2[i];
     if (!c1 && !c2) return; const room = roomFor(m) * (1 - use * 0.35);
     if (loss > 180 && c1 && w.a1[i] > 40) { // burnt down: what comes up first are the quick kinds that like the sun, if any stand near
-      let best = w.k1[i] - 1, bv = 0; const wet = wetOf(e, m, i); for (let b = -3; b <= 3; b++) for (let a = -3; a <= 3; a++) { const X = x + a, Y = y + b, k = X >= 0 && Y >= 0 && X < N && Y < N ? w.k1[Y * N + X] : 0; if (!k) continue; const v = chance(k - 1, e.warm[i], wet, 1, 200, 0) * KIND[k - 1].grow * (0.5 + rnd()); if (v > bv) { bv = v; best = k - 1; } }
+      let best = w.k1[i] - 1, bv = 0; const wet = wetOf(e, m, i); for (let b = -3; b <= 3; b++) for (let a = -3; a <= 3; a++) { const X = x + a, Y = y + b, k = X >= 0 && Y >= 0 && X < N && Y < N ? w.k1[Y * N + X] : 0; if (!k) continue; const v = chance(k - 1, warmAt(e, i), wet, 1, 200, 0) * KIND[k - 1].grow * (0.5 + rnd()); if (v > bv) { bv = v; best = k - 1; } }
       w.k1[i] = best + 1; w.a1[i] = 0; w.k2[i] = 0; w.c1[i] = c1 = Math.min(255, c1 + c2); w.c2[i] = c2 = 0;
     }
     if (c1) {
@@ -133,7 +134,7 @@ const Forest = (() => {
     const j = Y * N + X, t = w.land[j]; if (t !== T.PLAIN && t !== T.FOREST) return; if (w.k2[j] && w.k2[j] !== q + 1 && w.c2[j] > 12) return; // taken by others
     // the dice are thrown first: most seeds have no chance for a reason that is quickly found (ploughed land, deep shade), and the slow waves of the climate need not be worked out for them (the same seeds live as before)
     const c1 = w.c1[j], dice = rnd(), use = e.use[j] / 255; if (dice >= 1 - use) return; const burnt = state.loss.get(j) || 0, light = Math.max(1 - c1 / 255, burnt / 255); if (dice >= (1 - KIND[q].light * (1 - light) * 0.95) * (1 - use)) return;
-    const m = moisture(world, state, j, X, Y); if (dice >= chance(q, e.warm[j], wetOf(e, m, j), light, roomFor(m) - c1 * 0.5, use)) return;
+    const m = moisture(world, state, j, X, Y); if (dice >= chance(q, warmAt(e, j), wetOf(e, m, j), light, roomFor(m) - c1 * 0.5, use) * GOD.woods) return;
     if (w.k2[j] !== q + 1) { w.k2[j] = q + 1; w.a2[j] = 0; w.c2[j] = 0; } w.c2[j] = Math.min(255 - c1, w.c2[j] + 5); settle(world, state, j);
   }
 
