@@ -334,6 +334,7 @@ const TownGround = (() => {
   function heights(o, z, w, h, out, i0 = 0, i1 = w * h) { if (!out || out.length !== w * h) out = new Uint8Array(w * h); for (let i = i0; i < i1; i++) { if (!o[i]) { out[i] = 0; continue; } let v = z[i]; if (v < -1e8) v = Math.max(z[i + w] ?? -1, z[i - 1] ?? -1, z[i + 1] ?? -1, z[i - w] ?? -1); out[i] = v < 1 ? 1 : v > 255 ? 255 : v; } return out; }
   // the height at a place (art pixels), 0 = open ground or not painted yet
   function top(x, y) { const X = Math.floor(x / S), Y = Math.floor(y / S), ch = chunks.get(Y * 1024 + X); return ch && ch.z ? ch.z[(Math.floor(y) - Y * S) * S + Math.floor(x) - X * S] : 0; }
+  const topsOf = (X, Y) => { const ch = chunks.get(Y * 1024 + X); return (ch && ch.z) || null; }; // all heights of a chunk (S x S)
   const hexOf = (s) => { const c = rgbOfColor(s); return (c[0] << 16) | (c[1] << 8) | c[2]; };
   const ovalAt = (x, y, rx, ry) => { const p = []; for (let k = 0; k < 10; k++) p.push([x + Math.cos(k * 0.6283) * rx, y + Math.sin(k * 0.6283) * ry]); return p; };
 
@@ -618,5 +619,5 @@ const TownGround = (() => {
   Heal.module({ probe(add) { for (const ch of chunks.values()) if (ch.g && ch.used >= stamp - 1) add(ch.g, 1, 1); }, heal() { // (heal.js; the surf keeps no pixels: it comes with the next picture)
     for (const [k, ch] of [...chunks]) { if (!ch.px || !ch.g) { chunks.delete(k); continue; } ch.g.getContext('2d').putImageData(Morph.view(ch.px.g, S, S), 0, 0); ch.o.getContext('2d').putImageData(Morph.view(ch.px.o.c, S, S), 0, 0); if (ch.surf) { ch.surf = null; ch.sig = NaN; ch.look = true; } ch.v = ++ver; }
   } });
-  return { h2, prepare, barred, trod, onPlan, painted: (x, y) => { const ch = chunks.get(y * 1024 + x); return ch && ch.g && !ch.stale ? ch : null; }, update, ahead, drop, draw, gaps, recheck, top, heights, canopy, taiga, watery, brokenAt, version: () => ver, came: () => came, get whole() { return whole; }, get turnedAt() { return turnedAt; }, get busy() { return !!batch; }, get waiting() { return waitFrom > 0; }, wet, wetness, river, roadSeen, wears, shows, works, hides, ready, visible, chunks, hexOf, CH, plant, trodden, grassy, STEP, snowNear, hotNear, footOf, FOOT, flank };
+  return { h2, prepare, barred, trod, onPlan, painted: (x, y) => { const ch = chunks.get(y * 1024 + x); return ch && ch.g && !ch.stale ? ch : null; }, update, ahead, drop, draw, gaps, recheck, top, topsOf, heights, canopy, taiga, watery, brokenAt, version: () => ver, came: () => came, get whole() { return whole; }, get turnedAt() { return turnedAt; }, get busy() { return !!batch; }, get waiting() { return waitFrom > 0; }, wet, wetness, river, roadSeen, wears, shows, works, hides, ready, visible, chunks, hexOf, CH, plant, trodden, grassy, STEP, snowNear, hotNear, footOf, FOOT, flank };
 })();
