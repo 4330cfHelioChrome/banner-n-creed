@@ -2,13 +2,13 @@
 // Armies, explosions and fallen soldiers are pure decoration drawn from the simulation's results
 // (who is at war, how strong each side is, which tiles just changed hands). They never change an outcome.
 // The one gameplay-side effect is damage to frontier towns (they shrink and lose people only while a battle of the two armies is fought near them).
-const EFFECT_LIFE = { boom: 1600, fallen: 5000, naval: 3600 };
+const EFFECT_LIFE = { boom: 1600, fallen: 5000, naval: 3600, alert: 2600, volley: 1900 }; // alert: "!" over an army that is surprised; volley: arrows, burning arrows or rocks from `from` (wiles.js)
 
 function pushEffect(state, x, y, kind, extra) {
   const list = state.effects;
   if (list.length > 300) list.shift();
   list.push(Object.assign({ x, y, kind, t0: playNow(), seed: Math.random() }, extra || {}));
-  if (typeof playSound === 'function') playSound(kind, x, y); // sound only listens, it never changes the simulation
+  const sound = extra && extra.sound !== undefined ? extra.sound : kind; if (sound && typeof playSound === 'function') playSound(sound, x, y); // sound only listens, it never changes the simulation
 }
 
 // ----- Forests: war destroys trees, fires spread through living forest, and given time the trees grow back -----
@@ -37,10 +37,10 @@ function stepFires(world, state) {
   if (rnd() < 0.03) igniteTree(world, state, Math.floor(rnd() * size * size)); // a rare lightning fire
   for (const [i, until] of [...fires]) {
     if (state.year >= until) { fires.delete(i); loss.set(i, Math.max(loss.get(i) || 0, 220)); continue; } // burnt out
-    const x = i % size, y = (i / size) | 0;
+    const x = i % size, y = (i / size) | 0, p = state.blazes && blazeAt(state, x, y) ? BLAZE_SPREAD : 0.06; // (woods that were set on fire on purpose burn faster)
     for (const [dx, dy] of DIRS) {
       const nx = x + dx, ny = y + dy;
-      if (nx >= 0 && ny >= 0 && nx < size && ny < size && rnd() < 0.06) igniteTree(world, state, ny * size + nx);
+      if (nx >= 0 && ny >= 0 && nx < size && ny < size && rnd() < p) igniteTree(world, state, ny * size + nx);
     }
   }
   for (const [i, l] of loss) { // regrowth: a fully burnt forest needs about 230 years (changing existing entries while looping is safe)
