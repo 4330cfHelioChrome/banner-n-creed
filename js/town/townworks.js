@@ -92,6 +92,7 @@ const TownHarbor = (() => {
     for (const [small, L, B] of [[false, 58, 14], [false, 42, 11], [false, 31, 11], [true, 12, 4]]) for (const s of slots) if (s.small === small && !s.L && clear(s, L, B)) { s.L = L; s.B = B; free.push(s); }
     free.sort((a, b) => a.min - b.min);
     for (const s of slips) { x0 = Math.min(x0, s.x); x1 = Math.max(x1, s.x); y0 = Math.min(y0, s.y); y1 = Math.max(y1, s.y); }
+    if (x0 > x1) { const d = c.dock || c.rdock || c.lakeDock || c; x0 = x1 = (d.x + 0.5) * A; y0 = y1 = (d.y + 0.5) * A; } // (nothing could be built, as at the mouth of a river: the chart of an endless box stopped all ships from being drawn)
     return { piers, quay, slips, slots: free, decor, mole, lake, out: [vx, vy], box: [x0 - 40, y0 - 60, x1 + 40, y1 + 40] };
   }
   const near = (p, x, y) => p.harbor.slips.some(q => { const c = Math.cos(q.a), s = Math.sin(q.a), u = clamp((x - q.x) * c + (y - q.y) * s, 0, q.l); return Math.hypot(x - q.x - c * u, y - q.y - s * u) < 30; }) || p.harbor.quay.some(q => Math.hypot(x - (q.a[0] + q.b[0]) / 2, y - (q.a[1] + q.b[1]) / 2) < 34);
