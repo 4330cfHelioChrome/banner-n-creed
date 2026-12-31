@@ -5,6 +5,14 @@
 const N_ = '[\\d.,\\s\\u00a0\\u202f]+'; // a number as toLocaleString wrote it
 const LOG_PATTERNS = [ // order matters only where two patterns could match the same line
   ['burnVillage', /^(?<a>.+?) burns down a village near (?<c>.+) \((?<b>[^()]+)\)$/],
+  ['digIn', /^(?<n>.+?) digs in near (?<c>.+) and waits for (?<e>.+)$/],
+  ['hideWood', /^(?<n>.+?) hides an army in the woods near (?<c>.+)$/],
+  ['hideHill', /^(?<n>.+?) hides an army behind the mountains near (?<c>.+)$/],
+  ['ambWood', /^Ambush near (?<c>.+?): (?<a>.+?) falls on an army of (?<b>.+) out of the woods$/],
+  ['ambHill', /^Ambush near (?<c>.+?): (?<a>.+?) falls on an army of (?<b>.+) from behind the mountains$/],
+  ['raiders', /^Raiders of (?<a>.+?) fall on an army of (?<b>.+) near (?<c>.+) and vanish into the woods$/],
+  ['arson', /^(?<a>.+?) sets fire to the woods near (?<c>.+) where an army of (?<b>.+) hides$/],
+  ['burnt', new RegExp(`^(?<k>${N_}) soldiers of (?<n>.+?) perish in the burning woods near (?<c>.+)$`)],
   ['breached', /^The walls of (?<c>.+) are breached$/],
   ['storms', /^(?<a>.+?) storms and takes the castle of (?<c>.+) from (?<d>.+)$/],
   ['siege', /^(?<a>.+?) lays siege to (?<c>.+)$/],
@@ -93,6 +101,7 @@ const LOG_WHY = ['the old capital is under threat', 'the old capital lies in rui
   'the border is too close', 'the war has ruined it', 'its fields are exhausted', 'trade has moved away'];
 const LOG_TEXT = {
   ko: {
+    digIn: '{n}, {c} 근처에 진을 치고 {e}을(를) 기다림', hideWood: '{n}, {c} 근처 숲에 군대를 숨김', hideHill: '{n}, {c} 근처 산 뒤에 군대를 숨김', ambWood: '{c} 근처 기습: {a}, 숲에서 나와 {b} 군대를 덮침', ambHill: '{c} 근처 기습: {a}, 산 뒤에서 나와 {b} 군대를 덮침', raiders: '{a} 유격대, {c} 근처에서 {b} 군대를 습격하고 숲으로 사라짐', arson: '{a}, {b} 군대가 숨은 {c} 근처 숲에 불을 지름', burnt: '{c} 근처 불타는 숲에서 {n} 병사 {k}명 사망',
     why: ['옛 수도가 위협받음', '옛 수도가 폐허가 됨', '이제 가장 큰 도시임', '전쟁이 끝남', '그 땅이 본토와 이어짐', '제국이 너무 커서 유지할 수 없음', '너무 커서 다스릴 수 없음', '파산', '국경이 너무 가까움', '전쟁으로 황폐해짐', '땅의 힘이 다함', '교역이 떠나감'],
     decline: '{c} ({n}), 쇠퇴하기 시작 ({why})', villageNow: '{c} ({n}), 이제 작은 마을만 남음', woodsSpread: '{c} 근처 평원에 숲이 번짐', woodsFade: '{c} 근처의 숲이 평원으로 변함', desertSpread: '{c} 근처에서 사막이 넓어짐', desertGreen: '{c} 근처의 사막이 푸르게 변함', deserted: '{c} ({n}), 버려진 도시가 됨', fortRaise: '{n}, 땅을 지킬 성 {c} 축조', fortLeave: '{n}, 오래된 성 {c}을(를) 버림', fortRaze: '{n}, {c} 성을 허묾', coreWalls: '{c} ({n}), 중심부를 둘러싼 성을 쌓음', burnTown: '{a}, {c}의 성벽 밖 시가지를 불태움', mineTown: '{n}, {c} 근처에 광산 마을 {v} 건설', mineOut: '{v}의 광맥이 바닥나 사람들이 떠남', civil: '{n}에서 내전: {r}, {k} 타일을 차지하고 봉기{why}', freeFrom: '{r}, {p}에게서 독립을 쟁취', free: '{r}, 독립을 쟁취', crushed: '{p}, {r}의 반란을 진압',
     breached: '{c}의 성벽이 뚫림', storms: '{a}, {d}에게서 {c} 성을 함락', siege: '{a}, {c} 포위 시작',
@@ -123,6 +132,7 @@ const LOG_TEXT = {
     devastated: '{n}의 국경 마을, {e} 상대 전쟁으로 폐허가 됨',
   },
   ja: {
+    digIn: '{n}、{c}付近に陣を構えて{e}を待つ', hideWood: '{n}、{c}付近の森に軍を隠す', hideHill: '{n}、{c}付近の山の陰に軍を隠す', ambWood: '{c}付近で奇襲:{a}が森から{b}の軍に襲いかかる', ambHill: '{c}付近で奇襲:{a}が山の陰から{b}の軍に襲いかかる', raiders: '{a}の遊撃隊、{c}付近で{b}の軍を襲い森へ消える', arson: '{a}、{b}の軍が潜む{c}付近の森に火を放つ', burnt: '{c}付近の燃える森で{n}の兵{k}名が死亡',
     why: ['旧首都が脅かされている', '旧首都が廃墟となった', '今や最大の都市', '戦争が終わった', 'その土地が本土とつながった', '帝国が大きすぎて保てない', '大きすぎて統治できない', '破産', '国境に近すぎる', '戦争で荒れ果てた', '土地がやせた', '交易が離れた'],
     decline: '{c}({n})が衰退し始める({why})', villageNow: '{c}({n})は今や村にすぎない', woodsSpread: '{c}の近くの平原に森が広がる', woodsFade: '{c}の近くの森が平原に変わる', desertSpread: '{c}の近くで砂漠が広がる', desertGreen: '{c}の近くの砂漠が緑に変わる', deserted: '{c}({n})は廃墟となった', fortRaise: '{n}が領地を守る城{c}を築く', fortLeave: '{n}が古い城{c}を手放す', fortRaze: '{n}が{c}の城を取り壊す', coreWalls: '{c}({n})が中心部を囲む城を築く', burnTown: '{a}が{c}の城壁の外の町を焼く', mineTown: '{n}が{c}の近くに鉱山町{v}を建設', mineOut: '{v}の鉱脈が尽き、人々が去る', civil: '{n}で内戦: {r}が{k}タイルを押さえて蜂起{why}', freeFrom: '{r}が{p}からの独立を勝ち取る', free: '{r}が独立を勝ち取る', crushed: '{p}が{r}の反乱を鎮圧',
     breached: '{c}の城壁が破られた', storms: '{a}が{d}から{c}の城を攻め落とした', siege: '{a}が{c}を包囲',
@@ -153,6 +163,7 @@ const LOG_TEXT = {
     devastated: '{n}の国境の町が{e}との戦争で荒廃',
   },
   es: {
+    digIn: '{n} se atrinchera cerca de {c} y espera a {e}', hideWood: '{n} esconde un ejército en los bosques cerca de {c}', hideHill: '{n} esconde un ejército tras las montañas cerca de {c}', ambWood: 'Emboscada cerca de {c}: {a} cae sobre un ejército de {b} desde el bosque', ambHill: 'Emboscada cerca de {c}: {a} cae sobre un ejército de {b} desde detrás de las montañas', raiders: 'Guerrilleros de {a} atacan un ejército de {b} cerca de {c} y desaparecen en el bosque', arson: '{a} prende fuego al bosque cerca de {c} donde se oculta un ejército de {b}', burnt: '{k} soldados de {n} mueren en los bosques en llamas cerca de {c}',
     why: ['la antigua capital está amenazada', 'la antigua capital está en ruinas', 'ahora es la ciudad más grande', 'la guerra ha terminado', 'su tierra se une al territorio principal', 'el imperio es demasiado grande para mantenerse unido', 'demasiado grande para gobernarlo', 'bancarrota', 'la frontera está demasiado cerca', 'la guerra la ha arruinado', 'sus campos están agotados', 'el comercio se ha marchado'],
     decline: '{c} ({n}) está en decadencia ({why})', villageNow: '{c} ({n}) ya no es más que una aldea', woodsSpread: 'Los bosques se extienden por las llanuras cerca de {c}', woodsFade: 'Los bosques cerca de {c} dan paso a la llanura', desertSpread: 'El desierto avanza cerca de {c}', desertGreen: 'El desierto cerca de {c} reverdece', deserted: '{c} ({n}) ha quedado desierta', fortRaise: '{n} levanta el castillo de {c} para proteger su tierra', fortLeave: '{n} abandona el viejo castillo de {c}', fortRaze: '{n} derriba el castillo de {c}', coreWalls: '{c} ({n}) construye un castillo en torno a su centro', burnTown: '{a} quema la ciudad fuera de las murallas de {c}', mineTown: '{n} funda la villa minera de {v} cerca de {c}', mineOut: 'Las minas de {v} se agotan y su gente se marcha', civil: 'Guerra civil en {n}: {r} se alza contra la corona con {k} casillas{why}', freeFrom: '{r} gana su independencia de {p}', free: '{r} gana su independencia', crushed: '{p} aplasta la rebelión de {r}',
     breached: 'Las murallas de {c} han sido abiertas', storms: '{a} asalta y toma el castillo de {c} a {d}', siege: '{a} pone sitio a {c}',
@@ -183,6 +194,7 @@ const LOG_TEXT = {
     devastated: 'Una ciudad fronteriza de {n} queda devastada en la guerra con {e}',
   },
   fr: {
+    digIn: '{n} se retranche près de {c} et attend {e}', hideWood: '{n} cache une armée dans les bois près de {c}', hideHill: '{n} cache une armée derrière les montagnes près de {c}', ambWood: 'Embuscade près de {c} : {a} fond sur une armée de {b} depuis les bois', ambHill: 'Embuscade près de {c} : {a} fond sur une armée de {b} de derrière les montagnes', raiders: 'Des partisans de {a} frappent une armée de {b} près de {c} et disparaissent dans les bois', arson: '{a} met le feu aux bois près de {c} où se cache une armée de {b}', burnt: '{k} soldats de {n} périssent dans les bois en flammes près de {c}',
     why: ['l’ancienne capitale est menacée', 'l’ancienne capitale est en ruines', 'c’est désormais la plus grande ville', 'la guerre est finie', 'sa terre rejoint le territoire principal', 'l’empire est trop grand pour tenir', 'trop grand pour être gouverné', 'faillite', 'la frontière est trop proche', 'la guerre l’a ruinée', 'ses champs sont épuisés', 'le commerce est parti ailleurs'],
     decline: '{c} ({n}) est en déclin ({why})', villageNow: '{c} ({n}) n’est plus qu’un village', woodsSpread: 'La forêt gagne les plaines près de {c}', woodsFade: 'Les bois près de {c} cèdent la place à la plaine', desertSpread: 'Le désert avance près de {c}', desertGreen: 'Le désert près de {c} reverdit', deserted: '{c} ({n}) est désertée', fortRaise: '{n} élève le château de {c} pour garder ses terres', fortLeave: '{n} abandonne le vieux château de {c}', fortRaze: '{n} démolit le château de {c}', coreWalls: '{c} ({n}) bâtit un château autour de son centre', burnTown: '{a} brûle la ville hors des murs de {c}', mineTown: '{n} fonde la ville minière de {v} près de {c}', mineOut: 'Les mines de {v} sont épuisées et ses habitants partent', civil: 'Guerre civile en {n} : {r} se soulève contre la couronne avec {k} cases{why}', freeFrom: '{r} gagne son indépendance face à {p}', free: '{r} gagne son indépendance', crushed: '{p} écrase la révolte de {r}',
     breached: 'Les murailles de {c} sont percées', storms: '{a} prend d’assaut le château de {c} et l’enlève à {d}', siege: '{a} assiège {c}',
@@ -213,6 +225,7 @@ const LOG_TEXT = {
     devastated: 'Une ville frontalière de {n} est dévastée dans la guerre contre {e}',
   },
   de: {
+    digIn: '{n} verschanzt sich bei {c} und wartet auf {e}', hideWood: '{n} versteckt ein Heer in den Wäldern bei {c}', hideHill: '{n} versteckt ein Heer hinter den Bergen bei {c}', ambWood: 'Hinterhalt bei {c}: {a} fällt aus dem Wald über ein Heer von {b} her', ambHill: 'Hinterhalt bei {c}: {a} fällt hinter den Bergen hervor über ein Heer von {b} her', raiders: 'Streifscharen von {a} überfallen bei {c} ein Heer von {b} und verschwinden im Wald', arson: '{a} steckt den Wald bei {c} in Brand, in dem sich ein Heer von {b} verbirgt', burnt: '{k} Soldaten von {n} kommen im brennenden Wald bei {c} um',
     why: ['die alte Hauptstadt ist bedroht', 'die alte Hauptstadt liegt in Trümmern', 'sie ist jetzt die größte Stadt', 'der Krieg ist vorbei', 'sein Land ist nun mit dem Kernland verbunden', 'das Reich ist zu groß, um zusammenzuhalten', 'zu groß zum Regieren', 'Bankrott', 'die Grenze ist zu nah', 'der Krieg hat sie verwüstet', 'ihre Felder sind ausgelaugt', 'der Handel ist abgewandert'],
     decline: '{c} ({n}) verfällt ({why})', villageNow: '{c} ({n}) ist nur noch ein Dorf', woodsSpread: 'Wälder breiten sich über die Ebenen bei {c} aus', woodsFade: 'Die Wälder bei {c} weichen offener Ebene', desertSpread: 'Die Wüste breitet sich bei {c} aus', desertGreen: 'Die Wüste bei {c} wird grün', deserted: '{c} ({n}) ist verlassen', fortRaise: '{n} errichtet die Burg {c} zum Schutz des Landes', fortLeave: '{n} gibt die alte Burg {c} auf', fortRaze: '{n} schleift die Burg {c}', coreWalls: '{c} ({n}) baut eine Burg um die Stadtmitte', burnTown: '{a} brennt die Stadt vor den Mauern von {c} nieder', mineTown: '{n} gründet die Bergbaustadt {v} bei {c}', mineOut: 'Die Minen von {v} sind erschöpft, und die Leute ziehen fort', civil: 'Bürgerkrieg in {n}: {r} erhebt sich mit {k} Feldern gegen die Krone{why}', freeFrom: '{r} erkämpft die Unabhängigkeit von {p}', free: '{r} erkämpft die Unabhängigkeit', crushed: '{p} schlägt den Aufstand von {r} nieder',
     breached: 'Die Mauern von {c} sind durchbrochen', storms: '{a} erstürmt die Burg von {c} und nimmt sie {d} ab', siege: '{a} belagert {c}',
@@ -243,6 +256,7 @@ const LOG_TEXT = {
     devastated: 'Eine Grenzstadt von {n} wird im Krieg mit {e} verwüstet',
   },
   pt: {
+    digIn: '{n} entrincheira-se perto de {c} e espera por {e}', hideWood: '{n} esconde um exército na floresta perto de {c}', hideHill: '{n} esconde um exército atrás das montanhas perto de {c}', ambWood: 'Emboscada perto de {c}: {a} cai sobre um exército de {b} vindo da floresta', ambHill: 'Emboscada perto de {c}: {a} cai sobre um exército de {b} vindo de trás das montanhas', raiders: 'Guerrilheiros de {a} atacam um exército de {b} perto de {c} e somem na floresta', arson: '{a} põe fogo na floresta perto de {c} onde se esconde um exército de {b}', burnt: '{k} soldados de {n} morrem na floresta em chamas perto de {c}',
     why: ['a antiga capital está ameaçada', 'a antiga capital está em ruínas', 'agora é a maior cidade', 'a guerra acabou', 'sua terra se une ao território principal', 'o império é grande demais para se manter unido', 'grande demais para governar', 'falência', 'a fronteira está perto demais', 'a guerra a arruinou', 'os seus campos estão esgotados', 'o comércio foi embora'],
     decline: '{c} ({n}) está em declínio ({why})', villageNow: '{c} ({n}) agora é só uma aldeia', woodsSpread: 'As matas avançam pelas planícies perto de {c}', woodsFade: 'As matas perto de {c} dão lugar à planície', desertSpread: 'O deserto avança perto de {c}', desertGreen: 'O deserto perto de {c} fica verde', deserted: '{c} ({n}) ficou deserta', fortRaise: '{n} ergue o castelo de {c} para guardar suas terras', fortLeave: '{n} abandona o velho castelo de {c}', fortRaze: '{n} derruba o castelo de {c}', coreWalls: '{c} ({n}) constrói um castelo em torno do seu centro', burnTown: '{a} queima a cidade fora das muralhas de {c}', mineTown: '{n} funda a vila mineira de {v} perto de {c}', mineOut: 'As minas de {v} se esgotam e o povo parte', civil: 'Guerra civil em {n}: {r} ergue-se contra a coroa com {k} casas{why}', freeFrom: '{r} conquista a independência de {p}', free: '{r} conquista a independência', crushed: '{p} esmaga a revolta de {r}',
     breached: 'As muralhas de {c} foram rompidas', storms: '{a} invade e toma o castelo de {c} de {d}', siege: '{a} cerca {c}',
@@ -273,6 +287,7 @@ const LOG_TEXT = {
     devastated: 'Uma cidade de fronteira de {n} é devastada na guerra com {e}',
   },
   zh: {
+    digIn: '{n}在{c}附近扎营固守,等待{e}', hideWood: '{n}在{c}附近的森林中藏兵', hideHill: '{n}在{c}附近的山后藏兵', ambWood: '{c}附近伏击:{a}从林中杀向{b}的军队', ambHill: '{c}附近伏击:{a}从山后杀向{b}的军队', raiders: '{a}的游击队在{c}附近袭击{b}的军队后消失在林中', arson: '{a}放火焚烧{c}附近{b}军队藏身的森林', burnt: '{n}的{k}名士兵葬身{c}附近的林火',
     why: ['旧都受到威胁', '旧都已成废墟', '它现在是最大的城市', '战争已结束', '其土地已与本土相连', '帝国过于庞大,无法维系', '疆域太大,难以治理', '破产', '离边境太近', '被战争毁坏', '土地已贫瘠', '贸易已转移'],
     decline: '{c}({n})开始衰落({why})', villageNow: '{c}({n})如今只是个村庄', woodsSpread: '{c}附近的平原长出森林', woodsFade: '{c}附近的森林变成平原', desertSpread: '{c}附近的沙漠扩大', desertGreen: '{c}附近的沙漠变绿', deserted: '{c}({n})已荒废', fortRaise: '{n}修建城堡{c}以守卫领土', fortLeave: '{n}放弃旧城堡{c}', fortRaze: '{n}拆毁城堡{c}', coreWalls: '{c}({n})在市中心周围修建城堡', burnTown: '{a}焚烧{c}城墙外的街区', mineTown: '{n}在{c}附近建立矿镇{v}', mineOut: '{v}的矿脉枯竭,居民离去', civil: '{n}爆发内战:{r}占据{k}格起兵反抗{why}', freeFrom: '{r}从{p}赢得独立', free: '{r}赢得独立', crushed: '{p}平定了{r}的叛乱',
     breached: '{c}的城墙被攻破', storms: '{a}攻陷{c}城堡,从{d}手中夺取', siege: '{a}围攻{c}',
