@@ -798,7 +798,7 @@ function pressLine(world, state, f, edges) {
   }
 }
 
-function stepCorps(world, state, edges) {
+function* stepCorps(world, state, edges) { // yield = a place where the page may draw in between (`eventYear`)
   const { nations, owner, size } = state, rnd = Math.random;
   if (!state.corps) { state.corps = []; state.fights = []; }
   const corps = state.corps;
@@ -813,7 +813,7 @@ function stepCorps(world, state, edges) {
   for (const b of state.landings) if (b.supply > 0) { let l = state.byNation.get(b.nation); if (!l) { l = []; state.byNation.set(b.nation, l); } l.push(b); }
 
   burnThemOut(world, state); fireToll(world, state); markHidden(world, state); // wiles.js
-  const fields = new Map();
+  const fields = new Map(); yield;
   const fieldOf = (id) => { let f = fields.get(id); if (!f) { f = keptField(world, state, id); fields.set(id, f); } return f; };
   // a sector is only a goal for a nation's corps when they can get there over friendly land (at most 3 steps over foreign soil):
   // otherwise they would march through a third country, run out of supplies and starve far from home
@@ -893,11 +893,11 @@ function stepCorps(world, state, edges) {
       best.have += amount; count++;
     }
     planWiles(world, state, n, mine, plan, fieldOf(n.id));
-    formLine(world, state, n.id, sectors, nearest);
+    formLine(world, state, n.id, sectors, nearest); yield;
   }
 
-  stepTransfers(world, state);
-  stepCamps(world, state);
+  stepTransfers(world, state); yield;
+  stepCamps(world, state); yield;
 
   // 3. Ground, supply and march. Harsh ground kills soldiers and slows the march; an army far from friendly land
   // starves; an army that cannot reach friendly land at all is stranded and starves or surrenders. When a war is over
