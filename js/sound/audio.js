@@ -207,11 +207,11 @@ function battleStep() {
       if (w.ship && typeof w.ship.x === 'number' && inV(w.ship.x, w.ship.y, 2)) { playSound('sink', w.ship.x, w.ship.y); if (w.fire) playSound('splinter', w.ship.x, w.ship.y); }
     }
     for (const bt of state.battles || []) { // ships fighting: every battle in view fires, splinters and shouts
-      const ax = (bt.a.x + bt.b.x) / 2, ay = (bt.a.y + bt.b.y) / 2;
+      const one = (L, s) => (bt.fleet ? L[Math.floor(sndRand() * L.length)] : s), a = one(bt.A, bt.a), b = one(bt.B, bt.b), ax = bt.fleet ? bt.cx : (a.x + b.x) / 2, ay = bt.fleet ? bt.cy : (a.y + b.y) / 2;
       if (!inV(ax, ay)) continue;
       const spread = () => (sndRand() - 0.5) * 2.5, big = bt.dur > 20 ? 1 : 0.5; // a long battle is a big one
-      if (sndRand() < 0.5 * big + 0.15) playSound('cannon', bt.a.x + spread(), bt.a.y + spread());
-      if (sndRand() < 0.3 * big + 0.1) playSound('cannon', bt.b.x + spread(), bt.b.y + spread());
+      if (sndRand() < 0.5 * big + 0.15) playSound('cannon', a.x + spread(), a.y + spread());
+      if (sndRand() < 0.3 * big + 0.1) playSound('cannon', b.x + spread(), b.y + spread());
       if (sndRand() < 0.4) playSound(sndPick(['splinter', 'shout', 'musket', 'splash', 'fire']), ax + spread(), ay + spread());
     }
   }
