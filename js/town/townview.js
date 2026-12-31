@@ -3,7 +3,7 @@
 // -> object chunks (houses, trees, walls) -> smoke, sails, gulls, ships, battles -> names. It does not use the pixel-art layer
 // (reading that back at this size would be far too slow): everything is a ready-made picture at 1 art pixel = scale / 64.
 const TownView = (() => {
-  let ready = false; const stones = { of: null, n: 0 };
+  let ready = false;
   function draw(now) {
     const s = cam.scale;
     ctx.imageSmoothingEnabled = false;
@@ -15,9 +15,9 @@ const TownView = (() => {
     }
     const wait = TownGround.whole ? 0 : 200; const at = performance.now(); drawStill('ground', TownGround.version(), () => TownGround.draw('g', now), wait, parts('g', now, at));
     Batch.begin(canvas.width, canvas.height); safeDraw(RiverFlow.draw, 5, now); safeDraw(RiverFlow.lap, 5, now); Batch.end(); TownGround.draw('surf', now);
-    const N = world.size, x = -cam.x * s + canvas.width / 2, y = -cam.y * s + canvas.height / 2;
-    ctx.globalAlpha = Math.min(1, 0.07 * SETTINGS.tint); ctx.imageSmoothingEnabled = true; /* (no hard squares on the water of a mouth) */ ctx.drawImage(terrainCache.tint.cv, x, y, N * s, N * s); ctx.globalAlpha = 1; ctx.imageSmoothingEnabled = false;
-    if (stones.of !== terrainCache.borders) { stones.of = terrainCache.borders; stones.n++; } drawStill('stones', stones.n + '', () => borders(s), 400); // (hundreds of stones that never move: one picture)
+    drawStill('stones', terrainCache.realms + '', () => { // the tint of the nations and hundreds of stones that never move: one picture
+      const N = world.size, x = -cam.x * s + canvas.width / 2, y = -cam.y * s + canvas.height / 2; ctx.globalAlpha = Math.min(1, 0.07 * SETTINGS.tint); ctx.imageSmoothingEnabled = true; /* (no hard squares on the water of a mouth) */ ctx.drawImage(terrainCache.tint.cv, x, y, N * s, N * s); ctx.globalAlpha = 1; ctx.imageSmoothingEnabled = false; borders(s);
+    }, 400);
     safeDraw(TownLife.under, now);
     drawStill('tall', TownGround.version(), () => TownGround.draw('o', now), wait, parts('o', now, at));
     safeDraw(TownLife.over, now);
