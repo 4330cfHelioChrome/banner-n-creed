@@ -147,8 +147,8 @@ function stepRural(world, state) {
   }
   // a town that has grown big sends people into the country as long as there is room round it
   const out = (state.treks || []).filter(t => t.kind === 'country'); for (const t of out) counts.set(t.from, (counts.get(t.from) || 0) + 1);
-  if (state.villages.length + out.length < VILLAGE_MAX) {
-    let taken = null, tries = 0; for (const c of state.cities) { const o = owner[c.y * N + c.x]; if (o < 0 || tries >= 3 || !canSend(state, c) || (counts.get(c) || 0) >= villageLimit(c) || rnd() > 0.2) continue; tries++; sendVillagers(world, state, c, taken || (taken = takenLand(state))); }
+  if (state.villages.length + out.length < VILLAGE_MAX * GOD.villages) {
+    let taken = null, tries = 0; for (const c of state.cities) { const o = owner[c.y * N + c.x]; if (o < 0 || tries >= 3 || !canSend(state, c) || (counts.get(c) || 0) >= villageLimit(c) * Math.max(1, GOD.villages) || rnd() > 0.2) continue; tries++; sendVillagers(world, state, c, taken || (taken = takenLand(state))); }
   }
 }
 
