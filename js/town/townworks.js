@@ -346,7 +346,11 @@ const TownCastle = (() => {
       }
     });
   }
-  const close = (c, x, y, r) => { const g = geo(c); for (let k = 0; k < g.P.length; k++) if (stage(c, c.castle.segs[k]) && Math.hypot(g.P[k][0] - x + g.out[k][0] * 11, g.P[k][1] - y + g.out[k][1] * 11) < r) return true; return false; }; // on the wall or in its ditch
+  const close = (c, x, y, r) => {
+    const g = geo(c), P = g.P, O = g.out; let b = g.reach; if (!b) { b = g.reach = [1e9, 1e9, -1e9, -1e9]; for (let k = 0; k < P.length; k++) { const X = P[k][0] + O[k][0] * 11, Y = P[k][1] + O[k][1] * 11; b[0] = Math.min(b[0], X); b[1] = Math.min(b[1], Y); b[2] = Math.max(b[2], X); b[3] = Math.max(b[3], Y); } }
+    if (x < b[0] - r || y < b[1] - r || x > b[2] + r || y > b[3] + r) return false; // (asked for every tree: the distance first, how far a wall is up costs more)
+    for (let k = 0; k < P.length; k++) if (Math.hypot(P[k][0] - x + O[k][0] * 11, P[k][1] - y + O[k][1] * 11) < r && stage(c, c.castle.segs[k])) return true; return false;
+  }; // on the wall or in its ditch
   // Notes in a picture how far each piece of the wall is in it (`open`, as for the houses): the garrison waits until its wall is finished there too
   const spot = (c, k) => { const p = geo(c).P[k]; return { x: p[0], y: p[1] }; };
   function note(c, open) { c.castle.segs.forEach((s, k) => { const q = spot(c, k); open.set(q.x + '|' + q.y, stage(c, s)); }); }
