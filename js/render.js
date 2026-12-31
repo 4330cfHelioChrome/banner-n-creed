@@ -755,7 +755,7 @@ function drawRoutes(lod, now) {
   if (lod === 4) for (const layer of WAY_LAYERS) for (const r of lines) pixWay(r, routeSpans(r), layer, X0, X1, Y0, Y1);
   ctx.globalAlpha = 1; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
   ctx.strokeStyle = lod === 2 ? 'rgba(176,152,104,0.9)' : '#b79f6e'; ctx.lineWidth = lod === 2 ? 1 : Math.min(8, Math.max(1.5 * PX, s * 0.17));
-  if (lod >= 3) farmTracks(s);
+  farmTracks(s, lod);
   if (lod < 4) for (const r of lines) strokeWay(r, lod, routeSpans(r), fadeOf(r));
   ctx.globalAlpha = 1;
 }
@@ -911,15 +911,17 @@ function armsOf(i, p) {
   pontoonArms.set(p, { n: p.links.length, L }); return L;
 }
 // The tracks from the lanes of the fields to the village or the road (Farm.net)
-function farmTracks(s) {
-  const W = canvas.width, H = canvas.height, X = (v) => (v / TOWN_ART - cam.x) * s + W / 2, Y = (v) => (v / TOWN_ART - cam.y) * s + H / 2;
-  // the canals, channels and ponds of the paddies: first all banks, then all beds, then all water, so that nothing lies between two that meet
-  const wet = []; for (const net of Farm.nets(cam.x - W / 2 / s, cam.y - H / 2 / s, cam.x + W / 2 / s, cam.y + H / 2 / s)) for (const d of net.ditches) if (d.wear > 0.3 && X(d.x1) > 0 && X(d.x0) < W && Y(d.y1) > 0 && Y(d.y0) < H) wet.push(d); ctx.lineCap = ctx.lineJoin = 'round';
-  for (let z = 0; z < 3; z++) for (const d of wet) {
-    if (z === 2 && (!d.lv || d.wear < 0.6)) continue; const fill = z === 2 ? 0.4 + d.lv * 0.15 : 1, more = z ? 0 : 1.3; ctx.strokeStyle = ctx.fillStyle = z === 2 ? '#4c8fb5' : z ? (d.lv ? '#6a583a' : '#a08a60') : d.lv ? '#6d5a3a' : '#8f7a50'; ctx.globalAlpha = Math.min(1, d.wear * 1.2);
-    if (d.pond) for (const q of d.pond) { ctx.beginPath(); ctx.arc(X(q[0]), Y(q[1]), (q[2] * fill + more) / TOWN_ART * s, 0, 7); ctx.fill(); }
+function farmTracks(s, lod) {
+  const W = canvas.width, H = canvas.height, X = (v) => (v / TOWN_ART - cam.x) * s + W / 2, Y = (v) => (v / TOWN_ART - cam.y) * s + H / 2, box = [cam.x - W / 2 / s, cam.y - H / 2 / s, cam.x + W / 2 / s, cam.y + H / 2 / s];
+  // the canals, channels and ponds of the paddies: first all banks, then all beds, then all water, so that nothing lies between two that meet. Far away (LOD 2) a line of
+  // water is all there is room for; it is drawn there as well, or the water of the fields went out when one zoomed away
+  const far = lod < 3, wet = (far ? Farm.farWater(...box) : Farm.nets(...box).flatMap(net => net.ditches)).filter(d => d.wear > 0.05 && X(d.x1) > 0 && X(d.x0) < W && Y(d.y1) > 0 && Y(d.y0) < H); ctx.lineCap = ctx.lineJoin = 'round';
+  for (let z = far && s < 4 ? 2 : 0; z < 3; z++) for (const d of wet) {
+    if (z === 2 && (!d.lv || d.wear < 0.6)) continue; const fill = z === 2 ? 0.4 + d.lv * 0.15 : 1, more = z ? 0 : 1.3; ctx.strokeStyle = ctx.fillStyle = z === 2 ? '#4c8fb5' : z ? (d.lv ? '#6a583a' : '#a08a60') : d.lv ? '#6d5a3a' : '#8f7a50'; ctx.globalAlpha = Math.min(1, d.wear * 1.2) * (far ? clamp(0.45 + s * 0.09, 0, 1) : 1);
+    if (d.pond) for (const q of d.pond) { ctx.beginPath(); ctx.arc(X(q[0]), Y(q[1]), Math.max(far ? 0.9 : 0, (q[2] * fill + more) / TOWN_ART * s), 0, 7); ctx.fill(); }
     else { ctx.lineWidth = Math.max(z ? 1 : 1.6, (5.2 * (0.35 + 0.65 * d.k) * fill + more * 2) / TOWN_ART * s); ctx.beginPath(); for (const q of d.pts) ctx.lineTo(X(q[0]), Y(q[1])); ctx.stroke(); }
   }
+  if (far) { ctx.globalAlpha = 1; return; }
   ctx.lineCap = 'butt'; ctx.lineJoin = 'miter';
   ctx.globalAlpha = 1; ctx.strokeStyle = '#ab9565'; ctx.lineWidth = Math.max(1, s * 0.075);
   for (const net of Farm.nets(cam.x - W / 2 / s, cam.y - H / 2 / s, cam.x + W / 2 / s, cam.y + H / 2 / s)) for (const l of net.links) { ctx.beginPath(); l.forEach((q, k) => { const x = (q[0] / TOWN_ART - cam.x) * s + W / 2, y = (q[1] / TOWN_ART - cam.y) * s + H / 2; if (k) ctx.lineTo(x, y); else ctx.moveTo(x, y); }); ctx.stroke(); }
@@ -2704,7 +2706,7 @@ function drawWrecks(lod, now) {
 // like a heavy mass on a soft spring, so it sets off, stops and rounds a corner gradually. It turns the same way: the turn itself speeds
 // up and slows down, a wide line wheels slower than a column. It looks where it walks, and to the enemy at its post and in battle.
 const armyMoves = new WeakMap();
-const ARMY_TURN = 1.6, ARMY_SWING = 4.5; // radians per second at most, and how fast that rate may change
+const ARMY_TURN = 1.6, ARMY_SWING = 4.5, TURN_PACE = 2.6; // radians per second at most, and how fast that rate may change; tiles a second at which the outermost man (`m.reach` tiles from the pivot, townlife.js) walks round
 // Is this place (tiles) on a bridge? The deck of a bridge runs from the middle of its river tile to the middle of the tiles it leads to (r = half its width).
 function onBridge(x, y, r) {
   const N = world.size, X = Math.floor(x), Y = Math.floor(y), b = state.bridgeTiles; if (!b || !b.get) return false;
@@ -2808,7 +2810,7 @@ function moveArmies(now) {
     m.walks = !post && sp > (m.walks ? 0.25 : 0.6);
     let tx = a.fx, ty = a.fy; if (o) { tx = (o.vx ?? o.x) - a.vx; ty = (o.vy ?? o.y) - a.vy; } else if (m.walks) { tx = m.sx; ty = m.sy; }
     let d = tx || ty ? Math.atan2(ty, tx) - m.a : 0; d = Math.atan2(Math.sin(d), Math.cos(d)); if (Math.abs(d) > 2.5 && d * m.w < 0 && Math.abs(m.w) > 0.2) d += d < 0 ? Math.PI * 2 : -Math.PI * 2; // about face: go on the way it already turns
-    const most = post || o ? clamp(4 / Math.max(1, a.front || 0), 0.6, ARMY_TURN) : ARMY_TURN, want = Math.abs(d) < 0.03 ? 0 : clamp(d * 1.8, -most, most), step = ARMY_SWING * dt;
+    const most = Math.min(post || o ? clamp(4 / Math.max(1, a.front || 0), 0.6, ARMY_TURN) : ARMY_TURN, m.reach ? Math.max(0.3, TURN_PACE / m.reach) : 9), want = Math.abs(d) < 0.03 ? 0 : clamp(d * 1.8, -most, most), step = ARMY_SWING * dt;
     m.w += clamp((want - m.w) * (1 - Math.exp(-dt / 0.14)), -step, step); m.a += m.w * dt;
     a.vfx = Math.cos(m.a); a.vfy = Math.sin(m.a);
     a.vtr += (a.troops - a.vtr) * (1 - Math.exp(-dt / (a.troops > a.vtr ? 1.6 : 0.4))); // (men who join come up one after the other) // the soldiers drawn follow the real number smoothly
@@ -2839,7 +2841,7 @@ function drawArmyMark(x, y, fx, fy, d, wide, shift, col, glow) {
 function drawStandards(lod) {
   const s = cam.scale; if (lod < 3 || lod > 4 || !state.corps) return; const W = canvas.width, H = canvas.height, k = lod === 4 ? clamp((TOWN_ZOOM - 2 - s) / 6, 0, 1) : 1; if (!k) return; const sm = ctx.imageSmoothingEnabled; ctx.imageSmoothingEnabled = false; ctx.globalAlpha = k;
   for (const a of state.corps) {
-    const cv = state.nations[a.nation]?.canvas; if (!cv || a.vx === undefined) continue; const x = Math.round((a.vx - cam.x) * s + W / 2), y = Math.round((a.vy - cam.y) * s + H / 2 - (0.65 * s + (lod === 4 && s >= 16 ? 19 : 14))); if (x < -30 || y < -30 || x > W + 30 || y > H + 40) continue;
+    const cv = state.nations[a.nation]?.canvas; if (!cv || a.vx === undefined) continue; const x = Math.round((a.vx - cam.x) * s + W / 2), y = Math.round((a.vy - cam.y) * s + H / 2 - (0.65 * s + (lod === 4 && s >= 16 ? 19 : 14))); if (x < -30 || y < -30 || x > W + 30 || y > H + 40) continue; ctx.globalAlpha = corpsForm(state, a) === 'lurk' ? k * 0.45 : k; // (faint: it hides)
     ctx.fillStyle = '#15110d'; ctx.fillRect(x - 10, y - 14, 3, SETTINGS.armyCounts ? 16 : 26); ctx.fillStyle = '#c9a25e'; ctx.fillRect(x - 9, y - 13, 1, SETTINGS.armyCounts ? 14 : 24); ctx.fillStyle = '#15110d'; ctx.fillRect(x - 8, y - 13, 17, 12); ctx.drawImage(cv, x - 7, y - 12, 15, 10);
   }
   ctx.globalAlpha = 1; ctx.imageSmoothingEnabled = sm;
@@ -2854,7 +2856,8 @@ function drawArmies(lod, now) {
     if (cx0 < -s * 3 || cy0 < -s * 3 || cx0 > W + s * 3 || cy0 > H + s * 3) continue;
     const col = state.nations[a.nation].color, fighting = !!a.fight, stranded = a.mode === 'stranded';
     if (stranded) ctx.globalAlpha = 0.55 + 0.25 * Math.sin(now / 400 + a.id); // starving: pale and flickering
-    const d = armyMark(a.vtr, s); let wide = d * 1.35, sh = 0;
+    const lurks = corpsForm(state, a) === 'lurk'; if (lurks) ctx.globalAlpha = 0.5; // in hiding: a pale mark
+    const d = armyMark(a.vtr, s) * (a.raid ? 0.8 : 1); let wide = d * 1.35, sh = 0;
     if (lod === 2 && a.front && a.mode === 'march' && !a.sortie && a.nx !== undefined) { // in a battle line: stretched along the border, but only over land
       const half = easedFront(a, now) * clamp(a.vtr / Math.max(a.vtr, a.peak || a.vtr), 0.15, 1) / 2, rm = lineRoom(a.vx, a.vy, -a.vfy, a.vfx, half, a.nation, a.enemy ?? -1), w = (rm[0] + rm[1]) * s;
       if (w > wide) { wide = w; sh = (rm[1] - rm[0]) / 2 * s; }
@@ -3045,6 +3048,7 @@ function drawEffects(lod, now) {
       }
       ctx.globalAlpha = 1;
     } else if (e.kind === 'naval') drawNavalBattle(e, x, y, lod, t, now);
+    else if (e.kind === 'alert') pixText('!', x, y - 14 - 5 * Math.min(1, t * 6), 15, '#ffd24a', true); // an army is taken by surprise
   }
 }
 
