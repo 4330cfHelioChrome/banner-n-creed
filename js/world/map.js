@@ -264,31 +264,33 @@ function labelWater(tiles, size) {
 class MinHeap {
   constructor() { this.k = []; this.v = []; }
   get size() { return this.k.length; }
-  push(key, val) {
+  push(key, val) { // (what is in the way moves down, the new one goes into the gap at the end)
     const k = this.k, v = this.v;
     let i = k.length;
     k.push(key); v.push(val);
     while (i > 0) {
-      const p = (i - 1) >> 1;
-      if (k[p] <= k[i]) break;
-      const a = k[p], b = v[p]; k[p] = k[i]; v[p] = v[i]; k[i] = a; v[i] = b;
+      const p = (i - 1) >> 1, kp = k[p];
+      if (kp <= key) break;
+      k[i] = kp; v[i] = v[p];
       i = p;
     }
+    k[i] = key; v[i] = val;
   }
   pop() {
-    const k = this.k, v = this.v, top = v[0], lk = k.pop(), lv = v.pop();
-    if (k.length) {
-      k[0] = lk; v[0] = lv;
+    const k = this.k, v = this.v, top = v[0], lk = k.pop(), lv = v.pop(), n = k.length;
+    if (n) {
       let i = 0;
       for (;;) {
         const l = 2 * i + 1, r = l + 1;
-        let m = i;
-        if (l < k.length && k[l] < k[m]) m = l;
-        if (r < k.length && k[r] < k[m]) m = r;
+        if (l >= n) break;
+        let m = i, km = lk;
+        if (k[l] < km) { m = l; km = k[l]; }
+        if (r < n && k[r] < km) { m = r; km = k[r]; }
         if (m === i) break;
-        const a = k[m], b = v[m]; k[m] = k[i]; v[m] = v[i]; k[i] = a; v[i] = b;
+        k[i] = km; v[i] = v[m];
         i = m;
       }
+      k[i] = lk; v[i] = lv;
     }
     return top;
   }
