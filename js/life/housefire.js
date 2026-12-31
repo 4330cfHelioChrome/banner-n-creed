@@ -56,7 +56,7 @@ const HouseFire = (() => {
       out[q] = rgba(k < 0.05 ? 0xffe68a : k < 0.11 ? 0xffb038 : k < 0.18 ? 0xe8601a : k < 0.26 ? 0x8f2c14 : h2(x, y, sd + step) < 0.035 ? 0xe0591c : mix(mul(col, 0.3), 0x1a1411, 0.55));
     }
     const s = Math.abs(Math.sin(f.it.a)) * f.it.w / 2 + Math.abs(Math.cos(f.it.a)) * f.it.d / 2; f.foot = (f.it.y + s) / A;
-    P = B.pics[step] = { cv: canvasOf(w, h, out), w, h, ax: Math.round(f.it.x) - B.x0, ay: Math.round(f.it.y + s) - B.y0 }; return P;
+    P = B.pics[step] = { cv: canvasOf(w, h, out), px: out /* (without its pixels it could not go into the one picture of all figures, see batch.js: every burning house sent the whole screen up once more) */, w, h, ax: Math.round(f.it.x) - B.x0, ay: Math.round(f.it.y + s) - B.y0 }; return P;
   }
 
   // ---- which houses burn ----
