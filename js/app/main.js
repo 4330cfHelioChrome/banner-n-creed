@@ -222,7 +222,7 @@ function computeMountainRange() {
 }
 
 let currentGen = MAP_GEN; // the way the map of this world was made (map.js: older saves keep the older one)
-let currentSketch = null, currentStarts = null; // the drawn map this world was made from and where its nations started (js/sketch.js), or null
+let currentSketch = null, currentStarts = null; // the drawn map this world was made from and where its nations started (js/world/sketch.js), or null
 // The address names this world, so it can be shared or loaded again
 const worldAddress = () => '#seed=' + encodeURIComponent(currentSeedText) + (currentSketch ? '&map=' + encodeSketch(currentSketch) + (currentStarts ? '&start=' + encodeStarts(currentStarts) : '') : '') + (currentGen !== MAP_GEN ? '&gen=' + currentGen : '');
 function newWorld(seedText, sketch = null, starts = null, gen = MAP_GEN) {
@@ -418,7 +418,7 @@ document.getElementById('seed').addEventListener('keydown', e => { // Enter in t
   if (e.key === 'Enter') { e.preventDefault(); newWorld(e.target.value); e.target.blur(); }
 });
 document.getElementById('random').addEventListener('click', () => newWorld(''));
-// ---- save / load (js/save.js) ----
+// ---- save / load (js/app/save.js) ----
 let currentSeedText = '';
 const gzipOk = typeof CompressionStream === 'function' && typeof DecompressionStream === 'function';
 async function saveToFile() {
@@ -470,7 +470,7 @@ legendEl.addEventListener('click', e => {
   lastLegend = ''; updateLegend(); updateInfo(); requestDraw();
 });
 
-// ---- settings panel (values in js/settings.js, kept in localStorage) ----
+// ---- settings panel (values in js/app/settings.js, kept in localStorage) ----
 const settingsEl = document.getElementById('settings'), settingsForm = document.getElementById('settingsForm');
 const lodNow = () => t('lodNow', { n: +cam.scale.toFixed(1), l: lodOf(cam.scale) }); // how near the camera is right now
 function buildSettingsForm() {
