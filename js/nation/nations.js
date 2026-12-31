@@ -71,7 +71,7 @@ function makeCanvas(fn, w, h) {
   return Heal.by(cv, () => fn(cv.getContext('2d'), w, h));
 }
 
-function createNations(world, starts = null) { // starts: how many nations a drawn map has and where they begin (js/sketch.js)
+function createNations(world, starts = null) { // starts: how many nations a drawn map has and where they begin (js/world/sketch.js)
   const size = world.size;
   const rng = mulberry32(world.seed + 5000); // same seed -> same names, flags, capitals
   const owner = new Int8Array(size * size).fill(-1);
