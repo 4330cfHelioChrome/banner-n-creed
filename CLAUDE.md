@@ -29,6 +29,7 @@ no direct control. Plain HTML + JavaScript + Canvas. **No build step, no npm, no
 | `js/war/wiles.js` | wiles of war: ambushes in woods and behind mountains, dug-in armies, raiders, woods set on fire, who notices whom, what fire does to soldiers (simulation, no DOM) |
 | `js/war/castle.js` | castles: wall rings with towers and gates, wall hit points, repair, sieges (engines, archers, sorties, storming) |
 | `js/war/tactics.js` | war plans of nations on land and sea (`warPlan`), battle tactics (`landTactics`, `seaTactics`), and the formations that show them (`corpsForm`, `formShape`, `ringPlace`, `fleetForm`: pure, for drawing) |
+| `js/war/fleets.js` | war at sea in fleets: `state.fleets` gather, sail in formation, lie in ambush, bait, chase (`stepFleets`), and battles of many ships (`startSeaFight`, `stepSeaFight`); `seaSides`, `seaSide`, `seaTactic` = who fights where (simulation, no DOM) |
 | `js/nation/rural.js` | the countryside: `state.villages`, their trades (`VILLAGE_TRADES`), tracks, harvest carts, burning (`stepRural`) |
 | `js/nation/realm.js` | how a realm is laid out: `borderField` (steps to foreign soil), new towns (`growCities`, `cityLimit`), towns that decline and are given up (`stepDecline`, `abandonCity`), small castles (`stepForts`, `addFort`), civil wars (`raiseRebels`, `stepRevolts`, `endRevolt`) |
 | `js/world/forest.js` | `Forest`: the life of the woods (`state.wood`), seeds, climate, deserts that spread and turn green (simulation, no DOM); `TREES` = what each kind of tree likes |
@@ -40,6 +41,7 @@ no direct control. Plain HTML + JavaScript + Canvas. **No build step, no npm, no
 | `js/lang/i18n-log.js` | event log translation: `LOG_PATTERNS`, `LOG_WHY`, `LOG_TEXT`, `translateLog(text)` |
 | `js/draw/sprites.js` | hand-made pixel sprites (ships, every building kind `b_<kind>`, soldiers, townsfolk, trees): `SPRITES` (rows of letters, colours in `SPR_PAL`; `T`/`t` team colour, `W`/`w` wall, `R`/`r` roof filled per call), `spriteCanvas(name, col, wall, roof)` (cached tiny canvas), `drawSprite` (snaps to the art pixel grid inside the pixel-art layer), `flagPixels` |
 | `js/draw/render.js` | everything that draws (LOD 1-4), the pixel-art layer, ship/army/effect drawing, labels |
+| `js/draw/fleetview.js` | `FleetView` (render-only): the place of every hull of a fleet, on the march and in battle (`arrange`, `spot`, `ready`) |
 | `js/draw/pix3d.js` | `Pix3D`: small software 3D renderer that paints pixel art into a buffer (screen y = y - z, depth buffer keeps the highest z): `poly`, `box`, `gable`, `hip`, `drum`, `dome`, `line`, `stamp`, `outline`, textures in `MAT` |
 | `js/draw/batch.js` | `Batch` (render-only): people, soldiers, carts, flames and smoke of LOD 4-5 are put together in memory and brought to the screen as one picture |
 | `js/draw/morph.js` | `Morph` (render-only): how a finished picture turns into a newer one: every tree, house and piece of wall at its own moment and pace (`owner`, `things`, `floor`, `layer`, `step`) |
@@ -239,6 +241,14 @@ with an error in the console (this already happened once with `clamp`). Grep bef
 - A battle lasts 11-22 years now (`FIGHT_YEARS`, 2-5 seconds at 1x), before 4-8: too short to be seen.
 - **In the picture:** form `lurk` (scattered among the trees, crouching = pose 5, no banner or drum, number in brackets, pale mark and flag farther out), effects `alert` (only heard; the owner did not want the yellow "!" that once stood over the men) and `volley` (arrows, burning arrows, rocks; `moment` in townlife.js), men whose clothes burn stand beside a burning tile (`burnsBy`). A new kind of effect needs a line in `EFFECT_LIFE` and must be left out of the explosions in `effects`.
 - All fields may be missing (old saves). Test: count the log lines per seed over 1300 years (each kind a few times), save and load in the middle of an ambush and a raid, staged scenes with pictures.
+
+## War at sea (fleets.js, tactics.js, fleetview.js)
+- The owner's wish: war at sea like war on land (crane wing and other formations, ships in order, ambushes, feigned flight). Up to `FLEET_SHIPS` (6) war ships of a nation gather (`musterFleet`) into a fleet `F` (`ships[0]` = flagship, `phase` muster or sail, `goal`, `wile`, `pounce`, `chase`), also in peace. A ship in a fleet has `s.fleet`: `stepShips` leaves it alone (no hunting, invasions, transfers, upkeep), only `stepFleets` moves it. A ship leaves only through `leaveFleet` / `endFleet`. All fields may be missing in old saves (`fleetsOf(state)`).
+- **Wiles** (`planSeaWile`, `stepSeaWile`): `ambush` = hidden behind a coast (`seaLair`, `F.hid`, seen only from close by), `lure` = one or two ships show themselves as bait and run (`set`, `bait`, `run`), the enemy fleet may chase them (`chase`) or not, then the hidden ones fall on it (`pounce`).
+- **Battles of three ships or more** (`startSeaFight`; two alone fight the old duel): `bt.fleet`, `A` / `B` = ships of both sides, result, losses and the moment each ship sinks (`sunk`) are fixed when they meet. Never read `bt.a` / `bt.b` alone: ask `seaSides(bt)`, `seaSide(bt, sh)`, `seaTactic(bt, sh)`.
+- **Tactics** `FLEET_TACTICS`: line, crane, scales, cross, ring, wheel, lure, fire, board; ambush and trap against `column` (caught on the march). `beats` as on land. Orders on the march `SEA_MARCHES`: column, wedge, twin, echelon, abreast. A new one needs its entry, a name in `TACTIC_NAMES`, places in `seaShape` / `marchShip`, and `st_<name>` / `f_<name>` in all languages.
+- **In the picture** the places are given to all hulls, escorts too (`FleetView.arrange`, once a frame); `updateShipVisual` sails them there with `sail`, nobody is set anywhere. A battle has its own time (`FLEET_MS`), the guns speak when the lines are near. Who lies in wait has furled sails (`hides` in townlife.js).
+- Test: staged battles for every pair of tactics; no two ships on a tile, no leap, none on land over 1200 years; speed of drawn hulls at most about 4 tiles a second; hulls that fade in the picture (0); save and load in the middle of each phase.
 
 ## The realm (realm.js)
 - **Few towns, in the heart of the land:** `cityLimit` (1 + tiles/850, at most 9 by itself), 24 tiles apart (17 at a river), at least 7 steps from foreign soil. A town claims the fields round it (`c.size + 26` footprint tiles), so no border runs through them. About 40-47 towns in the world, before it was about 90.
@@ -491,7 +501,7 @@ One flag per separate piece of a nation's land (`updateFlagSpots`), however smal
 Simulation files do not touch the DOM (`makeCanvas` returns null without `document`), so they run in Node:
 ```js
 const fs = require('fs');
-const src = ['world/map.js','nation/nations.js','nation/events.js','nation/cities.js','nation/economy.js','nation/ships.js','war/war.js','war/corps.js','war/wiles.js','war/castle.js','war/tactics.js','nation/rural.js','nation/realm.js','world/forest.js']
+const src = ['world/map.js','nation/nations.js','nation/events.js','nation/cities.js','nation/economy.js','nation/ships.js','war/war.js','war/corps.js','war/wiles.js','war/castle.js','war/tactics.js','war/fleets.js','nation/rural.js','nation/realm.js','world/forest.js']
   .map(f => fs.readFileSync('js/' + f, 'utf8')).join('\n');
 eval(src + `
   const w = generateMap(256, 12345), s = createNations(w); updateFlagSpots(s);
