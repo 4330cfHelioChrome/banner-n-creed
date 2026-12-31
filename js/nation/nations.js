@@ -138,9 +138,9 @@ function updateStats(world, state, pay = true) {
     if (id < 0) continue;
     const n = nations[id];
     if (!c.fort) n.cities++;
-    n.pop += c.pop; n.army += c.army; n.income += c.income * TAX; n.cityGold += c.gold;
+    n.pop += c.pop; n.army += c.army; n.income += c.income * GOD.tax; n.cityGold += c.gold;
     n.ind[c.industry] = (n.ind[c.industry] || 0) + c.income;
-    if (pay) c.gold += c.income * (1 - TAX) - Math.max(0, c.gold) * 0.003;
+    if (pay) c.gold += c.income * (1 - GOD.tax) - Math.max(0, c.gold) * 0.003;
   }
   for (const n of nations) {
     const k = Math.max(1, n.tiles);
@@ -167,8 +167,8 @@ function stepNations(world, state) {
     world.growP = new Float64Array(size * size);
     for (let i = 0; i < size * size; i++) world.growP[i] = GROWTH[world.tiles[(i / size) | 0][i % size]] * (world.river[i] ? 1.5 : 1) * (size / 128);
   }
-  const gp = world.growP, rnd = Math.random;
-  const claim = (ni, id) => { if (owner[ni] === -1 && rnd() < gp[ni]) claims.push([ni, id]); };
+  const gp = world.growP, rnd = Math.random, eager = GOD.claim;
+  const claim = (ni, id) => { if (owner[ni] === -1 && rnd() < gp[ni] * eager) claims.push([ni, id]); };
   for (let y = 0, i = 0; y < size; y++)
     for (let x = 0; x < size; x++, i++) {
       const id = owner[i];
