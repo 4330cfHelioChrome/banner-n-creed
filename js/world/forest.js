@@ -88,9 +88,9 @@ const Forest = (() => {
   const moisture = (world, state, i, x, y) => world.moist[i] + GOD.rain * 0.12 + climate(world, state.year, x, y) + 0.01 * Math.min(1, (state.wood.c1[i] + state.wood.c2[i]) / 160) - 0.006 * world.eco.use[i] / 255; // trees keep the rain, pasture dries the ground out
   const roomFor = (m) => clamp((m - ROOM_AT) / 0.15) * 255;
 
-  function step(world, state) {
+  function* step(world, state) { // yield: three pieces, so that no frame waits for all of it
     const e = base(world); if (e.state !== state) lay(world, state); const w = state.wood, N = world.size, M = N * N, rnd = Math.random; if (e.useAt < 0 || state.year - e.useAt >= 48) landUse(world, state);
-    for (let i = (state.year * 7) % EVERY; i < M; i += EVERY) { // (7 and 16 have no common divisor: every tile gets its turn)
+    let part = M / 3; for (let i = (state.year * 7) % EVERY; i < M; i += EVERY) { if (i > part) { part += M / 3; yield; } // (7 and 16 have no common divisor: every tile gets its turn)
       const t = w.land[i]; if (t !== T.PLAIN && t !== T.FOREST && t !== T.DESERT) continue;
       const x = i % N, y = (i / N) | 0, m = moisture(world, state, i, x, y);
       // the desert comes and goes, from its edge or in the middle of a long drought
