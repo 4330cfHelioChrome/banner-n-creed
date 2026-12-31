@@ -1013,8 +1013,16 @@ const TownLife = (() => {
   }
   // ---- sea ----
   const waves = (v, f) => pic('wave' + v + '_' + f, A, A, 0, 0, (set) => { for (let k = 0; k < 4; k++) { const ph = (f / 8 + h2(v, k, 1)) % 1, x0 = 6 + h2(v, k, 2) * 40, y0 = 6 + (k + h2(v, k, 3)) * 14 + ph * 5, l = Math.sin(ph * Math.PI) * (7 + h2(v, k, 4) * 9); for (let x = -l; x <= l; x++) { const y = y0 - Math.sqrt(Math.max(0, 1 - (x / l) ** 2)) * 2.4; set(x0 + x, y, 0xb9dcea, 170); if (Math.abs(x) < l * 0.6) set(x0 + x, y + 1, 0x7fb4d0, 130); set(x0 + x, y + 3, 0x143e66, 70); } } const g = h2(v, f, 9); if (g < 0.5) { set(g * 120, h2(v, f, 8) * 60, 0xffffff, 230); set(g * 120 + 1, h2(v, f, 8) * 60, 0xffffff, 150); } }, false);
+  // The waves lie in one still picture: a quarter of the tiles goes on to its next moment at a time, and only those are painted (before, every tile of the sea was drawn in every frame)
+  function swell(now, since) { // since: the step up to which the picture is right (-1: paint all). Goes by `cam`, as drawStill moves it aside
+    const N = world.size, t = world.tiles, s = cam.scale, ox = canvas.width / 2 - cam.x * s, oy = canvas.height / 2 - cam.y * s, w = canvas.width / 2 / s, h = canvas.height / 2 / s, vx0 = Math.floor(cam.x - w), vx1 = Math.ceil(cam.x + w), vy0 = Math.floor(cam.y - h), vy1 = Math.ceil(cam.y + h), st = Math.floor(now / 82.5), d = Math.ceil(s); ctx.imageSmoothingEnabled = s < 50; ctx.imageSmoothingQuality = 'medium';
+    for (let y = Math.max(1, vy0); y < Math.min(N - 1, vy1); y++) for (let x = Math.max(1, vx0); x < Math.min(N - 1, vx1); x++) {
+      if (t[y][x] > T.SHALLOW || t[y][x + 1] > T.SHALLOW || t[y][x - 1] > T.SHALLOW || t[y + 1][x] > T.SHALLOW || t[y - 1][x] > T.SHALLOW) continue; const h = h2(x, y, 41), g = Math.floor(h * 320), f = (st + g) >> 2; if (since >= 0 && (since + g) >> 2 === f) continue;
+      const X = Math.round(ox + x * s), Y = Math.round(oy + y * s); if (since >= 0) ctx.clearRect(X, Y, d, d); ctx.drawImage(waves(Math.floor(h * 6), f % 8).cv, X, Y, d, d);
+    }
+  }
   function sea(now) {
-    const N = world.size, t = world.tiles; for (let y = Math.max(1, Math.floor(Y0)); y <= Math.min(N - 2, Y1); y++) for (let x = Math.max(1, Math.floor(X0)); x <= Math.min(N - 2, X1); x++) { if (t[y][x] > T.SHALLOW || t[y][x + 1] > T.SHALLOW || t[y][x - 1] > T.SHALLOW || t[y + 1][x] > T.SHALLOW || t[y - 1][x] > T.SHALLOW) continue; const h = h2(x, y, 41); put(waves(Math.floor(h * 6), Math.floor(now / 330 + h * 80) % 8), x, y); }
+    const N = world.size, t = world.tiles, st = Math.floor(now / 82.5); drawStill('waves', st + '|' + (world.eco ? world.eco.types : 0), () => swell(now, -1), 0, { now: () => st, due: () => true, paint: (since) => swell(now, since) }); ctx.imageSmoothingEnabled = S < 50; ctx.imageSmoothingQuality = 'medium';
     for (let y = Math.floor(Y0 / 9); y <= Y1 / 9; y++) for (let x = Math.floor(X0 / 9); x <= X1 / 9; x++) { // dolphins
       const r = h2(x, y, 43), wx = (x + 0.2 + h2(x, y, 44) * 0.6) * 9, wy = (y + 0.2 + h2(x, y, 45) * 0.6) * 9; if (r > 0.45 || wx < 2 || wy < 2 || wx > N - 3 || wy > N - 3 || t[wy | 0][wx | 0] !== T.DEEP) continue;
       for (let k = 0; k < 3; k++) { const c = now / 6000 + r * 9 + k * 0.05, u = (c % 1) * 5, hop = Math.floor(c), X = wx + (u - 0.5) * 0.7 + (h2(hop, x, k) - 0.5) * 1.5, Y = wy + k * 0.3 + (h2(hop, y, 3) - 0.5); if (u < 1 && isWater(world, X | 0, Y | 0)) put(pic('dolph' + (u < 0.35 ? 0 : u < 0.65 ? 1 : 2), 20, 14, 10, 10, (set) => { const s = u < 0.35 ? -0.5 : u < 0.65 ? 0 : 0.5; for (let q = -7; q <= 7; q++) { const w = 2.2 * Math.sqrt(1 - (q / 8) ** 2), c0 = 8 + q * s + q * q * 0.05; for (let j = -w; j <= w; j++) set(10 + q, c0 + j, j < 0.6 ? 0x5a7488 : 0xd8e4ea); } set(9, 5, 0x5a7488); set(9, 4, 0x5a7488); }), X, Y, Math.sin(u * Math.PI) * 12); }
@@ -1151,13 +1159,13 @@ const TownLife = (() => {
   // its bottom showing, and it slides under. Froth, steam, floating wreckage and boats with the crew stay behind.
   const downs = new WeakMap(); let tiltBudget = 0;
   function tilted(rec, type, col, a, war, hurt, lie, now) { // the leaning hull is modelled again a few times a second, as time allows
-    if (rec.p && (now - rec.t < 80 + drawLoad * 45 || tiltBudget <= 0)) return rec.p; const t0 = performance.now(), m = SHIP[type] || SHIP.sloop, w = Math.ceil(m.L * 1.25 + 50), h = Math.ceil(m.L * 1.3 + 90), ax = w >> 1, ay = Math.round(h - m.L * 0.5 - 16), t = target(w, h, 0, 0);
+    if (rec.p && (now - rec.t < 80 + drawLoad * 45 || tiltBudget <= 0)) return rec.p; if (tiltBudget <= 0) return ship(type, col, ((Math.round(a / TAU * HEADS) % HEADS) + HEADS) % HEADS, war, false, hurt); /* (many hit at once: this one is leaned over in the next frame) */ const t0 = performance.now(), m = SHIP[type] || SHIP.sloop, w = Math.ceil(m.L * 1.25 + 50), h = Math.ceil(m.L * 1.3 + 90), ax = w >> 1, ay = Math.round(h - m.L * 0.5 - 16), t = target(w, h, 0, 0);
     hull({ ...frame(ax, ay, a), tilt: lie }, type, col, war, false, hurt);
     for (let i = 0; i < t.z.length; i++) if (t.c[i] && t.z[i] < 0.4) { t.c[i] = 0; t.z[i] = -1e9; } outline(w, h, t.c, t.z); // what is under water is not seen
     if (!rec.p) { const cv = document.createElement('canvas'); cv.width = w; cv.height = h; rec.p = { cv, w, h, ax, ay }; } rec.p.cv.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(t.c.buffer), w, h), 0, 0); rec.t = now; tiltBudget -= performance.now() - t0; return rec.p;
   }
   function wrecks(now) {
-    tiltBudget = [7, 5, 4, 3][drawLoad]; state.wrecks = state.wrecks.filter(w => now - w.t0 < WRECK_LIFE); const out = [];
+    tiltBudget = [3.5, 3, 2.5, 2][drawLoad]; state.wrecks = state.wrecks.filter(w => now - w.t0 < WRECK_LIFE); const out = [];
     for (const w of state.wrecks) {
       const sh = w.ship; if (fighting.has(sh) || sh.vx === undefined || !seen(sh.vx, sh.vy, 5)) continue; let R = downs.get(w);
       if (!R) { R = [[sh, sh.vx, sh.vy, sh.kind !== 'trade' && sh.type === 'galleon' ? 'flag' : sh.type]].concat((sh.mates || []).map(m => [m, m.px, m.py, m.type])).map(([o, x, y, ty], q) => { const h = hulls.get(o), at = h && now - h.t < 2000; return { x: at ? h.x : x + 0.5, y: at ? h.y : y + 0.6, a: Math.atan2(o.hy ?? sh.hy ?? 0, o.hx ?? sh.hx ?? 1), type: SHIP[ty] ? ty : 'sloop', q, id: (sh.id || 0) * 5 + q, v: Math.min(2, shipSpeed(o)) }; }); downs.set(w, R); }
@@ -1231,15 +1239,28 @@ const TownLife = (() => {
     const ox = w.dx, oy = w.dy, f = 1 - Math.exp(-d / 0.45), nx = ox + ((x - w.x) / d - ox) * f, ny = oy + ((y - w.y) / d - oy) * f, l = Math.hypot(nx, ny); if (l > 0.1) { w.dx = nx / l; w.dy = ny / l; } // the way it really goes, not where the bow points
     for (let q = 1; q <= k; q++) { const u = q / k; w.run += d / k; w.p.push([w.x + (x - w.x) * u, w.y + (y - w.y) * u, now, -(oy + (w.dy - oy) * u), ox + (w.dx - ox) * u, b.v, w.run, w.n++]); } w.x = x; w.y = y; if (w.p.length > 130) w.p.splice(0, w.p.length - 130);
   }
-  const WAKE_INK = ['rgba(236,247,250,0.74)', 'rgba(190,224,236,0.5)', 'rgba(150,200,222,0.34)'], wet = (x, y) => { const N = world.size, X = x | 0, Y = y | 0; if (X < 1 || Y < 1 || X > N - 2 || Y > N - 2) return false; const t = world.tiles; if (t[Y][X] <= T.SHALLOW && t[Y][X + 1] <= T.SHALLOW && t[Y][X - 1] <= T.SHALLOW && t[Y + 1][X] <= T.SHALLOW && t[Y - 1][X] <= T.SHALLOW) return true; return TownGround.wetness(x * A, y * A) > 0.6; };
-  function pale(L) { for (let i = 0; i < L.length; i += 9) { ctx.fillStyle = L[i]; ctx.beginPath(); ctx.moveTo(L[i + 1], L[i + 2]); ctx.lineTo(L[i + 3], L[i + 4]); ctx.lineTo(L[i + 5], L[i + 6]); ctx.lineTo(L[i + 7], L[i + 8]); ctx.fill(); } }
+  // All wakes together are one small picture, a pixel of it for every bit of foam (G to a tile), painted in memory some 16 times a second and brought to the screen by one
+  // `drawImage`. Every fleck was a rectangle of its own before: 14 600 calls a frame when two fleets fought, which was most of the cost of a battle at sea
+  const INK = [[0xfaf7ec, 189], [0xece0be, 128], [0xdec896, 87]], SHEEN = 0xecdcb0, foam1 = { cv: null, c: null, img: null, buf: null, w: 0, h: 0, x: 0, y: 0, G: 0, at: -1, real: 0, of: null, any: false }; // (colours 0xBBGGRR and how thick they lie on, of 255)
+  const wet = (x, y) => { const N = world.size, X = x | 0, Y = y | 0; if (X < 1 || Y < 1 || X > N - 2 || Y > N - 2) return false; const t = world.tiles; if (t[Y][X] <= T.SHALLOW && t[Y][X + 1] <= T.SHALLOW && t[Y][X - 1] <= T.SHALLOW && t[Y + 1][X] <= T.SHALLOW && t[Y - 1][X] <= T.SHALLOW) return true; return TownGround.wetness(x * A, y * A) > 0.6; };
+  function drop1(d, v, A) { // one pixel over what is there already
+    const B = foam1.buf, o = B[d], oa = o >>> 24; if (!oa) { B[d] = (A << 24 | v) >>> 0; return; } const n = A + ((oa * (255 - A) + 127) / 255 | 0), f = (A << 8) / n | 0, g = 256 - f;
+    B[d] = (n << 24 | ((v & 0xff00ff) * f + (o & 0xff00ff) * g >>> 8 & 0xff00ff) | ((v >> 8 & 255) * f + (o >> 8 & 255) * g & 0xff00)) >>> 0;
+  }
+  function sheen(q, A) { // a piece of pale water: the four corners in pixels of the picture, row by row
+    let y0 = 1e9, y1 = -1e9; for (let i = 1; i < 8; i += 2) { y0 = Math.min(y0, q[i]); y1 = Math.max(y1, q[i]); } y0 = Math.max(0, Math.ceil(y0 - 0.5)); y1 = Math.min(foam1.h - 1, Math.ceil(y1 - 0.5) - 1);
+    for (let y = y0; y <= y1; y++) { let a = 1e9, b = -1e9; for (let i = 0; i < 8; i += 2) { const k = (i + 2) & 7, ya = q[i + 1], yb = q[k + 1], Y = y + 0.5; if ((ya <= Y) === (yb <= Y)) continue; const x = q[i] + (q[k] - q[i]) * (Y - ya) / (yb - ya); if (x < a) a = x; if (x > b) b = x; } const e = Math.min(foam1.w, Math.ceil(b - 0.5)); for (let x = Math.max(0, Math.ceil(a - 0.5)); x < e; x++) drop1(y * foam1.w + x, SHEEN, A); }
+  }
   function drawWakes(now) {
-    const G = S >= 24 ? 32 : S >= 12 ? 16 : 10, z = Math.max(1, Math.ceil(S / G)), plain = drawLoad > 1, step = (S >= 24 ? 1 : S >= 12 ? 2 : 3) + (drawLoad > 1 ? 1 : 0), still = stillFor > 1 && !zooming, turn = drawLoad > 1 ? 3 : 2, inks = []; let ink, nr = 0;
-    const fleck = (x, y, c, thin) => { if (x < X0 || y < Y0 || x > X1 || y > Y1 || x < 0 || y < 0 || x > world.size || y > world.size || (!thin && !wet(x, y)) || (thin && !TownGround.river(x * A, y * A, -2) && !wet(x, y))) return; ink[c].push(Math.round(CX + Math.floor(x * G) / G * S), Math.round(CY + Math.floor(y * G) / G * S)); };
-    const run = (x0, y0, x1, y1, c, thin) => { const n = Math.max(1, Math.round(Math.max(Math.abs(x1 - x0), Math.abs(y1 - y0)) * G)); if (n > G) return; for (let k = 0; k < n; k++) fleck(x0 + (x1 - x0) * k / n, y0 + (y1 - y0) * k / n, c, thin); }; // a line of foam pixels
+    const f = foam1, G0 = S >= 24 ? 32 : S >= 12 ? 16 : 10, z = Math.max(1, Math.ceil(S / G0)), G = S / z /* (a bit of foam is z whole screen pixels wide) */, t0 = performance.now(), show = () => { if (f.any) { const sm = ctx.imageSmoothingEnabled, q = S / f.G; ctx.imageSmoothingEnabled = false; ctx.drawImage(f.cv, Math.round(CX + f.x / f.G * S), Math.round(CY + f.y / f.G * S), f.w * q, f.h * q); ctx.imageSmoothingEnabled = sm; } };
+    if (f.of === state && f.G === G && f.x <= Math.max(0, X0) * G && f.y <= Math.max(0, Y0) * G && f.x + f.w >= Math.min(world.size, X1) * G && f.y + f.h >= Math.min(world.size, Y1) * G && (now === f.at || (now > f.at && t0 - f.real < (drawLoad > 1 ? 110 : 58)))) { show(); return; } // (the marks lie still on the water, they only spread and fade: what they looked like a moment ago will do)
+    f.of = state; f.G = G; f.at = now; f.real = t0; const room = zooming ? 0 : 1.5, L0 = Math.floor(Math.max(0, X0 - room) * G), T0 = Math.floor(Math.max(0, Y0 - room) * G), w0 = Math.ceil(Math.min(world.size, X1 + room) * G) - L0 + 1, h0 = Math.ceil(Math.min(world.size, Y1 + room) * G) - T0 + 1; if (w0 < 2 || h0 < 2) { f.any = false; return; }
+    if (!f.cv) { f.cv = document.createElement('canvas'); f.c = f.cv.getContext('2d'); Heal.by(f.cv, () => { f.G = 0; }); } if (f.w !== w0 || f.h !== h0) { f.cv.width = f.w = w0; f.cv.height = f.h = h0; f.img = new ImageData(w0, h0); f.buf = new Uint32Array(f.img.data.buffer); } else if (f.any) f.buf.fill(0); f.x = L0; f.y = T0; const had = f.any; f.any = false;
+    const VX0 = L0 / G, VY0 = T0 / G, VX1 = (L0 + w0) / G, VY1 = (T0 + h0) / G, plain = drawLoad > 1, step = (S >= 24 ? 1 : S >= 12 ? 2 : 3) + (drawLoad > 1 ? 1 : 0), ink = [[], [], []];
+    const fleck = (x, y, c, thin) => { if (x < VX0 || y < VY0 || x >= VX1 || y >= VY1 || x < 0 || y < 0 || x > world.size || y > world.size || (!thin && !wet(x, y)) || (thin && !TownGround.river(x * A, y * A, -2) && !wet(x, y))) return; const X = Math.floor(x * G) - L0, Y = Math.floor(y * G) - T0; if (X >= 0 && Y >= 0 && X < w0 && Y < h0) ink[c].push(Y * w0 + X); };
+    const run = (x0, y0, x1, y1, c, thin) => { const n = Math.max(1, Math.round(Math.max(Math.abs(x1 - x0), Math.abs(y1 - y0)) * G0)); if (n > G0) return; for (let k = 0; k < n; k++) fleck(x0 + (x1 - x0) * k / n, y0 + (y1 - y0) * k / n, c, thin); }; // a line of foam pixels
     for (const [key, w] of wakes) {
-      if (still && w.ink && w.inkS === S && (++nr + frameNo) % turn && now - w.inkT < 200) { inks.push(w.ink); pale(w.ink[3]); continue; } // (what it looked like a frame ago will do: the marks lie still on the water, they only spread and fade)
-      ink = [[], [], [], []]; w.ink = ink; w.inkS = S; w.inkT = now; inks.push(ink); const P = w.p; let gone = 0, last = null; const sheet = [];
+      const P = w.p; let gone = 0, last = null; const sheet = [];
       for (let i = 0; i < P.length; i++) {
         const [x, y, t, sx, sy, v, far, n] = P[i], power = clamp(v / 2.5, 0.25, 1), life = Math.min(5200, 1500 + 9000 / Math.max(0.8, v)) * (0.7 + power * 0.3) * (w.thin ? 0.6 : 1), u = (now - t) / life; if (u >= 1) { if (i === gone) gone++; last = null; continue; } if (n % step) continue;
         const sec = (now - t) / 1000, wide = w.w * 0.6 + (w.thin ? 0.1 : 0.2 + w.w * 1.7) * power * (1 - Math.exp(-sec * (0.5 + v * 0.22))), at = [x + sx * wide, y + sy * wide, x - sx * wide, y - sy * wide, u];
@@ -1256,10 +1277,11 @@ const TownLife = (() => {
         last = at;
       }
       // the water between the crests is paler: stirred up, with a sheen that dies away
-      for (let i = 1; i < sheet.length; i += 4) { const a = sheet[i - 1], b = sheet[Math.min(sheet.length - 1, i + 3)]; if (Math.hypot(a[0] - b[0], a[1] - b[1]) > 1.6 || !seen(a[0], a[1], 1) || !wet(a[0], a[1]) || !wet(a[2], a[3]) || !wet(b[0], b[1]) || !wet(b[2], b[3])) continue; ink[3].push('rgba(176,220,236,' + (0.2 * (1 - a[4]) ** 1.3).toFixed(3) + ')', CX + a[0] * S, CY + a[1] * S, CX + b[0] * S, CY + b[1] * S, CX + b[2] * S, CY + b[3] * S, CX + a[2] * S, CY + a[3] * S); } pale(ink[3]);
+      for (let i = 1; i < sheet.length; i += 4) { const a = sheet[i - 1], b = sheet[Math.min(sheet.length - 1, i + 3)]; if (Math.hypot(a[0] - b[0], a[1] - b[1]) > 1.6 || !seen(a[0], a[1], 1) || !wet(a[0], a[1]) || !wet(a[2], a[3]) || !wet(b[0], b[1]) || !wet(b[2], b[3])) continue; f.any = true; sheen([a[0] * G - L0, a[1] * G - T0, b[0] * G - L0, b[1] * G - T0, b[2] * G - L0, b[3] * G - T0, a[2] * G - L0, a[3] * G - T0], Math.round(51 * (1 - a[4]) ** 1.3)); }
       if (gone) P.splice(0, gone); if (!P.length && now - w.t > 3000) wakes.delete(key);
     }
-    for (let c = 2; c >= 0; c--) { ctx.fillStyle = WAKE_INK[c]; for (const I of inks) { const L = I[c]; for (let i = 0; i < L.length; i += 2) ctx.fillRect(L[i], L[i + 1], z, z); } }
+    for (let c = 2; c >= 0; c--) { const [v, al] = INK[c], I = ink[c]; if (I.length) f.any = true; for (let i = 0; i < I.length; i++) drop1(I[i], v, al); }
+    if (f.any || had) f.c.putImageData(f.img, 0, 0); show();
   }
   // The escorts of the ships that lie in port keep watch out at sea, 9-15 tiles off, each at a place of its own that it keeps; before the port itself only where the water is too small for that
   function anchor(p, ships) {
