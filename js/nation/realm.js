@@ -23,7 +23,7 @@ function borderField(world, state) {
 // walk to a good place (state.treks), pitch a camp there and build houses. What becomes of it is decided there (`destiny`): a new town, or only a
 // village in the country. When the new town has grown big itself, people set out from it in turn. Nothing is founded without people who go there.
 // How many towns a nation of this size founds by itself (it can get more by conquest and mergers)
-const cityLimit = (n) => Math.min(9, 1 + Math.floor(n.tiles / 850));
+const cityLimit = (n) => Math.max(1, Math.round(Math.min(9, 1 + Math.floor(n.tiles / 850)) * GOD.towns));
 const realCities = (state, id) => (state.byNation.get(id) || []).filter(c => !c.fort && !c.barracks);
 const SEND_HOMES = 5, HOMES_READY = 180; // tiles full of finished houses it needs; years until the houses of a tile are finished, in the pictures too (UP_YEARS, and the pictures lag behind)
 const SEND_POP = 2600, SEND_SIZE = 6, SEND_EVERY = 4; // people and built tiles a town needs before anybody leaves it; years between two trains
@@ -170,7 +170,7 @@ function abandonCity(world, state, c, quiet) {
 // and walls work as for the castle of a town), but it does not count as one: it never grows, is never a capital and earns nothing.
 const FORT_COST = 1100, FORT_GAP = 17, FORT_TILES = 4, FORT_WAIT = 180; // FORT_WAIT: years the builders live there in houses of their own before the keep and the walls are begun
 const FORT_B = ['crag', 'hold', 'watch', 'helm', 'guard', 'rock', 'spire', 'peak'];
-const fortLimit = (n) => (n.tiles < 300 ? 0 : Math.min(6, 1 + Math.floor(n.tiles / 750)));
+const fortLimit = (n) => (n.tiles < 300 ? 0 : Math.round(Math.min(6, 1 + Math.floor(n.tiles / 750)) * GOD.castles));
 function fortSite(world, state, n) {
   const { owner, size, cities } = state, rnd = Math.random, field = borderField(world, state), roads = state.roadTiles; let best = null, bv = -Infinity, found = 0;
   const h = (x, y) => world.height[y * size + x];
