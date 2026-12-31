@@ -17,6 +17,8 @@ const LAND_TACTICS = {
   square: { form: 'square', beats: ['charge', 'flank'] },             // pikes and shields to all sides
   charge: { form: 'charge', beats: ['loose', 'line', 'night'] },      // cavalry over open ground
   loose: { form: 'loose', beats: ['square', 'wedge'] },               // skirmishers in broken ground
+  works: { form: 'wall', beats: ['line', 'charge', 'wedge', 'loose', 'night'] }, // behind field works that were dug beforehand (wiles.js)
+  raid: { form: 'loose', beats: [] },                                 // a small band strikes and is gone (wiles.js)
 };
 const SEA_TACTICS = {
   line: { form: 'line', beats: ['ram', 'crescent'] },     // line of battle: broadsides
@@ -28,7 +30,7 @@ const SEA_TACTICS = {
 };
 const TACTIC_NAMES = { // as written in the event log (translated by i18n-log.js)
   wedge: 'wedge assault', flank: 'flank attack', feint: 'feigned retreat', ambush: 'ambush', night: 'night raid', encircle: 'encirclement', square: 'shield square',
-  charge: 'cavalry charge', loose: 'skirmishing', cross: 'crossing the bow', board: 'boarding', ram: 'ramming', fire: 'fire ship', crescent: 'crescent fleet',
+  charge: 'cavalry charge', loose: 'skirmishing', works: 'field works', raid: 'hit and run', cross: 'crossing the bow', board: 'boarding', ram: 'ramming', fire: 'fire ship', crescent: 'crescent fleet',
 };
 const tacticNote = (id) => (TACTIC_NAMES[id] ? ` [${TACTIC_NAMES[id]}]` : '');
 function pickWeighted(list) { // [[value, weight], ...]
@@ -39,7 +41,7 @@ function pickWeighted(list) { // [[value, weight], ...]
 const tacticEdge = (set, mine, theirs) => (set[mine].beats.includes(theirs) ? 1.22 : 1) * (set[theirs].beats.includes(mine) ? 0.9 : 1);
 
 // Land: the tactics of both corps and how much they are worth. home: the corps stands on its own land
-function landTactics(world, state, a, b) {
+function landTactics(world, state, a, b, wantA = null, wantB = null) { // want: a tactic that is settled already (wiles.js)
   const tile = (c) => world.tiles[clamp(Math.floor(c.y), 0, world.size - 1)][clamp(Math.floor(c.x), 0, world.size - 1)];
   const own = (c) => state.owner[Math.floor(c.y) * world.size + Math.floor(c.x)] === c.nation;
   const mx = clamp(Math.floor((a.x + b.x) / 2), 0, world.size - 1), my = clamp(Math.floor((a.y + b.y) / 2), 0, world.size - 1), mid = world.tiles[my][mx];
@@ -49,7 +51,7 @@ function landTactics(world, state, a, b) {
       ['ambush', rough && own(c) ? 4 : rough ? 1 : 0], ['night', r < 0.6 ? 2.4 : 0.2], ['encircle', r > 1.5 ? 3.2 + (plan === 'envelop' ? 2 : 0) : 0],
       ['square', r < 0.8 ? 1.8 + (plan === 'hold' ? 1.5 : 0) : 0.4], ['charge', open ? 1.5 : 0], ['loose', rough ? 1.6 : 0.3]]);
   };
-  const ta = choose(a, b), tb = choose(b, a);
+  const ta = wantA || choose(a, b), tb = wantB || choose(b, a);
   return { ta, tb, ma: tacticEdge(LAND_TACTICS, ta, tb), mb: tacticEdge(LAND_TACTICS, tb, ta) };
 }
 
@@ -84,6 +86,9 @@ const MARCHES = ['column', 'blocks', 'twin', 'guard', 'spear', 'van', 'files'], 
 function corpsForm(state, c) {
   const f = c.fight; if (f) return (LAND_TACTICS[f.a === c ? f.ta : f.tb] || LAND_TACTICS.line).form;
   if (c.mode === 'stranded') return 'circle';
+  if ((c.wait && c.wait.since != null && c.wait.kind !== 'camp') || (c.raid && c.raid.phase === 'lurk')) return 'lurk'; // lying among the trees
+  if (c.wait && c.wait.since != null) return 'wall'; // behind field works
+  if (c.pounce || (c.raid && c.raid.phase === 'strike')) return 'wedge';
   if (c.mode === 'home' || c.mode === 'transfer' || c.sortie || Math.hypot(c.tx - c.x, c.ty - c.y) > 4) return c.id % 7 === 6 && c.troops > 700 ? 'column' : MARCHES[c.id % 7]; // (files are too long for many men)
   if (!c.front) return RESTS[c.id % 4];
   const plan = (state.nations[c.nation].plan || {}).kind; return plan === 'focus' ? 'wedge' : plan === 'envelop' ? 'crescent' : plan === 'hold' ? 'wall' : LINES[c.id % 4];
