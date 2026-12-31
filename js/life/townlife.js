@@ -1128,16 +1128,17 @@ const TownLife = (() => {
   // stop: the battle ended then. No gun is fired any more, but what is in the air flies on, hits or falls, and its smoke drifts away
   const salvos = new Map();
   function broadside(b, m, now, top, stop = Infinity) {
-    const n = GUNS[b.type] ?? 2, c = Math.cos(b.a), s = Math.sin(b.a), out = Math.sign(-s * b.side) || 1, hot = b.war ? 1 : 0.5; let kick = 0, shake = 0; // out: which side of the hull looks at the enemy
+    const c = Math.cos(b.a), s = Math.sin(b.a), hot = b.war ? 1 : 0.5; let kick = 0, shake = 0; // out: which side of the hull looks at the enemy
     const F = b.foe, fx = F ? (F.px ?? F.vx) + 0.5 : b.x + b.side * 1.6, fy = F ? (F.py ?? F.vy) + 0.6 : b.y, [cy, t, T] = volley(b.id, now), fm = SHIP[(F && F.type) || 'cog'] || SHIP.cog;
+    const ex = fx - b.x, ey = fy - b.y, abeam = -s * ex + c * ey, bow = !!b.face && Math.abs(abeam) < Math.hypot(ex, ey) * 0.55, out = (b.face ? Math.sign(abeam) : Math.sign(-s * b.side)) || 1, n = bow ? Math.min(2, GUNS[b.type] ?? 2) : GUNS[b.type] ?? 2, el = Math.hypot(ex, ey) || 1, jx = b.face ? ex / el : b.side, jy = b.face ? ey / el : 0, ahead = (c * ex + s * ey < 0 ? -1 : 1) * m.L * 0.38; // in a battle of fleets the enemy may lie anywhere: the side that looks at him fires, or the guns at the bow
     for (let q = 0; q < n; q++) for (let back = 0; back < (stop < now ? 3 : 2); back++) { // this broadside and what is left of the last one
       const id = b.id * 31 + (cy - back) * 7 + q, r = h2(id, 1, 103), dt = t + back * T - 0.15 - q * 0.11 - r * 0.08; if (dt < 0 || dt > 4.2 || (hot < 1 && r > 0.6) || now - dt * 1000 > stop) continue;
-      const w = (n > 1 ? q / (n - 1) - 0.5 : 0) * m.L * 0.6, gx = b.x + (w * c - out * m.B * 0.5 * s) / A, gy = b.y + (w * s + out * m.B * 0.5 * c) / A, z = m.z * 0.6, hit = h2(id, 2, 103) < 0.6, tx = fx + (hit ? (h2(id, 3, 103) - 0.5) * 0.3 : b.side * (h2(id, 4, 103) < 0.5 ? -0.55 : 0.8)), ty = fy + (h2(id, 5, 103) - 0.5) * fm.L * 0.75 / A, fly = 0.42;
+      const w = bow ? ahead : (n > 1 ? q / (n - 1) - 0.5 : 0) * m.L * 0.6, gx = b.x + (w * c - out * m.B * 0.5 * s) / A, gy = b.y + (w * s + out * m.B * 0.5 * c) / A, z = m.z * 0.6, hit = h2(id, 2, 103) < 0.6, miss = hit ? 0 : h2(id, 4, 103) < 0.5 ? -0.55 : 0.8, tx = fx + (hit ? (h2(id, 3, 103) - 0.5) * 0.3 : jx * miss), ty = fy + jy * miss + (h2(id, 5, 103) - 0.5) * fm.L * 0.75 / A, fly = 0.42;
       if (dt < 0.16) kick = Math.max(kick, 1 - dt / 0.16);
       top.push(() => {
-        if (dt < 0.09) { glow(gx + b.side * 0.1, gy, 16, 0.4, now, q); put(flash(), gx, gy, z, b.side < 0); }
+        if (dt < 0.09) { glow(gx + jx * 0.1, gy + jy * 0.1, 16, 0.4, now, q); put(flash(), gx, gy, z, b.side < 0); }
         if (dt < fly) shoot(gx, gy, tx, ty, z, dt / fly, 7, 3);
-        const u = dt / 4.2, jet = 1 - Math.exp(-dt * 4); ctx.globalAlpha = 0.85 * Math.min(1, dt * 14) * (1 - u) ** 1.3; put(fan(powder, 0.15 + Math.sqrt(u) * 0.85), gx + b.side * jet * (0.24 + r * 0.16) + dt * 0.05, gy + (r - 0.5) * 0.12, z + dt * 3.2); ctx.globalAlpha = 1;
+        const u = dt / 4.2, jet = 1 - Math.exp(-dt * 4); ctx.globalAlpha = 0.85 * Math.min(1, dt * 14) * (1 - u) ** 1.3; put(fan(powder, 0.15 + Math.sqrt(u) * 0.85), gx + jx * jet * (0.24 + r * 0.16) + dt * 0.05, gy + jy * jet * (0.24 + r * 0.16) + (r - 0.5) * 0.12, z + dt * 3.2); ctx.globalAlpha = 1;
         const e = dt - fly; if (e > 0 && e < 0.75) { if (hit) { if (e < 0.5) put(shards(Math.min(6, Math.floor(e * 14))), tx, ty, 9); if (e < 0.3) put(boom(Math.floor(e * 26), q % 3), tx, ty, 0); } else put(splash(Math.min(7, Math.floor(e * 10.6)), r > 0.7), tx, ty); }
       });
     }
@@ -1274,7 +1275,7 @@ const TownLife = (() => {
   function berths(used) {
     const L = plans.filter(p => p.harbor), C = L.map(p => TownHarbor.chart(p)); if (C.length !== portCharts.length || C.some((c, k) => c !== portCharts[k])) { portCharts = C; portVer++; }
     const home = new Map(); for (const p of L) if (p.c.dock) home.set(p.c.dock.y * world.size + p.c.dock.x, p); const lying = [], full = [];
-    for (const sh of [...state.ships, ...shipGhosts.filter(G => G.yard && !G.h).map(G => G.sh)]) { const p = !sh.battle && !sh.river && sh.home && ((sh.x === sh.home.x && sh.y === sh.home.y) || inPort(state, sh)) && home.get(sh.home.y * world.size + sh.home.x); if (p) lying.push([sh, p]); else shipBerths.delete(sh); }
+    for (const sh of [...state.ships, ...shipGhosts.filter(G => G.yard && !G.h).map(G => G.sh)]) { const p = !sh.battle && !sh.fleet && !sh.river && sh.home && ((sh.x === sh.home.x && sh.y === sh.home.y) || inPort(state, sh)) && home.get(sh.home.y * world.size + sh.home.x); if (p) lying.push([sh, p]); else shipBerths.delete(sh); }
     for (const again of [true, false]) for (const [sh, p] of lying) {
       const old = shipBerths.get(sh); if (again ? !old : old && old.ok) continue; const own = ownBerths(p), S = p.harbor.slots.filter(s => !s.small && TownHarbor.berth(p, s) && !own.includes(s)), taken = used.get(p) || new Set(); used.set(p, taken); let at = -1; if (again && old.road) { old.ok = false; continue; }
       if (again) at = S.findIndex((s, i) => !taken.has(i) && Math.abs(s.x - old.px) + Math.abs(s.y - old.py) < 2); else { let far = 46; for (let q = 0; q < S.length; q++) { const i = (sh.id + q) % S.length; if (taken.has(i) || S[i].L < Math.min(50, (SHIP[sh.type] || SHIP.sloop).L * 0.5)) continue; let d = 1e9; for (const o of own) d = Math.min(d, Math.hypot(o.x - S[i].x, o.y - S[i].y)); for (const k of taken) d = Math.min(d, Math.hypot(S[k].x - S[i].x, S[k].y - S[i].y)); if (d > far) { far = d; at = i; } } } // the berth farthest from all that are taken; hulls never lie side against side: the next one rides at anchor
@@ -1390,7 +1391,7 @@ const TownLife = (() => {
       let g = gives.get(b.key || b.wk); if (!g || now - g.t > 1500) gives.set(b.key || b.wk, g = { x: 0, y: 0, t: now }); g.t = now; const f = Math.exp(-dt * 0.45); g.x *= f; g.y *= f; b.g = g; b.bx = b.x; b.by = b.y; b.x += g.x; b.y += g.y;
     }
     for (let it = 0; it < 4; it++) for (let i = 0; i < B.length; i++) for (let j = i + 1; j < B.length; j++) {
-      const a = B[i], b = B[j]; if ((!a.g && !b.g) || (a.bt && b.bt)) continue; const R = a.r + b.r, far = R + a.l + b.l; if (Math.abs(a.x - b.x) > far || Math.abs(a.y - b.y) > far) continue;
+      const a = B[i], b = B[j]; if ((!a.g && !b.g) || (a.bt && b.bt)) continue; const R = (a.r + b.r) * (a.fl && a.fl === b.fl ? 0.6 : 1), far = R + a.l + b.l; if (Math.abs(a.x - b.x) > far || Math.abs(a.y - b.y) > far) continue;
       let deep = 0, nx = 0, ny = 0; for (let u = -1; u <= 1; u++) for (let v = -1; v <= 1; v++) { const dx = b.x + b.c * b.l * v - a.x - a.c * a.l * u, dy = b.y + b.s * b.l * v - a.y - a.s * a.l * u, d = Math.hypot(dx, dy); if (R - d > deep) { deep = R - d; nx = d > 0.01 ? dx / d : -a.s; ny = d > 0.01 ? dy / d : a.c; } } if (!deep) continue;
       { const cx = b.x - a.x, cy = b.y - a.y; if (cx * nx + cy * ny < 0) { nx = -nx; ny = -ny; } } // (they do not change sides once their middles have passed)
       const wa = a.g ? 1 / (a.l + 0.2) : 0, wb = b.g ? 1 / (b.l + 0.2) : 0, push = Math.min(deep, dt * 1.1);
@@ -1491,17 +1492,25 @@ const TownLife = (() => {
   let lookTurn = 0;
   function ships(now) {
     const dt = clamp((now - shipT) / 1000, 0, 0.35); shipT = now; hullsNew = 0;
-    const all = [], used = new Map(); berths(used); trackShips(now); for (const sh of state.ships) { launch(sh, now); updateShipVisual(sh, now); } const held = [...seaFights.values()].map(F => F.bt.loser).filter(l => l.dead); for (const l of held) updateShipVisual(l, now); stepFights(now); crowdShips(now);
+    const all = [], used = new Map(); berths(used); trackShips(now); FleetView.arrange(now); for (const sh of state.ships) { launch(sh, now); updateShipVisual(sh, now); } const held = [...seaFights.values()].flatMap(F => (F.bt.fleet ? F.bt.sunk.map(q => q.ship).filter(s => s.vx !== undefined && fighting.get(s) === F.bt) : [F.bt.loser])).filter(l => l.dead); for (const l of held) updateShipVisual(l, now); stepFights(now); crowdShips(now);
     const add = (x, y, type, col, a, war, o = {}) => {
       if (!seen(x, y, 3.2)) return; const h = o.key && (hulls.get(o.key) || hulls.set(o.key, { k: -1, px: 0, py: 0, t: 0 }).get(o.key)), st = TAU / HEADS;
       let k = ((Math.round(a / st) % HEADS) + HEADS) % HEADS; if (h) { if (h.k >= 0 && Math.abs(angleOff(a, h.k * st)) < st * 0.75) k = h.k; h.k = k; } // no flicker between two headings
       all.push({ x: inside(x), y: inside(y), type, col, a, k, war, h, dmg: 0, hurt: 0, v: 0, ...o });
     };
+    const hides = (sh) => !!(sh.fleet && sh.fleet.hid && shipSpeed(sh) < 0.3); // lying in wait with furled sails
+    const fleetHulls = (sh, col, alpha, F, bt, ang, x, y, type, dmg, wound, shown) => { // a ship and its escorts in a battle of fleets: each fires at the enemy hull nearest to it
+      const tac = seaTactic(bt, sh); [sh, ...(shown < 0.05 ? [] : sh.mates || [])].forEach((o, q) => {
+        const S = FleetView.spot(o, now), foe = S && S.foe, fx = foe ? foe.px ?? foe.vx : 0, lead = o === sh, X = lead ? x : o.px + 0.5, Y = lead ? y : o.py + 0.6, burn = S && S.burn ? clamp(F.p * 3 - 0.2) : 0, d = burn ? Math.max(burn, 0.3) : lead ? dmg : dmg * 0.75;
+        add(X, Y, lead ? type : o.type, col, lead || o.hx === undefined ? ang : Math.atan2(o.hy, o.hx), true, { key: o, lead: lead ? undefined : sh, alpha: lead ? alpha : alpha * shown, v: shipSpeed(o), bt, foe: foe || undefined, foeId: foe ? (foe.id ?? hash(Math.round(fx * 3))) : undefined, face: true, reach: 4.6, dmg: d, hurt: wound(d), id: (sh.id || 0) * 5 + q, side: fx + 0.5 < X ? -1 : 1, tac: burn ? 'burning' : tac });
+      });
+    };
     const one = (sh, col, alpha) => {
-      const war = sh.kind !== 'trade', F = fightPicture(sh), bt = F && F.met ? F.bt : null, ang = Math.atan2(sh.hy ?? 0, sh.hx ?? 1), x = sh.vx + 0.5, y = sh.vy + 0.6, mv = shipMoves.get(sh) || {}, tied = !!mv.tied, shown = 1 - (mv.hide || 0); alpha = alpha ?? 1;
-      const type = war && sh.type === 'galleon' ? 'flag' : sh.type; let dmg = 0; if (bt) { const p = F.p; dmg = sh === bt.loser ? p : p * 0.45; scars.set(sh, { t: now, d: dmg }); } else { const c = scars.get(sh); if (c && now - c.t < 14000) dmg = c.d * (1 - (now - c.t) / 14000); } // the winner still smokes for a while
-      const side = bt ? (sh === bt.a ? 1 : -1) : 0, foe = bt && (sh === bt.a ? bt.b : bt.a), tac = bt ? (sh === bt.a ? bt.ta : bt.tb) : '', burn = tac === 'fire' ? clamp(F.p * 4 - 0.4) : 0, wound = (d) => (d > 0.72 ? 2 : d > 0.3 ? 1 : 0);
-      add(x, y, sh.river ? 'barge' : type, col, ang, war, { key: sh, alpha, v: shipSpeed(sh), furl: tied, bt, foe, foeId: foe && foe.id, dmg, hurt: wound(dmg), id: sh.id || 0, side, tac }); if (shown < 0.05) return; (sh.mates || []).forEach((m, q) => add(m.px + 0.5, m.py + 0.6, m.type, col, m.hx === undefined ? ang : Math.atan2(m.hy, m.hx), war, { key: m, lead: sh, alpha: alpha * shown, v: shipSpeed(m), bt, foe: foe && ((foe.mates || [])[q] || foe), foeId: foe && (foe.id || 0) * 5 + q + 1, dmg: q === 0 && burn ? Math.max(burn, 0.3) : dmg * 0.75, hurt: q === 0 && burn ? wound(burn) : wound(dmg * 0.75), id: (sh.id || 0) * 5 + q + 1, side, rear: q > 1, tac: q < 1 && burn ? 'burning' : tac }));
+      const war = sh.kind !== 'trade', F = fightPicture(sh), bt = F && (F.met || F.bt.fleet) ? F.bt : null, ang = Math.atan2(sh.hy ?? 0, sh.hx ?? 1), x = sh.vx + 0.5, y = sh.vy + 0.6, mv = shipMoves.get(sh) || {}, tied = !!mv.tied, shown = 1 - (mv.hide || 0); alpha = alpha ?? 1;
+      const type = war && sh.type === 'galleon' ? 'flag' : sh.type; let dmg = 0; const wound = (d) => (d > 0.72 ? 2 : d > 0.3 ? 1 : 0); if (bt) { const p = F.p, lost = bt.fleet && bt.sunk.find(q => q.ship === sh); dmg = bt.fleet ? (lost && !lost.take ? clamp(p / lost.at) ** 1.7 : p * (seaSide(bt, sh) === bt.win ? 0.25 : 0.4)) : sh === bt.loser ? p : p * 0.45; scars.set(sh, { t: now, d: dmg }); } else { const c = scars.get(sh); if (c && now - c.t < 14000) dmg = c.d * (1 - (now - c.t) / 14000); } // the winner still smokes for a while
+      if (bt && bt.fleet) { fleetHulls(sh, col, alpha, F, bt, ang, x, y, type, dmg, wound, shown); return; }
+      const side = bt ? (sh === bt.a ? 1 : -1) : 0, foe = bt && (sh === bt.a ? bt.b : bt.a), tac = bt ? (sh === bt.a ? bt.ta : bt.tb) : '', burn = tac === 'fire' ? clamp(F.p * 4 - 0.4) : 0;
+      add(x, y, sh.river ? 'barge' : type, col, ang, war, { key: sh, alpha, v: shipSpeed(sh), furl: tied || hides(sh), fl: sh.fleet, bt, foe, foeId: foe && foe.id, dmg, hurt: wound(dmg), id: sh.id || 0, side, tac }); if (shown < 0.05) return; (sh.mates || []).forEach((m, q) => add(m.px + 0.5, m.py + 0.6, m.type, col, m.hx === undefined ? ang : Math.atan2(m.hy, m.hx), war, { key: m, lead: sh, alpha: alpha * shown, v: shipSpeed(m), furl: hides(sh) && shipSpeed(m) < 0.3, fl: sh.fleet, bt, foe: foe && ((foe.mates || [])[q] || foe), foeId: foe && (foe.id || 0) * 5 + q + 1, dmg: q === 0 && burn ? Math.max(burn, 0.3) : dmg * 0.75, hurt: q === 0 && burn ? wound(burn) : wound(dmg * 0.75), id: (sh.id || 0) * 5 + q + 1, side, rear: q > 1, tac: q < 1 && burn ? 'burning' : tac }));
     };
     for (const sh of state.ships) {
       const l = launches.get(sh); if (!l) { one(sh, colOf(sh.nation), easeFade((now - (shipFirst.get(sh) ?? -Infinity)) / SHIP_FADE)); continue; }
@@ -1549,7 +1558,7 @@ const TownLife = (() => {
       if (b.wreck) { b.wreck(top); continue; }
       if (b.stage !== undefined) { put(onSlip(SHIP[b.type] ? b.type : 'sloop', b.col, b.k, b.war, b.stage), b.x, b.y, 2); if (b.men && S >= 24) { wreckers(b, now); for (const f of stand2) f(); stand2 = []; } continue; }
       const m = SHIP[b.type] || SHIP.sloop, big = m.L / 116, roll = Math.sin(now / (1500 + big * 900) + b.id) * (0.5 + big * 0.5); if (b.alpha !== undefined && b.alpha < 1) ctx.globalAlpha = Math.max(0.02, b.alpha);
-      const calm = !b.bt && b.v < 0.35 && b.type !== 'barge'; let x = b.x, y = b.y, z = roll; if (calm) { z = Math.sin(now / (1150 + big * 700) + b.id * 1.7) * (1.1 + big * 0.5); x += Math.sin(now / (1900 + big * 800) + b.id) * 0.008; if (!(b.alpha < 0.6)) lap(b, m, now); } if (b.bt && b.tac === 'board' && b.foe) boarders(b, m, now, top); if (b.bt && b.tac !== 'burning' && Math.hypot((b.foe.px ?? b.foe.vx) + 0.5 - b.x, (b.foe.py ?? b.foe.vy) + 0.6 - b.y) < 3.2) { const F = b.foe, q = broadside(b, m, now, top); salvos.set(b.key, { t: now, m, b: { id: b.id, type: b.type, a: b.a, x: b.x, y: b.y, side: b.side, war: b.war, foe: { px: F.px ?? F.vx, py: F.py ?? F.vy, type: F.type } } }); x += q[0]; z += q[1]; }
+      const calm = !b.bt && b.v < 0.35 && b.type !== 'barge'; let x = b.x, y = b.y, z = roll; if (calm) { z = Math.sin(now / (1150 + big * 700) + b.id * 1.7) * (1.1 + big * 0.5); x += Math.sin(now / (1900 + big * 800) + b.id) * 0.008; if (!(b.alpha < 0.6)) lap(b, m, now); } if (b.bt && b.tac === 'board' && b.foe) boarders(b, m, now, top); if (b.bt && b.foe && b.tac !== 'burning' && Math.hypot((b.foe.px ?? b.foe.vx) + 0.5 - b.x, (b.foe.py ?? b.foe.vy) + 0.6 - b.y) < (b.reach || 3.2)) { const F = b.foe, q = broadside(b, m, now, top); salvos.set(b.key, { t: now, m, b: { id: b.id, type: b.type, a: b.a, x: b.x, y: b.y, side: b.side, face: b.face, war: b.war, foe: { px: F.px ?? F.vx, py: F.py ?? F.vy, type: F.type } } }); x += q[0]; z += q[1]; }
       if (b.dmg > 0.25) glow(x, y, 20 + b.dmg * 40, 0.35 * b.dmg, now, b.id);
       put(ship(SHIP[b.type] ? b.type : 'sloop', b.col, b.k, b.war, b.furl, b.hurt), x, y, z); if (b.was) { ctx.globalAlpha = clamp(b.was.u * (b.alpha ?? 1)); put(ship(...b.was.pic(b.k)), x, y, z); } ctx.globalAlpha = 1; if (b.fish && S >= 24 && !(b.alpha < 0.6)) netting(b, now, top);
       if (b.men && S >= 24) wreckers(b, now); for (const f of stand2) f(); stand2 = [];
