@@ -1,6 +1,6 @@
 // Diplomacy and history: war, alliances, trade, land deals, colonies, revolutions, mergers
 const WAR_MIN_YEARS = 75; // a war cannot end by chance before this many years (invasion fleets need time to arrive)
-const MAX_NATIONS = 24;
+const MAX_NATIONS = 24; // (at the start; while a world runs GOD.nations is the limit, see god.js)
 const DIRS = [[1, 0], [-1, 0], [0, 1], [0, -1]];
 const pairKey = (a, b) => (a < b ? a + '-' + b : b + '-' + a);
 const pairIds = (key) => key.split('-').map(Number);
@@ -216,7 +216,7 @@ function priceLevel(state, ...ids) {
   const mine = ids.length ? Math.max(0.02, ids.reduce((a, id) => a + Math.max(0, state.nations[id].gold), 0) / ids.length / BASE_GOLD) : world;
   return clamp(Math.sqrt(world * mine), 0.2, 12); // both the world's money and the parties' own wealth push prices up
 }
-const spend = (state, base, ...ids) => base * priceLevel(state, ...ids);
+const spend = (state, base, ...ids) => base * priceLevel(state, ...ids) * GOD.price;
 
 // Border land is bought and sold for gold between nations that are not at war
 function landDeal(world, state, buyer, seller, list) {
@@ -308,7 +308,7 @@ function stepEvents(world, state, woods = true) { // woods = false: the life of 
     const [a, b] = pairIds(key), na = nations[a], nb = nations[b];
     if (na.rebel || nb.rebel) continue; // others wait how a civil war ends
     if (state.vassals.get(a)?.lord === b || state.vassals.get(b)?.lord === a) continue; // lord and colony do not fight
-    let p = 0.0025 * (state.trades.has(key) ? 0.4 : 1);
+    let p = 0.0025 * GOD.war * (state.trades.has(key) ? 0.4 : 1);
     if (list.length < 8) p *= 0.3;
     if (state.vassals.has(a) || state.vassals.has(b)) p *= 0.15;
     if (rnd() >= p) continue;
@@ -331,7 +331,7 @@ function stepEvents(world, state, woods = true) { // woods = false: the life of 
     if (!px.length || !py.length) continue;
     const seas = new Set(py.map(c => world.waterComp[c.dock.y * size + c.dock.x]));
     if (!px.some(c => seas.has(world.waterComp[c.dock.y * size + c.dock.x]))) continue;
-    let p = 0.01 * (state.trades.has(key) ? 0.4 : 1);
+    let p = 0.01 * GOD.war * (state.trades.has(key) ? 0.4 : 1);
     if (vl.has(x.id)) p *= 0.15;
     if (rnd() >= p) continue;
     const att = rnd() < 0.5 ? x : y, def = att === x ? y : x;
@@ -348,11 +348,11 @@ function stepEvents(world, state, woods = true) { // woods = false: the life of 
     const [a, b] = pairIds(key), na = nations[a], nb = nations[b];
     const list = edges.get(key);
     if (isRebelPair(state, a, b)) { if (list) fightFront(world, state, a, b, list); na.gold -= spend(state, warCost(na), a) * 0.5; nb.gold -= spend(state, warCost(nb), b) * 0.3; continue; } // (stepRevolts ends it)
-    if (!list && !state.seaWars.has(key) && na.tiles && nb.tiles && state.year - (state.warStart.get(key) ?? state.year) < WAR_MIN_YEARS) state.seaWars.set(key, state.warStart.get(key) ?? state.year); // the border is gone early: it goes on as a sea war
-    if (!list && state.seaWars.has(key) && na.tiles && nb.tiles && (rnd() >= 0.006 || state.year - (state.seaWars.get(key) ?? 0) < WAR_MIN_YEARS)) { na.gold -= spend(state, warCost(na), a) * 0.5; nb.gold -= spend(state, warCost(nb), b) * 0.5; continue; } // sea war: waiting for a fleet to land (still costs money)
+    if (!list && !state.seaWars.has(key) && na.tiles && nb.tiles && state.year - (state.warStart.get(key) ?? state.year) < WAR_MIN_YEARS * GOD.warlen) state.seaWars.set(key, state.warStart.get(key) ?? state.year); // the border is gone early: it goes on as a sea war
+    if (!list && state.seaWars.has(key) && na.tiles && nb.tiles && (rnd() >= 0.006 / GOD.warlen || state.year - (state.seaWars.get(key) ?? 0) < WAR_MIN_YEARS * GOD.warlen)) { na.gold -= spend(state, warCost(na), a) * 0.5; nb.gold -= spend(state, warCost(nb), b) * 0.5; continue; } // sea war: waiting for a fleet to land (still costs money)
     // A war lasts at least WAR_MIN_YEARS and never ends by chance while an invasion ship of either side is still under way
     const began = state.seaWars.get(key) ?? state.warStart.get(key) ?? state.year;
-    const wantsPeace = state.year - began >= WAR_MIN_YEARS && !state.ships.some(sh => sh.invasion && (sh.nation === a ? sh.invasion.enemy === b : sh.nation === b && sh.invasion.enemy === a)) && rnd() < 0.008 + (na.gold < 0 || nb.gold < 0 ? 0.02 : 0);
+    const wantsPeace = state.year - began >= WAR_MIN_YEARS * GOD.warlen && !state.ships.some(sh => sh.invasion && (sh.nation === a ? sh.invasion.enemy === b : sh.nation === b && sh.invasion.enemy === a)) && rnd() < (0.008 + (na.gold < 0 || nb.gold < 0 ? 0.02 : 0)) / GOD.warlen;
     if (!list || na.tiles === 0 || nb.tiles === 0 || wantsPeace) { // a broke nation wants peace
       state.wars.delete(key); state.seaWars.delete(key); state.warStart.delete(key);
       if (na.tiles && nb.tiles) logEvent(state, `${na.name} and ${nb.name} make peace`);
@@ -381,7 +381,7 @@ function stepEvents(world, state, woods = true) { // woods = false: the life of 
     if (state.wars.has(key) || state.alliances.has(key)) continue;
     const [a, b] = pairIds(key);
     if (nations[a].dead || nations[b].dead || nations[a].rebel || nations[b].rebel || state.vassals.get(a)?.lord === b || state.vassals.get(b)?.lord === a) continue;
-    let p = 0.003 * (state.trades.has(key) ? 2 : 1) * (commonEnemy(state, a, b) ? 4 : 1);
+    let p = 0.003 * GOD.ally * (state.trades.has(key) ? 2 : 1) * (commonEnemy(state, a, b) ? 4 : 1);
     if (rnd() < p) { state.alliances.set(key, state.year); logEvent(state, `${nations[a].name} and ${nations[b].name} form an alliance`); }
   }
   for (const key of [...state.alliances.keys()]) {
@@ -399,14 +399,14 @@ function stepEvents(world, state, woods = true) { // woods = false: the life of 
     if (x === y) continue;
     const key = pairKey(x.id, y.id);
     if (state.wars.has(key) || state.alliances.has(key) || state.vassals.get(x.id)?.lord === y.id || state.vassals.get(y.id)?.lord === x.id) continue;
-    if (!commonEnemy(state, x.id, y.id) || rnd() >= 0.05) continue;
+    if (!commonEnemy(state, x.id, y.id) || rnd() >= 0.05 * GOD.ally) continue;
     state.alliances.set(key, state.year);
     logEvent(state, `${x.name} and ${y.name} ally against their common enemy`);
   }
 
   // Trade: neighbors not at war swap their main products and both earn gold
   for (const [key] of edges) {
-    if (state.wars.has(key) || state.trades.has(key) || rnd() >= 0.01) continue;
+    if (state.wars.has(key) || state.trades.has(key) || rnd() >= 0.01 * GOD.treaty) continue;
     const [a, b] = pairIds(key); if (nations[a].dead || nations[b].dead || nations[a].rebel || nations[b].rebel) continue;
     state.trades.add(key);
     logEvent(state, `${nations[a].name} and ${nations[b].name} start trading (${nations[a].industry === nations[b].industry ? 'both rich in ' + nations[a].industry : nations[a].industry + ' for ' + nations[b].industry})`);
@@ -438,18 +438,18 @@ function stepEvents(world, state, woods = true) { // woods = false: the life of 
 
   // Revolution: the chance grows steeply with size (a small nation almost never splits, a huge one often does)
   for (const n of nations) {
-    if (n.tiles < 400 || n.rebel || nations.filter(q => q.tiles > 0).length >= MAX_NATIONS || rebelsOf(state, n.id).length) continue;
+    if (n.tiles < 400 || n.rebel || nations.filter(q => q.tiles > 0).length >= GOD.nations || rebelsOf(state, n.id).length) continue;
     const sizeF = Math.pow(n.tiles / 3000, 2); // 0.02 at 400 tiles, 1 at 3000, 4 at 6000
     const reign = n.id === state.topId ? state.year - state.topSince : 0;
     const dom = reign > 20 ? Math.min(0.03, (reign - 20) / 10 * 0.0005) : 0;
     const strain = Math.min(1, sizeF * 2); // debt, war and long rule matter mostly for big nations
     const p = Math.min(0.05, 0.00001 + 0.0005 * sizeF + strain * ((n.gold < 0 ? 0.003 : 0) + (atWar(state, n.id) ? 0.0004 : 0) + dom * 0.3));
-    if (rnd() < p) { revolt(world, state, n, dom * 0.3 * strain > p / 2 ? 'the empire is too big to hold together' : 0.0005 * sizeF > p / 2 ? 'too large to govern' : n.gold < 0 ? 'bankruptcy' : ''); break; }
+    if (rnd() < p * GOD.revolt) { revolt(world, state, n, dom * 0.3 * strain > p / 2 ? 'the empire is too big to hold together' : 0.0005 * sizeF > p / 2 ? 'too large to govern' : n.gold < 0 ? 'bankruptcy' : ''); break; }
   }
 
   // Plague
   for (const n of nations) {
-    if (n.tiles > 0 && rnd() < 0.0006) { for (const c of state.byNation.get(n.id) || []) c.pop *= 0.8; logEvent(state, `Plague strikes ${n.name}`); }
+    if (n.tiles > 0 && rnd() < 0.0006 * GOD.plague) { for (const c of state.byNation.get(n.id) || []) c.pop *= 0.8; logEvent(state, `Plague strikes ${n.name}`); }
   }
 
   // Colonies pay tribute to their overlord every year; they may break free, or be annexed after a long time
