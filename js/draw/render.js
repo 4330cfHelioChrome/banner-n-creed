@@ -1722,8 +1722,18 @@ const PERSON_COLORS = ['#2f5d8a', '#6b8e3d', '#b08a4a', '#8a4a6b'];
 
 // Fishing boats sail out from their harbor along a water route (a breadth-first path over the same body of water, up to maxD
 // tiles away) and back again, so they get a long way out instead of circling the pier. Render-only.
+// Places on open water for a port's own craft and for escorts: `least` to `most` tiles from the dock, at least `gap` apart, never close to a harbor; in an order that looks random but stays
+const seaSpots = new Map(); let seaSpotsOf = null;
+function seaPlaces(dock, least, most, gap, count) {
+  if (seaSpotsOf !== world) { seaSpots.clear(); seaSpotsOf = world; } const N = world.size, s0 = dock.y * N + dock.x, key = s0 + '|' + least + '|' + count, old = seaSpots.get(key); if (old) return old;
+  const depth = new Map([[s0, 0]]), q = [s0], docks = state.cities.filter(c => c.dock).map(c => c.dock), ok = [], out = [];
+  for (let h = 0; h < q.length; h++) { const i = q[h], d = depth.get(i), x = i % N, y = (i / N) | 0; if (d >= most * 1.5) continue; for (const [dx, dy] of DIRS8) { const X = x + dx, Y = y + dy, j = Y * N + X; if (X < 1 || Y < 1 || X >= N - 1 || Y >= N - 1 || depth.has(j) || !isWater(world, X, Y) || Math.hypot(X - dock.x, Y - dock.y) > most) continue; depth.set(j, d + 1); q.push(j); } }
+  for (const i of q) { const x = i % N, y = (i / N) | 0; if (Math.hypot(x - dock.x, y - dock.y) < least || docks.some(o => Math.hypot(o.x - x, o.y - y) < 8.5)) continue; if (DIRS8.every(([a, b]) => isWater(world, x + a, y + b))) ok.push([hash(i * 7 + s0) >>> 0, x, y]); }
+  ok.sort((a, b) => a[0] - b[0]); for (const [, x, y] of ok) { if (out.length >= count) break; if (out.every(o => Math.hypot(o.x - x, o.y - y) >= gap)) out.push({ x, y }); }
+  seaSpots.set(key, out); return out;
+}
 function fishRoutes(c, dock, maxD) {
-  if (c._fr && c._fr.dock === dock) return c._fr.routes;
+  if (c._fr && c._fr.dock === dock && c._fr.far) return c._fr.routes;
   const size = world.size, start = dock.y * size + dock.x, comp = world.waterComp[start];
   const par = new Map([[start, -1]]), depth = new Map([[start, 0]]), q = [start];
   for (let h = 0; h < q.length; h++) {
@@ -1738,12 +1748,13 @@ function fishRoutes(c, dock, maxD) {
       par.set(j, i); depth.set(j, d + 1); q.push(j);
     }
   }
-  const far = q.filter(i => depth.get(i) >= Math.min(maxD, 4)), pool = far.length ? far : q, routes = [];
-  for (let k = 0; k < 5; k++) {
-    const end = pool[hash(c.x * 31 + c.y * 17 + k * 101) % pool.length], path = seaPath(world, dock, { x: end % size, y: (end / size) | 0 }) || [start]; // (straight out, at any angle)
+  // At sea every boat has a fishing ground of its own, far out and well apart from the others (all of them once worked within a few tiles of the harbor)
+  const far = q.filter(i => depth.get(i) >= Math.min(maxD, 4)), pool = far.length ? far : q, routes = [], L = c.dock === dock ? seaPlaces(dock, 9, 16, 4.5, 8) : [];
+  for (let k = 0; k < Math.max(5, L.length); k++) {
+    const end = pool[hash(c.x * 31 + c.y * 17 + k * 101) % pool.length], path = seaPath(world, dock, L.length ? L[k % L.length] : { x: end % size, y: (end / size) | 0 }) || [start]; // (straight out, at any angle)
     routes.push(path.map(i => [i % size, (i / size) | 0]));
   }
-  c._fr = { dock, routes };
+  c._fr = { dock, routes, far: true };
   return routes;
 }
 function drawFishingBoats(c, dock, n, maxD, s, fine, now) {
@@ -1751,7 +1762,7 @@ function drawFishingBoats(c, dock, n, maxD, s, fine, now) {
   for (let k = 0; k < n; k++) {
     const route = routes[k % routes.length], len = route.length - 1, h = hash(c.x * 71 + c.y * 13 + k);
     if (len < 1) continue;
-    const ph = (now / (15000 + (h % 7000)) + (h % 97) / 97) % 1, tri = ph < 0.5 ? ph * 2 : 2 - ph * 2, f = tri * tri * (3 - 2 * tri) * len; // out and back, slowing at both ends
+    const ph = (now / ((15000 + (h % 7000)) * Math.max(1, len / 9)) + (h % 97) / 97) % 1, tri = ph < 0.5 ? ph * 2 : 2 - ph * 2, f = tri * tri * (3 - 2 * tri) * len; // out and back, slowing at both ends
     const i = Math.min(len - 1, Math.floor(f)), u = f - i, wx = route[i][0] + (route[i + 1][0] - route[i][0]) * u, wy = route[i][1] + (route[i + 1][1] - route[i][1]) * u;
     const bx = (wx - cam.x) * s + W / 2 + s / 2, by = (wy - cam.y) * s + H / 2 + s * 0.6 + Math.sin(now / 700 + h) * s * 0.02;
     if (bx < -s * 2 || by < -s * 2 || bx > W + s * 2 || by > H + s * 2) continue;
@@ -2267,7 +2278,7 @@ function pixWake(x0, wy, sw, now, seed) {
   if (((now / 260 + seed) | 0) % 3) { ctx.fillStyle = 'rgba(214,236,242,' + SOFT + ')'; ctx.fillRect(x0 + 3 * q, wy + q, (sw - 6) * q, q); } // foam under the hull, flickering
 }
 
-// Each ship on the map is shown as a small fleet: the ship itself plus 0-2 escorts of mixed types (decoration, the simulation has one ship).
+// Each ship on the map is shown as a small fleet: the ship itself plus 0-3 escorts of mixed types (decoration, the simulation has one ship).
 // How they move is render-only and meant to look heavy. A ship keeps the trail of tiles the simulation took it over and runs along a
 // smooth curve through them like a mass on a soft spring: it gathers way, carries it and loses it slowly, and its bow swings round at
 // a limited rate. Under way the escorts sail in line astern on the same curve; at rest they drift to their own places round the leader.
@@ -2378,7 +2389,7 @@ function updateShipVisual(sh, now) {
   const trade = sh.kind === 'trade', id = sh.id || 0, bt = fightOf(sh, now);
   if (!sh.mates) {
     sh.vx = sh.x; sh.vy = sh.y; sh.mates = [];
-    const types = trade ? TRADE_TYPES : WAR_TYPES, n = sh.river ? 1 : 1 + (trade ? [0, 0, 1] : [1, 0, 2, 1])[(id % 12) % (trade ? 3 : 4)]; // (few escorts: with one to three beside every war ship the ports were full of hulls)
+    const types = trade ? TRADE_TYPES : WAR_TYPES, n = sh.river ? 1 : (trade ? 1 : 2) + (id % 3);
     for (let k = 1; k < n && k <= FLEET_SLOTS.length; k++) { const slot = FLEET_SLOTS[k - 1]; sh.mates.push({ slot, type: types[hash(id * 7 + k) % 3], px: sh.x + slot[0], py: sh.y + slot[1] }); }
   }
   const m = shipMoves.get(sh) || newShipMove(sh, sh.x, sh.y, sh.hx === undefined ? (id % 2 ? Math.PI : 0) : Math.atan2(sh.hy, sh.hx)), tr = m.tr;
