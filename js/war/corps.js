@@ -517,7 +517,7 @@ function headingTo(world, state, c, tx, ty, fld) {
 function marchCorps(world, state, c, tx, ty) {
   const dx = tx - c.x, dy = ty - c.y, d = Math.hypot(dx, dy), size = world.size;
   if (d < 0.05) return;
-  const step = Math.min(CORPS_SPEED * groundAt(world, c.x, c.y).speed, d), base = Math.atan2(dy, dx);
+  const step = Math.min(CORPS_SPEED * GOD.march * groundAt(world, c.x, c.y).speed, d), base = Math.atan2(dy, dx);
   for (const turn of [0, 0.5, -0.5, 1, -1, 1.5, -1.5]) {
     const a = base + turn, nx = c.x + Math.cos(a) * step, ny = c.y + Math.sin(a) * step, ix = Math.floor(nx), iy = Math.floor(ny);
     if (ix < 0 || iy < 0 || ix >= size || iy >= size || isWater(world, ix, iy) || corpsBlocked(state, c, ix, iy) || corpsBlocked(state, c, Math.floor((c.x + nx) / 2), Math.floor((c.y + ny) / 2))) continue;
@@ -921,7 +921,7 @@ function stepCorps(world, state, edges) {
     else if (fld.foreign[idx] > 3) extra = 0.04 * MARCH_TOLL;       // deep in foreign land: no supplies
     else if (fld.foreign[idx] > 0) extra = 0.006 * MARCH_TOLL;
     const tt = world.tiles[Math.floor(c.y)][Math.floor(c.x)], safe = tt === T.PLAIN || tt === T.BEACH || homes[idx] === 1; // open flat country, towns and villages: hardly anybody dies there
-    rate = safe ? extra * SAFE_TOLL : rate + extra;
+    rate = (safe ? extra * SAFE_TOLL : rate + extra) * GOD.toll;
     c.troops *= 1 - Math.min(0.5, rate); if (c.engines) thinEngines(state, c);
     if (c.mode === 'stranded') {
       const there = owner[idx];
@@ -950,7 +950,7 @@ function stepCorps(world, state, edges) {
       const dest = c.dest;
       if (!dest || !state.cities.includes(dest) || owner[dest.y * size + dest.x] !== c.nation || c.tfld.dist[idx] < 0) c.mode = 'home';
       else {
-        const city = walkHome(world, state, c, c.tfld, CORPS_SPEED * g.speed);
+        const city = walkHome(world, state, c, c.tfld, CORPS_SPEED * GOD.march * g.speed);
         if (city) { city.army += c.troops; c.home = city; addFade(state, c, ...intoTown(c, city), 2600, false, { city }); c.dead = true; }
         continue;
       }
@@ -983,7 +983,7 @@ function stepCorps(world, state, edges) {
       continue;
     }
     if (c.mode === 'home') {
-      const wx = c.x, wy = c.y, city = walkHome(world, state, c, lodgeField(world, state, c, fld, idx), CORPS_SPEED * g.speed);
+      const wx = c.x, wy = c.y, city = walkHome(world, state, c, lodgeField(world, state, c, fld, idx), CORPS_SPEED * GOD.march * g.speed);
       if (city || Math.hypot(c.x - wx, c.y - wy) > 0.02) c.idle = 0; else if ((c.idle = (c.idle || 0) + 1) > 3 && c.lodge >= 0) { c.lodge--; c.idle = 0; c.hroute = null; c.noRoute = undefined; } // no way through to that town: a smaller one will do
       if (city) { city.army += c.troops; c.home = city; addFade(state, c, ...intoTown(c, city), 2600, false, { city }); c.dead = true; }
       continue;
@@ -1045,7 +1045,7 @@ function stepCorps(world, state, edges) {
     const W = aWins ? a : b, L = aWins ? b : a, wt = aWins ? tc.ta : tc.tb, wEnd = Math.max(W.troops * 0.2, W.troops - L.troops * (wt === 'ambush' || wt === 'night' ? 0.5 : 0.7)); // (a surprise costs the winner less)
     // the beaten army is destroyed, or a part of it gets away and walks home; there is no way out of a ring
     const lEnd = L.troops >= 80 && wt !== 'encircle' && wt !== 'flank' && !L.sortie && rnd() < 0.45 ? L.troops * (0.2 + rnd() * 0.15) : 0;
-    const f = { a, b, start: state.year, dur: FIGHT_YEARS + Math.floor(rnd() * FIGHT_YEARS + Math.min(8, (a.troops + b.troops) / 900)), winner: W, loser: L, a0: a.troops, b0: b.troops, aEnd: aWins ? wEnd : lEnd, bEnd: aWins ? lEnd : wEnd, ta: tc.ta, tb: tc.tb, left: lEnd, x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+    const f = { a, b, start: state.year, dur: Math.max(2, Math.round((FIGHT_YEARS + Math.floor(rnd() * FIGHT_YEARS + Math.min(8, (a.troops + b.troops) / 900))) * GOD.battle)), winner: W, loser: L, a0: a.troops, b0: b.troops, aEnd: aWins ? wEnd : lEnd, bEnd: aWins ? lEnd : wEnd, ta: tc.ta, tb: tc.tb, left: lEnd, x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
     a.fight = f; b.fight = f; a.fx = b.x - a.x; a.fy = b.y - a.y; b.fx = -a.fx; b.fy = -a.fy;
     state.fights.push(f); a.route = b.route = null; for (const [c, o] of [[a, b], [b, a]]) if (c.pounce) { // out of the woods or from behind the mountain, upon an army that did not know
       pushEffect(state, o.x, o.y, 'alert', { sound: 'warcry' }); pushEffect(state, o.x, o.y, 'volley', { shot: c.pounce.from === 'hill' ? 'rocks' : 'arrows', from: [c.x, c.y], sound: 'horn' });
