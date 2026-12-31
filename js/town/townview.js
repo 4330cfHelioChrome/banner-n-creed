@@ -13,16 +13,17 @@ const TownView = (() => {
     if (!TownGround.whole) { // the level before shows wherever a chunk is not ready yet: only there while one zooms, else painted once (`drawStill`)
       if (zooming) { ctx.save(); ctx.clip(TownGround.gaps()); before(s, now); ctx.restore(); } else drawStill('before', fineGround.ver + '|' + forestVer + '|' + TownMini.version(), () => before(s, now), 900);
     }
-    const wait = TownGround.whole ? 0 : 200; drawStill('ground', TownGround.version(), () => TownGround.draw('g', now), wait, parts('g', now));
+    const wait = TownGround.whole ? 0 : 200; const at = performance.now(); drawStill('ground', TownGround.version(), () => TownGround.draw('g', now), wait, parts('g', now, at));
     Batch.begin(canvas.width, canvas.height); safeDraw(RiverFlow.draw, 5, now); safeDraw(RiverFlow.lap, 5, now); Batch.end(); TownGround.draw('surf', now);
     const N = world.size, x = -cam.x * s + canvas.width / 2, y = -cam.y * s + canvas.height / 2;
     ctx.globalAlpha = Math.min(1, 0.07 * SETTINGS.tint); ctx.imageSmoothingEnabled = true; /* (no hard squares on the water of a mouth) */ ctx.drawImage(terrainCache.tint.cv, x, y, N * s, N * s); ctx.globalAlpha = 1; ctx.imageSmoothingEnabled = false;
     if (stones.of !== terrainCache.borders) { stones.of = terrainCache.borders; stones.n++; } drawStill('stones', stones.n + '', () => borders(s), 400); // (hundreds of stones that never move: one picture)
     safeDraw(TownLife.under, now);
-    drawStill('tall', TownGround.version(), () => TownGround.draw('o', now), wait, parts('o', now));
+    drawStill('tall', TownGround.version(), () => TownGround.draw('o', now), wait, parts('o', now, at));
     safeDraw(TownLife.over, now);
   }
-  const parts = (layer, now) => ({ now: TownGround.version, due: (since) => TownGround.whole && TownGround.came() > since /* (nothing lies under the gaps any more: a chunk that filled one has to show at once, or the place is black) */, paint: (since) => TownGround.draw(layer, now, since) });
+  // (at: one time for both layers. Each looked at the clock for itself, so the ground of a chunk could show without its houses)
+  const parts = (layer, now, at) => ({ at, now: TownGround.version, due: (since) => TownGround.whole && TownGround.came() > since /* (nothing lies under the gaps any more: a chunk that filled one has to show at once, or the place is black) */, paint: (since) => TownGround.draw(layer, now, since) });
   function before(s, now) { drawGroundCache(0); safeDraw(drawRoutes, 4, now); safeDraw(forest, s); safeDraw(TownMini.draw, 'm'); }
   function forest(s) { const w = canvas.width / 2 / s, h = canvas.height / 2 / s, N = world.size; if (s >= SETTINGS.treeZoom) drawForest(Math.max(0, Math.floor(cam.x - w) - 1), Math.min(N - 1, Math.ceil(cam.x + w)), Math.max(0, Math.floor(cam.y - h) - 1), Math.min(N - 1, Math.ceil(cam.y + h)), s, 4, null); } // the woods of the level before, until the chunks are ready
   function borders(s) { // borders between two nations as rows of painted stones (not along the sea or free land)
