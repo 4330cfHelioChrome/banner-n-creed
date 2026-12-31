@@ -34,7 +34,7 @@ const canSend = (state, c) => !c.fort && !c.barracks && !c.decline && c.pop >= S
 const townGap = (world, x, y) => (riverNear(world, x, y, 3) > 0 ? 17 : 24); // tiles between two towns
 // Trains for a new home far from the old one. The best of several candidate sites: good land, by a river (`riverside` in cities.js) or a road, well away from the border and
 // from other towns, not too far from the middle of the realm. Ports are looked for half of the time.
-function growCities(world, state) {
+function* growCities(world, state) {
   const { nations, owner, cities, size } = state, rnd = Math.random, field = borderField(world, state);
   const treks = state.treks || (state.treks = []);
   indexCities(state);
@@ -43,7 +43,7 @@ function growCities(world, state) {
     const mine = realCities(state, n.id), out = treks.filter(t => t.nation === n.id && !t.kind); // (kind: villages, mines and castles have their own trains)
     if (!mine.some(c => canSend(state, c)) || mine.length + out.length >= cityLimit(n) || out.length > 4) continue;
     const wantPort = rnd() < 0.45, small = n.tiles < 260, r0 = Math.sqrt(n.tiles);
-    let best = null, bestScore = -Infinity, found = 0, waters = null; // waters: the rivers of the realm
+    yield; let best = null, bestScore = -Infinity, found = 0, waters = null; // waters: the rivers of the realm
     for (let t = 0; t < 320 && found < 30; t++) {
       const i = t % 2 ? byRiver(world, waters || (waters = world.riverList.filter(j => owner[j] === n.id)), rnd) : Math.floor(rnd() * size * size);
       if (i < 0 || owner[i] !== n.id || world.river[i] || field[i] < (small ? 3 : 7)) continue;
@@ -58,7 +58,7 @@ function growCities(world, state) {
       const score = Math.min(near, 45) * 0.7 + riverside(world, x, y) * 26 + Math.min(field[i], 16) * 1.6 - (n.cx === undefined ? 0 : Math.hypot(x - n.cx, y - n.cy) / r0 * 12) + Math.min(citySuit(world, x, y), 12) * 1.2 + (state.roadTiles.has(i) ? 6 : 0) + rnd() * 6;
       if (score > bestScore) { bestScore = score; best = { x, y }; }
     }
-    if (!best) continue;
+    if (!best) continue; yield;
     for (const c of mine.filter(c => canSend(state, c)).sort((a, b) => Math.hypot(a.x - best.x, a.y - best.y) - Math.hypot(b.x - best.x, b.y - best.y)).slice(0, 2))
       if (sendSettlers(world, state, c, best, Math.min(350, Math.round(c.pop * 0.06)))) { logEvent(state, `Settlers leave ${c.name} (${n.name}) in search of a new home`); break; }
   }
@@ -205,10 +205,10 @@ function addFort(world, state, n, x, y, trial = false) { // trial: only see whet
   if (trial) return c; c.landStyle = landStyle(world, x, y, fp.tiles, false); c.camp = state.year; plan.since = state.year + FORT_WAIT; c.castle = plan; c.name = fortName(state); state.cities.push(c); roadsOffWalls(world, state); indexCities(state); return c;
 }
 const fortGarrison = (state, c, n) => clamp(70 + n.army * 0.01, 80, 380) * (atWar(state, n.id) ? 1.4 : 1);
-function stepForts(world, state) {
+function* stepForts(world, state) {
   const { nations } = state, rnd = Math.random, field = borderField(world, state), N = state.size;
   for (const n of nations) {
-    if (!n.tiles) continue;
+    yield; if (!n.tiles) continue;
     const all = state.byNation.get(n.id) || [], forts = all.filter(c => c.fort), towns = realCities(state, n.id); if (!towns.length) continue;
     const cost = spend(state, FORT_COST, n.id), war = atWar(state, n.id);
     if (forts.length < fortLimit(n) && (state.treks || []).filter(t => t.kind === 'fort' && t.nation === n.id).length < Math.min(2, fortLimit(n) - forts.length) && n.gold > cost * 3 && rnd() < (war ? 0.3 : 0.16) && !n.rebel) {
