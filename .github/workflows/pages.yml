@@ -1,6 +1,6 @@
 # Publishes the game on GitHub Pages. There is no build step: the files are only copied.
 #   main -> https://4330cfheliochrome.github.io/banner-n-creed/
-#   dev  -> https://4330cfheliochrome.github.io/banner-n-creed/dev/   (preview)
+#   dev  -> https://4330cfheliochrome.github.io/banner-n-creed/preview/   (with a blue icon, images/preview)
 # A repository has only one Pages site, so every run puts both branches into it.
 name: Deploy to GitHub Pages
 
@@ -43,12 +43,13 @@ jobs:
           mkdir -p site
           (cd main && cp -r $files ../site/)
           if [ "${{ steps.dev.outcome }}" = "success" ]; then
-            mkdir -p site/dev
-            (cd dev && cp -r $files ../site/dev/)
+            mkdir -p site/preview
+            (cd dev && cp -r $files ../site/preview/)
+            if [ -d site/preview/images/preview ]; then cp site/preview/images/preview/* site/preview/images/; fi # its own icon, so the two tabs can be told apart
           fi
       - name: Stamp the files with their version # js/x.js -> js/x.js?v=<commit>, so a browser never mixes in old copies from its cache
         run: |
-          for b in main:site dev:site/dev; do
+          for b in main:site dev:site/preview; do
             page="${b#*:}/index.html"
             [ -f "$page" ] || continue
             v=$(git -C "${b%%:*}" rev-parse --short HEAD)
