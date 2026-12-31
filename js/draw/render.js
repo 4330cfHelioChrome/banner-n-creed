@@ -1164,7 +1164,7 @@ const dropStill = () => { for (const l of stillLayers.values()) l.key = ''; }; /
 function drawStill(name, key, paint, wait = 0, parts = null) {
   if (zooming) { paint(); return; } if (wait && drawMs > 20) wait = Math.max(wait, Math.min(900, drawMs * 8)); // (on a slow machine painting the layers anew was most of a frame)
   let l = stillLayers.get(name); if (!l) { const cv = document.createElement('canvas'); stillLayers.set(name, l = { cv, c: cv.getContext('2d'), key: '' }); }
-  const W = canvas.width, H = canvas.height, s = cam.scale, main = ctx, now = performance.now(), M = !parts && STILL_AHEAD.has(name) ? STILL_ROOM : 0, CW = W + 2 * M, CH = H + 2 * M; if (stillFor < 1) wait = Math.max(wait, 400);
+  const W = canvas.width, H = canvas.height, s = cam.scale, main = ctx, now = parts && parts.at || performance.now(), M = !parts && STILL_AHEAD.has(name) ? STILL_ROOM : 0, CW = W + 2 * M, CH = H + 2 * M; if (stillFor < 1) wait = Math.max(wait, 400);
   let X = M, Y = M, ok = l.key !== '' && l.state === state && l.s === s && l.cv.width === CW && l.cv.height === CH; // (X, Y): where the corner of the screen lies in the picture
   const fill = (fn, x0, y0, x1, y1) => { // paint this part of the picture, a piece of the size of the screen at a time
     const c = l.c, cx = cam.x, cy = cam.y; try {
