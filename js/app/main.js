@@ -157,7 +157,7 @@ const monthName = (tick) => new Date(2000, tick % TICKS_A_YEAR, 15).toLocaleStri
 const escapeHtml = (t) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 function logHtml(line) { // (the number in the line counts ticks)
   const m = /^\[Year (\d+)\] (.*)$/.exec(line), year = m ? String(yearNo(+m[1])) : '', raw = m ? m[2] : line, text = escapeHtml(translateLog(raw)); // stored in English, shown in the chosen language
-  const cls = /war|battle|ambush|raiders|sets fire|perish|siege|sinks|storm|revolt|rising|decline|deserted|desert spreads|give way|burns|pulls down|exhausted|plague|famine|overrun|surrender|falls|razed|ERROR/i.test(raw) ? 'bad' : /peace|alliance|trad|road|harbor|founded|colony|merge|castle|finished|turns green|Woods spread/i.test(raw) ? 'good' : '';
+  const cls = /war|battle|ambush|hidden fleet|hides a fleet|gives chase|has lured|raiders|sets fire|perish|siege|sinks|storm|revolt|rising|decline|deserted|desert spreads|give way|burns|pulls down|exhausted|plague|famine|overrun|surrender|falls|razed|ERROR/i.test(raw) ? 'bad' : /peace|alliance|trad|road|harbor|founded|colony|merge|castle|finished|turns green|Woods spread/i.test(raw) ? 'good' : '';
   return `<div class="ln ${cls}">${year ? `<span class="yr">${year}</span>` : ''}${text}</div>`;
 }
 
@@ -290,6 +290,11 @@ function tipRows(title, n, rows) {
 }
 const shipType = (sh) => t(sh.kind === 'trade' ? (sh.river ? 'riverBarge' : 'tradeShip') : sh.mission ? 'settlerShip' : sh.invasion ? 'invasionShip' : sh.transfer ? 'troopTransport' : 'warship');
 const shipFrom = (sh) => (sh.kind === 'trade' ? sh.from && sh.from.name : sh.city && sh.city.name);
+function fleetGoalText(sh, F) { // what a fleet is up to (fleets.js)
+  const W = F.wile, at = (o) => placeName(o.y * MAP_SIZE + o.x); if (F.phase === 'muster' || !F.goal) return t('gGather', { p: at(F.goal || sh) });
+  if (W && W.bait && W.bait.includes(sh)) return t(W.phase === 'run' ? 'gRun' : 'gBait'); if (W) return t(W.since === null ? 'gHideGo' : 'gHide', { p: at(W) });
+  return t(F.chase ? 'gChase' : F.pounce ? 'gPounce' : 'gCruise', { p: at(F.goal) });
+}
 function shipGoal(sh) { // where it is going, or what it does
   let to;
   if (sh.battle) to = t('inSeaBattle');
@@ -297,6 +302,7 @@ function shipGoal(sh) { // where it is going, or what it does
   else if (sh.mission) to = t('newLand', { p: placeName(sh.mission.target) });
   else if (sh.invasion) to = placeName(sh.invasion.target) + (state.nations[sh.invasion.enemy] ? ' (' + state.nations[sh.invasion.enemy].name + ')' : '');
   else if (sh.transfer) to = sh.transfer.city && sh.transfer.city.name;
+  else if (sh.fleet) to = fleetGoalText(sh, sh.fleet);
   else if (sh.station) to = t('blockading', { c: sh.station.city.name });
   else if (sh.path && sh.path.length) to = placeName(sh.path[sh.path.length - 1]);
   else to = t('onGuard', { p: shipFrom(sh) || t('itsPort') });
@@ -304,8 +310,8 @@ function shipGoal(sh) { // where it is going, or what it does
 }
 function shipTip(sh) {
   const n = state.nations[sh.nation], trade = sh.kind === 'trade';
-  const bt = sh.battle, tac = bt ? (sh === bt.a ? bt.ta : bt.tb) : '';
-  return tipRows(shipType(sh), n, [[t('tactic'), tac && !trade ? t('st_' + tac) : null], [t('formation'), !bt && !trade && sh.path ? t('f_' + fleetForm(state, sh)) : null], [t('soldiers'), trade ? null : Math.round(sh.troops || 0)], [t('from'), shipFrom(sh)], [t('to'), shipGoal(sh)], [t('built'), sh.born !== undefined ? t('builtYear', { y: yearNo(sh.born) }) : null]]);
+  const bt = sh.battle, tac = bt ? seaTactic(bt, sh) : '', F = sh.fleet && sh.fleet.ships.length > 1 ? sh.fleet : null;
+  return tipRows(shipType(sh), n, [[t('tactic'), tac && !trade ? t('st_' + tac) : null], [t('formation'), !bt && !trade && (sh.path || F) ? t('f_' + fleetForm(state, sh)) : null], [t('fleet'), F ? t('fleetShips', { k: F.ships.length, c: shipFrom(F.ships[0]) || '?' }) : null], [t('soldiers'), trade ? null : Math.round(sh.troops || 0)], [t('from'), shipFrom(sh)], [t('to'), shipGoal(sh)], [t('built'), sh.born !== undefined ? t('builtYear', { y: yearNo(sh.born) }) : null]]);
 }
 function corpsGoal(a) {
   const enemy = state.nations[a.enemy];
