@@ -88,6 +88,12 @@ const TownLife = (() => {
     if (colT.length < W) colT = new Int32Array(W); if (rowT.length < H) rowT = new Int32Array(H);
     for (const [out, n, c0] of [[colT, W, CX], [rowT, H, CY]]) { cells(colsOf, 0, n, c0); for (let k = 0; k + 1 < colsOf.length; k += 2) out.fill(colsOf[k + 1], colsOf[k], colsOf[k + 2]); }
   }
+  function layers() { // the same heights for the graphics card (gpu.js): every chunk or town picture in view, where it lies on the screen and when it last changed
+    const L = []; if (S >= TOWN_ZOOM) { const D = TownGround.CH * A, z = TownGround.CH * S, bx = CX + 1e-4, by = CY + 1e-4; for (let y = Math.floor(Y0 / TownGround.CH); y <= Math.floor(Y1 / TownGround.CH); y++) for (let x = Math.floor(X0 / TownGround.CH); x <= Math.floor(X1 / TownGround.CH); x++) { const ch = TownGround.chunks.get(y * 1024 + x); if (!ch || !ch.z) continue; const a = Math.round(bx + x * z), b = Math.round(by + y * z); L.push({ key: ch, id: y * 1024 + x, z: ch.z, v: ch.v, w: D, h: D, box: [a, b, Math.round(bx + (x + 1) * z) - a, Math.round(by + (y + 1) * z) - b], from: [x * D, y * D, 1] }); } }
+    else for (const m of minis) { let id = gids.get(m); if (!id) gids.set(m, id = ++lastGid); const a = Math.floor(CX + m.x0 * Q) - 1, b = Math.floor(CY + m.y0 * Q) - 1; L.push({ key: m, id, z: m.z, v: m.turn ? TownMini.version() : -1, w: m.W, h: m.H, box: [a, b, Math.ceil(m.W * m.f * Q) + 3, Math.ceil(m.H * m.f * Q) + 3], from: [m.x0, m.y0, m.f] }); }
+    GpuBatch.heights(L, S >= TOWN_ZOOM, CX, CY, Q);
+  }
+  const gids = new WeakMap(); let lastGid = 0;
   function covered(X, Y, w, h, foot) { // how many pixels of a figure are hidden
     if (veil.length < w * h) { veil = new Uint8Array(w * h); tops = new Uint8Array(w * h); } const c0 = Math.max(0, -X), c1 = Math.min(w, W - X), r0 = Math.max(0, -Y), r1 = Math.min(h, H - Y); let n = 0;
     if (S >= TOWN_ZOOM) {
@@ -105,11 +111,11 @@ const TownLife = (() => {
     for (let r = r0; r < r1; r++) { const need = foot - rowT[Y + r]; for (let c = c0, k = r * w + c0; c < c1; c++, k++) { const t = tops[k]; if (t > 0 && t > need) { veil[k] = 1; n++; } else veil[k] = 0; } } return n;
   }
   function drawStood() {
-    minis = S >= TOWN_ZOOM ? [] : TownPlan.all().filter(c => seen(c.x, c.y, c.village ? 5 : 18)).map(c => TownMini.get(c)).filter(m => m && m.z); stood.sort((a, b) => a.y - b.y); if (Batch.on) tables();
+    minis = S >= TOWN_ZOOM ? [] : TownPlan.all().filter(c => seen(c.x, c.y, c.village ? 5 : 18)).map(c => TownMini.get(c)).filter(m => m && m.z); stood.sort((a, b) => a.y - b.y); if (Batch.gpu) layers(); else if (Batch.on) tables();
     for (const { p, x, y, z, flip, al, ghost, far, k } of stood) {
       ctx.globalAlpha = al; K = k; if (k > 1.02) { if (!far && minis.length) { close = minis; const t = topAt(x * A, y * A - 4); if (t > 6) { if (!ghost) continue; ctx.globalAlpha = al * SHINE; } } put(p, x, y, z, flip); continue; } if (close === minis) close = []; if (far) { put(p, x, y, z, flip); continue; } const foot = y * A + 1.5, x0 = Math.round(x * A - (flip ? p.w - p.ax : p.ax)), y0 = Math.round(y * A - p.ay - z), hid = (px, py) => { const t = topAt(px, py); return t > 0 && py + t > foot; };
       if (S < TOWN_ZOOM) { close.length = 0; for (const m of minis) if (x0 + p.w > m.x0 && x0 < m.x0 + m.W * m.f && y0 + p.h > m.y0 && y0 < m.y0 + m.H * m.f) close.push(m); if (!close.length) { put(p, x, y, z, flip); continue; } }
-      if (Batch.on && p.px) { const X = Math.round(CX + x * S - (flip ? p.w - p.ax : p.ax) * Q), Y = Math.round(CY + y * S - (p.ay + z) * Q), w = Math.ceil(p.w * Q), h = Math.ceil(p.h * Q); if (X > W || Y > H || X + w < 0 || Y + h < 0) continue; if (covered(X, Y, w, h, foot)) Batch.masked(p, Q, flip, S < 50, X, Y, al, veil, ghost ? al * SHINE : 0); else put(p, x, y, z, flip); continue; }
+      if (Batch.on && p.px) { const X = Math.round(CX + x * S - (flip ? p.w - p.ax : p.ax) * Q), Y = Math.round(CY + y * S - (p.ay + z) * Q), w = Math.ceil(p.w * Q), h = Math.ceil(p.h * Q); if (X > W || Y > H || X + w < 0 || Y + h < 0) continue; if (Batch.gpu) { GpuBatch.put(p, Q, flip, S < 50, X, Y, al, foot, ghost ? al * SHINE : 0); continue; } if (covered(X, Y, w, h, foot)) Batch.masked(p, Q, flip, S < 50, X, Y, al, veil, ghost ? al * SHINE : 0); else put(p, x, y, z, flip); continue; }
       let any = false; const nx = Math.max(2, Math.ceil(p.w / 3)), ny = Math.max(2, Math.ceil(p.h / 3)); for (let v = ny; v >= 0 && !any; v--) for (let u = 0; u <= nx; u++) if (hid(x0 + Math.round((p.w - 1) * u / nx), y0 + Math.round((p.h - 1) * v / ny))) { any = true; break; } // (up to the edges: what covers a figure comes in from a side)
       if (!any) { put(p, x, y, z, flip); continue; }
       if (ghost) { ctx.globalAlpha = al * SHINE; put(p, x, y, z, flip); ctx.globalAlpha = al; }
