@@ -40,7 +40,7 @@ const TownLife = (() => {
     const Q = S / A * K, X = Math.round(CX + x * S - (flip ? p.w - p.ax : p.ax) * Q), Y = Math.round(CY + y * S - (p.ay + z) * Q);
     if (X > W || Y > H || X + p.w * Q < 0 || Y + p.h * Q < 0) return;
     if (Batch.on) { if (Batch.put(p, Q, flip, S < 50, X, Y, ctx.globalAlpha)) return; Batch.flush(); } // (one picture for all of them, see batch.js)
-    const m = small(p, flip, Q); if (m) ctx.drawImage(m, X, Y); else ctx.drawImage(flip ? mirror(p) : p.cv, X, Y, Math.ceil(p.w * Q), Math.ceil(p.h * Q));
+    if (p.late) p.late(); const m = small(p, flip, Q); if (m) ctx.drawImage(m, X, Y); else ctx.drawImage(flip ? mirror(p) : p.cv, X, Y, Math.ceil(p.w * Q), Math.ceil(p.h * Q));
   }
   // People, soldiers, carts and tents stand in the same space as houses, trees and walls. They wait here (`stand`) until those are drawn and
   // are drawn after them, back to front, without the parts that something in front of them (its foot is further south) hides.
@@ -1153,7 +1153,7 @@ const TownLife = (() => {
     for (let y = 0; y < h; y++) { const t = y / h, sway = Math.sin(t * 6 - ph) * w * 0.45 * t, half = w * Math.pow(1 - t, 0.75) * (0.82 + 0.3 * Math.sin(t * 13 - ph * 2)) * (t < 0.08 ? 0.75 : 1); for (let x = Math.floor(-half); x <= half; x++) { const d = Math.abs(x) / Math.max(1, half) * 0.75 + t * 0.7; if (t > 0.55 && h2(x + 20, y - f * 3, 7) < (t - 0.55) * 1.3) continue; set(cx + x + sway, cy - y, d < 0.28 ? 0xfffbe0 : d < 0.5 ? 0xffe27a : d < 0.78 ? 0xffae34 : d < 1.05 ? 0xf0701e : 0xb8361a); } }
   }, false);
   const halo = () => pic('halo', 128, 128, 64, 64, (set) => { for (let y = -63; y < 64; y++) for (let x = -63; x < 64; x++) { const d = Math.hypot(x, y) / 63; if (d < 1) set(64 + x, 64 + y, 0xff8a2a, Math.round(150 * (1 - d) * (1 - d))); } }, false);
-  function glow(x, y, r, al, now, id) { // firelight on the water: a wide flickering ellipse
+  function glow(x, y, r, al, now, id) { // firelight on the water: a wide flickering ellipse (while the hulls wait in a batch it goes straight to the screen, so it lies under all of them)
     if (al <= 0.01) return; const p = halo(), f = 0.85 + 0.15 * Math.sin(now / 70 + id) * Math.sin(now / 113 + id * 3), w = r * 4 * Q * f, h = w * 0.55; ctx.save(); ctx.globalCompositeOperation = 'lighter'; ctx.globalAlpha = Math.min(1, al * 2) * f; ctx.drawImage(p.cv, CX + x * S - w / 2, CY + y * S - h / 2, w, h); ctx.restore();
   }
   const splash = (f, big) => pic('spl' + f + (big ? 'b' : ''), big ? 33 : 19, big ? 60 : 36, big ? 16 : 9, big ? 56 : 33, (set) => { // a column of water: up and falling back, 8 frames
@@ -1180,13 +1180,14 @@ const TownLife = (() => {
   // and the powder smoke stays between the lines. Returns how the ship shakes (sideways in tiles, height in art pixels).
   const GUNS = { flag: 9, galleon: 8, caravel: 5, cog: 3, sloop: 3, longship: 0, barge: 1, boat: 0 };
   const volley = (id, now) => { const T = 3300 + h2(id, 5, 101) * 1300, c = now / T + h2(id, 6, 101); return [Math.floor(c), (c % 1) * T / 1000, T / 1000]; };
+  const bit = (x, y, w, v, al) => { if (Batch.on) Batch.rect(x, y, w, w, v, al); else ctx.fillRect(x, y, w, w); }; // a square fleck, v = 0xBBGGRR (by itself: in the colour that is set)
   // Boarding: ropes with grapples between the two hulls, and men who climb over them with sword and axe
   function boarders(b, m, now, top) {
     const F = b.foe, fx = (F.px ?? F.vx) + 0.5, fy = (F.py ?? F.vy) + 0.6; if (Math.hypot(fx - b.x, fy - b.y) > 1.5) return;
     top.push(() => {
       const n = Math.max(3, Math.round(m.L / 14)), z = m.z * 0.6;
       for (let q = 0; q < n; q++) { const v = (q / (n - 1) - 0.5) * m.L * 0.55, c = Math.cos(b.a), s = Math.sin(b.a), x0 = b.x + v * c / A, y0 = b.y + v * s / A, x1 = fx + (h2(q, b.id, 111) - 0.5) * 0.15, y1 = fy + v * 0.8 * Math.sin(b.a) / A;
-        ctx.fillStyle = '#4a3a28'; const N = 14; for (let i = 0; i <= N; i++) { const u = i / N, w = Math.max(1, Math.round(S / A)); ctx.fillRect(Math.round(CX + (x0 + (x1 - x0) * u) * S), Math.round(CY + (y0 + (y1 - y0) * u) * S - (z - Math.sin(u * Math.PI) * 3) * S / A), w, w); }
+        if (!Batch.on) ctx.fillStyle = '#4a3a28'; const N = 14; for (let i = 0; i <= N; i++) { const u = i / N, w = Math.max(1, Math.round(S / A)); bit(Math.round(CX + (x0 + (x1 - x0) * u) * S), Math.round(CY + (y0 + (y1 - y0) * u) * S - (z - Math.sin(u * Math.PI) * 3) * S / A), w, 0x283a4a, 1); }
         const u = (now / (2300 + h2(q, b.id, 112) * 1400) + h2(q, b.id, 113)) % 1; put(soldier(q & 1 ? 'axe' : 'sword', b.col, u > 0.8 ? 2 + (Math.floor(now / 160 + q) & 1) : Math.floor(now / 140 + q) & 1), x0 + (x1 - x0) * u, y0 + (y1 - y0) * u, z + 2, fx < b.x); }
     });
   }
@@ -1216,10 +1217,10 @@ const TownLife = (() => {
   // its bottom showing, and it slides under. Froth, steam, floating wreckage and boats with the crew stay behind.
   const downs = new WeakMap(); let tiltBudget = 0;
   function tilted(rec, type, col, a, war, hurt, lie, now) { // the leaning hull is modelled again a few times a second, as time allows
-    if (rec.p && (now - rec.t < 80 + drawLoad * 45 || tiltBudget <= 0)) return rec.p; if (tiltBudget <= 0) return ship(type, col, ((Math.round(a / TAU * HEADS) % HEADS) + HEADS) % HEADS, war, false, hurt); /* (many hit at once: this one is leaned over in the next frame) */ const t0 = performance.now(), m = SHIP[type] || SHIP.sloop, w = Math.ceil(m.L * 1.25 + 50), h = Math.ceil(m.L * 1.3 + 90), ax = w >> 1, ay = Math.round(h - m.L * 0.5 - 16), t = target(w, h, 0, 0);
+    if (rec.p && (now - rec.t < 80 + drawLoad * 45 || tiltBudget <= 0)) return rec.p; if (rec.p && rec.hurt === hurt && now - rec.t < 900 && rec.lie.reduce((d, v, k) => d + Math.abs(v - lie[k]) * (k < 4 ? (SHIP[type] || SHIP.sloop).L * 0.35 : 1), 0) * Q < 0.5) return rec.p; /* (from afar it would be the same picture again: nothing on it has moved by half a pixel of the screen) */ if (tiltBudget <= 0) return ship(type, col, ((Math.round(a / TAU * HEADS) % HEADS) + HEADS) % HEADS, war, false, hurt); /* (many hit at once: this one is leaned over in the next frame) */ const t0 = performance.now(), m = SHIP[type] || SHIP.sloop, w = Math.ceil(m.L * 1.25 + 50), h = Math.ceil(m.L * 1.3 + 90), ax = w >> 1, ay = Math.round(h - m.L * 0.5 - 16), t = target(w, h, 0, 0);
     hull({ ...frame(ax, ay, a), tilt: lie }, type, col, war, false, hurt);
     for (let i = 0; i < t.z.length; i++) if (t.c[i] && t.z[i] < 0.4) { t.c[i] = 0; t.z[i] = -1e9; } outline(w, h, t.c, t.z); // what is under water is not seen
-    if (!rec.p) { const cv = document.createElement('canvas'); cv.width = w; cv.height = h; rec.p = { cv, w, h, ax, ay }; } rec.p.cv.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(t.c.buffer), w, h), 0, 0); rec.t = now; tiltBudget -= performance.now() - t0; return rec.p;
+    const cv = rec.p ? rec.p.cv : document.createElement('canvas'), p = { cv, px: t.c, w, h, ax, ay, gt: rec.p && rec.p.gt /* (its old place on the graphics card) */, late: () => { if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; } cv.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(t.c.buffer), w, h), 0, 0); p.late = null; } }; rec.p = p; rec.lie = lie; rec.hurt = hurt; rec.t = now; tiltBudget -= performance.now() - t0; return rec.p;
   }
   function wrecks(now) {
     tiltBudget = [3.5, 3, 2.5, 2][drawLoad]; state.wrecks = state.wrecks.filter(w => now - w.t0 < WRECK_LIFE); const out = [];
@@ -1243,7 +1244,7 @@ const TownLife = (() => {
             ctx.globalAlpha = 1;
           }
           if (blows && t > tb - 0.02 && t < tb + 3.4) top.push(() => { // the powder magazine
-            const u = t - tb; if (u < 0.12) { ctx.save(); ctx.globalCompositeOperation = 'lighter'; ctx.globalAlpha = 0.9 * (1 - u / 0.12); const g = halo(), W2 = m.L * 7 * Q; ctx.drawImage(g.cv, CX + x * S - W2 / 2, CY + y * S - W2 / 2, W2, W2); ctx.restore(); } if (u < 0.9) glow(x, y, 120, 0.8 * (1 - u / 0.9), now, r.id);
+            const u = t - tb; if (u < 0.12) { Batch.flush(); ctx.save(); ctx.globalCompositeOperation = 'lighter'; ctx.globalAlpha = 0.9 * (1 - u / 0.12); const g = halo(), W2 = m.L * 7 * Q; ctx.drawImage(g.cv, CX + x * S - W2 / 2, CY + y * S - W2 / 2, W2, W2); ctx.restore(); } if (u < 0.9) glow(x, y, 120, 0.8 * (1 - u / 0.9), now, r.id);
             if (u > 0 && u < 0.8) put(ring(Math.min(8, Math.floor(u * 11))), x, y); for (let q = 0; q < 7; q++) { const v = (u - q * 0.09) / 1.1; if (v > 0 && v < 1) put(boom(Math.floor(v * 13), (q + r.id) % 3), x + (h2(r.id, q, 121) - 0.5) * m.L * 0.7 * Math.cos(r.a) / A, y + (h2(r.id, q, 121) - 0.5) * m.L * 0.7 * Math.sin(r.a) / A, 4 + q * 6); }
             for (let q = 0; q < 9; q++) { const v = u / (2.2 + h2(r.id, q, 122)); if (v > 0.06 && v < 1) { ctx.globalAlpha = 0.85 * (1 - v); put(fan(soot, 0.3 + v * 0.7), x + (h2(r.id, q, 123) - 0.5) * (0.4 + v * 1.1) + v * 0.4, y + (h2(r.id, q, 124) - 0.5) * 0.3, 14 + h2(r.id, q, 125) * 30 + Math.sqrt(v) * 70); } } ctx.globalAlpha = 1;
             for (let q = 0; q < 26; q++) { const an = h2(r.id, q, 126) * TAU, sp = 0.35 + h2(r.id, q, 127) * 1.1, vz = 70 + h2(r.id, q, 128) * 95, z = 12 + vz * u - 85 * u * u, X = x + Math.cos(an) * sp * u, Y = y + Math.sin(an) * sp * u * 0.7; if (z > 0) put(plank((q + Math.floor(u * 14)) & 15), X, Y, z); else { const land = (vz + Math.sqrt(vz * vz + 4 * 85 * 12)) / 170, d = u - land; if (d < 0.5 && q % 2) put(splash(Math.min(7, Math.floor(d * 16))), x + Math.cos(an) * sp * land, y + Math.sin(an) * sp * land * 0.7); } }
@@ -1319,7 +1320,7 @@ const TownLife = (() => {
     for (const [key, w] of wakes) {
       const P = w.p; let gone = 0, last = null; const sheet = [];
       for (let i = 0; i < P.length; i++) {
-        const [x, y, t, sx, sy, v, far, n] = P[i], power = clamp(v / 2.5, 0.25, 1), life = Math.min(5200, 1500 + 9000 / Math.max(0.8, v)) * (0.7 + power * 0.3) * (w.thin ? 0.6 : 1), u = (now - t) / life; if (u >= 1) { if (i === gone) gone++; last = null; continue; } if (n % step) continue;
+        const q0 = P[i], v = q0[5], t = q0[2], life = q0[8] ?? (q0[8] = Math.min(5200, 1500 + 9000 / Math.max(0.8, v)) * (0.7 + clamp(v / 2.5, 0.25, 1) * 0.3) * (w.thin ? 0.6 : 1)), u = (now - t) / life; if (u >= 1) { if (i === gone) gone++; last = null; continue; } if (q0[7] % step) continue; const [x, y, , sx, sy, , far, n] = q0, power = clamp(v / 2.5, 0.25, 1);
         const sec = (now - t) / 1000, wide = w.w * 0.6 + (w.thin ? 0.1 : 0.2 + w.w * 1.7) * power * (1 - Math.exp(-sec * (0.5 + v * 0.22))), at = [x + sx * wide, y + sy * wide, x - sx * wide, y - sy * wide, u];
         if (!w.thin) sheet.push(at); const m = n / step | 0;
         if (last) {
@@ -1469,8 +1470,9 @@ const TownLife = (() => {
         const g = b.key && gives.get(b.key); if (g && now - g.t < 1500) { const f = Math.exp(-dt * 1.3); g.x *= f; g.y *= f; g.t = now; b.x += g.x; b.y += g.y; } continue; }
       let g = gives.get(b.key || b.wk); if (!g || now - g.t > 1500) gives.set(b.key || b.wk, g = { x: 0, y: 0, t: now }); g.t = now; const f = Math.exp(-dt * 0.45); g.x *= f; g.y *= f; b.g = g; b.bx = b.x; b.by = b.y; b.x += g.x; b.y += g.y;
     }
-    for (let it = 0; it < 4; it++) for (let i = 0; i < B.length; i++) for (let j = i + 1; j < B.length; j++) {
-      const a = B[i], b = B[j]; if ((!a.g && !b.g) || (a.bt && b.bt)) continue; const R = (a.r + b.r) * (a.fl && a.fl === b.fl ? 0.6 : 1), far = R + a.l + b.l; if (Math.abs(a.x - b.x) > far || Math.abs(a.y - b.y) > far) continue;
+    const near = []; for (let i = 0; i < B.length; i++) { const a = B[i], ra = a.r + a.l + 1.6; for (let j = i + 1; j < B.length; j++) { const b = B[j], far = ra + b.r + b.l; if (Math.abs(a.x - b.x) < far && Math.abs(a.y - b.y) < far && (a.g || b.g) && !(a.bt && b.bt)) near.push(a, b); } } // (only those who may touch at all; they are moved aside by less than 1.6 tiles here)
+    for (let it = 0; it < 4; it++) for (let i = 0; i < near.length; i += 2) {
+      const a = near[i], b = near[i + 1], R = (a.r + b.r) * (a.fl && a.fl === b.fl ? 0.6 : 1), far = R + a.l + b.l; if (Math.abs(a.x - b.x) > far || Math.abs(a.y - b.y) > far) continue;
       let deep = 0, nx = 0, ny = 0; for (let u = -1; u <= 1; u++) for (let v = -1; v <= 1; v++) { const dx = b.x + b.c * b.l * v - a.x - a.c * a.l * u, dy = b.y + b.s * b.l * v - a.y - a.s * a.l * u, d = Math.hypot(dx, dy); if (R - d > deep) { deep = R - d; nx = d > 0.01 ? dx / d : -a.s; ny = d > 0.01 ? dy / d : a.c; } } if (!deep) continue;
       { const cx = b.x - a.x, cy = b.y - a.y; if (cx * nx + cy * ny < 0) { nx = -nx; ny = -ny; } } // (they do not change sides once their middles have passed)
       const wa = a.g ? 1 / (a.l + 0.2) : 0, wb = b.g ? 1 / (b.l + 0.2) : 0, push = Math.min(deep, dt * 1.1);
@@ -1497,8 +1499,8 @@ const TownLife = (() => {
     if (S < 24) return; const c = Math.cos(b.a), s = Math.sin(b.a), n = m.L > 50 ? 14 : 8, z = Math.max(1, Math.round(Q));
     for (let q = 0; q < n; q++) {
       const u = (now / 2600 + h2(q, b.id | 0, 141)) % 1, e = (q + 0.5) / n * TAU, o = 1 + u * 5, X = Math.cos(e) * (m.L * 0.47 + o), Y = Math.sin(e) * (m.B * 0.5 + o), x = b.x + (c * X - s * Y) / A, y = b.y + (s * X + c * Y) / A; if (!wet(x, y)) continue;
-      const w = (3 + h2(q, 3, 142) * 4) * (1 - u * 0.4), tx = -Math.sin(e) * m.L * 0.47, ty = Math.cos(e) * m.B * 0.5, l = Math.hypot(tx, ty) || 1, dx = (c * tx - s * ty) / l, dy = (s * tx + c * ty) / l; ctx.fillStyle = `rgba(232,246,250,${(0.62 * Math.sin(u * Math.PI)).toFixed(2)})`;
-      for (let j = 0; j < w; j++) ctx.fillRect(Math.round(CX + x * S + dx * j * Q), Math.round(CY + y * S + dy * j * Q), z, z);
+      const w = (3 + h2(q, 3, 142) * 4) * (1 - u * 0.4), tx = -Math.sin(e) * m.L * 0.47, ty = Math.cos(e) * m.B * 0.5, l = Math.hypot(tx, ty) || 1, dx = (c * tx - s * ty) / l, dy = (s * tx + c * ty) / l, al = 0.62 * Math.sin(u * Math.PI); if (!Batch.on) ctx.fillStyle = `rgba(232,246,250,${al.toFixed(2)})`;
+      for (let j = 0; j < w; j++) bit(Math.round(CX + x * S + dx * j * Q), Math.round(CY + y * S + dy * j * Q), z, 0xfaf6e8, al);
     }
   }
   // ---- fishing ----
@@ -1630,6 +1632,11 @@ const TownLife = (() => {
     all.sort((a, b) => a.y - b.y);
     for (const b of all) if (!b.wreck && (b.key || b.wk)) { if (b.furl || b.alpha < 0.6) metAt.set(b.key || b.wk, now); else trail(b, SHIP[b.type] || SHIP.sloop, now); }
     drawWakes(now);
+    // All hulls with their smoke, shots, nets and foam reach the screen as one picture, like the people do (each by itself cost a third of a frame with many ships in view). Without a
+    // graphics card only when there are many small ones: bringing up a picture of the size of the screen costs as much as about 150 hulls
+    const card = SETTINGS.gpu && GpuBatch.state === 'ok'; inOne(() => afloatAll(all, now, dt), card ? all.length > 6 : S < 48 && all.length + plunges.length * 40 + state.wrecks.length * 40 > 150);
+  }
+  function afloatAll(all, now, dt) {
     for (let k = plunges.length - 1; k >= 0; k--) { if (now - plunges[k].t0 > 3000) plunges.splice(k, 1); else if (seen(...plunges[k].at, 3)) plunge(plunges[k], now); } // the spray of a launch lies under every ship
     linger(all, now, dt);
     const top = []; // powder smoke, shots and hits, over all the ships
