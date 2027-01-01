@@ -3,7 +3,9 @@
 // buffer of the size of the screen, and only the rows in use go to the screen, a band at a time. Decoration only, no simulation state.
 const Batch = (() => {
   const BAND = 64; let W = 0, H = 0, buf = null, img = null, cvs = [], turn = 0, on = false, lo = [], hi = [], count = 0; // lo, hi: the used columns of each band
+  let G = false; // the graphics card does it (gpu.js): only where the picture goes straight to the screen, as the pixel-art layer lies in normal memory
   function begin(w, h) {
+    G = SETTINGS.gpu && ctx.canvas === canvas && GpuBatch.begin(w, h); if (G) { on = true; return; }
     if (!cvs.length) for (let k = 0; k < 4; k++) { const cv = document.createElement('canvas'); cvs.push({ cv, c: cv.getContext('2d', { willReadFrequently: true }) }); }
     if (w !== W || h !== H || !buf) { W = w; H = h; for (const q of cvs) { q.cv.width = w; q.cv.height = h; } img = new ImageData(w, h); buf = new Uint32Array(img.data.buffer); lo = new Array(Math.ceil(h / BAND)).fill(1e9); hi = lo.map(() => -1); } else if (on) wipe(); // (left over from an error)
     on = true; count = 0;
@@ -37,7 +39,7 @@ const Batch = (() => {
     }
   }
   // Put a whole picture down; false: it has no pixels of its own (then it is drawn by itself, after `flush`)
-  function put(p, q, flip, soft, X, Y, al) { if (!on || !p.px) return false; const m = scaled(p, q, flip, soft); blit(flip ? m.b : m.a, m.w, 0, 0, m.w, m.h, X, Y, al); count++; return true; }
+  function put(p, q, flip, soft, X, Y, al) { if (!on || !p.px) return false; if (G) return GpuBatch.put(p, q, flip, soft, X, Y, al); const m = scaled(p, q, flip, soft); blit(flip ? m.b : m.a, m.w, 0, 0, m.w, m.h, X, Y, al); count++; return true; }
   function part(p, q, flip, soft, X, Y, al, u0, v0, u1, v1) { const m = scaled(p, q, flip, soft); blit(flip ? m.b : m.a, m.w, u0, v0, Math.min(m.w, u1), Math.min(m.h, v1), X, Y, al); count++; } // the part (u0, v0)-(u1, v1), in screen pixels
   // A figure that is partly behind something: hid[k] = 1 where its pixel k (w x h, as on the screen) is covered; ghost = how much of it still shines through there
   function masked(p, q, flip, soft, X, Y, al, hid, ghost) {
@@ -52,6 +54,7 @@ const Batch = (() => {
     }
   }
   function rect(x, y, w, h, v, al = 1) { // a plain rectangle; v = 0xBBGGRR
+    if (G) return GpuBatch.rect(x, y, w, h, v, al);
     if (x < 0) { w += x; x = 0; } if (y < 0) { h += y; y = 0; } w = Math.min(w, W - x); h = Math.min(h, H - y); if (w <= 0 || h <= 0) return; count++; const A = Math.round(al * 255), t = (A << 24 | v) >>> 0;
     for (let b = y / BAND | 0, e = (y + h - 1) / BAND | 0; b <= e; b++) { if (x < lo[b]) lo[b] = x; if (x + w > hi[b]) hi[b] = x + w; }
     for (let j = y; j < y + h; j++) for (let d = j * W + x, e = d + w; d < e; d++) {
@@ -60,11 +63,11 @@ const Batch = (() => {
     }
   }
   function flush() { // everything that has been put down so far goes to the screen
-    if (!on || !count) return; count = 0; const al = ctx.globalAlpha, sm = ctx.imageSmoothingEnabled; ctx.globalAlpha = 1; ctx.imageSmoothingEnabled = false;
+    if (on && G) return GpuBatch.flush(); if (!on || !count) return; count = 0; const al = ctx.globalAlpha, sm = ctx.imageSmoothingEnabled; ctx.globalAlpha = 1; ctx.imageSmoothingEnabled = false;
     let x0 = W, x1 = 0, y0 = H, y1 = 0; for (let b = 0; b < lo.length; b++) if (hi[b] >= 0) { x0 = Math.min(x0, lo[b]); x1 = Math.max(x1, hi[b]); y0 = Math.min(y0, b * BAND); y1 = Math.min(H, (b + 1) * BAND); }
     const q = cvs[turn = (turn + 1) % cvs.length]; q.c.putImageData(img, 0, 0, x0, y0, x1 - x0, y1 - y0); ctx.drawImage(q.cv, x0, y0, x1 - x0, y1 - y0, x0, y0, x1 - x0, y1 - y0); // (what the last frames left outside of this part is not drawn)
     ctx.globalAlpha = al; ctx.imageSmoothingEnabled = sm; wipe();
   }
-  function end() { flush(); on = false; }
-  return { begin, put, part, masked, rect, flush, end, get on() { return on; } };
+  function end() { flush(); on = G = false; }
+  return { begin, put, part, masked, rect, flush, end, get on() { return on; }, get gpu() { return G; } };
 })();
