@@ -407,14 +407,14 @@ const TownLife = (() => {
     // (who follows that way leaves it only when the straight line has been free for a while: beside a bank it is free at one step and not at the next, and he turned round each time)
     const on0 = w.by && w.by.get(i), held = on0 && on0.way && now - on0.way < 700 && behind > 0.5; let off = false;
     if ((off = (floods.length && dryPart(x0, y0, tx, ty) < 1) || (w.solid && (behind > 1.2 || held) && !solidAt(x0, y0) && !clear(x0, y0, tx, ty))) || held) { // a river, or houses and walls and a good bit of way, lie between him and his place: he goes the way the army went, over the bridge and through the gate
-      const L = w.trail || (w.trail = openTrail(w, column(a)));
+      const L = w.trail || (w.trail = openTrail(w, column(a))), W = w.ways && w.ways.L === L ? w.ways : (w.ways = wayNumbers(L, w.ways));
       const E = on0 || {}; (w.by ||= new Map()).set(i, E); if (off) E.way = now; if (now - (E.last || 0) > 600) { E.round = null; E.id = undefined; } E.last = now;
       // Every point of the way has a number that stays the same while the army goes on: how far the army had come there (w.odo + p[5]). He remembers how far he has got (E.id) and never goes back
       // behind it. Where the way doubles back, as it often does before a bridge, stretches of it lie side by side: with the nearest point he was sent east by the one and west by the other, to and fro for good
-      let n = -1, bd = 400, own = 0, od = 1e9; const want = w.want; for (let q = 0; q < L.length; q++) { const p = L[q], z = want === undefined ? (p[0] - tx) ** 2 + (p[1] - ty) ** 2 : Math.abs(w.odo + p[5] - want); if (z < od) { od = z; own = q; } }
+      let n = -1, bd = 400; const want = w.want, own = want === undefined ? Math.max(0, nearestOn(W, tx, ty, 0, L.length, 1e9)) : numberOn(W, w.odo, want);
       const mine = L.length ? w.odo + L[own][5] : 0, dir = E.id === undefined || Math.abs(mine - E.id) < 0.15 ? E.dir || 0 : mine > E.id ? 1 : -1; if (dir !== E.dir) { E.dir = dir; if (dir * (E.was || dir) < 0) E.id = undefined; if (dir) E.was = dir; }
-      for (let turn = 0; turn < 2 && n < 0; turn++) { if (turn) E.id = undefined; for (let q = 0; q < L.length; q++) { const p = L[q]; if (E.id !== undefined && (w.odo + p[5] - E.id) * (E.was || 1) < -0.15) continue; const d = (p[0] - x0) ** 2 + (p[1] - y0) ** 2; if (d < bd) { bd = d; n = q; } } if (n >= 0 && bd > 9 && E.id !== undefined) { n = -1; bd = 400; } }
-      if (n >= 0 && bd < 0.12) { for (let q = own; q !== n; q += Math.sign(n - own)) if ((L[q][0] - x0) ** 2 + (L[q][1] - y0) ** 2 < 0.12 && clear(x0, y0, L[q][0], L[q][1])) { n = q; break; } E.id = w.odo + L[n][5]; }
+      for (let turn = 0; turn < 2 && n < 0; turn++) { if (turn) E.id = undefined; let q0 = 0, q1 = L.length; if (E.id !== undefined) { if ((E.was || 1) > 0) { while (q1 > 0 && w.odo + W.at[q1 - 1] - E.id < -0.15) q1--; } else while (q0 < q1 && E.id - w.odo - W.at[q0] < -0.15) q0++; } /* (the numbers fall from the head of the way to its end) */ n = nearestOn(W, x0, y0, q0, q1, bd); if (n >= 0) bd = (W.x[n] - x0) ** 2 + (W.y[n] - y0) ** 2; if (n >= 0 && bd > 9 && E.id !== undefined) { n = -1; bd = 400; } }
+      if (n >= 0 && bd < 0.12) { for (let q = own; q !== n; q += Math.sign(n - own)) if ((W.x[q] - x0) ** 2 + (W.y[q] - y0) ** 2 < 0.12 && clear(x0, y0, L[q][0], L[q][1])) { n = q; break; } E.id = w.odo + L[n][5]; }
       const to = Math.sign(own - n), along = (k) => Math.max(0, Math.min(L.length - 1, to ? (to < 0 ? Math.max(own, n - k) : Math.min(own, n + k)) : n)); // (his place may lie behind him: then he goes back, or lets the column come up)
       if (to > 0 && w.go && bd < 0.12) { m[k + 2] = m[k + 3] = 0; return k; }
       if (E.st === undefined || behind < 1.5 || Math.hypot(x0 - E.sx, y0 - E.sy) > 0.25) { E.sx = x0; E.sy = y0; E.st = now; } // where and when he last got on
@@ -532,34 +532,45 @@ const TownLife = (() => {
     if (floodOf !== world) { floodOf = world; floodMaps.clear(); } if (floodMaps.size > 400) floodMaps.clear();
     const L = []; for (let b = Math.floor((y - r) / FLOOD); b <= (y + r) / FLOOD; b++) for (let a = Math.floor((x - r) / FLOOD); a <= (x + r) / FLOOD; a++) if (a >= 0 && b >= 0) { const g = floodMap(a, b); if (g) L.push(g); } return L;
   }
-  let wetOf = null, wetX = 0, wetY = 0, wetL = []; // (the maps that hold the tile asked for last: one looks step by step)
-  const flooded = (x, y) => { if (!floods.length) return false; const tx = Math.floor(x), ty = Math.floor(y); if (wetOf !== floods || wetX !== tx || wetY !== ty) { wetOf = floods; wetX = tx; wetY = ty; wetL = floods.filter(g => x * A >= g.x0 && y * A >= g.y0 && x * A < g.x0 + g.w * 4 && y * A < g.y0 + g.h * 4); } for (const g of wetL) { const X = Math.floor((x * A - g.x0) / 4), Y = Math.floor((y * A - g.y0) / 4); if (X >= 0 && Y >= 0 && X < g.w && Y < g.h && g.m[Y * g.w + X] !== -1) return true; } return false; };
+  const flooded = (x, y) => { if (!floods.length || x < 0 || y < 0) return false; const b = wetCells(floods, x, y).b; return b !== null && b[cellAt(x, y)] === 0; };
   // How far (0-1) can one walk straight from one place to another before a river is in the way? (1 = all the way)
-  function dryPart(x0, y0, x1, y1) { const n = Math.ceil(Math.hypot(x1 - x0, y1 - y0) / 0.07); let was = flooded(x0, y0); for (let k = 1; k <= n; k++) { const now = flooded(x0 + (x1 - x0) * k / n, y0 + (y1 - y0) * k / n); if (now && !was) return (k - 1) / n; was = now; } return 1; }
+  const dryPart = (x0, y0, x1, y1) => (floods.length ? freePart(wetCells, floods, x0, y0, x1, y1, 0.07) : 1);
   const spot = [0, 0];
   function open(x, y) { // is this place (tiles) solid? then the nearest open one is in `spot`
     for (const g of nearBy(x, y)) { const X = Math.floor((x * A - g.x0) / 4), Y = Math.floor((y * A - g.y0) / 4); if (X < 0 || Y < 0 || X >= g.w || Y >= g.h) continue; const t = g.m[Y * g.w + X]; if (t < 0) continue; spot[0] = (g.x0 + (t % g.w) * 4 + 2) / A; spot[1] = (g.y0 + ((t / g.w) | 0) * 4 + 2) / A; return false; } return true;
   }
   // Nobody walks through a house or a wall. `clear`: can one walk straight from one place to the other? (who stands inside something solid may come out of it)
-  let areaOf = null, areaN = 0, areaM = null, areaK = -1, areaL = null, areaK2 = -1, areaL2 = null; const areasOf = new WeakMap(); // (the two squares asked for last: men look step by step, and often from one square into the next)
   // A square of 8 x 8 tiles: L = those of `blocked` that reach into it, b = one map of its cells (4 px) for all of them: 0 = solid, else so many cells round this one are
-  // free (never beyond the edge of the square). So `clear` strides over open ground instead of asking every house list at every step; null = nothing solid in it
-  const SQ = 8 * A / 4, FREE = { L: [], b: null }, squares = new Map();
-  function squareOf(k, L) { // (kept from frame to frame, as long as the same things stand there)
-    let l = squares.get(k); if (!l) { if (squares.size > 500) squares.clear(); squares.set(k, l = []); } for (const e of l) if (e.L.length === L.length && e.L.every((g, q) => g === L[q])) return e;
-    const x0 = (k & 4095) * SQ, y0 = (k >> 12) * SQ, b = new Uint8Array(SQ * SQ).fill(99); let any = false;
-    for (const g of L) { const ox = g.x0 / 4 - x0, oy = g.y0 / 4 - y0; for (let Y = Math.max(0, oy); Y < Math.min(SQ, oy + g.h); Y++) for (let X = Math.max(0, ox), i = (Y - oy) * g.w + X - ox, e = Math.min(SQ, ox + g.w); X < e; X++, i++) if (g.m[i] >= 0) { b[Y * SQ + X] = 0; any = true; } }
-    if (any) { // how far is the nearest solid cell, or the edge? Once from the upper left, once from the lower right
-      for (let Y = 0, i = 0; Y < SQ; Y++) for (let X = 0; X < SQ; X++, i++) if (b[i]) b[i] = !X || !Y || X === SQ - 1 || Y === SQ - 1 ? 1 : Math.min(b[i], b[i - 1] + 1, b[i - SQ - 1] + 1, b[i - SQ] + 1, b[i - SQ + 1] + 1);
-      for (let Y = SQ - 2; Y > 0; Y--) for (let X = SQ - 2, i = Y * SQ + X; X > 0; X--, i--) if (b[i]) b[i] = Math.min(b[i], b[i + 1] + 1, b[i + SQ + 1] + 1, b[i + SQ] + 1, b[i + SQ - 1] + 1);
+  // free (never beyond the edge of the square). So whoever looks along a line strides over open ground instead of asking every list at every step; null = nothing in it.
+  // `hit` = which cells of such a map count: there are three kinds, what is solid, castle walls and water
+  const SQ = 8 * A / 4, FREE = { L: [], b: null };
+  function cellsOf(hit) {
+    const squares = new Map(), areasOf = new WeakMap(); let areaOf = null, areaN = 0, areaM = null, areaK = -1, areaL = null, areaK2 = -1, areaL2 = null; // (the two squares asked for last: men look step by step, and often from one square into the next)
+    function squareOf(k, L) { // (kept from frame to frame, as long as the same things stand there)
+      let l = squares.get(k); if (!l) { if (squares.size > 500) squares.clear(); squares.set(k, l = []); } for (const e of l) if (e.L.length === L.length && e.L.every((g, q) => g === L[q])) return e;
+      const x0 = (k & 4095) * SQ, y0 = (k >> 12) * SQ, b = new Uint8Array(SQ * SQ).fill(99); let any = false;
+      for (const g of L) { const ox = g.x0 / 4 - x0, oy = g.y0 / 4 - y0; for (let Y = Math.max(0, oy); Y < Math.min(SQ, oy + g.h); Y++) for (let X = Math.max(0, ox), i = (Y - oy) * g.w + X - ox, e = Math.min(SQ, ox + g.w); X < e; X++, i++) if (hit(g, i)) { b[Y * SQ + X] = 0; any = true; } }
+      if (any) { // how far is the nearest solid cell, or the edge? Once from the upper left, once from the lower right
+        for (let Y = 0, i = 0; Y < SQ; Y++) for (let X = 0; X < SQ; X++, i++) if (b[i]) b[i] = !X || !Y || X === SQ - 1 || Y === SQ - 1 ? 1 : Math.min(b[i], b[i - 1] + 1, b[i - SQ - 1] + 1, b[i - SQ] + 1, b[i - SQ + 1] + 1);
+        for (let Y = SQ - 2; Y > 0; Y--) for (let X = SQ - 2, i = Y * SQ + X; X > 0; X--, i--) if (b[i]) b[i] = Math.min(b[i], b[i + 1] + 1, b[i + SQ + 1] + 1, b[i + SQ] + 1, b[i + SQ - 1] + 1);
+      }
+      const e = { L, b: any ? b : null }; l.unshift(e); if (l.length > 3) l.pop(); return e;
     }
-    const e = { L, b: any ? b : null }; l.unshift(e); if (l.length > 3) l.pop(); return e;
+    return (list, x, y) => {
+      const X = x >> 3, Y = y >> 3, k = Y * 4096 + X, n = list.length;
+      if (areaOf === list && areaN === n) { if (k === areaK) return areaL; if (k === areaK2) { const L = areaL2; areaK2 = areaK; areaL2 = areaL; areaK = k; return areaL = L; } }
+      else { if (!n) return FREE; let e = areasOf.get(list); if (!e || e.n !== n) areasOf.set(list, e = { n, m: new Map() }); areaOf = list; areaN = n; areaM = e.m; areaK = areaK2 = -1; }
+      let L = areaM.get(k); if (!L) { const near = list.filter(g => g.x0 < (X + 1) * 8 * A && g.y0 < (Y + 1) * 8 * A && g.x0 + g.w * 4 > X * 8 * A && g.y0 + g.h * 4 > Y * 8 * A); areaM.set(k, L = near.length ? squareOf(k, near) : FREE); } areaK2 = areaK; areaL2 = areaL; areaK = k; return areaL = L;
+    };
   }
-  function square(x, y) {
-    const X = x >> 3, Y = y >> 3, k = Y * 4096 + X, n = blocked.length;
-    if (areaOf === blocked && areaN === n) { if (k === areaK) return areaL; if (k === areaK2) { const L = areaL2; areaK2 = areaK; areaL2 = areaL; areaK = k; return areaL = L; } }
-    else { if (!n) return FREE; let e = areasOf.get(blocked); if (!e || e.n !== n) areasOf.set(blocked, e = { n, m: new Map() }); areaOf = blocked; areaN = n; areaM = e.m; areaK = areaK2 = -1; }
-    let L = areaM.get(k); if (!L) { const near = blocked.filter(g => g.x0 < (X + 1) * 8 * A && g.y0 < (Y + 1) * 8 * A && g.x0 + g.w * 4 > X * 8 * A && g.y0 + g.h * 4 > Y * 8 * A); areaM.set(k, L = near.length ? squareOf(k, near) : FREE); } areaK2 = areaK; areaL2 = areaL; areaK = k; return areaL = L;
+  const solidCells = cellsOf((g, i) => g.m[i] >= 0), wallCells = cellsOf((g, i) => g.walls && g.walls[i]), wetCells = cellsOf((g, i) => g.m[i] !== -1), square = (x, y) => solidCells(blocked, x, y);
+  // How far (0-1) along a line, looked at every `step` tiles, before one comes from a free cell to one that counts
+  function freePart(cells, list, x0, y0, x1, y1, step) {
+    const d = Math.hypot(x1 - x0, y1 - y0), n = Math.ceil(d / step), per = 4 / A / (d / n || 1); let out = false;
+    for (let k = 0; k <= n && n;) {
+      const x = x0 + (x1 - x0) * k / n, y = y0 + (y1 - y0) * k / n; if (x < 0 || y < 0) { out = true; k++; continue; } const b = cells(list, x, y).b, X = Math.floor(x * (A / 4)) & (SQ - 1), Y = Math.floor(y * (A / 4)) & (SQ - 1), v = b === null ? Math.max(1, Math.min(X, Y, SQ - 1 - X, SQ - 1 - Y)) : b[Y * SQ + X];
+      if (!v) { if (out) return (k - 1) / n; k++; } else { out = true; k += 1 + Math.floor((v - 1) * per); }
+    } return 1;
   }
   const nearBy = (x, y) => (solidAt(x, y) ? square(x, y).L : FREE.L); // (for `open`: it only looks for who is in the way)
   const cellAt = (x, y) => (Math.floor(y * (A / 4)) & (SQ - 1)) * SQ + (Math.floor(x * (A / 4)) & (SQ - 1));
@@ -572,7 +583,7 @@ const TownLife = (() => {
     } return true;
   }
   // How far (0-1) from an army to a place before a castle wall is in the way
-  function wallPart(x0, y0, x1, y1) { const G = blocked.filter(g => g.walls); if (!G.length) return 1; const n = Math.ceil(Math.hypot(x1 - x0, y1 - y0) / 0.08); let out = false; for (let k = 0; k <= n; k++) { const x = (x0 + (x1 - x0) * k / n) * A, y = (y0 + (y1 - y0) * k / n) * A; let on = false; for (const g of G) { const X = Math.floor((x - g.x0) / 4), Y = Math.floor((y - g.y0) / 4); if (X >= 0 && Y >= 0 && X < g.w && Y < g.h && g.walls[Y * g.w + X]) on = true; } if (on && out) return Math.max(0, k - 1) / n; if (!on) out = true; } return 1; }
+  const wallPart = (x0, y0, x1, y1) => (blocked.some(g => g.walls) ? freePart(wallCells, blocked, x0, y0, x1, y1, 0.08) : 1);
   // The way round (A* over cells of 4 px, pulled straight), or null. most = how many cells may be looked at, room = tiles round the two places
   const seekRoom = { n: 0, cost: null, from: null, mark: null, sol: null, run: 0 }; // (working space of all searches: `mark` / `sol` tell which search wrote a cell)
   function seek(x0, y0, x1, y1, most, room) {
@@ -654,7 +665,7 @@ const TownLife = (() => {
     const form = corpsForm(state, a), tac = fight ? (fight.a === a ? fight.ta : fight.tb) : '', wing = a.id & 1 ? 1 : -1, ring = form === 'square' || form === 'circle', march = !fight && MARCH_COLS[form], shaped = !march && !ring; let pr = fight ? clamp((state.year - fight.start) / fight.dur) : 0; pr = w.pr = fight && w.fight === fight ? w.pr + (pr - w.pr) * (1 - Math.exp(-w.dt / 0.6)) : pr; w.fight = fight;
     const rout = fight && fight.loser === a ? clamp((pr - 0.8) / 0.2) * 0.5 : 0;
     const slots = ranks(w, a, total, march || Math.max(4, Math.min(Math.round(width / G), Math.ceil(total / (line || fight ? (form === 'wall' ? 6 : form === 'double' ? 4 : 3) : form === 'block' ? 9 : 5)))), mixr, march && w.ang !== undefined && w.cols ? w.ang : Math.atan2(fy, fx)), cols = w.cols, gl = line || fight ? Math.min(G * 1.6, width / cols) : G; if (fight) fallenField(fight, a, cols * gl, now);
-    blocked = TownPlan.all().filter(q => Math.hypot(q.x - a.vx, q.y - a.vy) < 9 + (q.castle ? q.castle.R : 5)).map(solidGround).filter(Boolean); floods = floodsNear(a.vx, a.vy, 11); w.solid = blocked.length > 0; w.walls = blocked.some(g => g.walls); blocked.push(...floods); { const L = w.near; if (L && L.length === blocked.length && L.every((g, k) => g === blocked[k])) blocked = L; else w.near = blocked; } /* (the same list as long as it holds the same: what `nearBy` found in it stays good) */ w.trail = null;
+    blocked = TownPlan.all().filter(q => Math.hypot(q.x - a.vx, q.y - a.vy) < 9 + (q.castle ? q.castle.R : 5)).map(solidGround).filter(Boolean); floods = floodsNear(a.vx, a.vy, 11); { const L = w.wet; if (L && L.length === floods.length && L.every((g, k) => g === floods[k])) floods = L; else w.wet = floods; } w.solid = blocked.length > 0; w.walls = blocked.some(g => g.walls); blocked.push(...floods); { const L = w.near; if (L && L.length === blocked.length && L.every((g, k) => g === blocked[k])) blocked = L; else w.near = blocked; } /* (the same list as long as it holds the same: what `nearBy` found in it stays good) */ w.trail = null;
     const lurk = form === 'lurk' && !fight, lairR = 0.3 + Math.sqrt(total) * 0.082, lair = (i) => { const q = h2(a.id, i, 81) * TAU, d = lairR * Math.sqrt(h2(a.id, i, 82)); return [a.vx + Math.cos(q) * d, a.vy + Math.sin(q) * d * 0.8]; }; // in hiding: scattered among the trees, no ranks
     const near = castlesNear(a, 9), shut = near.filter(q => state.owner[q.y * world.size + q.x] !== a.nation).map(keep).filter(k => !inKeep(k, a.vx, a.vy));
     const pose = fight ? 2 : 0, all = [], stranded = a.mode === 'stranded'; if (stranded) ctx.globalAlpha = 0.6;
@@ -716,6 +727,18 @@ const TownLife = (() => {
       let x = q[0], y = q[1], all = 0, l = 0; for (const e of r || []) { all += Math.hypot(e[0] - x, e[1] - y); x = e[0]; y = e[1]; } x = q[0]; y = q[1]; for (const e of r || []) { const d = Math.hypot(e[0] - x, e[1] - y), m = Math.ceil(d * 10); for (let j = 1; j <= m; j++) out.push([x + (e[0] - x) * j / m, y + (e[1] - y) * j / m, (x - e[0]) / (d || 1), (y - e[1]) / (d || 1), 0.3, q[5] + (p[5] - q[5]) * (l += d / m) / (all || 1)]); x = e[0]; y = e[1]; } out.push(p); // (from the head of the column backwards)
     }
     return out;
+  }
+  // The points of such a way as plain numbers (x, y, how far behind the head), and the longest step between two of them: hundreds of men look for their place on it in every frame
+  function wayNumbers(L, W) {
+    const n = L.length; if (!W || W.x.length < n) W = { x: new Float64Array(n + 64), y: new Float64Array(n + 64), at: new Float64Array(n + 64), step: 0, n: 0, L: null }; W.L = L; W.n = n; W.step = 1e-6;
+    for (let q = 0; q < n; q++) { const p = L[q]; W.x[q] = p[0]; W.y[q] = p[1]; W.at[q] = p[5]; if (q) W.step = Math.max(W.step, Math.hypot(p[0] - W.x[q - 1], p[1] - W.y[q - 1])); } return W;
+  }
+  // The point nearest to a place among q0 ... q1 - 1, or -1 when none is within the root of `most`. From a point that is far off it goes on as many steps as it takes at least to come nearer than the best so far
+  function nearestOn(W, x, y, q0, q1, most) {
+    let n = -1, bd = most, b = Math.sqrt(most); for (let q = q0; q < q1;) { const dx = W.x[q] - x, dy = W.y[q] - y, d = dx * dx + dy * dy; if (d < bd) { bd = d; b = Math.sqrt(d); n = q++; } else q += Math.max(1, Math.floor((Math.sqrt(d) - b) / W.step - 1e-6)); } return n;
+  }
+  function numberOn(W, odo, want) { // the point whose number is nearest to `want`
+    let a = 0, b = W.n - 1; while (a < b) { const m = (a + b) >> 1; if (odo + W.at[m] > want) a = m + 1; else b = m; } const off = (q) => Math.abs(odo + W.at[q] - want); while (a > 0 && off(a - 1) <= off(a)) a--; return a;
   }
   const lastMen = new Map(); // where the men of an army were drawn last (by corps id), for those who then go into a town
   const ZERO = [0, 0];
