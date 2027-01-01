@@ -59,7 +59,7 @@ function timedDraw() {
   draw();
   BoxSelect.place(); if (shownWorld !== world) { lastDrawAt = performance.now(); return; } // (work on a new world says nothing about how slow drawing is)
   const t1 = performance.now();
-  drawMs += (Math.min(200, t1 - t0) - drawMs) * 0.25; lastDrawAt = t1;
+  drawMs += (Math.min(200, t1 - t0) - drawMs) * 0.25; lastDrawAt = t1; Meter.note(t0, t1);
   if (drawMs > (drawLoad < 2 ? 26 : 42) && drawLoad < 3 && t1 - loadAt > 3000) { drawLoad++; loadAt = t1; keepLoad(); } else if (drawMs < 10 && drawLoad && t1 - loadAt > 60000) { drawLoad--; loadAt = t1; keepLoad(); }
   if (lodOf(cam.scale) === 3) { // if frames stay slow, leave out the finishing of the pixel-art layer; bring it back once they are clearly fast
     slowRun = t1 - t0 > 30 ? slowRun + 1 : t1 - t0 < 11 ? Math.max(-80, slowRun - 1) : Math.max(0, slowRun - 1);
@@ -494,7 +494,7 @@ function applySettings() { // everything that has to follow a changed setting at
   applyStaticText(); GodPanel.build(); lastLegend = ''; updateLegend(); updateInfo();
   lastLine = null; updateLog();
   if (!SETTINGS.tooltips) hideTip();
-  applySound();
+  applySound(); Meter.show();
   if (setLods(canvas.width, canvas.height)) { dropStill(); const el = document.getElementById('lodNow'); if (el) el.textContent = lodNow(); }
   requestDraw();
 }
