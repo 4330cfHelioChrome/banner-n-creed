@@ -539,8 +539,8 @@ function giveEngines(state, c) {
   c.engines = { ram, cat, bal: Math.max(0, k - ram - cat) }; c.crew = c.troops; c.train = 0;
 }
 // Engines need hands: as an army melts away on the march (`crew` = its men when it got them) it has to leave one after the other behind, and a beaten army leaves
-// them all. They stand about for a while (`state.leavings`: { id, kind, x, y, year, nation }, only a picture) and fall to pieces
-const ENGINE_KINDS = ['cat', 'ram', 'bal'], LEAVING_YEARS = 150;
+// them all. They stand about for a while (`state.leavings`: { id, kind, x, y, year, nation }, only a picture) and fall to pieces (derelict.js)
+const ENGINE_KINDS = ['cat', 'ram', 'bal'], LEAVING_YEARS = 240;
 function leaveEngines(state, c, keep = 0) {
   if (!c.engines) return; const e = c.engines; let n = 0; for (const t of ENGINE_KINDS) n += e[t] || 0;
   for (; n > keep; n--) { let k = ENGINE_KINDS[0]; for (const t of ENGINE_KINDS) if ((e[t] || 0) > (e[k] || 0)) k = t; e[k]--; leaveEngine(state, c, k); }
