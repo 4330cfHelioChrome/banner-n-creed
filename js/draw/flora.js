@@ -89,8 +89,8 @@ const Flora = (() => {
     }
     crown(s, bl, pal, sd, k === 'apple' && age > 2 ? (x, y, q) => (q > 0 && h2(x, y, sd + 3) < 0.07 ? 0xd23c30 : 0) : null);
     if (k === 'willow' && age > 2) for (let x = Math.ceil(cx - rx); x < cx + rx; x++) { const e = Math.abs(x - cx) / rx, y0 = ry * 0.7 * Math.sqrt(1 - e * e), l = (0.45 + Math.sin(e * 2.6) * 0.5) * (s.ay - cy) * (0.45 + r(x >> 1, 7) * 0.45 + r(x, 14) * 0.15) - y0; if (e < 0.18) continue; for (let y = 0; y < l; y++) set(s, x, cy + y0 + y, pal[(x & 1) + (y < 4 ? 2 : 1)]); }
-    if (age === 5) { // dead boughs reach out of the thin crown, the trunk is hollow
-      const old = pale ? 0x8f887a : mul(bark, 1.12); for (let q = 0; q < 1 + r(3, 8) * 2.4; q++) { const d = r(q, 12) < 0.5 ? -1 : 1, l = small * (0.45 + r(q, 8) * 0.5), up = r(q, 9); limb(s, cx + d * rx * (0.15 + r(q, 13) * 0.45), cy - ry * (0.55 - up * 0.3), d * (0.9 - up * 0.7), -0.35 - up * 0.5, l, old); } for (let y = 0; y < Math.min(5, leg - 1); y++) set(s, cx + (y & 1 && th > 4 ? 1 : 0), s.ay - 2 - y, 0x2a1e16); if (th > 4) set(s, cx + 1, s.ay - 4, 0x2a1e16);
+    if (age === 5) { // the trunk is hollow and mossy (no bare boughs over the leaves or beside the crown: from above they looked like thorns)
+      for (let y = 0; y < Math.min(5, leg - 1); y++) set(s, cx + (y & 1 && th > 4 ? 1 : 0), s.ay - 2 - y, 0x2a1e16); if (th > 4) set(s, cx + 1, s.ay - 4, 0x2a1e16);
       for (let q = 0; q < 4; q++) set(s, cx - (th >> 1) + r(q, 10) * th, s.ay - 1 - r(q, 11) * leg, 0x6f8f4a);
     }
     return s;
@@ -99,11 +99,11 @@ const Flora = (() => {
     if (age < 2) { const s = shoot(k, sd, age, true); if (snow) for (let q = 0; q < s.c.length; q++) if (s.c[q] && h2(q, sd) < 0.3) s.c[q] = abgr(0xf5f9fc); return s; }
     const r = (q, n) => h2(sd, q, n), H = NEEDLE[k][age] + (r(0, 1) * 3 | 0), pal = tint(CONE[k], age === 2 ? 1.1 : age === 5 ? 0.92 : 1), red = 0x9a5c38;
     if (k !== 'pine' || age < 4) { const s = PAINT.cone(k, sd, H, snow); if (age === 2) for (let q = 0; q < s.c.length; q++) if (s.c[q]) { const c = s.c[q]; s.c[q] = (0xff000000 | Math.min(255, ((c >>> 16) & 255) * 1.08) << 16 | Math.min(255, ((c >>> 8) & 255) * 1.12) << 8 | Math.min(255, (c & 255) * 1.12)) >>> 0; }
-      if (age === 5) { for (let y = 5; y < H; y++) for (let x = 0; x < s.w; x++) { const i = y * s.w + x; if (s.c[i] && Math.abs(x - s.ax) > 1 && r((y / 3 | 0) * 31 + (x < s.ax ? 0 : 1), 5) < 0.24) s.c[i] = 0; } for (let y = 0; y < H * 0.9; y++) if (!s.c[y * s.w + s.ax]) set(s, s.ax, y, 0x7d6e5e); for (let q = 0; q < 14; q++) { const x = r(q, 6) * s.w | 0, y = (0.35 + r(q, 7) * 0.6) * H | 0; if (s.c[y * s.w + x]) { set(s, x, y, 0x9db08a); set(s, x, y + 1, 0x8a9c78); } } if (k !== 'cypress') for (let q = 0; q < 4; q++) set(s, s.ax, q, 0x8a7a68); } return s; }
+      if (age === 5) { for (let y = 5; y < H; y++) for (let x = 0; x < s.w; x++) { const i = y * s.w + x; if (s.c[i] && Math.abs(x - s.ax) > 1 && r((y / 3 | 0) * 31 + (x < s.ax ? 0 : 1), 5) < 0.24) s.c[i] = 0; } for (let y = 0; y < H * 0.9; y++) if (!s.c[y * s.w + s.ax]) set(s, s.ax, y, 0x7d6e5e); for (let q = 0; q < 14; q++) { const x = r(q, 6) * s.w | 0, y = (0.35 + r(q, 7) * 0.6) * H | 0; if (s.c[y * s.w + x]) { set(s, x, y, 0x9db08a); set(s, x, y + 1, 0x8a9c78); } } } return s; }
     // an old pine: a tall reddish trunk, the crown in cushions at the top; the oldest flat and broken
     const w = age === 5 ? 27 : 21, s = sheet(w, H + 9, w >> 1, H + 6), cx = s.ax, P5 = [pal[0], pal[0], pal[1], pal[2], pal[3]], bl = age === 5 ? [[cx - 7, 11, 5], [cx + 6, 9, 5.5], [cx, 7, 4.5], [cx + 9, 16, 3.6], [cx - 9, 18, 3]] : [[cx, 8, 4.8], [cx - 4, 12, 5], [cx + 4, 13, 5.4], [cx - 1, 17, 5], [cx + 6, 19, 3.4], [cx - 6, 20, 3.2]]; // (three rows of air above the crown, or it looks cut off)
     trunk(s, cx - 1, 5, s.ay, 3, red); for (let y = s.ay - 7; y < s.ay; y++) { set(s, cx - 1, y, 0x7a5236); set(s, cx, y, 0x6a452e); } for (const [x, y] of bl) { const d = Math.sign(x - cx) || 1; for (let q = 0; q < Math.abs(x - cx); q++) set(s, cx + d * q, y + 4 - q * 0.4, red); } crown(s, bl, P5, sd);
-    if (age === 5) for (const [d, y] of [[1, H * 0.62], [-1, H * 0.72]]) limb(s, cx, y, d, -0.25, 5, 0x8a7058); return s;
+    return s;
   }
   function palm(sd, age) { // first a fan on the ground, then the trunk pushes it up; an old one keeps a skirt of dry leaves
     const H = [0, 2, 8, 16, 21, 24][age] + (age ? h2(sd, 1) * 4 | 0 : 0), L = [5, 7, 8, 9, 10, 9][age], s = sheet(28, H + 13, 14, H + 10), lean = (h2(sd, 2) - 0.5) * H * 0.4, G = P('#3a6f2e', '#4f8a38', '#6aa547', '#8abf5c'); let tx = 14;
