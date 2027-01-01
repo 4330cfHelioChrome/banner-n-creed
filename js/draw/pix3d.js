@@ -254,5 +254,5 @@ const Pix3D = (() => {
     slabs: (base, q = 5) => { const d = mul(base, 0.84), l = mul(base, 1.07); return (u, v) => { const a = Math.floor(u), b = Math.floor(v), r = Math.floor(b / q); return b % q === 0 || (a + (r & 1) * (q >> 1)) % q === 0 ? d : h2(Math.floor((a + (r & 1) * (q >> 1)) / q), r) < 0.25 ? l : base; }; },
     stripes: (a, b, q = 2) => (u) => (Math.floor(u / q) & 1 ? a : b),
   };
-  return { target, own, rank, weather, poly, dot, flat, mound, soft, line, stamp, outline, frame, pt, box, gable, gableY, hip, drum, dome, wreck, plan, mode, whole, MAT, h2, mul, mix, hex, pack };
+  return { target, own, rank, weather, poly, dot, flat, ground, mound, soft, line, stamp, outline, frame, pt, box, gable, gableY, hip, drum, dome, wreck, plan, mode, whole, MAT, h2, mul, mix, hex, pack };
 })();
