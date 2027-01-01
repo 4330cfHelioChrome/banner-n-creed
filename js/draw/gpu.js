@@ -64,8 +64,8 @@ const GpuBatch = (() => {
     if (floorY + need > SIZE) { if (sheet + 1 >= sheets) return null; sheet++; floorY = 0; } shelves.push({ x: w, y: floorY, h: need, l: sheet }); floorY += need; return [0, floorY - need, sheet];
   }
   function place(p) { // where a picture lies in the atlas
-    if (p.gt && p.gt.turn === turn && p.gt.px === p.px) return p.gt; let r = find(p.w, p.h); if (!r) { run(); grow(Math.min(MOST, sheets * 2)); stats.resets++; r = find(p.w, p.h); } const [x, y, l] = r, c = p.px; stats.uploads++;
-    gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D_ARRAY, atlas); gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, 0, x, y, l, p.w, p.h, 1, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(c.buffer, c.byteOffset, p.w * p.h * 4)); return p.gt = { turn, px: c, x, y, l };
+    const o = p.gt && p.gt.turn === turn ? p.gt : null; if (o && o.px === p.px) return o; let r = o && o.w === p.w && o.h === p.h ? [o.x, o.y, o.l] : null; if (r) run(); else r = find(p.w, p.h); /* (a picture that is made anew all the time keeps its place: a hull going down) */ if (!r) { run(); grow(Math.min(MOST, sheets * 2)); stats.resets++; r = find(p.w, p.h); } const [x, y, l] = r, c = p.px; stats.uploads++;
+    gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D_ARRAY, atlas); gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, 0, x, y, l, p.w, p.h, 1, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(c.buffer, c.byteOffset, p.w * p.h * 4)); return p.gt = { turn, px: c, x, y, l, w: p.w, h: p.h };
   }
   function begin(w, h) { // false: no card, the other way has to do it
     if (state_ === 'new') open(); if (state_ !== 'ok' || gl.isContextLost()) return false; frame++;
