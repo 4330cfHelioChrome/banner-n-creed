@@ -25,6 +25,8 @@ const SETTING_DEFS = [ // labels come from i18n.js ('s_' + key)
   { key: 'battleSounds', label: 'Explosions and battle sounds', type: 'check', def: true },
   { key: 'lifeSounds', label: 'Town, harbour and countryside sounds', type: 'check', def: true },
   { key: 'spatial', label: 'Sound follows camera (distance, zoom, left-right)', type: 'check', def: true },
+  { key: 'gpu', label: 'Draw people and armies with the graphics card (trial)', type: 'check', def: false }, // js/draw/gpu.js
+  { key: 'meter', label: 'Show frames per second', type: 'check', def: false }, // js/app/meter.js
   { key: 'tooltips', label: 'Tooltips over ships and armies', type: 'check', def: true },
 ];
 const SETTINGS = {};
