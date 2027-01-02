@@ -1461,29 +1461,52 @@ const TownLife = (() => {
     }
   }
   // Hulls keep clear of each other: each is three discs along its keel, and whoever is under way keeps a small offset from its course (the smaller one
-  // the most), that dies away again. Ships alongside, on a slipway or in a fight stay where they are
   const gives = new Map(), foam = (x, y, f) => { put(splash(f, false), x, y); put(splash((f + 3) % 8, false), x + 0.12, y + 0.1); };
+  // the most), that dies away again. Ships alongside, on a slipway or in a fight stay where they are. All that pushes a hull is added up first and then moves
+  // it with some weight: where there is no room for everybody (between the shore and other hulls) the pushes cancel out and it lies still. Moved bit by bit, by one neighbour
+  // after the other and then by the shore, it was sent to and fro in every frame and trembled
+  const pierRoom = (x, y) => { let d = 40; for (const C of portCharts) d = Math.min(d, TownHarbor.works(C, x - 0.5, y - 0.6)); return d / A; }, BANK = [0, 0, 0];
+  function bank(x, y, need, pier) { // BANK = which way the shore or the works of a port push a hull, and how hard (0-1, above 1 = it is too near)
+    BANK[0] = BANK[1] = BANK[2] = 0; const r = SeaRoom.room(x - 0.5, y - 0.6); if (r < need + 0.4) { const [ax, ay] = SeaRoom.away(x - 0.5, y - 0.6), w = (need + 0.4 - r) / 0.4; BANK[0] = ax * w; BANK[1] = ay * w; }
+    if (portCharts.length) { const q = pierRoom(x, y); if (q < pier + 0.3) { const e = 0.15, ax = pierRoom(x + e, y) - pierRoom(x - e, y), ay = pierRoom(x, y + e) - pierRoom(x, y - e), l = Math.hypot(ax, ay), w = (pier + 0.3 - q) / 0.3; if (l > 0.01) { BANK[0] += ax / l * w; BANK[1] += ay / l * w; } } }
+    const l = Math.hypot(BANK[0], BANK[1]); if (l > 0.01) { BANK[0] /= l; BANK[1] /= l; BANK[2] = l; }
+  }
+  const ENDS = [0, 0], atWorks = (x, y) => { for (const C of portCharts) if (TownHarbor.works(C, x / A - 0.5, y / A - 0.6) < 3) return true; return false; };
+  function ends(b, x, y, k) { // the whole long hull keeps to the water: does it touch the land or the works of a port here, and which way does it have to go (ENDS)?
+    const m = SHIP[b.type] || SHIP.sloop, c = Math.cos(b.a) * k, s = Math.sin(b.a) * k, R = m.L * 0.46, B = m.B * 0.6; ENDS[0] = ENDS[1] = 0; x *= A; y *= A;
+    for (const [u, v] of [[R, 0], [R * 0.4, B], [R * 0.4, -B], [-R * 0.5, B], [-R * 0.5, -B], [-R, 0]]) { const dx = u * c - v * s, dy = u * s + v * c; if (TownGround.wetness(x + dx, y + dy) < 0.5 || atWorks(x + dx, y + dy)) { const l = Math.hypot(dx, dy); ENDS[0] -= dx / l; ENDS[1] -= dy / l; } }
+    const l = Math.hypot(ENDS[0], ENDS[1]); if (l > 1) { ENDS[0] /= l; ENDS[1] /= l; } return l > 0.01;
+  }
   function giveWay(all, now, dt) {
-    const B = all.filter(b => b.stage === undefined && !(b.alpha < 0.05)), dry = (x, y, r) => { if (TownGround.wetness(x * A, y * A) < 0.6) return true; for (const C of portCharts) if (TownHarbor.works(C, x - 0.5, y - 0.6) < r) return true; return false; };
+    const B = all.filter(b => b.stage === undefined && !(b.alpha < 0.05));
     for (const b of B) {
       const m = SHIP[b.type] || SHIP.sloop; b.r = (m.B / 2 + (b.wk ? 6 : b.furl ? 4 : 15)) / A; b.l = Math.max(0, (m.L / 2 + 4) / A - b.r); // (much more room than the hull needs: masts and sails must not cross either)
-      b.c = Math.cos(b.a); b.s = Math.sin(b.a); b.g = null; if (b.furl || b.bt || !(b.key || b.wk)) { // (what it had moved aside dies away, it does not go at once)
+      b.c = Math.cos(b.a); b.s = Math.sin(b.a); b.g = null; if (b.furl || b.bt || b.type === 'barge' || !(b.key || b.wk)) { // (what it had moved aside dies away, it does not go at once)
         const g = b.key && gives.get(b.key); if (g && now - g.t < 1500) { const f = Math.exp(-dt * 1.3); g.x *= f; g.y *= f; g.t = now; b.x += g.x; b.y += g.y; } continue; }
-      let g = gives.get(b.key || b.wk); if (!g || now - g.t > 1500) gives.set(b.key || b.wk, g = { x: 0, y: 0, t: now }); g.t = now; const f = Math.exp(-dt * 0.45); g.x *= f; g.y *= f; b.g = g; b.bx = b.x; b.by = b.y; b.x += g.x; b.y += g.y;
+      let g = gives.get(b.key || b.wk); if (!g || now - g.t > 1500) { gives.set(b.key || b.wk, g = { x: 0, y: 0, vx: 0, vy: 0, ex: 0, ey: 0, side: 0, hold: 0, cut: 0, t: now }); let x = b.x, y = b.y; for (let q = 0; q < 9 && ends(b, x, y, 1); q++) { x += ENDS[0] * 0.11; y += ENDS[1] * 0.11; } if (!ends(b, x, y, 1)) { g.x = x - b.x; g.y = y - b.y; } } /* (it has just come into view) */ g.t = now; if (b.h && (b.h.px || b.h.py)) { g.x += b.h.px; g.y += b.h.py; b.h.px = b.h.py = 0; } b.g = g; b.bx = b.x; b.by = b.y; b.x += g.x; b.y += g.y; b.fx = b.fy = 0;
     }
     const near = []; for (let i = 0; i < B.length; i++) { const a = B[i], ra = a.r + a.l + 1.6; for (let j = i + 1; j < B.length; j++) { const b = B[j], far = ra + b.r + b.l; if (Math.abs(a.x - b.x) < far && Math.abs(a.y - b.y) < far && (a.g || b.g) && !(a.bt && b.bt)) near.push(a, b); } } // (only those who may touch at all; they are moved aside by less than 1.6 tiles here)
-    for (let it = 0; it < 4; it++) for (let i = 0; i < near.length; i += 2) {
+    for (let i = 0; i < near.length; i += 2) {
       const a = near[i], b = near[i + 1], R = (a.r + b.r) * (a.fl && a.fl === b.fl ? 0.6 : 1), far = R + a.l + b.l; if (Math.abs(a.x - b.x) > far || Math.abs(a.y - b.y) > far) continue;
-      let deep = 0, nx = 0, ny = 0; for (let u = -1; u <= 1; u++) for (let v = -1; v <= 1; v++) { const dx = b.x + b.c * b.l * v - a.x - a.c * a.l * u, dy = b.y + b.s * b.l * v - a.y - a.s * a.l * u, d = Math.hypot(dx, dy); if (R - d > deep) { deep = R - d; nx = d > 0.01 ? dx / d : -a.s; ny = d > 0.01 ? dy / d : a.c; } } if (!deep) continue;
-      { const cx = b.x - a.x, cy = b.y - a.y; if (cx * nx + cy * ny < 0) { nx = -nx; ny = -ny; } } // (they do not change sides once their middles have passed)
-      const wa = a.g ? 1 / (a.l + 0.2) : 0, wb = b.g ? 1 / (b.l + 0.2) : 0, push = Math.min(deep, dt * 1.1);
-      for (const [q, e] of [[b, wb / (wa + wb)], [a, -wa / (wa + wb)]]) if (e) for (const t of [0, 0.9, -0.9, 1.7, -1.7]) { const c1 = Math.cos(t) * push * e, s1 = Math.sin(t) * push * e, x = q.x + nx * c1 - ny * s1, y = q.y + nx * s1 + ny * c1; if (!dry(x, y, q.r * A)) { q.x = x; q.y = y; break; } } // straight away from it, or past the shore
+      let deep = 0, nx = 0, ny = 0; for (let u = -1; u <= 1; u++) for (let v = -1; v <= 1; v++) { const dx = b.x + b.c * b.l * v - a.x - a.c * a.l * u, dy = b.y + b.s * b.l * v - a.y - a.s * a.l * u, d = Math.hypot(dx, dy), e = R - d; if (e > 0) { deep = Math.max(deep, e); nx += (d > 0.01 ? dx / d : -a.s) * e; ny += (d > 0.01 ? dy / d : a.c) * e; } } if (!deep) continue; // (all discs that touch count, so that the direction never turns round at once)
+      const cx = b.x - a.x, cy = b.y - a.y, cl = Math.hypot(cx, cy), cn = cl > 0.01 ? (cx * nx + cy * ny) / cl : 0; if (cn < 0) { nx -= 2 * cn * cx / cl; ny -= 2 * cn * cy / cl; } const nl = Math.hypot(nx, ny) || 1; nx *= deep / nl; ny *= deep / nl; // (they do not change sides once their middles have passed)
+      const wa = a.g ? 1 / (a.l + 0.2) : 0, wb = b.g ? 1 / (b.l + 0.2) : 0; if (b.g) { const e = wb / (wa + wb); b.fx += nx * e; b.fy += ny * e; } if (a.g) { const e = wa / (wa + wb); a.fx -= nx * e; a.fy -= ny * e; }
     }
-    for (const b of B) if (b.g) { const d = Math.hypot(b.x - b.bx, b.y - b.by), k = d > 2.4 ? 2.4 / d : 1; let x = (b.x - b.bx) * k, y = (b.y - b.by) * k; const g = b.g;
-      if (b.wk && dt > 0) { const e = Math.min(0.4, dt * 2.5), f = Math.exp(-dt * 0.45); let vx = (x - g.x) / dt, vy = (y - g.y) / dt; const v = Math.hypot(vx, vy); if (v > 1) { vx /= v; vy /= v; } g.vx = (g.vx || 0) * (1 - e) + vx * e; g.vy = (g.vy || 0) * (1 - e) + vy * e; x = g.x * f + g.vx * dt; y = g.y * f + g.vy * dt; } // a fishing boat has some weight: pushed left and right in turn it stays where it is instead of trembling
-      else { const vx = x - g.x, vy = y - g.y, v = Math.hypot(vx, vy), most = dt * 0.8 + 0.004; if (v > most) { x = g.x + vx * most / v; y = g.y + vy * most / v; } } // (nor is a big one pushed aside at a jump, where a whole fleet lies in one place)
-      const [X, Y] = SeaRoom.reach(b.bx - 0.5, b.by - 0.6, b.bx - 0.5 + x, b.by - 0.6 + y, 0.45); x = X + 0.5 - b.bx; y = Y + 0.6 - b.by; // (it sails on with this shift: not over the next headland)
-      g.x = x; g.y = y; b.x = inside(b.bx + b.g.x); b.y = inside(b.by + b.g.y); }
+    const soft = 1 - Math.exp(-dt / 0.16); for (const b of B) if (b.g) {
+      const g = b.g; if (((frameNo + (b.id | 0)) & (dt > 0.05 ? 0 : dt > 0.025 ? 1 : 3)) === 0) { const hit = ends(b, b.x, b.y, 1); g.ex = hit ? ENDS[0] : 0; g.ey = hit ? ENDS[1] : 0; g.hold = !hit && ends(b, b.x, b.y, 1.15) ? 1 : 0; } // (each hull looks for the shore at its turn, every fourth frame, oftener at a high speed; between touching it and being well clear of it, it stays as it is)
+      if (!b.fx && !b.fy && !g.ex && !g.ey && Math.abs(g.x) + Math.abs(g.y) < 0.004 && !g.vx && !g.vy) { g.x = g.y = 0; b.x = inside(b.bx); b.y = inside(b.by); continue; }
+      const back = g.hold ? 0 : 0.45 * clamp(1 - Math.hypot(b.fx, b.fy) / 0.12), out = Math.min(5, 0.25 / (dt || 1)) * (1 - g.cut); /* (at a high speed a frame is long: pushed as hard as ever, each hull overshot the other) */ let vx = b.fx * out - g.x * back, vy = b.fy * out - g.y * back; if (g.ex || g.ey) { const into = vx * g.ex + vy * g.ey; if (into < 0) { vx -= g.ex * into; vy -= g.ey * into; } vx += g.ex * 0.6; vy += g.ey * 0.6; } const need = Math.min(0.45, SeaRoom.room(b.bx - 0.5, b.by - 0.6)), pier = Math.min(b.r, portCharts.length ? pierRoom(b.bx, b.by) : 9); bank(b.x, b.y, need, pier);
+      if (BANK[2]) { const [ax, ay, w] = BANK, into = -(vx * ax + vy * ay); // no farther toward the shore: past the other hull along it, always to the same side
+        if (into > 0) { const k = into * Math.min(1, w); vx += ax * k; vy += ay * k; if (k > 0.1) { if (!g.side) g.side = vx * -ay + vy * ax < -0.02 ? -1 : vx * -ay + vy * ax > 0.02 ? 1 : (b.id | 0) & 1 ? 1 : -1; vx -= ay * g.side * k * 0.7; vy += ax * g.side * k * 0.7; } } else if (!b.fx && !b.fy) g.side = 0; if (w > 1) { const k = Math.min(0.8, (w - 1) * 0.6); vx += ax * k; vy += ay * k; } } else if (!b.fx && !b.fy) g.side = 0;
+      const v = Math.hypot(vx, vy), most = b.wk ? 1 : 0.9; if (v > most) { vx *= most / v; vy *= most / v; }
+      const calm = g.ms > 0.02 ? clamp(Math.hypot(g.mx, g.my) / g.ms * 1.6, 0.1, 1) : 1; vx *= calm; vy *= calm; // (wedged in among others it is pushed to and fro and gets nowhere: the less it gets on, the less it moves, until there is a way out again)
+      const gx = g.x, gy = g.y; g.vx = (g.vx || 0) + (vx - (g.vx || 0)) * soft; g.vy = (g.vy || 0) + (vy - (g.vy || 0)) * soft; if (Math.abs(g.vx) + Math.abs(g.vy) < 0.002) g.vx = g.vy = 0;
+      const was = SeaRoom.room(b.x - 0.5, b.y - 0.6), to = SeaRoom.room(b.x - 0.5 + g.vx * dt, b.y - 0.6 + g.vy * dt); if (to < 0.18 && to < was && to < need) g.vx = g.vy = 0; g.x += g.vx * dt; g.y += g.vy * dt; const d = Math.hypot(g.x, g.y); if (d > 2.4) { g.x *= 2.4 / d; g.y *= 2.4 / d; }
+      const end = SeaRoom.room(b.bx - 0.5 + g.x, b.by - 0.6 + g.y), dry = end < 0.05 && end < need, shut = d > 0.1 && (dry || !SeaRoom.clear(b.bx - 0.5, b.by - 0.6, b.bx - 0.5 + g.x, b.by - 0.6 + g.y, 0.15)); // (`clear` alone says yes to a place on land: it asks for no more room than there is at its end)
+      g.cut += ((shut ? 1 : 0) - g.cut) * (1 - Math.exp(-dt * (shut ? 4 : 0.7))); if (shut) { const f = Math.exp(-dt * (dry ? 4 : 3 * g.cut * calm)); g.x *= f; g.y *= f; g.vx *= f; g.vy *= f; const r = SeaRoom.room(b.bx - 0.5 + g.x, b.by - 0.6 + g.y); if (r < -0.05 && r < need - 0.1) { const [X, Y] = SeaRoom.reach(b.bx - 0.5, b.by - 0.6, b.bx - 0.5 + g.x, b.by - 0.6 + g.y, 0); g.x = X + 0.5 - b.bx; g.y = Y + 0.6 - b.by; } } // (it sails on with this shift: not over the next headland)
+      if (dt) { const mean = 1 - Math.exp(-dt / 0.7), wx = (g.x - gx) / dt, wy = (g.y - gy) / dt; g.mx = (g.mx || 0) + (wx - (g.mx || 0)) * mean; g.my = (g.my || 0) + (wy - (g.my || 0)) * mean; g.ms = (g.ms || 0) + (Math.hypot(wx, wy) - (g.ms || 0)) * mean; }
+      b.x = inside(b.bx + g.x); b.y = inside(b.by + g.y);
+    }
     if (gives.size > 400) for (const [k, g] of gives) if (now - g.t > 5000) gives.delete(k);
   }
   // ---- a new ship drops into the sea ----
@@ -1620,15 +1643,14 @@ const TownLife = (() => {
       boats(p, now, dt, add); traders(p, now, dt, add);
     }
     for (const [id, q] of coasters) if (q.seen !== now) { if (!seen(q.x, q.y, 1)) { if (now - q.seen > 3000) coasters.delete(id); continue; } if (now - q.seen > 600 && q.c) { giveUp(q, q.c, now); coasters.delete(id); } add(q.x, q.y, q.type, q.col, q.a, false, { key: q, v: q.v, alpha: q.al, furl: q.moored }); }
-    const atWorks = (x, y) => { for (const C of portCharts) if (TownHarbor.works(C, x / A - 0.5, y / A - 0.6) < 3) return true; return false; };
     giveWay(all, now, dt);
-    for (const b of all) if (b.furl && b.h) { const f = Math.exp(-dt * 2); b.x += b.h.px *= f; b.y += b.h.py *= f; }
-    for (const b of all) if (!b.furl && b.type !== 'barge') { // the whole long hull keeps to the water: it is eased off any shore it touches
-      const m = SHIP[b.type] || SHIP.sloop, c = Math.cos(b.a), s = Math.sin(b.a), R = m.L * 0.46; let x = b.x * A, y = b.y * A, ok = false; const H = b.h, near = H && now - H.t < 1000 && H.sx !== undefined && ((frameNo + (b.id | 0)) & 3) !== 0; if (near) { ok = H.ok; x += H.sx; y += H.sy; } // (each hull looks for the shore at its turn, every fourth frame)
-      else for (let it = 0; it < 9; it++) { let px = 0, py = 0; for (const [u, v] of [[R, 0], [R * 0.4, m.B * 0.6], [R * 0.4, -m.B * 0.6], [-R * 0.5, m.B * 0.6], [-R * 0.5, -m.B * 0.6], [-R, 0]]) { const dx = u * c - v * s, dy = u * s + v * c; if (TownGround.wetness(x + dx, y + dy) < 0.5 || atWorks(x + dx, y + dy)) { const l = Math.hypot(dx, dy); px -= dx / l; py -= dy / l; } } if (!px && !py) { ok = true; break; } x += px * 7; y += py * 7; }
-      if (H && !near) { H.ok = ok; H.sx = x - b.x * A; H.sy = y - b.y * A; } const h = b.h; if (!h && b.wk && b.g) { const g = b.g, k = Math.min(1, dt * 4); if (ok) { g.sx = (g.sx || 0) + (x / A - b.x - (g.sx || 0)) * k; g.sy = (g.sy || 0) + (y / A - b.y - (g.sy || 0)) * k; } b.x += g.sx || 0; b.y += g.sy || 0; continue; } if (!h) { if (ok) { b.x = x / A; b.y = y / A; } continue; }
-      const k = now - h.t > 1000 ? 1 : 1 - Math.exp(-dt * 6), px = h.px, py = h.py; h.t = now; if (ok) { h.px += (x / A - b.x - h.px) * k; h.py += (y / A - b.y - h.py) * k; const d = Math.hypot(h.px - px, h.py - py); if (k < 1 && d > dt * 1.1) { h.px = px + (h.px - px) * dt * 1.1 / d; h.py = py + (h.py - py) * dt * 1.1 / d; } }
-      { const [X, Y] = SeaRoom.reach(b.x - 0.5, b.y - 0.6, b.x - 0.5 + h.px, b.y - 0.6 + h.py, 0.2); b.x = inside(X + 0.5); b.y = inside(Y + 0.6); } h.x = b.x; h.y = b.y; // (where there is no room at all it stays the ship it is, never drawn as a smaller one)
+    for (const b of all) if (b.furl && b.h) { const f = Math.exp(-dt * 2); b.x += b.h.px *= f; b.y += b.h.py *= f; b.h.ux = b.h.uy = 0; }
+    for (const b of all) { // a hull in a battle (or one that nobody knows by name) is eased off any shore it touches; all others do that in `giveWay`, together with everything else that pushes them
+      if (b.furl || b.type === 'barge' || b.stage !== undefined || b.g) { if (b.h) { b.h.x = b.x; b.h.y = b.y; b.h.t = now; } continue; }
+      const H = b.h; if (!H) { let x = b.x, y = b.y; for (let q = 0; q < 9 && ends(b, x, y, 1); q++) { x += ENDS[0] * 0.11; y += ENDS[1] * 0.11; } if (!ends(b, x, y, 1)) { b.x = x; b.y = y; } continue; }
+      if (H.wx === undefined || now - H.t > 1000) { H.px = H.py = H.ux = H.uy = H.wx = H.wy = 0; } const x = b.x + H.px, y = b.y + H.py; if (((frameNo + (b.id | 0)) & 3) === 0) { if (ends(b, x, y, 1)) { H.wx = ENDS[0]; H.wy = ENDS[1]; } else if (!ends(b, x, y, 1.15)) { H.wx = -H.px * 0.5; H.wy = -H.py * 0.5; } else H.wx = H.wy = 0; }
+      const k = 1 - Math.exp(-dt * 5); H.ux += (H.wx - H.ux) * k; H.uy += (H.wy - H.uy) * k; const X = H.px + H.ux * dt, Y = H.py + H.uy * dt; if (Math.hypot(X, Y) < 1 && (X * X + Y * Y < H.px * H.px + H.py * H.py || SeaRoom.clear(b.x - 0.5, b.y - 0.6, b.x - 0.5 + X, b.y - 0.6 + Y, 0.2))) { H.px = X; H.py = Y; } else H.ux = H.uy = 0;
+      b.x = inside(b.x + H.px); b.y = inside(b.y + H.py); H.x = b.x; H.y = b.y; H.t = now;
     }
     fleet = all.slice(); for (const w of wrecks(now)) all.push(w);
     all.sort((a, b) => a.y - b.y);
