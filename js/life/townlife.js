@@ -1448,7 +1448,8 @@ const TownLife = (() => {
       const free = (a, b) => { const n = Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / 0.2); for (let q = 1; q < n; q++) { const x = a[0] + (b[0] - a[0]) * q / n, y = a[1] + (b[1] - a[1]) * q / n; if (TownGround.wetness(x * A, y * A) < 0.6) return false; } return portCharts.every(C => TownHarbor.clearWay(C, a[0] - 0.5, a[1] - 0.6, b[0] - 0.5, b[1] - 0.6)); };
       const P = [at]; for (let i = 0; i < raw.length - 1;) { let j = i + 1; for (let k = Math.min(raw.length - 1, i + 9); k > i + 1; k--) if (free(raw[i], raw[k])) { j = k; break; } const a = raw[i], b = raw[j]; for (const C of portCharts) if (!TownHarbor.clearWay(C, a[0] - 0.5, a[1] - 0.6, b[0] - 0.5, b[1] - 0.6)) { const v = TownHarbor.way(C, a[0] - 0.5, a[1] - 0.6, b[0] - 0.5, b[1] - 0.6); if (v) for (const q of v) P.push([q[0] + 0.5, q[1] + 0.6]); break; } P.push(b); i = j; }
       const fine = [P[0]]; for (let i = 1; i < P.length; i++) { const a = P[i - 1], b = P[i], n = Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / 0.5); for (let q = 1; q <= n; q++) fine.push([a[0] + (b[0] - a[0]) * q / n, a[1] + (b[1] - a[1]) * q / n]); }
-      return { P: smoothed(fine), M: w.hit.M, a1: w.hit.a, L, climb: 4200, take: 5200 };
+      smoothed(fine); for (let i = 1; i < fine.length - 3; i++) { const q = SeaRoom.open(fine[i][0] - 0.5, fine[i][1] - 0.6, 0.6); fine[i] = [q[0] + 0.5, q[1] + 0.6]; } // (off the shore, until it makes for it)
+      return { P: fine, M: w.hit.M, a1: w.hit.a, L, climb: 4200, take: 5200 };
     }
     return null;
   }
@@ -1481,6 +1482,7 @@ const TownLife = (() => {
     for (const b of B) if (b.g) { const d = Math.hypot(b.x - b.bx, b.y - b.by), k = d > 2.4 ? 2.4 / d : 1; let x = (b.x - b.bx) * k, y = (b.y - b.by) * k; const g = b.g;
       if (b.wk && dt > 0) { const e = Math.min(0.4, dt * 2.5), f = Math.exp(-dt * 0.45); let vx = (x - g.x) / dt, vy = (y - g.y) / dt; const v = Math.hypot(vx, vy); if (v > 1) { vx /= v; vy /= v; } g.vx = (g.vx || 0) * (1 - e) + vx * e; g.vy = (g.vy || 0) * (1 - e) + vy * e; x = g.x * f + g.vx * dt; y = g.y * f + g.vy * dt; } // a fishing boat has some weight: pushed left and right in turn it stays where it is instead of trembling
       else { const vx = x - g.x, vy = y - g.y, v = Math.hypot(vx, vy), most = dt * 0.8 + 0.004; if (v > most) { x = g.x + vx * most / v; y = g.y + vy * most / v; } } // (nor is a big one pushed aside at a jump, where a whole fleet lies in one place)
+      const [X, Y] = SeaRoom.reach(b.bx - 0.5, b.by - 0.6, b.bx - 0.5 + x, b.by - 0.6 + y, 0.45); x = X + 0.5 - b.bx; y = Y + 0.6 - b.by; // (it sails on with this shift: not over the next headland)
       g.x = x; g.y = y; b.x = inside(b.bx + b.g.x); b.y = inside(b.by + b.g.y); }
     if (gives.size > 400) for (const [k, g] of gives) if (now - g.t > 5000) gives.delete(k);
   }
@@ -1626,7 +1628,7 @@ const TownLife = (() => {
       else for (let it = 0; it < 9; it++) { let px = 0, py = 0; for (const [u, v] of [[R, 0], [R * 0.4, m.B * 0.6], [R * 0.4, -m.B * 0.6], [-R * 0.5, m.B * 0.6], [-R * 0.5, -m.B * 0.6], [-R, 0]]) { const dx = u * c - v * s, dy = u * s + v * c; if (TownGround.wetness(x + dx, y + dy) < 0.5 || atWorks(x + dx, y + dy)) { const l = Math.hypot(dx, dy); px -= dx / l; py -= dy / l; } } if (!px && !py) { ok = true; break; } x += px * 7; y += py * 7; }
       if (H && !near) { H.ok = ok; H.sx = x - b.x * A; H.sy = y - b.y * A; } const h = b.h; if (!h && b.wk && b.g) { const g = b.g, k = Math.min(1, dt * 4); if (ok) { g.sx = (g.sx || 0) + (x / A - b.x - (g.sx || 0)) * k; g.sy = (g.sy || 0) + (y / A - b.y - (g.sy || 0)) * k; } b.x += g.sx || 0; b.y += g.sy || 0; continue; } if (!h) { if (ok) { b.x = x / A; b.y = y / A; } continue; }
       const k = now - h.t > 1000 ? 1 : 1 - Math.exp(-dt * 6), px = h.px, py = h.py; h.t = now; if (ok) { h.px += (x / A - b.x - h.px) * k; h.py += (y / A - b.y - h.py) * k; const d = Math.hypot(h.px - px, h.py - py); if (k < 1 && d > dt * 1.1) { h.px = px + (h.px - px) * dt * 1.1 / d; h.py = py + (h.py - py) * dt * 1.1 / d; } }
-      b.x = inside(b.x + h.px); b.y = inside(b.y + h.py); h.x = b.x; h.y = b.y; // (where there is no room at all it stays the ship it is, never drawn as a smaller one)
+      { const [X, Y] = SeaRoom.reach(b.x - 0.5, b.y - 0.6, b.x - 0.5 + h.px, b.y - 0.6 + h.py, 0.2); b.x = inside(X + 0.5); b.y = inside(Y + 0.6); } h.x = b.x; h.y = b.y; // (where there is no room at all it stays the ship it is, never drawn as a smaller one)
     }
     fleet = all.slice(); for (const w of wrecks(now)) all.push(w);
     all.sort((a, b) => a.y - b.y);
