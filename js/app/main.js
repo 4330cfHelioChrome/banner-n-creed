@@ -50,8 +50,10 @@ function requestDraw() {
   requestAnimationFrame(() => { drawQueued = false; timedDraw(); refreshTip(); });
 }
 // Draw cost is measured (smoothed) so the animation and the yearly redraw back off on a slow machine instead of piling up
-let drawMs = 8, lastDrawAt = 0, slowRun = 0;
-const LOAD_KEY = 'banner-and-creed-load'; // (a slow machine is remembered: else every visit began with ten seconds of far too much, and armies met then kept all their men)
+// drawMs = all of it, pureMs = without the pictures that were made on the way (`paintUsed`, render.js): only that says how slow the machine is. Counted together, a machine that was fast enough
+// was taken for a slow one while many towns had no picture yet, drew half as many frames from then on, and remembered it for the next visit
+let drawMs = 8, pureMs = 8, usualMs = 8 /* (an ordinary frame: one that is late now and then hardly counts) */, yearMs = 0 /* (work on one tick of the simulation) */, lastDrawAt = 0, slowRun = 0;
+const LOAD_KEY = 'banner-and-creed-load-2'; // (a slow machine is remembered: else every visit began with ten seconds of far too much, and armies met then kept all their men)
 let drawLoad = 0, loadAt = 0; try { drawLoad = clamp((Number(localStorage.getItem(LOAD_KEY)) | 0) - 1, 0, 2); } catch (e) { /* (no storage) */ }
 const keepLoad = () => { try { localStorage.setItem(LOAD_KEY, String(drawLoad)); } catch (e) { /* (no storage) */ } }; // 0-3: how much too slow drawing is on this machine. Fewer soldiers stand for an army then (townlife.js). It rises within seconds and falls only after a long quiet time, so that the ranks do not form anew again and again
 function timedDraw() {
@@ -59,8 +61,8 @@ function timedDraw() {
   draw();
   BoxSelect.place(); if (shownWorld !== world) { lastDrawAt = performance.now(); return; } // (work on a new world says nothing about how slow drawing is)
   const t1 = performance.now();
-  drawMs += (Math.min(200, t1 - t0) - drawMs) * 0.25; lastDrawAt = t1; Meter.note(t0, t1);
-  if (drawMs > (drawLoad < 2 ? 26 : 42) && drawLoad < 3 && t1 - loadAt > 3000) { drawLoad++; loadAt = t1; keepLoad(); } else if (drawMs < 10 && drawLoad && t1 - loadAt > 60000) { drawLoad--; loadAt = t1; keepLoad(); }
+  drawMs += (Math.min(200, t1 - t0) - drawMs) * 0.25; pureMs += (clamp(t1 - t0 - paintUsed, 0, 200) - pureMs) * 0.25; usualMs += (Math.min(t1 - t0, usualMs * 1.5 + 1) - usualMs) * 0.1; lastDrawAt = t1; Meter.note(t0, t1);
+  if (pureMs > (drawLoad < 2 ? 26 : 42) && drawLoad < 3 && t1 - loadAt > 3000) { drawLoad++; loadAt = t1; keepLoad(); } else if (pureMs < 12 && drawLoad && t1 - loadAt > 20000) { drawLoad--; loadAt = t1; keepLoad(); }
   if (lodOf(cam.scale) === 3) { // if frames stay slow, leave out the finishing of the pixel-art layer; bring it back once they are clearly fast
     slowRun = t1 - t0 > 30 ? slowRun + 1 : t1 - t0 < 11 ? Math.max(-80, slowRun - 1) : Math.max(0, slowRun - 1);
     if (!artLow && slowRun >= 6) { artLow = true; slowRun = 0; } else if (artLow && slowRun <= -60) { artLow = false; slowRun = 0; }
@@ -187,7 +189,7 @@ function restartTimer() {
     const part = () => { // the parts of a year are tasks of their own: a whole year in one go made many frames late
       const t = performance.now(); let more = false; // events first, then the cities and ships together with the beginning of the next year: `state.year` changes in the same moment as they do, and the picture looks for what is new or gone once a year
       if (paused) finishYear(); else { if (!yearPart || yearState !== state) partYear(); do partYear(); while (yearPart && performance.now() - t < PIECE_MS); /* (small pieces together, a big one alone) */ more = yearPart > 0; if (!more) partYear(); } const t1 = performance.now(); spent += t1 - t;
-      timer = more ? setTimeout(part, 0) : setTimeout(run, Math.max(gap - (t1 - t0), spent * ((speed > 1 ? 0.5 : 1.2) + drawLoad * 0.35)));
+      if (!more) yearMs += (spent - yearMs) * 0.2; timer = more ? setTimeout(part, 0) : setTimeout(run, Math.max(gap - (t1 - t0), spent * ((speed > 1 ? 0.5 : 1.2) + drawLoad * 0.35)));
     };
     part();
   };
@@ -208,7 +210,6 @@ function tick(steps = 1) { // whole years in one go (tests)
   if (paused) return; finishYear(); for (let k = 0; k < steps; k++) do partYear(); while (yearPart);
 }
 function yearDone() {
-  if (lodOf(cam.scale) < 3 && performance.now() - lastDrawAt > Math.max(80, drawMs * 2.5)) requestDraw(); // (close by the animation loop draws all the time: a frame for every year on top of it was wasted)
   const now = performance.now(); // the side panels are rebuilt at most about 3 times a second, not on every tick
   if (now - lastUi > 300 * (1 + drawLoad)) { lastUi = now; updateLegend(); updateInfo(); updateLog(); }
 }
@@ -546,13 +547,15 @@ window.addEventListener('load', () => { resize(); draw(); });
 // Animation loop: effects (explosions, naval battles) and the close-up views keep moving between simulation ticks
 let lastAnim = 0;
 let quick = false; // drawing costs next to nothing here: every frame of the screen instead of every second one
+// Does the loop draw by itself? Then nobody asks for frames of his own: on top of those of the loop they left no time between two frames, and all that was to be done there went into the frames
+const animating = () => lodOf(cam.scale) >= 3 || !paused;
 function animLoop(now) {
   requestAnimationFrame(animLoop);
-  quick = drawMs < (quick ? 7 : 5.5) && !drawLoad; const gapMs = Math.max([90, 90, 66, 33, 33, 33][lodOf(cam.scale)] / (quick ? 2 : 1), drawMs < 7 ? 0 : drawMs * 1.6) - 5; // a slow draw spaces the animation out (at most about 60% of the time is spent drawing; 5 ms less, as the screen shows a frame only every 17 ms: one that was due a moment later waited for a whole one more)
+  quick = usualMs < (quick ? 14 : 11) && drawLoad < 3; const gapMs = (quick ? 16.6 : Math.max(33, drawMs * 1.25)) - 5; // a slow draw spaces the animation out (at most about 80% of the time is spent drawing; 5 ms less, as the screen shows a frame only every 17 ms: one that was due a moment later waited for a whole one more)
   if (!state || now - lastAnim < gapMs || now - lastDrawAt < gapMs * 0.6 || document.hidden) return;
   refreshTip(); // an open tooltip follows the numbers as they change (the drawn army count eases between years)
   const lod = lodOf(cam.scale), t = playNow();
   state.effects = state.effects.filter(e => t - e.t0 < EFFECT_LIFE[e.kind]);
-  if (lod >= 3 || (lod >= 2 && (state.effects.length || state.corps.length || state.fades.length || state.fires.size || state.wrecks.length || state.battles.length))) { lastAnim = now; timedDraw(); }
+  if (animating() || (lod >= 2 && (state.effects.length || state.corps.length || state.fades.length || state.fires.size || state.wrecks.length || state.battles.length))) { lastAnim = now; timedDraw(); }
 }
 requestAnimationFrame(animLoop);
