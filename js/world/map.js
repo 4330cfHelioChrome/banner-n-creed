@@ -56,9 +56,12 @@ function playNow() { const t = performance.now(); if (playSeen) playAt += (t - p
 
 // Returns { size, seed, tiles } where tiles[y][x] is a terrain id
 // Which way of making maps a world comes from. Only the seed is saved, so a save must be loaded with the way it was made with (`extra.gen`; missing = 1):
-// 1 = until 2026: land may reach the edge of the map, moisture is plain noise. 2 = sea all round (falloff), and a climate worked out from winds, rain and warmth
-const MAP_GEN = 2;
-function generateMap(size, seed, sketch = null, gen = MAP_GEN) { // sketch: a map drawn by the player (sketch.js), or null
+// 1 = the oldest: land may reach the edge of the map, moisture is plain noise. 2 = sea all round (falloff), and a climate worked out from winds, rain and warmth
+// 3 = the same climate, but continents, gulfs and inner seas instead of one square lump of land (`landPlan`)
+const MAP_GEN = 3;
+// sketch: a map drawn by the player (sketch.js), or null; edit: what the player changed on the map that seed and sketch give (`changeMap`), or null
+function generateMap(size, seed, sketch = null, gen = MAP_GEN, edit = null) {
+  if (edit) return changeMap(generateMap(size, seed, sketch, gen), edit, makeNoise(seed));
   const heightNoise = makeNoise(seed), moistNoise = makeNoise(seed + 1000), tempNoise = makeNoise(seed + 2000), M = size * size;
   const tiles = [], height = new Float32Array(M), dens = new Uint8Array(M); // dens: forest density 0-255
   const moist = new Float32Array(M), temp = new Float32Array(M); // (forest.js: woods and deserts move with the climate)
@@ -69,7 +72,8 @@ function generateMap(size, seed, sketch = null, gen = MAP_GEN) { // sketch: a ma
 
   const rough = new Float32Array(gen > 1 ? M : 0); let weather = null;
   if (gen > 1) { // the land comes first: winds, rain and warmth follow from it
-    for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) { const h0 = rough[y * size + x] = relief(x, y); height[y * size + x] = bend ? bend(x, y, h0, 0.5, 0.5)[0] : islandHeight(x, y, size, h0, heightNoise); }
+    for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) { const h0 = rough[y * size + x] = relief(x, y); height[y * size + x] = bend ? bend(x, y, h0, 0.5, 0.5)[0] : gen > 2 ? 0 : islandHeight(x, y, size, h0, heightNoise); }
+    if (gen > 2 && !bend) planHeights(size, seed, heightNoise, rough, height);
     weather = weatherOf(size, height, moistNoise, tempNoise, k);
   }
   for (let y = 0; y < size; y++) {
@@ -93,14 +97,14 @@ function generateMap(size, seed, sketch = null, gen = MAP_GEN) { // sketch: a ma
     tiles.push(row);
   }
   const rand = mulberry32(seed + 3000);
-  const { river, down: riverDown, acc: riverFlow } = makeRivers(tiles, height, size, rand);
+  const { river, down: riverDown, acc: riverFlow, wind, least } = makeRivers(tiles, height, size, rand);
   const riverList = [];
   for (let i = 0; i < size * size; i++) if (river[i]) riverList.push(i);
   const res = makeResources(tiles, size, rand);
   const water = labelWater(tiles, size);
   const rcomp = labelRivers(river, size);
   if (sketch) seed = (seed ^ sketchHash(sketch)) >>> 0; // (names, flags and everything remembered by the seed belong to this very map)
-  return { size, seed, gen, drawn: !!sketch, firs, tiles, height, river, riverList, res, dens, moist, temp, waterComp: water.comp, waterSize: water.sizes, riverComp: rcomp.comp, riverSize: rcomp.sizes, riverDown, riverFlow };
+  return { size, seed, gen, drawn: !!sketch, firs, tiles, height, river, riverList, res, dens, moist, temp, waterComp: water.comp, waterSize: water.sizes, riverComp: rcomp.comp, riverSize: rcomp.sizes, riverDown, riverFlow, wind, least };
 }
 
 // What kind of land a place is: its height, then its warmth and how much water is left for plants (rain less what the heat dries up). forest.js goes on with the same limits
@@ -118,6 +122,36 @@ function islandHeight(x, y, size, h0, noise) {
   const k = 128 / size, dx = Math.abs((x + 0.5) / size * 2 - 1), dy = Math.abs((y + 0.5) / size * 2 - 1), d = Math.pow(dx ** 4 + dy ** 4, 0.25) + (fbm(noise, x * 0.035 * k + 400, y * 0.035 * k + 700, 4) - 0.5) * 0.5;
   const u = clamp((d - 0.63) / 0.36), last = clamp((Math.max(dx, dy) - 0.8) / 0.16), fall = u * u * (3 - 2 * u) * 0.48 + last * last * 0.3, rim = Math.min(x, y, size - 1 - x, size - 1 - y), h = 0.6 + (h0 - 0.5) * 1.3 - fall;
   return Math.min(clamp(h > 0.64 ? 0.64 + (h - 0.64) * 0.78 : h), 0.3 + Math.max(0, rim - EDGE_SEA) * 0.03);
+}
+
+// Where the land lies (since version 3; before, one square lump filled every map): each world has a plan of its own: two continents, lands round an inner sea, one continent with deep gulfs,
+// many lands, or a crescent, with isles beside them. The lands are ovals that lie wholly on the map (x, y from -1 to 1; seas are cut out of them), slow noise bends them until no oval is left.
+// D = how deep inside the land a tile lies (below 0: in the sea), E = how far the edge of the map, which is always sea, pulls it down, share = how much land there is to be
+function landPlan(size, seed, noise) {
+  const rnd = mulberry32(seed + 7000), pick = rnd(), lands = [], seas = [], turn = rnd() * Math.PI * 2, M = size * size, D = new Float32Array(M), E = new Float32Array(M), k = 128 / size;
+  const put = (list, x, y, r, flat, g) => { const room = 0.88 - r * 0.85; if (list === lands) { x = clamp(x, -room, room); y = clamp(y, -room, room); } list.push([x, y, r, r * flat, Math.cos(g), Math.sin(g)]); };
+  const land = (a, far, r, flat = 0.5 + rnd() * 0.4, g = rnd() * Math.PI) => put(lands, Math.cos(a) * far, Math.sin(a) * far, r, flat, g), sea = (a, far, r, flat = 0.3 + rnd() * 0.3, g = a + rnd() * 0.8 - 0.4) => put(seas, Math.cos(a) * far, Math.sin(a) * far, r, flat, g);
+  const isles = (n) => { for (let q = 0; q < n; q++) land(rnd() * Math.PI * 2, 0.7 + rnd() * 0.3, 0.1 + rnd() * 0.11); };
+  if (pick < 0.24) { land(turn, 0.5, 0.5 + rnd() * 0.08); land(turn + Math.PI + rnd() - 0.5, 0.55, 0.36 + rnd() * 0.1); isles(4); } // two continents
+  else if (pick < 0.44) { const n = 4 + Math.floor(rnd() * 2); for (let q = 0; q < n; q++) land(turn + (q + rnd() * 0.5) / n * Math.PI * 2, 0.5 + rnd() * 0.2, 0.28 + rnd() * 0.12); put(seas, rnd() * 0.3 - 0.15, rnd() * 0.3 - 0.15, 0.42, 0.6 + rnd() * 0.2, turn); isles(2); } // lands round an inner sea
+  else if (pick < 0.62) { land(turn, 0.15, 0.72, 0.6 + rnd() * 0.15); land(turn + 1.3 + rnd() * 0.6, 0.5, 0.36); const n = 2 + Math.floor(rnd() * 2); for (let q = 0; q < n; q++) sea(turn + (q + rnd() * 0.6) / n * Math.PI * 2, 0.62, 0.46); isles(4); } // one continent with deep gulfs
+  else if (pick < 0.82) { for (let q = 0; q < 7; q++) land(turn + q * 2.4 + rnd() * 0.7, Math.sqrt((q + 0.5) / 7) * 0.75, 0.2 + rnd() * 0.16); isles(3); } // many lands
+  else { for (let q = 0; q < 5; q++) land(turn + (q - 2) * 0.72, 0.6, 0.3 + rnd() * 0.08, 0.8); land(turn + Math.PI, 0.3 + rnd() * 0.3, 0.2 + rnd() * 0.08); isles(3); } // a crescent and what lies in its bay
+  const oval = (q, x, y) => { const dx = x - q[0], dy = y - q[1], u = (dx * q[4] + dy * q[5]) / q[2], v = (dy * q[4] - dx * q[5]) / q[3]; return (1 - Math.sqrt(u * u + v * v)) * Math.sqrt(q[2] * q[3]); };
+  for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
+    const w = (ox, oy) => (fbm(noise, x * 0.03 * k + ox, y * 0.03 * k + oy, 5) - 0.5), X = (x + 0.5) / size * 2 - 1 + w(400, 700) * 0.7, Y = (y + 0.5) / size * 2 - 1 + w(900, 300) * 0.7;
+    let p = -2; for (const q of lands) { const v = oval(q, X, Y), h = clamp(0.5 + (v - p) / 0.16); p = p + (v - p) * h + 0.08 * h * (1 - h); } // (lands that touch grow together softly)
+    for (const q of seas) { const v = oval(q, X, Y); if (v > -0.08) p -= (v + 0.08) * 1.6; } const e = clamp((Math.max(Math.abs((x + 0.5) / size * 2 - 1), Math.abs((y + 0.5) / size * 2 - 1)) + (fbm(noise, x * 0.06 * k + 150, y * 0.06 * k + 850, 4) - 0.5) * 0.55 - 0.72) / 0.24); D[y * size + x] = p; E[y * size + x] = e * e * 0.6;
+  }
+  return { D, E, share: 0.33 + rnd() * 0.12 };
+}
+// The height of every tile: the fine noise of the seed, lowered toward the sea of the plan, which is raised or lowered until the share of land is right
+function planHeights(size, seed, noise, rough, out) {
+  const M = size * size, { D, E, share } = landPlan(size, seed, noise);
+  const at = (i, lift) => { const x = i % size, y = (i / size) | 0, u = clamp(0.5 - (D[i] + lift) * 3), rim = Math.min(x, y, size - 1 - x, size - 1 - y);
+    const h = 0.6 + (rough[i] - 0.5) * 1.3 - u * u * (3 - 2 * u) * 0.58 - E[i]; return Math.min(clamp(h > 0.64 ? 0.64 + (h - 0.64) * 0.78 : h), 0.3 + Math.max(0, rim - EDGE_SEA) * 0.03); };
+  let lo = -0.3, hi = 0.3; for (let q = 0; q < 12; q++) { const mid = (lo + hi) / 2; let n = 0; for (let i = 0; i < M; i += 7) if (at(i, mid) >= 0.43) n++; if (n * 7 / M < share) lo = mid; else hi = mid; }
+  for (let i = 0; i < M; i++) out[i] = at(i, hi);
 }
 
 // The climate of a map: `temp` (0 cold - 1 hot, without the cold of high ground) and `moist` (what plants have: the rain less what the heat dries up)
@@ -200,8 +234,8 @@ function makeResources(tiles, size, rand) {
 // Rivers: a priority flood from the water fills every dip so each land tile has a way downhill to the sea,
 // then we count how much land drains through each tile. Tiles that collect a lot are rivers, so small
 // streams merge into bigger rivers that always end at the sea (or a lake).
-function makeRivers(tiles, height, size, rand) {
-  const N = size * size, river = new Uint8Array(N), down = new Int32Array(N).fill(-1), seen = new Uint8Array(N);
+function makeRivers(tiles, height, size, rand, was = null) { // was: the world before the player changed it: rivers far from the changes stay as they are
+  const N = size * size, river = new Uint8Array(N), down = new Int32Array(N).fill(-1), seen = new Uint8Array(N), wind = new Float64Array(N);
   const wet = (i) => { const t = tiles[(i / size) | 0][i % size]; return t === T.DEEP || t === T.SHALLOW; };
   const D4 = [[1, 0], [-1, 0], [0, 1], [0, -1]];
   const heap = new MinHeap(), order = [];
@@ -217,7 +251,7 @@ function makeRivers(tiles, height, size, rand) {
       const j = ny * size + nx;
       if (seen[j]) continue;
       seen[j] = 1; down[j] = i;
-      heap.push(Math.max(height[j] + (rand() - 0.5) * 0.004, key + 1e-6), j); // tiny noise makes rivers wind
+      wind[j] = was ? was.wind[j] || ((hash(j) & 1023) / 1023 - 0.5) * 0.004 : (rand() - 0.5) * 0.004; heap.push(Math.max(height[j] + wind[j], key + 1e-6), j); // tiny noise makes rivers wind
     }
   }
   const acc = new Float32Array(N);
@@ -230,9 +264,9 @@ function makeRivers(tiles, height, size, rand) {
   const land = [];
   for (let i = 0; i < N; i++) if (!wet(i)) land.push(acc[i]);
   land.sort((a, b) => b - a);
-  const thr = Math.max(30, land[Math.floor(land.length * 0.014)] || 30);
+  const thr = was ? was.least : Math.max(30, land[Math.floor(land.length * 0.014)] || 30);
   for (let i = 0; i < N; i++) if (!wet(i) && acc[i] >= thr) river[i] = 1;
-  return { river, down, acc }; // down/acc: where each tile drains and how much water passes (the drawn river's course and width)
+  return { river, down, acc, wind, least: thr }; // down/acc: where each tile drains and how much water passes (the drawn river's course and width)
 }
 
 // Label each connected body of water (sea or lake) and count its tiles
