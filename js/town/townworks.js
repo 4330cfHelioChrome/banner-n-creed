@@ -121,6 +121,11 @@ const TownHarbor = (() => {
   const pieces = (h) => h.all || (h.all = [...h.piers, ...h.quay.map(q => Object.assign(q, { x: (q.a[0] + q.b[0]) / 2, y: (q.a[1] + q.b[1]) / 2 })), ...h.slips, ...h.decor, ...(h.mole ? h.mole.parts : [])]);
   const mark = (p) => { let h = 3; for (const q of pieces(p.harbor)) h = Math.imul(h ^ grown(p.c, q) * 16, 16777619) + 5 | 0; return h; }; // changes with every step of the work
   const berth = (p, s) => s.min <= p.c.size && (!s.of || grown(p.c, s.of) >= 1); // may a ship lie here? Only beside a finished pier
+  // Is there a port in the picture yet? A ship is built, and lies, only where a slipway or a pier is finished (where the plan found room for neither: after the same time)
+  function ready(c) {
+    const p = TownPlan.old(c), h = p && p.harbor; if (!h) return !p && portOpen(state, c); // (a plan from before the port: the picture has none)
+    const L = h.slips.length ? h.slips : h.piers; return L.length ? L.some(q => grown(c, q) >= 1) : portOpen(state, c);
+  }
   const along = (q, u) => [q.x + Math.cos(q.a) * u, q.y + Math.sin(q.a) * u], sea = (x, y) => TownGround.wetness(x, y) > 0.6;
   // Where men are at work on the port just now: [x, y, height] (art pixels)
   function hands(p) {
@@ -210,7 +215,7 @@ const TownHarbor = (() => {
     while (heap.size) { const i = heap.pop(); if (i === g) break; const x = i % w, c0 = cost[i]; for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) { const j = i + dy * w + dx, X = x + dx; if (X < 0 || X >= w || j < 0 || j >= D.length || !C.sea[j]) continue; const c = c0 + (dx && dy ? 1.414 : 1) * (1 + Math.max(0, 80 - D[j]) / 6); if (c < cost[j] - 1e-4) { cost[j] = c; from[j] = i; heap.push(c + rest(j), j); } } }
     if (g !== s && from[g] < 0) return null; const l = []; for (let i = g, k = 0; i !== -1; i = i === s ? -1 : from[i], k++) if (k % 3 === 0 || i === s) l.push(placeOf(C, i)); return l.reverse();
   }
-  return { plan, draw, roads, outer, portSize, grown, mark, berth, hands, pieces, near, pierGap, onMole, chart, room, works, way, open, clearWay, HULL, FAR };
+  return { plan, draw, roads, outer, portSize, grown, mark, berth, ready, hands, pieces, near, pierGap, onMole, chart, room, works, way, open, clearWay, HULL, FAR };
 })();
 
 const TownCastle = (() => {
