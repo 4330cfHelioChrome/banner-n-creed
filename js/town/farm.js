@@ -293,7 +293,8 @@ const Farm = (() => {
       cost[i] = TownGround.river(px, py, 2) ? 9 : g && at(g, px, py) ? 5 : T0 === T.FOREST ? 1.4 : T0 === T.MOUNTAIN ? 2.5 : 1;
     } }
     if (vil) { const m = Math.floor((plan.P[0][1] - Y0) / CELL) * w + Math.floor((plan.P[0][0] - X0) / CELL); cost[m] = Math.max(0.2, cost[m]); start(m); }
-    let nr = 0; while (heap.size) { if ((++nr & 1023) === 0) yield; const i = heap.pop(), d = D[i], x = i % w, y = (i / w) | 0; if (from[i] === -2) continue; for (const [dx, dy] of DIRS8) { const X = x + dx, Y = y + dy, j = Y * w + X; if (X < 0 || Y < 0 || X >= w || Y >= h || cost[j] < 0) continue; const v = d + (cost[i] + cost[j]) / 2 * (dx && dy ? 1.414 : 1); if (v < D[j] - 1e-5) { D[j] = v; from[j] = i; heap.push(v, j); } } }
+    const shut = new Uint8Array(w * h); // (each cell is settled once: beyond 256 the rounding of D is coarser than the 1e-5 below, cells went in again and again, more with every step, until the memory was full)
+    let nr = 0; while (heap.size) { if ((++nr & 1023) === 0) yield; const i = heap.pop(), d = D[i], x = i % w, y = (i / w) | 0; if (shut[i]) continue; shut[i] = 1; for (const [dx, dy] of DIRS8) { const X = x + dx, Y = y + dy, j = Y * w + X; if (X < 0 || Y < 0 || X >= w || Y >= h || cost[j] < 0) continue; const v = d + (cost[i] + cost[j]) / 2 * (dx && dy ? 1.414 : 1); if (v < D[j] - 1e-5) { D[j] = v; from[j] = i; heap.push(v, j); } } }
     const pt = (i) => [X0 + (i % w) * CELL + 4, Y0 + ((i / w) | 0) * CELL + 4], soft = (l) => { let p = l.map(pt); for (let q = 0; q < 3; q++) p = p.map((a, k) => (k === 0 || k === p.length - 1 ? a : [(p[k - 1][0] + 2 * a[0] + p[k + 1][0]) / 4, (p[k - 1][1] + 2 * a[1] + p[k + 1][1]) / 4])); return p; };
     yield;
     // groups of lanes, each tied in where it is nearest
