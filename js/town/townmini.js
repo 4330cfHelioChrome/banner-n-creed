@@ -152,7 +152,7 @@ const TownMini = (() => {
       const big = [...pics.values()].filter(e => e.g); if (big.length > 40) { big.sort((a, b) => a.big - b.big); for (let k = 0; k < big.length - 40; k++) if ((big[k].big !== stamp || !full) && !big[k].turn) big[k].g = big[k].o = big[k].z = big[k].px = null; } // (never one in the middle of its change: it stood still for good, half old and half new, and counted as up to date) // (far away only the small ones are needed)
     }
     if (job && !ms) unfinished('towns', (t) => (job || gaps ? (update(full, t), !!job || gaps > 0) : false)); // (between the frames the next town without a picture follows at once: with one town a frame the last ones stood as blocks for many seconds)
-    gaps = missing; if (missing && !timer) timer = setTimeout(() => { timer = 0; requestDraw(); }, Math.max(16, waitTill - performance.now()));
+    gaps = missing; if (missing && !timer && !animating()) timer = setTimeout(() => { timer = 0; requestDraw(); }, Math.max(16, waitTill - performance.now()));
   }
   const follow = (ms) => { update(false, ms); return !!job; };
   const get = (c) => { const p = pics.get(key(c)); return p && !p.bad ? p : null; };
@@ -169,12 +169,19 @@ const TownMini = (() => {
   }
   // The houses of a town without a picture yet: a roof where the plan of the town has a finished house, bare timber where one is being built.
   // false: there is no plan yet (it is asked for, one at a time)
+  // What the houses of a town without a picture look like is looked up every few seconds, each town at a moment of its own: the layer is painted anew more than once a second, and asking
+  // thousands of houses for their stage each time made every such frame three times as long as the others
+  const looks = new WeakMap(); function looksOf(c, p) {
+    const now = performance.now(), l = looks.get(c); if (l && l.p === p && now < l.till) return l.list; const list = [];
+    for (const it of p.items) {
+      if (it.t === 'prop' || (it.t === 'lm' && it.h < 8) || !TownPlan.shown(c, it)) continue; const st = TownPlan.stage(c, it) & 15, up = st === Homes.WHOLE || st === Homes.SCAFFOLD || st === Homes.WORN; if (up || (st && (Homes.busy(st) || st === Homes.BURNT))) list.push([it, up, st === Homes.BURNT]);
+    } looks.set(c, { p, list, till: now + 2500 + h2(c.x, c.y, 8) * 2500 }); return list;
+  }
   function houses(c, s, bx, by, cols) {
     const p = TownPlan.old(c); if (!p) { if (!laterJobs.size) TownPlan.peek(c); return false; } const k = s / A;
-    for (const it of p.items) {
-      if (it.t === 'prop' || (it.t === 'lm' && it.h < 8) || !TownPlan.shown(c, it)) continue; const st = TownPlan.stage(c, it) & 15, up = st === Homes.WHOLE || st === Homes.SCAFFOLD || st === Homes.WORN; if (!st || (!up && !Homes.busy(st) && st !== Homes.BURNT)) continue;
+    for (const [it, up, burnt] of looksOf(c, p)) {
       const w = Math.max(1, it.w * k * 0.9), h = Math.max(1, it.d * k * 0.9), X = Math.round(bx + it.x * k - w / 2), Y = Math.round(by + it.y * k - h / 2); if (up && s >= 2) { ctx.fillStyle = 'rgba(50,38,26,0.45)'; ctx.fillRect(X, Y + h * 0.6, w, h * 0.7); }
-      ctx.fillStyle = up ? cols[(h2(it.x | 0, it.y | 0, 6) * cols.length) | 0] : st === Homes.BURNT ? '#4a4038' : '#dcc08c'; ctx.fillRect(X, Y, up ? w : w * 0.7, up ? h : h * 0.6);
+      ctx.fillStyle = up ? cols[(h2(it.x | 0, it.y | 0, 6) * cols.length) | 0] : burnt ? '#4a4038' : '#dcc08c'; ctx.fillRect(X, Y, up ? w : w * 0.7, up ? h : h * 0.6);
     } return true;
   }
   function hamlet(c, s, bx, by) { // a village seen from afar: a trodden spot, a few thatched roofs at odds with each other, trees between them
