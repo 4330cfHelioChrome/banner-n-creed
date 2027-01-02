@@ -8,9 +8,9 @@ const FleetView = (() => {
   const X = (o) => o.px ?? o.vx, Y = (o) => o.py ?? o.vy;
   const put = (o, now, x, y, a, bt) => { let s = spots.get(o); if (!s) spots.set(o, s = { foe: null, look: 0 }); if (s.bt !== bt) { s.foe = null; s.burn = false; } s.t = now; s.x = x; s.y = y; s.a = a; s.bt = bt; return s; };
   const spot = (o, now) => { const s = spots.get(o); return s && s.t === now ? s : null; };
-  // drawn back toward open water until the whole hull floats, and off the works of a port
+  // as far toward its place as there is water (bx, by = where the hulls come from), and off the works of a port
   function afloat(sh, bx, by, x, y) {
-    if (!hullOnWater(sh, x, y, 1.1)) { let lo = 0, hi = 1; for (let k = 0; k < 5; k++) { const q = (lo + hi) / 2; if (hullOnWater(sh, bx + (x - bx) * q, by + (y - by) * q, 1.1)) lo = q; else hi = q; } x = bx + (x - bx) * lo; y = by + (y - by) * lo; }
+    [x, y] = SeaRoom.reach(bx, by, x, y, 0.6);
     for (const C of portCharts) if (TownHarbor.room(C, x, y) < 40) [x, y] = TownHarbor.open(C, x, y, 40); P[0] = x; P[1] = y; return P;
   }
   function march(F, now) {
@@ -36,8 +36,8 @@ const FleetView = (() => {
     for (let it = 0; it < 4; it++) for (let i = 0; i < L.length; i++) for (let j = i + 1; j < L.length; j++) { // two never have the same place
       const a = L[i], b = L[j]; if (a.gone || b.gone) continue; const r = a.q === b.q ? 1.4 : a.close || b.close ? 0.85 : 1.8; let dx = b.x - a.x, dy = b.y - a.y; if (Math.abs(dx) > r || Math.abs(dy) > r) continue; const l = Math.hypot(dx, dy) || 0.01; if (l >= r) continue; const k = (r - l) / l * 0.5; dx *= k; dy *= k; a.x -= dx; a.y -= dy; b.x += dx; b.y += dy;
     }
-    let there = 0, all = 0; for (const e of L) {
-      if (e.gone) continue; const [x, y] = afloat(e.sh, bt.cx, bt.cy, e.x, e.y), s = put(e.o, now, x, y, e.a, bt); s.burn = e.burn; all++; if (Math.hypot(X(e.o) - x, Y(e.o) - y) < 2.4) there++;
+    let there = 0, all = 0; const [mx, my] = SeaRoom.open(bt.cx, bt.cy, 0.7); for (const e of L) {
+      if (e.gone) continue; const [x, y] = afloat(e.sh, mx, my, e.x, e.y), s = put(e.o, now, x, y, e.a, bt); s.burn = e.burn; all++; if (Math.hypot(X(e.o) - x, Y(e.o) - y) < 2.4) there++;
       const f = s.foe && L.find(z => z.o === s.foe); if (!f || f.gone || now > s.look) { s.look = now + 1600 + (all * 137) % 700; let best = null, bd = 1e9; for (const z of L) if (z.q !== e.q && !z.gone) { const d = Math.hypot(X(z.o) - X(e.o), Y(z.o) - Y(e.o)) - (z.o === s.foe ? 0.7 : 0); if (d < bd) { bd = d; best = z.o; } } s.foe = best; }
     }
     W.ready = all ? there / all : 1;
