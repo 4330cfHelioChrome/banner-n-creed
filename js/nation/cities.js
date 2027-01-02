@@ -517,9 +517,9 @@ function mergeCityPair(world, state, a, b) {
   state.cityNames.delete(gone.name);
   keep.merged = (keep.merged || 0) + 1;
   keep.suit = Math.max(keep.suit, gone.suit);
-  if (!keep.dock && gone.dock) { keep.dock = gone.dock; keep.berths = gone.berths; }
+  if (!keep.dock && gone.dock) { keep.dock = gone.dock; keep.berths = gone.berths; keep.portAt = gone.portAt; }
   else if (keep.dock && gone.berths) for (const b2 of gone.berths) if (keep.berths.length < 14 && !keep.berths.some(q => q.x === b2.x && q.y === b2.y)) keep.berths.push(b2);
-  if (!keep.dock && !keep.lakeDock && gone.lakeDock) { keep.lakeDock = gone.lakeDock; keep.lakeBerths = gone.lakeBerths; }
+  if (!keep.dock && !keep.lakeDock && gone.lakeDock) { keep.lakeDock = gone.lakeDock; keep.lakeBerths = gone.lakeBerths; keep.portAt = gone.portAt; }
   if (keep.dock) keep.lakeDock = null;
   keep.industry = industryOf(keep.resCount, !!keep.dock, !!keep.lakeDock);
   for (const [t, y] of gone.ruins) keep.ruins.set(t, y);
