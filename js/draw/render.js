@@ -2579,7 +2579,7 @@ let crowdT = 0;
 function crowdShips(now) {
   const dt = Math.min(0.1, Math.max(0.001, (now - crowdT) / 1000)), L = [], cells = new Map(), C = CROWD; crowdT = now;
   const add = (o, x, y, fixed, f) => { const m = shipMoves.get(o); if (!m) return; const p = { m, x, y, fixed, f, n: L.length, rho: 0, ax: 0, ay: 0, c: Math.floor(x / C.hOther) + Math.floor(y / C.hOther) * 512 }; const l = cells.get(p.c); if (l) l.push(p); else cells.set(p.c, [p]); L.push(p); };
-  for (const sh of state.ships) if (!sh.river && shipOnView(sh, 6)) { const f = fighting.has(sh); add(sh, sh.vx, sh.vy, f, sh); for (const e of sh.mates) add(e, e.px, e.py, f, sh); }
+  for (const sh of state.ships) if (!sh.river && !unborn.has(sh) && shipOnView(sh, 6)) { const f = fighting.has(sh); add(sh, sh.vx, sh.vy, f, sh); for (const e of sh.mates) add(e, e.px, e.py, f, sh); }
   const pairs = []; for (const a of L) for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++) for (const b of cells.get(a.c + i + j * 512) || []) { if (b === a || (a.f !== b.f && a.f.fleet && a.f.fleet === b.f.fleet) || (b.c === a.c ? b.n < a.n : b.c < a.c)) continue; const h = a.f === b.f ? C.hSame : C.hOther, dx = b.x - a.x, dy = b.y - a.y, r = Math.hypot(dx, dy); if (r >= h) continue; const q = 1 - r / h; a.rho += q * q; b.rho += q * q; pairs.push([a, b, r > 0.01 ? dx / r : Math.cos(pairs.length), r > 0.01 ? dy / r : Math.sin(pairs.length), q, h]); }
   for (const [a, b, ux, uy, q, h] of pairs) {
     const f = C.K * (a.fixed !== b.fixed ? 2.5 : 1) * (Math.max(0, a.rho - C.rho0) + Math.max(0, b.rho - C.rho0)) * q / h, n = C.nu * q, vx = (b.m.fx - a.m.fx) * n, vy = (b.m.fy - a.m.fy) * n;
@@ -2598,9 +2598,21 @@ function crowdShips(now) {
 const SHIP_FADE = 1500, shipFirst = new WeakMap(), shipGhosts = [];
 let shipPrev = null, shipPrevState = null, shipPrevYear = -1;
 let shipPrevList = null, shipPrevCount = 0;
+// Ships nobody has seen yet: launched in the simulation while their port, or a free slipway, is still missing in the picture (at a high speed the picture is some hundred years
+// behind). They once faded in before a bare shore. They are not drawn, have no place (`vx`) and no escorts until `ready` lets them down the slipway (townlife.js
+// `launch`); who fights or sails out of the picture meanwhile is a ship like any other from then on.
+const unborn = new Set();
+function midwife(now) {
+  const s = cam.scale, W = canvas.width / 2 / s + 4, H = canvas.height / 2 / s + 4;
+  for (const sh of unborn) {
+    const away = Math.abs(sh.x - cam.x) > W || Math.abs(sh.y - cam.y) > H; if (!away && !sh.battle) { if (!TownHarbor.ready(sh.slip) || (lodOf(s) < 3 && Math.hypot(sh.x - sh.home.x, sh.y - sh.home.y) > 3)) continue; }
+    unborn.delete(sh); shipFirst.set(sh, away ? -Infinity : now);
+  }
+}
 function trackShips(now) {
+  if (unborn.size && shipPrevState === state) midwife(now);
   if (shipPrevState !== state) { // a new or loaded world: the ships that are there now were always there
-    shipPrevState = state; shipPrevYear = state.year; shipGhosts.length = 0; shipPrev = new Set(state.ships);
+    shipPrevState = state; shipPrevYear = state.year; shipGhosts.length = 0; unborn.clear(); shipPrev = new Set(state.ships);
     for (const sh of state.ships) shipFirst.set(sh, -Infinity);
     return;
   }
@@ -2612,7 +2624,8 @@ function trackShips(now) {
     if (!own || (own.hide || 0) < 0.5) (sh.mates || []).forEach((m, q) => { shipGhosts.push({ sh: { id: (sh.id || 0) * 5 + q + 1, kind: sh.kind, type: m.type, nation: sh.nation, x: Math.round(m.px), y: Math.round(m.py), vx: m.px, vy: m.py, hx: m.hx ?? sh.hx, hy: m.hy ?? sh.hy, vdir: sh.vdir, mates: [] }, key: m, lone: true, port, t0: now, col }); });
     sh.mates = [];
   }
-  for (const sh of cur) if (!shipFirst.has(sh)) shipFirst.set(sh, now);
+  for (const sh of unborn) if (!cur.has(sh)) unborn.delete(sh);
+  for (const sh of cur) if (!shipFirst.has(sh)) { shipFirst.set(sh, now); if (sh.slip && !TownHarbor.ready(sh.slip)) unborn.add(sh); }
   if (shipGhosts.length > 600) shipGhosts.splice(0, shipGhosts.length - 600);
   shipPrev = cur;
 }
@@ -2657,9 +2670,10 @@ const easeFade = (u) => u <= 0 ? 0 : u >= 1 ? 1 : u * u * (3 - 2 * u);
 function drawShips(lod, now) {
   const W = canvas.width, H = canvas.height, s = cam.scale;
   trackShips(now); FleetView.arrange(now);
-  for (const sh of state.ships) updateShipVisual(sh, now);
+  for (const sh of state.ships) if (!unborn.has(sh)) updateShipVisual(sh, now);
   if (lod >= 3) crowdShips(now);
   for (const sh of state.ships) {
+    if (unborn.has(sh)) continue;
     const px = (sh.vx - cam.x) * s + W / 2, py = (sh.vy - cam.y) * s + H / 2;
     if (px < -s * 4 || py < -s * 4 || px > W + s * 4 || py > H + s * 4) continue;
     drawShipNow(sh, state.nations[sh.nation].color, lod, now, px, py, easeFade((now - (shipFirst.get(sh) ?? -Infinity)) / SHIP_FADE), false);
