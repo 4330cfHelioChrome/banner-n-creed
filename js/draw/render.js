@@ -369,7 +369,7 @@ function fineFarms(ms) {
 let groundJob = null;
 function* buildGround() {
   const N = world.size, fg = fineGround; fg.world = null; ensureTerrainCache(); const cols = terrainCache.cols, types = world.eco ? world.eco.types : 0; // (the colours and the kinds of land of one and the same moment: what changes meanwhile is painted afterwards)
-  yield* TownGround.prepare(); yield* buildFineStatic(); yield* buildFarRock(); fg.farm = new Uint8Array(N * N); fg.lo = new Int32Array(N * N * 4); fg.farms = null; fg.farmAge = -1; fg.farmQ = new Map(); fg.todo = new Set();
+  yield* TownGround.prepare(); yield* buildFineStatic(); yield* SeaRoom.make(); yield* buildFarRock(); fg.farm = new Uint8Array(N * N); fg.lo = new Int32Array(N * N * 4); fg.farms = null; fg.farmAge = -1; fg.farmQ = new Map(); fg.todo = new Set();
   for (let y = 0; y < N; y += 4) { yield; paintFine(cols, 0, y, N - 1, y + 3); } for (let y = 0; y < N; y += 8) { yield; lowFine(0, y, N - 1, y + 7); }
   fg.blocks.forEach((b, k) => { const n = N / FINE_BLOCK, S = FINE_BLOCK * FINE_K; b.c.putImageData(fg.img, -(k % n) * S, -((k / n) | 0) * S, (k % n) * S, ((k / n) | 0) * S, S, S); });
   fg.cols = cols; fg.types = types; fg.ver = (fg.ver || 0) + 1; fg.world = world;
@@ -2311,8 +2311,8 @@ const mateBerths = new WeakMap();                                          // es
 let courseAt = 0;
 function courseTo(x0, y0, x1, y1) {
   const N = world.size, wet = (x, y) => x >= 0 && y >= 0 && x < N && y < N && isWater(world, x, y), tile = (x, y) => { x = Math.round(x); y = Math.round(y); if (wet(x, y)) return { x, y }; for (const [a, b] of DIRS8) if (wet(x + a, y + b)) return { x: x + a, y: y + b }; return null; };
-  const a = tile(x0, y0), b = tile(x1, y1); if (!a || !b || world.waterComp[a.y * N + a.x] !== world.waterComp[b.y * N + b.x]) return null; const p = seaPath(world, a, b); if (!p) return null;
-  const at = (i) => ({ x: p[i] % N, y: (p[i] / N) | 0 }), out = []; let i = 0; while (i < p.length - 1) { let j = i + 1; for (let k = Math.min(p.length - 1, i + 14); k > i + 1; k--) if (waterBetween(world, at(i), at(k))) { j = k; break; } const q = at(j); out.push([q.x, q.y]); i = j; } return out;
+  let a = tile(x0, y0), ad = 9; const b = tile(x1, y1); if (a && !SeaRoom.clear(x0, y0, a.x, a.y, 0.15)) for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++) { const x = Math.round(x0) + i, y = Math.round(y0) + j, d = Math.hypot(x - x0, y - y0); if (d < ad && wet(x, y) && SeaRoom.clear(x0, y0, x, y, 0.15)) { ad = d; a = { x, y }; } } /* (the nearest tile may lie on the other side of a cape) */ if (!a || !b || world.waterComp[a.y * N + a.x] !== world.waterComp[b.y * N + b.x]) return null; const p = seaPath(world, a, b); if (!p) return null;
+  const at = (i) => ({ x: p[i] % N, y: (p[i] / N) | 0 }), out = [SeaRoom.open(a.x, a.y, 0.6)]; let i = 0; while (i < p.length - 1) { let j = i + 1; for (let k = Math.min(p.length - 1, i + 14); k > i + 1; k--) if (waterBetween(world, at(i), at(k)) && SeaRoom.clear(at(i).x, at(i).y, at(k).x, at(k).y, 0.55)) { j = k; break; } const q = at(j); out.push(SeaRoom.open(q.x, q.y, 0.8)); i = j; } if (out.length > 1 && SeaRoom.clear(x0, y0, out[1][0], out[1][1], 0.3)) out.shift(); return out;
 }
 const angleOff = (a, b) => { const d = (a - b) % (2 * Math.PI); return d > Math.PI ? d - 2 * Math.PI : d < -Math.PI ? d + 2 * Math.PI : d; };
 
@@ -2328,7 +2328,7 @@ let portCharts = [], portVer = 0;
 const portRoom = (x, y) => { let d = TownHarbor.FAR; for (const C of portCharts) d = Math.min(d, TownHarbor.room(C, x, y)); return d; };
 const portSlack = (x, y) => Math.max(0, portRoom(x, y) - TownHarbor.HULL) / TOWN_ART; // how far a ship may stray from here without touching anything (tiles)
 function trailSmooth(tr, u, out, port) { // the same, on a curve that rounds off the zigzag of the tiles (in a port only as wide as there is room)
-  let r = 0.55; if (port) { trailAt(tr, u, trailP); r = Math.min(r, portSlack(trailP[0], trailP[1]) / 3); }
+  let r = 0.55; trailAt(tr, u, trailP); r = Math.min(r, Math.max(0.05, SeaRoom.room(trailP[0], trailP[1])) / 3); /* (never farther from it than there is water: round the tip of a cape the curve once led over land) */ if (port) r = Math.min(r, portSlack(trailP[0], trailP[1]) / 3);
   let x = 0, y = 0; for (let k = -3; k <= 3; k++) { const w = 4 - Math.abs(k); trailAt(tr, u + k * r, trailP); x += trailP[0] * w; y += trailP[1] * w; }
   out[0] = x / 16; out[1] = y / 16;
 }
@@ -2339,16 +2339,23 @@ function steer(m, to, dt, max) { // the bow swings toward an angle: it starts an
 const shipQ = [0, 0], shipR = [0, 0];
 // A ship goes only where its bow points. It is told a place (gx, gy) that moves along its course, turns toward it at a limited rate and makes
 // way ahead; pointing the wrong way it slows down and comes round first. Close to its place it lies still, so nothing slides sideways.
+// Coming too near the shore it turns toward open water, and what would take it on land is left out of its way: it goes along the coast instead
+const SHORE = 0.5;
 function sail(r, x, y, gx, gy, dt) { // moves r.x, r.y from x, y
-  if (!dt) { r.x = x; r.y = y; return; }
+  if (!dt) { r.x = x; r.y = y; return; } const here = SeaRoom.room(x, y), need = Math.min(SHORE, Math.max(0.1, SeaRoom.room(gx, gy))); // (a berth may lie nearer to the land)
+  if (r.v > 0.2 && here < 3) { const d = Math.hypot(gx - x, gy - y), l = Math.min(d, 0.5 + r.v * 0.6), ax = x + Math.cos(r.a) * l, ay = y + Math.sin(r.a) * l; if (l > 0.4 && SeaRoom.room(ax, ay) < need) { const [ox, oy] = SeaRoom.open(ax, ay, need + 0.35); gx += (ox - ax) * 1.5; gy += (oy - ay) * 1.5; } }
   const f = 1 - Math.exp(-dt / 0.18); if (r.px === undefined || r.idle) { r.px = gx; r.py = gy; r.gx = r.gy = 0; r.idle = false; }
   r.gx += ((gx - r.px) / dt - r.gx) * f; r.gy += ((gy - r.py) / dt - r.gy) * f; r.px = gx; r.py = gy;
   const dx = gx - x, dy = gy - y, d = Math.hypot(dx, dy), g = Math.hypot(r.gx, r.gy); r.under = r.under ? d > 0.25 || g > 0.2 : d > 0.75 || g > 0.45;
   const ux = r.gx + dx * 1.3, uy = r.gy + dy * 1.3, u = r.under ? Math.hypot(ux, uy) : 0, most = Math.max(SHIP_TURN, Math.min(9, g / 3.2)); let way = 0;
   if (u > 0.05) { const to = Math.atan2(uy, ux), e = angleOff(to, r.a); steer(r, to, dt, most); way = Math.min(u, g * 1.7 + 2.2, sailMost) * Math.max(0.16, Math.cos(e)); } else steer(r, r.a, dt, 1);
   r.v += Math.min(SHIP_GAIN * 1.2 * dt, (way - r.v) * (1 - Math.exp(-dt * 3))); if (r.v < 0.01) r.v = 0;
-  r.x = x + Math.cos(r.a) * r.v * dt; r.y = y + Math.sin(r.a) * r.v * dt;
+  let mx = Math.cos(r.a) * r.v * dt, my = Math.sin(r.a) * r.v * dt; const then = SeaRoom.room(x + mx, y + my);
+  if (then < need) { const [ux, uy] = SeaRoom.away(x, y), into = mx * ux + my * uy, off = clamp((need - then) / 0.3, 0, 1); if (into < 0) { mx -= ux * into * off; my -= uy * into * off; r.v *= Math.exp(-dt * 1.5 * off * Math.max(0, -into) / (r.v * dt || 1)); } const s = Math.min(need - then, 0.5 * off * dt); mx += ux * s; my += uy * s; const end = SeaRoom.room(x + mx, y + my); if (end < 0.12 && end < here) { mx = my = 0; r.v *= Math.exp(-dt * 4); } } // (the last word: never farther onto the land)
+  r.x = x + mx; r.y = y + my;
 }
+// The way to a place beside or behind another hull, when a headland lies in between: back along the course that hull took, as far as it takes to see it
+function inSight(tr, u, x, y, out, port) { for (let k = 0; k < 24; k++) { trailSmooth(tr, u - k * 0.6, out, port); if (SeaRoom.clear(x, y, out[0], out[1], 0.3)) return true; if (u - k * 0.6 < tr[2]) break; } return false; }
 // A sea battle in the picture. The simulation lets two ships fight as soon as they are within two tiles of each other, but the drawn ships lag behind
 // it, so the picture keeps its own time: both sail up to the place, the guns speak only when they are there (`met`), they fight for FIGHT_MS at
 // least, and only then the loser goes down (its wreck waits). Out of view the simulation's own time counts. Render-only.
@@ -2377,16 +2384,16 @@ function stepFleetFight(F, now) { // the same for whole fleets: ship after ship 
 }
 const fightPicture = (sh) => seaFights.get(fighting.get(sh));
 let shipFrame = 0, shipFrameBefore = 0; // the play clock of this frame and of the one before it
+function nextOf(r, x, y) { const w = r.way; while (w && w.length) { const d = Math.hypot(w[0][0] - x, w[0][1] - y); if (d < 0.35 || (d < 0.9 && (!w[1] || SeaRoom.clear(x, y, w[1][0], w[1][1], 0.3)))) w.shift(); else break; } } // (not before it can see the next one)
 // A hull of a fleet sails to its place (FleetView): a way of its own when it is far off or a pier lies between, and at the place it turns the way it should
 function takePlace(r, x, y, S, now, dt, fresh, port) {
   if (fresh) { r.x = S.x; r.y = S.y; r.a = S.a; r.v = r.w = 0; r.idle = true; r.way = null; return; }
   const far = Math.hypot(S.x - x, S.y - y), shut = port && far > 0.8 && portCharts.find(C => !TownHarbor.clearWay(C, x, y, S.x, S.y)); let gx = S.x, gy = S.y; sailMost = shipPace() * 1.12;
-  if (shut || far > 5) {
+  if (shut || far > 5 || !SeaRoom.clear(x, y, S.x, S.y, 0.3)) {
     if ((!r.way || now - r.wayAt > 2500) && now - courseAt > 40) { courseAt = now; r.wayAt = now; r.way = (shut && far < 14 && TownHarbor.way(shut, x, y, S.x, S.y)) || courseTo(x, y, S.x, S.y) || []; }
-    while (r.way && r.way.length && Math.hypot(r.way[0][0] - x, r.way[0][1] - y) < 0.9) r.way.shift(); if (r.way && r.way.length) [gx, gy] = r.way[0];
+    nextOf(r, x, y); if (r.way && r.way.length) [gx, gy] = r.way[0];
   } else r.way = null;
-  sail(r, x, y, gx, gy, dt); const wet = (a, b) => a >= 0 && b >= 0 && a < world.size && b < world.size && isWater(world, a, b), tx = Math.round(r.x), ty = Math.round(r.y);
-  if (!wet(tx, ty)) { let best = null, bd = 9; for (const [i, j] of DIRS8) if (wet(tx + i, ty + j)) { const d = Math.hypot(tx + i - r.x, ty + j - r.y); if (d < bd) { bd = d; best = [tx + i, ty + j]; } } if (best) { r.x += (best[0] - r.x) / bd * Math.min(bd, dt); r.y += (best[1] - r.y) / bd * Math.min(bd, dt); } } // cut a corner: eased off the shore
+  sail(r, x, y, gx, gy, dt);
   if (far < 1.7 && r.v < 0.4) { steer(r, S.a, dt, 0.8); const dx = S.x - r.x, dy = S.y - r.y, d = Math.hypot(dx, dy), q = Math.min(1, 0.3 * dt / (d || 1)) * Math.min(1, d * 2); r.x += dx * q; r.y += dy * q; }
 }
 // River barges (render-only) keep to the drawn river, not to the middles of its tiles: their trail is the very curve of `riverCourses`, the hull lies along it, two that meet
@@ -2413,7 +2420,7 @@ function updateShipVisual(sh, now) {
   if (!sh.mates) {
     sh.vx = sh.x; sh.vy = sh.y; sh.mates = [];
     const types = trade ? TRADE_TYPES : WAR_TYPES, n = sh.river ? 1 : (trade ? 1 : 2) + (id % 3);
-    for (let k = 1; k < n && k <= FLEET_SLOTS.length; k++) { const slot = FLEET_SLOTS[k - 1]; sh.mates.push({ slot, type: types[hash(id * 7 + k) % 3], px: sh.x + slot[0], py: sh.y + slot[1] }); }
+    for (let k = 1; k < n && k <= FLEET_SLOTS.length; k++) { const slot = FLEET_SLOTS[k - 1]; const [px, py] = SeaRoom.reach(sh.x, sh.y, sh.x + slot[0], sh.y + slot[1], 0.5); sh.mates.push({ slot, type: types[hash(id * 7 + k) % 3], px, py }); }
   }
   const m = shipMoves.get(sh) || newShipMove(sh, sh.x, sh.y, sh.hx === undefined ? (id % 2 ? Math.PI : 0) : Math.atan2(sh.hy, sh.hx)), tr = m.tr;
   // the trail: every tile the ship has been on (several years between two pictures: also the tiles of its route in between)
@@ -2425,6 +2432,7 @@ function updateShipVisual(sh, now) {
     for (const C of portCharts) if (!TownHarbor.clearWay(C, lx, ly, x, y)) { const w = TownHarbor.way(C, lx, ly, x, y); if (w) { for (const q of w) add(q[0], q[1]); if (portRoom(x, y) < TownHarbor.HULL) return; } break; }
     add(x, y);
   };
+  const step = (x, y) => { if (!sh.river && (!port || portRoom(x, y) >= TownHarbor.FAR)) [x, y] = SeaRoom.open(x, y, 0.8); go(x, y); }; // (the course keeps off the shore where there is room)
   const rest = (x, y) => { for (const C of portCharts) if (TownHarbor.room(C, x, y) < 44) [x, y] = TownHarbor.open(C, x, y, 44); go(x, y, true); }; // it stays there: where there is room to swing
   if (port && (fresh || m.pv !== portVer)) { // the port has come into view, or it has grown: the trail is laid round it
     const old = tr.splice(0), U = m.u; let to = -1, P = [old[0], old[1]]; for (const C of portCharts) if (TownHarbor.room(C, P[0], P[1]) < TownHarbor.HULL) P = TownHarbor.open(C, P[0], P[1]); tr.push(P[0], P[1], old[2]); lx = P[0]; ly = P[1]; m.u = old[2];
@@ -2438,8 +2446,8 @@ function updateShipVisual(sh, now) {
     if (m.hold > now) { m.seen = now; return; } bargeSail(sh, m, now, dt, near); return;
   }
   const hx = m.lx ?? lx, hy = m.ly ?? ly; if ((sh.x !== hx || sh.y !== hy) && !(m.land && m.land.re)) {
-    if (Math.hypot(sh.x - hx, sh.y - hy) > 1.5 && sh.path) { let i = -1, j = -1; for (let q = Math.max(0, sh.i - 12); q <= Math.min(sh.path.length - 1, sh.i + 1); q++) { const c = sh.path[q]; if (c === hy * world.size + hx) i = q; if (c === sh.y * world.size + sh.x) j = q; } if (i >= 0) for (let q = i + 1; q < j; q++) go(sh.path[q] % world.size, (sh.path[q] / world.size) | 0); }
-    go(sh.x, sh.y); m.lx = sh.x; m.ly = sh.y;
+    if (Math.hypot(sh.x - hx, sh.y - hy) > 1.5 && sh.path) { let i = -1, j = -1; for (let q = Math.max(0, sh.i - 12); q <= Math.min(sh.path.length - 1, sh.i + 1); q++) { const c = sh.path[q]; if (c === hy * world.size + hx) i = q; if (c === sh.y * world.size + sh.x) j = q; } if (i >= 0) for (let q = i + 1; q < j; q++) step(sh.path[q] % world.size, (sh.path[q] / world.size) | 0); }
+    step(sh.x, sh.y); m.lx = sh.x; m.ly = sh.y;
     if (tr.length > 900) tr.splice(0, 300);
   }
   if (m.land && m.land.u === undefined) m.land.u = tr[tr.length - 1]; // settlers are landed here (Settlers.watch): first it sails all the way to the coast, then it turns home
@@ -2487,14 +2495,13 @@ function updateShipVisual(sh, now) {
     m.sx = bt.cx + side * (close + (tac === 'board' || theirs === 'board' ? 0 : 0.12 * Math.sin(now / 2900 + id))); m.sy = bt.cy + (tac === 'board' || theirs === 'board' ? 0.1 : 0.45) * Math.sin(now / 4300 + id) * m.along;
     if (tac === 'cross' && theirs !== 'board' && theirs !== 'cross') { m.sx = bt.cx + side * 0.25; m.sy = bt.cy - 1.35 * (id & 1 ? 1 : -1); head = Math.cos(m.a) >= 0 ? 0 : Math.PI; } // across the enemy's bow
     if (tac === 'ram') head = side < 0 ? 0 : Math.PI; // bow on
-    if (port) for (const C of portCharts) if (TownHarbor.room(C, m.sx, m.sy) < 44) [m.sx, m.sy] = TownHarbor.open(C, m.sx, m.sy, 44);
+    [m.sx, m.sy] = SeaRoom.reach(...SeaRoom.open(bt.cx, bt.cy, 0.5), m.sx, m.sy, 0.5); if (port) for (const C of portCharts) if (TownHarbor.room(C, m.sx, m.sy) < 44) [m.sx, m.sy] = TownHarbor.open(C, m.sx, m.sy, 44);
   }
-  // a place on land is drawn back toward the open water (bx, by) until the whole hull floats
-  const charted = (x, y) => port && portRoom(x, y) < TownHarbor.FAR, swims = (x, y, sc) => (charted(x, y) ? portRoom(x, y) > 11 : hullOnWater(sh, x, y, sc));
+  const charted = (x, y) => port && portRoom(x, y) < TownHarbor.FAR;
   const drift = (o, x, y) => { if (!port) return 1; const d = Math.hypot(o.ox, o.oy), s = portSlack(x, y); return d > s ? s / d : 1; }; // pushed aside by others no farther than there is room
-  const afloat = (bx, by, gx, gy, sc) => { if (charted(gx, gy) || hullOnWater(sh, gx, gy, sc)) return [gx, gy]; let lo = 0, hi = 1; for (let k = 0; k < 5; k++) { const q = (lo + hi) / 2; if (hullOnWater(sh, bx + (gx - bx) * q, by + (gy - by) * q, sc)) lo = q; else hi = q; } return [bx + (gx - bx) * lo, by + (gy - by) * lo]; };
   const slip = (r, gx, gy, most) => { const dx = gx - r.x, dy = gy - r.y, d = Math.hypot(dx, dy), q = Math.min(1, most * dt / (d || 1)) * Math.min(1, d * 2); r.x += dx * q; r.y += dy * q; }; // a slow drift, whatever way the bow points
-  if (fresh && m.at) m.u = L; trailSmooth(tr, m.u, shipQ, port); const od = m.at ? 0 : drift(m, shipQ[0], shipQ[1]); let [x, y] = afloat(sh.x, sh.y, shipQ[0] + m.ox * od, shipQ[1] + m.oy * od, 1);
+  if (fresh && m.at) m.u = L; trailSmooth(tr, m.u, shipQ, port); const od = m.at ? 0 : drift(m, shipQ[0], shipQ[1]); let [x, y] = SeaRoom.reach(shipQ[0], shipQ[1], shipQ[0] + m.ox * od, shipQ[1] + m.oy * od, 0.7); // (pushed aside by others, but not past the shore)
+  if (!fresh && !m.at && !SeaRoom.clear(m.x, m.y, x, y, 0.25)) { if (inSight(tr, m.u, m.x, m.y, shipQ, port)) { x = shipQ[0]; y = shipQ[1]; } else m.astray = Math.min(m.astray || now, now - 2500); } // (a headland between it and its place on the course: it goes round by the course)
   if (fresh) { trailSmooth(tr, m.u - 0.8, shipR, port); if (Math.hypot(shipQ[0] - shipR[0], shipQ[1] - shipR[1]) > 0.2) m.a = Math.atan2(shipQ[1] - shipR[1], shipQ[0] - shipR[0]); m.w = 0; m.v = m.gv; m.x = x; m.y = y; m.idle = true; if (m.at) { m.x = m.at.x; m.y = m.at.y; m.a = m.at.a; m.v = 0; } }
   const ties = m.at && L - m.u < 0.35 && Math.hypot(m.at.x - m.x, m.at.y - m.y) < 0.8; m.tied = false;
   if (ties) { // alongside: it comes to rest and is warped in
@@ -2503,8 +2510,8 @@ function updateShipVisual(sh, now) {
   } else if (bt && Math.hypot(m.sx - m.x, m.sy - m.y) < 1.1) { // in the line of battle: broadside to the enemy, drifting along
     steer(m, head + 0.2 * Math.sin(now / 3100 + id * 2), dt, 0.9); m.v *= Math.exp(-dt * 1.5); m.x += Math.cos(m.a) * m.v * dt; m.y += Math.sin(m.a) * m.v * dt; slip(m, m.sx, m.sy, 0.3); m.idle = true;
   } else if (bt && Math.hypot(m.sx - m.x, m.sy - m.y) < 4) sail(m, m.x, m.y, m.sx, m.sy, dt); else sail(m, m.x, m.y, x, y, dt);
-  const ashore = (r, u, sc) => { r.off = (r.off || 0) + ((swims(r.x, r.y, sc) ? 0 : 1) - (r.off || 0)) * (1 - Math.exp(-dt / 0.35)); if (r.off > 0.02) { trailAt(tr, u, shipR); slip(r, shipR[0], shipR[1], (0.6 + r.v * 0.2) * r.off); } }; // too near the shore: eased off it, softly on and off
-  if (!ties) ashore(m, m.u, 1);
+  const ashore = (r, u) => { const dry = charted(r.x, r.y) && portRoom(r.x, r.y) <= 11; r.off = (r.off || 0) + ((dry ? 1 : 0) - (r.off || 0)) * (1 - Math.exp(-dt / 0.35)); if (r.off > 0.02) { trailAt(tr, u, shipR); slip(r, shipR[0], shipR[1], (0.6 + r.v * 0.2) * r.off); } }; // too near the works of a port: eased off, softly on and off (`sail` keeps it off the shore)
+  if (!ties) ashore(m, m.u);
   x = sh.vx = m.x; y = sh.vy = m.y; sh.hx = Math.cos(m.a); sh.hy = Math.sin(m.a);
   const ang = m.a, cur = sh.vdir; if (cur === undefined || Math.abs(angleOff(ang, cur * Math.PI / 4)) > Math.PI / 8 + 0.12) sh.vdir = dir8(sh.hx, sh.hy); // a little past the half-way angle, so it does not flip back and forth
   // escorts: st = 1 in line astern, 0 at their places round the leader
@@ -2514,23 +2521,23 @@ function updateShipVisual(sh, now) {
   if (sh.mates.length && FleetView.spot(sh.mates[0], now)) { inPlace(sh, m, now, dt, fresh, port); return; } // (the escorts of a flag ship)
   sh.mates.forEach((e, k) => {
     const r = shipMoves.get(e) || newShipMove(e, e.px, e.py, m.a), ph = id * 1.7 + k * 2.3, B = bt && tac === 'fire' && k === 0 && prog > 0.12 ? FIRE_SHIP : (bt && TACTIC_SLOTS[tac] || BATTLE_SLOTS)[k], q = m.bt;
-    let tx = x + e.slot[0] + ((side || (m.sx > x ? -1 : 1)) * B[0] - e.slot[0]) * q, ty = y + e.slot[1] + (B[1] - e.slot[1]) * q;
+    let bx = x, by = y, tx = x + e.slot[0] + ((side || (m.sx > x ? -1 : 1)) * B[0] - e.slot[0]) * q, ty = y + e.slot[1] + (B[1] - e.slot[1]) * q;
     if (f > 0.001) {
       const pair = 1 + (k >> 1), d = (form === 'wedge' ? 0.2 + pair * 1.35 : form === 'abreast' ? 0.3 + pair * 0.35 : 2.3 + k * 2.15) + 0.25 * Math.sin(now / 7000 + ph), u = m.u - d; trailSmooth(tr, u, shipQ, port); trailSmooth(tr, u - 0.6, shipR, port);
-      const dx = shipQ[0] - shipR[0], dy = shipQ[1] - shipR[1], l = Math.hypot(dx, dy) || 1, lat = (k & 1 ? 1 : -1) * Math.min(port ? portSlack(shipQ[0], shipQ[1]) : 9, (form === 'wedge' ? pair * 1.15 : form === 'abreast' ? pair * 1.6 : 0.5) * Math.min(1, l * 2)); tx += (shipQ[0] - dy / l * lat - tx) * f; ty += (shipQ[1] + dx / l * lat - ty) * f;
+      const dx = shipQ[0] - shipR[0], dy = shipQ[1] - shipR[1], l = Math.hypot(dx, dy) || 1, lat = (k & 1 ? 1 : -1) * Math.min(port ? portSlack(shipQ[0], shipQ[1]) : 9, (form === 'wedge' ? pair * 1.15 : form === 'abreast' ? pair * 1.6 : 0.5) * Math.min(1, l * 2)); tx += (shipQ[0] - dy / l * lat - tx) * f; ty += (shipQ[1] + dx / l * lat - ty) * f; if (f > 0.5) { bx = shipQ[0]; by = shipQ[1]; }
     }
     const moor = m.at && mateBerths.get(e); if (moor) { tx = moor.x; ty = moor.y; } // it does not follow in between the piers, it rides at anchor before the port
-    else { const rd = drift(r, tx, ty); [tx, ty] = afloat(sh.vx, sh.vy, tx + r.ox * rd, ty + r.oy * rd, 0.8); if (port && portRoom(tx, ty) < TownHarbor.HULL) { if (r.good) [tx, ty] = r.good; } else r.good = [tx, ty]; }
+    else { const rd = drift(r, tx, ty); [tx, ty] = SeaRoom.reach(bx, by, tx + r.ox * rd, ty + r.oy * rd, 0.6); if (port && portRoom(tx, ty) < TownHarbor.HULL) { if (r.good) [tx, ty] = r.good; } else r.good = [tx, ty]; }
     if (fresh || m.hide > 0.9) { e.px = r.x = tx; e.py = r.y = ty; r.a = moor ? moor.a : m.a; r.w = 0; r.v = moor ? 0 : m.v; r.idle = true; r.way = null; }
     else {
       // left behind, or with a pier between it and its place: it finds its own way there, and never fades or leaps
       const far = Math.hypot(tx - e.px, ty - e.py), shut = port && far > 0.8 && portCharts.find(C => !TownHarbor.clearWay(C, e.px, e.py, tx, ty)); let gx = tx, gy = ty;
-      if (shut || far > 5) {
+      if (shut || far > 5 || (!moor && !SeaRoom.clear(e.px, e.py, tx, ty, 0.25))) {
         if ((!r.way || now - r.wayAt > 2500) && now - courseAt > 40) { courseAt = now; r.wayAt = now; r.way = (shut && far < 14 && TownHarbor.way(shut, e.px, e.py, tx, ty)) || courseTo(e.px, e.py, tx, ty) || []; }
-        while (r.way && r.way.length && Math.hypot(r.way[0][0] - e.px, r.way[0][1] - e.py) < 0.9) r.way.shift(); if (r.way && r.way.length) [gx, gy] = r.way[0];
+        nextOf(r, e.px, e.py); if (r.way && r.way.length) [gx, gy] = r.way[0];
       } else r.way = null;
       sail(r, e.px, e.py, gx, gy, dt); if (bt && r.v < 0.5) steer(r, m.a, dt, 0.5);
-      if (!moor) ashore(r, m.u - 1.5, 0.8);
+      if (!moor) ashore(r, m.u - 1.5);
       e.px = r.x; e.py = r.y;
     }
     e.hx = Math.cos(r.a); e.hy = Math.sin(r.a);
@@ -2578,19 +2585,6 @@ function crowdShips(now) {
     let vx = fixed ? 0 : (m.fx + ax * dt) * damp, vy = fixed ? 0 : (m.fy + ay * dt) * damp; const v = Math.hypot(vx, vy); if (v > C.vmax) { vx *= C.vmax / v; vy *= C.vmax / v; }
     m.fx = vx; m.fy = vy; m.ox = (m.ox + vx * dt) * back; m.oy = (m.oy + vy * dt) * back; const o = Math.hypot(m.ox, m.oy); if (o > C.most) { m.ox *= C.most / o; m.oy *= C.most / o; }
   }
-}
-
-// The tile under a hull is floor(position + 0.5)
-function waterAt(sh, x, y) {
-  const ix = Math.floor(x + 0.5), iy = Math.floor(y + 0.5), size = world.size;
-  if (ix < 0 || iy < 0 || ix >= size || iy >= size) return false;
-  return sh.river ? !!world.river[iy * size + ix] : isWater(world, ix, iy);
-}
-// The whole hull must float, not just its middle: the sprite is about 0.9 tiles wide (0.7 for escorts) and sits a little below
-// the tile's middle, so test its two ends and its middle
-function hullOnWater(sh, x, y, sc) {
-  const hw = 0.42 * sc;
-  return waterAt(sh, x, y + 0.15) && waterAt(sh, x - hw, y + 0.15) && waterAt(sh, x + hw, y + 0.15) && waterAt(sh, x, y - 0.1);
 }
 
 // Render-only: a new ship fades in at its dock. A ship that leaves service without sinking (retired, laid up, scuttled, gone with its nation) becomes a
