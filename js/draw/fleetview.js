@@ -13,12 +13,19 @@ const FleetView = (() => {
     [x, y] = SeaRoom.reach(bx, by, x, y, 0.6);
     for (const C of portCharts) if (TownHarbor.room(C, x, y) < 40) [x, y] = TownHarbor.open(C, x, y, 40); P[0] = x; P[1] = y; return P;
   }
+  // In a strait or before a port the places of a whole fleet may shrink to one and the same spot, and eight hulls pushed each other about there for good. Who finds his place taken gets
+  // the nearest free one on open water round it (`alt` = which one, kept as long as it will do, so that nobody hops to and fro).
+  const ROUND = []; for (const [r, n] of [[1.5, 8], [3, 14], [4.5, 20], [6, 26]]) for (let k = 0; k < n; k++) ROUND.push([Math.cos(k / n * 2 * Math.PI + r) * r, Math.sin(k / n * 2 * Math.PI + r) * r]);
+  function room(o, now, p, taken) {
+    const free = (x, y, r) => !taken.some(t => Math.abs(t[0] - x) < r && Math.hypot(t[0] - x, t[1] - y) < r), s = spots.get(o), was = s && now - s.t < 3000 && s.alt || 0, good = (k, r) => { const x = p[0] + ROUND[k][0], y = p[1] + ROUND[k][1]; return free(x, y, r) && SeaRoom.room(x, y) > 0.5 && SeaRoom.clear(p[0], p[1], x, y, 0.15) && !portCharts.some(C => TownHarbor.room(C, x, y) < 30) ? [x, y] : null; };
+    let alt = 0, q = p; if (!free(p[0], p[1], was ? 0.7 : 0.35)) { if (was && (q = good(was - 1, 1))) alt = was; else { q = null; for (let k = 0; k < ROUND.length && !q; k++) if ((q = good(k, 1.4))) alt = k + 1; q = q || p; } } taken.push(q); return [q, alt];
+  }
   function march(F, now) {
     const f = F.ships[0], m = shipMoves.get(f); if (!m || !f.mates || f.battle || fighting.has(f)) return; const bait = F.wile && F.wile.bait || [], H = [];
-    for (const s of F.ships) if (s.mates && !bait.includes(s) && !s.battle && !fighting.has(s)) { H.push([s, s]); for (const e of s.mates) H.push([e, s]); } const form = fleetMarch(F), tr = m.tr;
+    for (const s of F.ships) if (s.mates && !bait.includes(s) && !s.battle && !fighting.has(s)) { H.push([s, s]); for (const e of s.mates) H.push([e, s]); } const form = fleetMarch(F), tr = m.tr, taken = [[X(f), Y(f)]];
     H.forEach(([o, sh], q) => {
       if (!q) return; const [lat, back] = marchShip(form, q, H.length), u = m.u - back, over = Math.max(0, tr[2] - u), v = Math.max(u, tr[2]); trailSmooth(tr, v, P, false); trailSmooth(tr, v + 0.7, Q, false); let dx = Q[0] - P[0], dy = Q[1] - P[1], l = Math.hypot(dx, dy); if (l < 0.15) { dx = Math.cos(m.a); dy = Math.sin(m.a); l = 1; } dx /= l; dy /= l;
-      const bx = P[0], by = P[1], [x, y] = afloat(sh, bx, by, bx - dx * over - dy * lat, by - dy * over + dx * lat); put(o, now, x, y, Math.atan2(dy, dx), null);
+      const bx = P[0], by = P[1], [[x, y], alt] = room(o, now, afloat(sh, bx, by, bx - dx * over - dy * lat, by - dy * over + dx * lat).slice(), taken); put(o, now, x, y, Math.atan2(dy, dx), null).alt = alt;
     });
   }
   const RANKED = { scales: 1, wedge: 1, column: 1, ring: 1, wheel: 1 }; // these are filled from the flag ship outward, the others from the left wing to the right
