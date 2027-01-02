@@ -406,7 +406,9 @@ function showFine(tiles) {
 // between two frames: `idleWork(name, fn)` calls fn(ms) there as long as it returns true
 // (much time only as long as something on the screen has no picture at all; bringing what is there up to date must not be felt)
 // While the browser gives time between the frames what is missing is painted there, and only a little in the frame: it made every frame twice as long until all was there
-const paintTime = () => { const idle = performance.now() - idleAt < 70; return stillFor > 3 ? (cam.scale >= TOWN_ZOOM ? (TownGround.whole ? 5 : idle ? 9 : 26) : TownMini.missing || treeChunks.missing || fineGround.world !== world ? (idle ? 5 : 16) : idle ? 4 : 6) : 8; };
+// Somebody who has looked at the same place for a moment gets even frames: only what is left of a frame beside the drawing itself (`pureMs`, main.js) goes into missing pictures, the rest is done between the frames.
+// From far away dozens of towns have none yet, and painting them in the frames made every one of them two or three times as long for a minute and more
+const HURRY_MS = 1500, paintTime = () => { const t = performance.now(), idle = t - idleAt < 70; if (stillFor > 3 && t - movedAt > HURRY_MS && (cam.scale < TOWN_ZOOM || TownGround.whole) && fineGround.world === world) return clamp((idle ? 10 : 14) - pureMs, idle ? 1.5 : 3, idle ? 4 : 8); return stillFor > 3 ? (cam.scale >= TOWN_ZOOM ? (TownGround.whole ? 5 : idle ? 9 : 26) : TownMini.missing || treeChunks.missing || fineGround.world !== world ? (idle ? 5 : 16) : idle ? 4 : 6) : 8; };
 // All who paint in a frame share that time (woods, towns, ground, fields, plans): each asks `share(ms)` and tells with `spent(t0)` what it took,
 // so they cannot add up to a long frame when all of them have something to do
 // Is something on the screen without a picture, or is the camera moving? Else painting only brings up to date what is there, and that has to rest
@@ -432,7 +434,7 @@ function idleWork(name, fn) {
 // Pictures are not finished yet: fn paints on between the frames. Every frame costs far more than the piece painted in it, so while the camera
 // rests no frames are asked for on top of the animation's own, only one now and then to show what has been finished (`showSoon`).
 function unfinished(name, fn) { if (stillFor < 4 || typeof requestIdleCallback !== 'function') requestDraw(); idleWork(name, fn); }
-let soonTimer = 0; /* (from LOD 3 on the animation loop draws anyway) */ const showSoon = () => { if (!soonTimer && lodOf(cam.scale) < 3) soonTimer = setTimeout(() => { soonTimer = 0; requestDraw(); }, 150); };
+let soonTimer = 0; /* (the animation loop draws anyway while it runs) */ const showSoon = () => { if (!soonTimer && !animating()) soonTimer = setTimeout(() => { soonTimer = 0; requestDraw(); }, 150); };
 // Things that take long to work out (the plan of a town 40-90 ms, the lanes of a stretch of fields up to 500) are generators that stand in
 // line here, so that nothing stops when they come into view: what needs them does without, or with the old one, until they are done.
 const laterJobs = new Map();
@@ -1152,9 +1154,9 @@ function drawBorderPieces(bs, bt) {
 // Layers that stand still (ground, woods, towns) are painted once into a picture of the size of the screen, which is then only copied. When the map is
 // dragged the picture is moved along and only the strips that come into view are painted (before, everything was painted anew in every frame of a drag:
 // more than half of the time in a wood). Only while one zooms are they drawn straight to the screen.
-const stillLayers = new Map(); let stillCam = '', stillFor = 0, stillScale = 0, zooming = true, stillSpare = null;
+const stillLayers = new Map(); let stillCam = '', stillFor = 0, movedAt = 0 /* (when the camera moved last) */, stillScale = 0, zooming = true, stillSpare = null;
 function stillFrame() { // once per frame, before the layers
-  const k = [cam.x, cam.y, cam.scale, canvas.width, canvas.height].join(); stillFor = k === stillCam ? stillFor + 1 : 0; stillCam = k; zooming = cam.scale !== stillScale; stillScale = cam.scale; stillDone = false;
+  const k = [cam.x, cam.y, cam.scale, canvas.width, canvas.height].join(); stillFor = k === stillCam ? stillFor + 1 : 0; if (!stillFor) movedAt = performance.now(); stillCam = k; zooming = cam.scale !== stillScale; stillScale = cam.scale; stillDone = false;
 }
 let stillTimer = 0;
 // wait: ms a picture is kept at least when only its content changed. parts (if the layer can tell which parts of it changed): { now(): a counter, paint(since): paints
@@ -1191,7 +1193,7 @@ function drawStill(name, key, paint, wait = 0, parts = null) {
     if (X < v[0]) { const x = Math.max(0, Math.min(X, v[0] - M)); fill(paint, x, v[1], v[0], v[3]); v[0] = x; } if (X + W > v[2]) { const x = Math.min(CW, Math.max(X + W, v[2] + M)); fill(paint, v[2], v[1], x, v[3]); v[2] = x; }
     if (Y < v[1]) { const y = Math.max(0, Math.min(Y, v[1] - M)); fill(paint, v[0], y, v[2], v[1]); v[1] = y; } if (Y + H > v[3]) { const y = Math.min(CH, Math.max(Y + H, v[3] + M)); fill(paint, v[0], v[3], v[2], y); v[3] = y; }
     if (late && parts && (now - l.at >= Math.min(wait, 200) || parts.due(l.mark))) { const mark = parts.now(); fill(() => parts.paint(l.mark), ...v); l.mark = mark; l.key = key; l.at = now; }
-    else if (late && !stillTimer && lodOf(s) < 3) stillTimer = setTimeout(() => { stillTimer = 0; requestDraw(); }, Math.max(wait, 30));
+    else if (late && !stillTimer && !animating()) stillTimer = setTimeout(() => { stillTimer = 0; requestDraw(); }, Math.max(wait, 30));
   }
   const sm = ctx.imageSmoothingEnabled; ctx.imageSmoothingEnabled = false; ctx.drawImage(l.cv, X, Y, W, H, 0, 0, W, H); ctx.imageSmoothingEnabled = sm;
 }
