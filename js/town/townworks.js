@@ -201,8 +201,10 @@ const TownHarbor = (() => {
   const placeOf = (C, i) => [(C.X0 + (i % C.w + 0.5) * CELL) / A - 0.5, (C.Y0 + (((i / C.w) | 0) + 0.5) * CELL) / A - 0.6];
   const open = (C, x, y, need) => { let i = freeCell(C, x, y, 24, need); if (i < 0) i = freeCell(C, x, y, 24); return i < 0 ? [x, y] : placeOf(C, i); };
   const clearWay = (C, x0, y0, x1, y1) => { const n = Math.ceil(Math.hypot(x1 - x0, y1 - y0) * A / 6); for (let k = 0; k <= n; k++) if (room(C, x0 + (x1 - x0) * k / n, y0 + (y1 - y0) * k / n) < HULL) return false; return true; };
-  // The way by water from one place to another: [] when it is straight and clear, else the places between (null: there is none)
-  function way(C, x0, y0, x1, y1) {
+  // The way by water from one place to another: [] when it is straight and clear, else the places between (null: there is none). The chart ends near the port and knows nothing of the land
+  // beyond: a way to a place behind the next headland once led right over it, so its two ends, from and to places off the chart, are looked at once more
+  function way(C, x0, y0, x1, y1) { const l = wayIn(C, x0, y0, x1, y1); if (!l) return null; const a = l[0] || [x1, y1], b = l[l.length - 1]; return SeaRoom.clear(x0, y0, a[0], a[1], 0.15) && (!b || SeaRoom.clear(b[0], b[1], x1, y1, 0.15)) ? l : null; }
+  function wayIn(C, x0, y0, x1, y1) {
     if (clearWay(C, x0, y0, x1, y1)) return []; const s = freeCell(C, x0, y0, 24), g = freeCell(C, x1, y1, 24); if (s < 0 || g < 0) return null;
     const w = C.w, D = C.D, cost = new Float32Array(D.length).fill(1e9), from = new Int32Array(D.length).fill(-1), heap = new MinHeap(), gx = g % w, gy = (g / w) | 0, rest = (i) => { const a = Math.abs(i % w - gx), b = Math.abs(((i / w) | 0) - gy); return Math.max(a, b) + 0.414 * Math.min(a, b); }; cost[s] = 0; heap.push(rest(s), s);
     while (heap.size) { const i = heap.pop(); if (i === g) break; const x = i % w, c0 = cost[i]; for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) { const j = i + dy * w + dx, X = x + dx; if (X < 0 || X >= w || j < 0 || j >= D.length || !C.sea[j]) continue; const c = c0 + (dx && dy ? 1.414 : 1) * (1 + Math.max(0, 80 - D[j]) / 6); if (c < cost[j] - 1e-4) { cost[j] = c; from[j] = i; heap.push(c + rest(j), j); } } }
