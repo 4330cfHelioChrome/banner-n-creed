@@ -31,8 +31,8 @@ function seaField(world) { // what it costs to sail onto a tile: 0 = land, 1 = o
   // far off the straight line, and a search that only knew the straight distance looked at the whole sea. Far from one buoy but near to it = far from each other
   const marks = []; for (const [bx, by] of [[0, 0], [0.5, 0], [1, 0], [1, 0.5], [1, 1], [0.5, 1], [0, 1], [0, 0.5]]) {
     const X = Math.round(bx * (N - 1)), Y = Math.round(by * (N - 1)); let at = -1, bd = 1e9; for (let i = 0; i < N * N; i++) if (cost[i] && world.waterSize[world.waterComp[i]] >= MIN_SEA) { const d = (i % N - X) ** 2 + (((i / N) | 0) - Y) ** 2; if (d < bd) { bd = d; at = i; } } if (at < 0) break;
-    const far = new Float32Array(N * N).fill(Infinity), heap = new MinHeap(); far[at] = 0; heap.push(0, at);
-    while (heap.size) { const i = heap.pop(), x = i % N, y = (i / N) | 0; for (const [dx, dy] of DIRS8) { const nx = x + dx, ny = y + dy; if (nx < 0 || ny < 0 || nx >= N || ny >= N) continue; const j = ny * N + nx, c = cost[j]; if (!c || (dx && dy && (!cost[y * N + nx] || !cost[ny * N + x]))) continue; const v = far[i] + (dx && dy ? 1.41421 : 1) * c; if (v < far[j] - 1e-5) { far[j] = v; heap.push(v, j); } } }
+    const far = new Float32Array(N * N).fill(Infinity), heap = new MinHeap(), shut = new Uint8Array(N * N); far[at] = 0; heap.push(0, at);
+    while (heap.size) { const i = heap.pop(), x = i % N, y = (i / N) | 0; if (shut[i]) continue; shut[i] = 1; /* (once each: far out the rounding of `far` is coarser than 1e-5) */ for (const [dx, dy] of DIRS8) { const nx = x + dx, ny = y + dy; if (nx < 0 || ny < 0 || nx >= N || ny >= N) continue; const j = ny * N + nx, c = cost[j]; if (!c || (dx && dy && (!cost[y * N + nx] || !cost[ny * N + x]))) continue; const v = far[i] + (dx && dy ? 1.41421 : 1) * c; if (v < far[j] - 1e-5) { far[j] = v; heap.push(v, j); } } }
     marks.push(far);
   }
   // Which tiles a ship can reach from each other. `waterComp` also joins waters that touch only at a corner, where no ship gets through: a search for a way between
@@ -257,7 +257,9 @@ function retireShip(world, state, s) { // taken out of service in its home port:
 const BUILD_YEARS = { galleon: 20, longship: 16, sloop: 12, cog: 14, caravel: 16 }, BREAK_YEARS = 16, FIT_YEARS = 24; // (fitting out: a new ship lies off the slipway before its first voyage)
 const yardsOf = (state) => state.yards || (state.yards = []); // (missing in saves from before the shipyards)
 function layDown(state, c, kind, extra) { state.shipId = (state.shipId || 0) + 1; const id = state.shipId, type = (kind === 'trade' ? TRADE_TYPES : WAR_TYPES)[id % 3]; yardsOf(state).push(Object.assign({ id, city: c, kind, type, nation: state.owner[c.y * state.size + c.x], start: state.year, years: BUILD_YEARS[type] }, extra)); }
-const yardRoom = (state, c) => yardsOf(state).filter(y => y.city === c && !y.breaking && !y.dead).length < (c.size >= 26 ? 2 : 1);
+const PORT_YEARS = 100; // as long as a new port takes until its first slipway and pier are finished (townworks.js shows them growing): before that no ship is laid down there
+const portOpen = (state, c) => c.portAt === undefined || state.year - c.portAt >= PORT_YEARS; // (missing = an old port)
+const yardRoom = (state, c) => portOpen(state, c) && yardsOf(state).filter(y => y.city === c && !y.breaking && !y.dead).length < (c.size >= 26 ? 2 : 1);
 function stepYards(world, state, ports, occ) {
   const { owner, size, nations } = state, alive = new Set(state.cities);
   for (const y of yardsOf(state)) {
