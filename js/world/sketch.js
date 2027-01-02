@@ -4,17 +4,17 @@
 // come by themselves, and the climate (forest.js) goes on from the same fields. The same seed and sketch always give the same world. No DOM here.
 const SKETCH_SIZE = 128;
 const SKETCH = { SEA: 0, LAND: 1, GRASS: 2, FOREST: 3, DESERT: 4, SNOW: 5, MOUNTAIN: 6, SNOW_BARE: 7, SNOW_WOOD: 8 }; // LAND = land whose kind is left to nature; SNOW = open snow and woods mixed, as nature has it
-const SKETCH_KINDS = 9;
+const SKETCH_KINDS = 9, EDIT_KEEP = 9; // EDIT_KEEP: a cell the player has not changed (only in layers of changes)
 // As text for the address bar and for saves: runs of equal cells, a capital letter for the kind and the length in base 36 ("A2sB1k...")
 function encodeSketch(sk) {
   let out = ''; for (let i = 0; i < sk.length;) { let n = 1; while (i + n < sk.length && sk[i + n] === sk[i]) n++; out += String.fromCharCode(65 + sk[i]) + (n > 1 ? n.toString(36) : ''); i += n; } return out;
 }
-function decodeSketch(text) { // null if it is none
-  if (typeof text !== 'string' || !/^([A-I][0-9a-z]{0,4})+$/.test(text)) return null; const sk = new Uint8Array(SKETCH_SIZE * SKETCH_SIZE); let at = 0;
-  for (const run of text.match(/[A-I][0-9a-z]*/g)) { const n = run.length > 1 ? parseInt(run.slice(1), 36) : 1; if (at + n > sk.length) return null; sk.fill(run.charCodeAt(0) - 65, at, at + n); at += n; }
+function decodeSketch(text, edit = false) { // null if it is none; edit: a layer of changes, with cells left as they are (EDIT_KEEP)
+  if (typeof text !== 'string' || !(edit ? /^([A-J][0-9a-z]{0,4})+$/ : /^([A-I][0-9a-z]{0,4})+$/).test(text)) return null; const sk = new Uint8Array(SKETCH_SIZE * SKETCH_SIZE); let at = 0;
+  for (const run of text.match(/[A-J][0-9a-z]*/g)) { const n = run.length > 1 ? parseInt(run.slice(1), 36) : 1; if (at + n > sk.length) return null; sk.fill(run.charCodeAt(0) - 65, at, at + n); at += n; }
   return at === sk.length ? sk : null;
 }
-// Where the nations of a drawn map start: {count, at}: how many there are (1 to MAX_NATIONS) and the cells of the first ones; the others find a place by themselves.
+// Where the nations of a map start: {count, at}: how many there are (1 to MAX_NATIONS) and the cells of the first ones; the others find a place by themselves.
 // As text: the count, "_", and three signs in base 36 for each cell. null = as ever (NATION_COUNT nations, all by themselves)
 const START_GAP = 11; // tiles between two starts at least: a town never stands closer to another one (addCity)
 const encodeStarts = (st) => (st ? st.count + '_' + st.at.map(i => i.toString(36).padStart(3, '0')).join('') : '');
@@ -34,9 +34,9 @@ const sketchLand = (sk) => { let n = 0; for (const v of sk) if (v !== SKETCH.SEA
 const SKETCH_MIN_LAND = 0.02; // less land than this holds no nations
 function sketchHash(sk) { let h = 2166136261; for (const v of sk) h = Math.imul(h ^ v, 16777619); return h >>> 1; }
 // What a world looks like as a sketch (to go on drawing from it)
-function sketchOf(world, wooded = null) { // wooded(x, y): how much wood there is on a snowy place, 0-1 (TownGround.taiga)
+function sketchOf(world, wooded = null, first = false) { // wooded(x, y): how much wood there is on a snowy place, 0-1 (TownGround.taiga); first: as it was in the first year, before woods and deserts moved
   const S = SKETCH_SIZE, k = world.size / S, sk = new Uint8Array(S * S), of = { [T.DEEP]: 0, [T.SHALLOW]: 0, [T.BEACH]: 2, [T.PLAIN]: 2, [T.FOREST]: 3, [T.DESERT]: 4, [T.SNOW]: 5, [T.MOUNTAIN]: 6 };
-  for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) sk[y * S + x] = of[world.tiles[Math.floor((y + 0.5) * k)][Math.floor((x + 0.5) * k)]] ?? 2;
+  for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) { const X = Math.floor((x + 0.5) * k), Y = Math.floor((y + 0.5) * k), i = Y * world.size + X; sk[y * S + x] = of[first ? biomeOf(world.height[i], world.moist[i], world.temp[i]) : world.tiles[Y][X]] ?? 2; }
   if (wooded) for (let i = 0; i < sk.length; i++) if (sk[i] === SKETCH.SNOW) { const v = wooded(((i % S) + 0.5) * k, (((i / S) | 0) + 0.5) * k); sk[i] = v < 0.25 ? SKETCH.SNOW_BARE : v > 0.7 ? SKETCH.SNOW_WOOD : SKETCH.SNOW; } return sk;
 }
 // The fields: at(x, y, h0, m0, t0) bends what the seed gives for a tile (h0 = its height noise 0-1, t0 = without the cold of high ground) and returns [height, moisture, temperature, snow]; snow: -1 = without trees, 1 = wooded, 0 = as nature has it
@@ -63,4 +63,20 @@ function sketchFields(sk, size, noise) {
     const warm = w[SKETCH.LAND] * clamp(t0 - Math.max(0, h - 0.6) * 0.8) + (w[SKETCH.GRASS] + w[SKETCH.FOREST] + hill) * mild + w[SKETCH.DESERT] * Math.max(0.64, t0) + snow * Math.min(0.18, t0);
     out[0] = Math.max(h, 0.4305); out[1] = wet; out[2] = warm; out[3] = snow > 0 ? clamp((firs - bare) / snow, -1, 1) : 0; return out;
   };
+}
+// A world the player has changed: only what lies under changed cells of the layer `edit` (and a soft seam round it) is bent toward what was painted; all other land, its rivers and ores stay the very same.
+// Used by generateMap, so that seed + sketch + edit always give the same world. `plain` = the kinds of land before the change (the map editor goes back to them)
+function changeMap(was, edit, noise) {
+  const S = SKETCH_SIZE, size = was.size, M = size * size, k = S / size, plain = sketchOf(was, null, true), full = plain.slice(); for (let i = 0; i < full.length; i++) if (edit[i] !== EDIT_KEEP) full[i] = edit[i];
+  const bend = sketchFields(full, size, noise), height = was.height, moist = was.moist, temp = was.temp, firs = was.firs || new Float32Array(M), tiles = was.tiles.map(r => r.slice()), dens = was.dens, mix = (a, b, u) => a + (b - a) * u;
+  let on = Float32Array.from(edit, v => (v === EDIT_KEEP ? 0 : 1)); for (let q = 0; q < 2; q++) { const o = new Float32Array(S * S); for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) { let sum = 0; for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++) sum += on[clamp(y + j, 0, S - 1) * S + clamp(x + i, 0, S - 1)]; o[y * S + x] = sum / 9; } on = o; }
+  for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
+    const X = clamp((x + 0.5) * k - 0.5, 0, S - 1.001), Y = clamp((y + 0.5) * k - 0.5, 0, S - 1.001), a = Math.floor(X), b = Math.floor(Y), o = b * S + a, v = mix(mix(on[o], on[o + 1], X - a), mix(on[o + S], on[o + S + 1], X - a), Y - b); if (v < 0.2) continue;
+    const i = y * size + x, u = clamp((v - 0.2) / 0.4), f = 0.04 * 128 / size, [h, m, t, s] = bend(x, y, fbm(noise, x * f, y * f, 6), moist[i], clamp(temp[i] + Math.max(0, height[i] - 0.6) * 0.8));
+    height[i] = mix(height[i], h, u); moist[i] = mix(moist[i], m, u); temp[i] = mix(temp[i], t, u); firs[i] = mix(firs[i], s, u); const q = tiles[y][x] = biomeOf(height[i], moist[i], temp[i]); dens[i] = q === T.FOREST ? Math.round(clamp((moist[i] - 0.52) / 0.15) * 255) : 0;
+  }
+  const { river, down: riverDown, acc: riverFlow, wind, least } = makeRivers(tiles, height, size, null, was), riverList = []; for (let i = 0; i < M; i++) if (river[i]) riverList.push(i);
+  const res = makeResources(tiles, size, mulberry32((was.seed ^ sketchHash(edit)) >>> 0)); for (let i = 0; i < M; i++) if (tiles[(i / size) | 0][i % size] === was.tiles[(i / size) | 0][i % size]) res[i] = was.res[i];
+  const water = labelWater(tiles, size), rc = labelRivers(river, size);
+  return { ...was, drawn: true, plain, firs, tiles, river, riverList, res, waterComp: water.comp, waterSize: water.sizes, riverComp: rc.comp, riverSize: rc.sizes, riverDown, riverFlow, wind, least };
 }
