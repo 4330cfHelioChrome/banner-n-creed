@@ -11,7 +11,7 @@ const Traffic = (() => {
   // (the speed of the game is in `now` already: playNow)
   const haste = () => (4 + 4 * Math.max(0, Math.min(1, Math.log2(40 / cam.scale) / 2.3)));
   const LEGS = 0.45; // tiles a second at most that legs and wheels are seen to turn (faster they would only flicker)
-  let sources = new Map(), idle = new WeakSet(), forState = null, last = 0, looked = 0, rigs = [], fresh = [], grid = new Map(), list = [];
+  let sources = new Map(), idle = new WeakSet(), forState = null, last = 0, skip = 0, looked = 0, rigs = [], fresh = [], grid = new Map(), list = [];
   // ---- ways ----
   const sides = (p) => p.map((_, k) => { const a = p[Math.max(0, k - 2)], b = p[Math.min(p.length - 1, k + 2)], dx = b[0] - a[0], dy = b[1] - a[1], l = Math.hypot(dx, dy) || 1; return [-dy / l, dx / l]; }); // to the right of the way
   function measure(p) { // `off` = how far to the right of the way the wagon drives now, `base` = when nobody comes the other way
@@ -70,14 +70,14 @@ const Traffic = (() => {
     if (now === last) return; const dt = Math.min(0.6, Math.max(0, (now - last) / 1000)) /* after a slow frame they come late, but do not leap */, W = canvas.width / 2 / cam.scale, H = canvas.height / 2 / cam.scale, x0 = cam.x - W, x1 = cam.x + W, y0 = cam.y - H, y1 = cam.y + H, hs = haste(), near = (a, b, c, d) => a < x1 && c > x0 && b < y1 && d > y0, close = cam.scale >= 16; last = now;
     if (forState !== state) { forState = state; sources = new Map(); looked = 0; fresh = []; } rigs = fresh; fresh = []; grid.clear(); for (const r of rigs) { const k = (r.fy | 0) * 512 + (r.fx | 0); const l = grid.get(k); if (l) l.push(r); else grid.set(k, [r]); }
     if (now > (sources.next || 0)) { sources.next = now + 500; look(near); } list = [];
-    turns(now, near);
+    const look2 = cam.scale >= 6 || !(++skip & 3); if (look2) turns(now, near); // (from far away a wagon is a dot: who lets whom go first is worked out in every fourth frame)
     for (const [key, src] of sources) {
       const live = src.live === looked; if (looked !== src.seen) { src.seen = looked; for (const m of src.list) if (m.x !== undefined) follow(m); } if (!near(src.x0, src.y0, src.x1, src.y1)) { if (!live) sources.delete(key); continue; }
       for (const m of src.list) {
         if (m.wait > now) continue; if (!live && !m.until && m.x !== undefined && !m.field) hurry(m); else if (live) m.last = false;
         if (m.until) { if (now < m.until) continue; m.until = 0; if (!live) { m.dead = true; continue; } if (m.stopped) { m.cargo = m.goods(false); m.load = 1; m.stopped = false; m.v = 0; } else { if (!m.field) m.back = !m.back; if (!newWay(m)) { m.dead = true; continue; } m.out = false; } }
         m.w.off += (m.w.base + (m.meets ? PASS - KEEP : 0) - m.w.off) * Math.min(1, dt * (1.6 + m.v * 2)); const f = place(m.w, m.s + 0.02), g = place(m.w, m.s - 0.02), l = Math.hypot(f[0] - g[0], f[1] - g[1]) || 1; m.hx = (f[0] - g[0]) / l; m.hy = (f[1] - g[1]) / l; m.x = f[0]; m.y = f[1]; if (!m.out) { m.v = 0; m.al = 0; continue; } // (no room for it yet)
-        const stop = m.field && m.s < m.w.stop ? m.w.stop : m.w.L, wait = close && m.yield > now || unbuilt(m), want = wait ? 0 : Math.min(m.pace * hs * (m.last ? 1.7 : 1), m.pace * 0.3 + (stop - m.s) * 1.4, m.free * 2.2); m.v += (want - m.v) * Math.min(1, dt * (want < m.v ? 6 : 2.5)); const d = Math.min(m.v * dt, m.free); m.s = Math.min(stop, m.s + d); m.gone += Math.min(d, dt * LEGS / Math.max(1, playRate()));
+        const stop = m.field && m.s < m.w.stop ? m.w.stop : m.w.L, wait = close && m.yield > now || unbuilt(m), want = wait ? 0 : Math.min(m.pace * hs * (m.last ? 1.7 : 1), m.pace * 0.3 + (stop - m.s) * 1.4, m.free * 2.2); m.v += (want - m.v) * Math.min(1, dt * (want < m.v ? 6 : 2.5)); const d = Math.min(m.v * dt, m.free); m.s = Math.min(stop, m.s + d); if (!look2) m.free -= d; m.gone += Math.min(d, dt * LEGS / Math.max(1, playRate()));
         if (m.s >= stop - 0.02) { m.until = now + (stop < m.w.L ? 5000 + dice() * 3000 : 5000 + dice() * 9000) / Math.max(1, hs / 3); m.stopped = stop < m.w.L; if (m.stopped) { m.at = now; m.v = 0; } }
         const ends = Math.min(1, Math.max(0, Math.min(m.s, m.w.L - m.s) - 0.05) * 1.7); m.al = Math.min(ends, m.al + dt * Math.max(0.9, m.v * 1.5));
       }
